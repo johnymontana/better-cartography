@@ -1,0 +1,1 @@
+The Catalog can add Montana lookout site candidates from the frozen USGS GNIS archive. Inspect the original records, duplicate names, coordinates and source limitations before adding or after reopening the map. The separate FFLA inventory lists the reuse and datum information needed to enable acquisition.

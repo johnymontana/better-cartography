@@ -82,6 +82,16 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&page)?, summary))
 }
 
+fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let layer_id = a.opt_str("layer_id")?;
+    let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
+    let summary = format!(
+        "{} accepted GNIS candidates, {} rejected",
+        inventory.accepted_rows, inventory.rejected_rows
+    );
+    Ok(Reply::value(result_json(&inventory)?, summary))
+}
+
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("dataset_id")?;
     if s.catalog().describe(&id).is_none() {
@@ -341,6 +351,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
+    ("catalog.lookout.describe", lookouts),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
 ];
@@ -445,6 +456,18 @@ mod tests {
             }
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn catalog_lookout_describe_matches_the_pinned_inventory() {
+        let mut session = Session::new("Montana");
+        let direct = session.catalog_lookout_inventory(None).unwrap();
+        assert_inspect_matches(
+            &mut session,
+            "catalog.lookout.describe",
+            json!({}),
+            result_json(&direct).unwrap(),
+        );
     }
 
     #[test]

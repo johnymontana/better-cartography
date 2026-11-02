@@ -88,7 +88,17 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         // pinned file's SHA-256 matched), GLO-30's (#353, below) and
         // Overture's (#340, 2026-10-21: every part listed and its footer
         // read); nothing else is claimed.
-        if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
+        if d.id == crate::lookout::DATASET {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-11-01"));
+            assert_eq!(d.licence.status, LicenceStatus::Known);
+            assert_eq!(
+                d.pinned_assets[0].sha256.as_deref(),
+                Some(crate::lookout::SOURCE_HASH)
+            );
+        } else if d.id == crate::lookout::FFLA_DATASET {
+            assert!(d.release.verified_on.is_none() && d.unavailable.is_some());
+            assert_eq!(d.licence.status, LicenceStatus::Check);
+        } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
         } else if d.provider_id == COPERNICUS_PROVIDER_ID {
@@ -631,6 +641,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
         release: plan.release.clone(),
@@ -720,7 +731,7 @@ fn every_family_declares_its_stage_table() {
         "clip_write",
         "add_layer",
     ];
-    let natural_earth = [
+    let pinned = [
         "resolve_release",
         "download",
         "verify",
@@ -738,10 +749,10 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" => &natural_earth,
+            "natural-earth" | "gnis" | "ffla" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
-            "stac" => &natural_earth,
+            "stac" => &pinned,
             other => panic!("no stage table for provider {other}"),
         };
         let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
@@ -1200,6 +1211,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
         release: plan.release.clone(),

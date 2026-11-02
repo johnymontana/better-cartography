@@ -51,6 +51,7 @@ pub(crate) fn snapshot(dataset_id: &str) -> SourceSnapshot {
         )
         .unwrap();
     SourceSnapshot {
+        lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
         release: plan.release.clone(),
@@ -691,6 +692,107 @@ fn derived_contours_credit_their_terrain_source_while_the_terrain_layer_is_hidde
     // Both hidden: nothing to credit.
     s.set_layer_visibility(&contours, false).unwrap();
     assert!(s.attribution_get(&art).unwrap().current.is_empty());
+}
+
+/// Both the document reader and the two consumers of saved credits use the
+/// same release-bound GNIS receipt. No 10.9 MB fetch is needed to test edits
+/// to the 82 retained source lines and their acquisition metadata.
+#[test]
+fn conflicting_gnis_receipts_refuse_reopen_and_cannot_supply_page_or_source_credits() {
+    use carto_catalog::lookout;
+    use serde_json::json;
+    let (mut s, dir, page, _) = session();
+    let id = catalog_layer(&mut s, dir.path(), "GNIS", lookout::DATASET);
+    let mut receipt = snapshot(lookout::DATASET);
+    receipt.feature_key = s.catalog_describe(lookout::DATASET).unwrap().feature_key;
+    receipt.resolved_assets = serde_json::from_value(json!([{
+        "location":lookout::URL, "bytes":lookout::SOURCE_BYTES, "sha256":lookout::SOURCE_HASH
+    }]))
+    .unwrap();
+    receipt.lookout = Some(lookout::LookoutDelivery {
+        parser_version: 1,
+        source_sha256: lookout::SOURCE_HASH.into(),
+        extract_sha256: lookout::EXTRACT_HASH.into(),
+        retrieved_at_unix_s: 1793404800,
+        extract: lookout::bundled_extract().clone(),
+    });
+    s.project.layer_mut(id.parse().unwrap()).unwrap().source = Some(LayerSource::Catalog {
+        snapshot: serde_json::to_value(&receipt).unwrap(),
+    });
+    let art = s
+        .add_attribution(&page, spec())
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let package = dir.path().join("retained.bcarto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(
+        reopened
+            .catalog_lookout_inventory(Some(&id))
+            .unwrap()
+            .accepted_rows,
+        82
+    );
+    assert_eq!(
+        reopened.list_layer_sources().credits,
+        [lookout::ATTRIBUTION]
+    );
+    assert_eq!(
+        reopened.attribution_get(&art).unwrap().current,
+        [lookout::ATTRIBUTION]
+    );
+    let file = package.join("project.json");
+    let original: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for (pointer, forged) in [
+        ("/licence/status", json!("check")),
+        ("/licence/url", json!("https://example.invalid/rights")),
+        ("/licence/attribution", json!("Forged credit")),
+        ("/attribution", json!("Forged credit")),
+        ("/release/pinned", json!(false)),
+        ("/release/id", json!("unknown")),
+        (
+            "/resolved_assets/0/location",
+            json!("http://127.0.0.1:5000/montana.txt"),
+        ),
+        ("/resolved_assets/0/sha256", json!("00")),
+        ("/dataset_id", json!("ffla.montana-lookouts")),
+        ("/provider_id", json!("ffla")),
+        ("/lookout/extract/rows/0/text", json!("changed")),
+        ("/lookout", serde_json::Value::Null),
+    ] {
+        let mut forged_project = original.clone();
+        let source = &mut forged_project["layers"][0]["provenance"]["snapshot"];
+        *source.pointer_mut(pointer).unwrap() = forged;
+        s.project.layer_mut(id.parse().unwrap()).unwrap().source = Some(LayerSource::Catalog {
+            snapshot: source.clone(),
+        });
+        let sources = s.list_layer_sources();
+        assert!(
+            sources.credits.is_empty() && sources.unreadable.len() == 1,
+            "{pointer}"
+        );
+        let page_credits = s.attribution_get(&art).unwrap();
+        assert!(
+            page_credits.current.is_empty()
+                && codes(&page_credits.diagnostics).contains(&AttributionCode::UnreadableSource),
+            "{pointer}"
+        );
+        assert!(s.catalog_lookout_inventory(Some(&id)).is_err(), "{pointer}");
+        let text = forged_project.to_string();
+        std::fs::write(&file, &text).unwrap();
+        let error = Session::open_package(&package)
+            .err()
+            .expect(pointer)
+            .to_string();
+        assert!(error.contains("GNIS"), "{pointer}: {error}");
+        let mut empty = Session::new("Unchanged");
+        let before = empty.project_json().unwrap();
+        assert!(empty.load_project_json(&text).is_err(), "{pointer}");
+        assert_eq!(empty.project_json().unwrap(), before);
+    }
 }
 
 /// Licences not reviewed or varying, a record this build cannot read and a

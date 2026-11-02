@@ -3608,6 +3608,7 @@ mod catalog_proposal;
 
 // Pages and their artwork, as JSON text (#837).
 mod art;
+mod preflight;
 // Map frames on pages, as JSON text (#844).
 mod art_frame;
 // Area and path text (#851).
@@ -3672,4 +3673,5 @@ mod art_text_style;
 mod page_north_arrow;
 
 // Dynamic legends on pages, as JSON text (#856).
+mod measurement;
 mod page_legend;

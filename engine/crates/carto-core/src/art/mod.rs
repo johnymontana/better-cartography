@@ -114,7 +114,7 @@ pub use frame_overrides::FrameLayerOverride;
 pub use furniture::{ScaleBarStyle, ScaleLabelFormat, ScaleUnits};
 pub use group::{ArtLocation, MAX_GROUP_DEPTH};
 pub use image::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE_PX};
-pub use legend::{LegendChange, LegendEntryId, LegendPolicy};
+pub use legend::{LegendChange, LegendEntryId, LegendEntryOverride, LegendOverrides, LegendPolicy};
 pub use mask::{GroupMask, MAX_CLIP_DEPTH, MaskKind};
 pub use north_arrow::{GeoPoint, NorthArrowStyle, NorthMode, NorthReference};
 pub use path::{FillRule, MAX_PATH_NODES, NodeMode, PathNode, Subpath};
@@ -522,6 +522,8 @@ pub enum ArtKind {
     /// node's fill; no stroke.
     Legend {
         frame: ArtId,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        overrides: LegendOverrides,
         #[serde(default)]
         entries_policy: LegendPolicy,
         #[serde(default = "legend::default_columns")]
@@ -684,6 +686,7 @@ pub enum ArtField {
     /// A north arrow's size, in points (#865).
     ArrowSizePt,
     /// Which entries a legend lists (#856).
+    LegendOverrides,
     EntriesPolicy,
     /// A legend's columns (#856).
     Columns,
@@ -806,6 +809,7 @@ impl ArtField {
             ArtField::NorthReference => "reference",
             ArtField::ArrowStyle => "style",
             ArtField::ArrowSizePt => "size_pt",
+            ArtField::LegendOverrides => "overrides",
             ArtField::EntriesPolicy => "entries_policy",
             ArtField::Columns => "columns",
             ArtField::MaxHeightPt => "max_height_pt",
@@ -1259,8 +1263,12 @@ impl ArtKind {
                 max_height_pt,
                 heading,
                 text_style,
+                overrides,
                 ..
-            } => legend::validate(*columns, *max_height_pt, heading.as_deref(), text_style),
+            } => {
+                legend::validate_overrides(overrides)?;
+                legend::validate(*columns, *max_height_pt, heading.as_deref(), text_style)
+            }
         }
     }
 

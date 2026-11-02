@@ -80,6 +80,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect print findings at one package revision.
+    Preflight {
+        package: PathBuf,
+        #[arg(long, default_value="pdfx4", value_parser=["pdfx4","proof"])]
+        profile: String,
+        /// One page's UUID or 1-based number. Omit to inspect all pages.
+        #[arg(long)]
+        page: Option<String>,
+        /// PDF/X output profile. Defaults to the document's working CMYK profile.
+        #[arg(long)]
+        output_intent: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect physical elevation sources without changing a project.
     Terrain {
         #[command(subcommand)]
@@ -2376,6 +2390,50 @@ fn main() -> Result<()> {
         Command::Color { action } => color::run(action, events)?,
         Command::Visibility { action } => visibility::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,
+        Command::Preflight {
+            package,
+            profile,
+            page,
+            output_intent,
+            json,
+        } => {
+            use carto_session::{PreflightProfile, PreflightRequest, PreflightScope};
+            let s = open_cli_session(&package)?;
+            let scope = match page {
+                Some(p) => PreflightScope::Page {
+                    page_id: page::resolve_page(&s, &p)?.parse()?,
+                },
+                None => PreflightScope::Document,
+            };
+            let profile = if profile == "pdfx4" {
+                PreflightProfile::Pdfx4
+            } else {
+                PreflightProfile::Proof
+            };
+            let report = s.preflight_run(&PreflightRequest {
+                profile,
+                scope,
+                output_intent,
+            })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "{} preflight finding(s) at revision {}",
+                    report.findings.len(),
+                    report.revision
+                );
+                for f in report.findings {
+                    println!(
+                        "{} {:?} {} {}",
+                        serde_json::to_value(f.code)?.as_str().unwrap_or_default(),
+                        f.severity,
+                        serde_json::to_string(&f.target)?,
+                        f.evidence
+                    );
+                }
+            }
+        }
         Command::Fonts { action } => fonts::run(action, events)?,
     }
     Ok(())

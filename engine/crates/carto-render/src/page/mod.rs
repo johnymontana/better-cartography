@@ -87,6 +87,7 @@ pub mod grid;
 pub mod image;
 pub mod legend;
 pub mod mask;
+pub use mask::ink_box_unclipped;
 pub mod north_arrow;
 pub mod scale_bar;
 
@@ -187,6 +188,44 @@ pub fn compile_page_with(
     opts: &PageCompileOptions,
     scene: &SceneOptions,
 ) -> Result<DisplayList, PageCompileError> {
+    compile_page_observing(project, db, page, opts, scene, None)
+}
+
+type ArtworkSpots = std::collections::BTreeMap<ArtId, Vec<carto_core::color::ColorValue>>;
+
+/// Spot inks of each visible artwork object, including generated grid lines,
+/// legend samples and styled text. All output comes from captured project
+/// state and packaged assets; this pass never opens an external map source.
+pub fn artwork_spot_inks(
+    project: &Project,
+    page: PageId,
+    assets: &carto_core::Assets,
+) -> Result<ArtworkSpots, PageCompileError> {
+    let spots = RefCell::new(ArtworkSpots::new());
+    let scene = SceneOptions {
+        assets: assets.clone(),
+        offline: true,
+        ..SceneOptions::default()
+    };
+    compile_page_observing(
+        project,
+        None,
+        page,
+        &PageCompileOptions::default(),
+        &scene,
+        Some(&spots),
+    )?;
+    Ok(spots.into_inner())
+}
+
+fn compile_page_observing(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    opts: &PageCompileOptions,
+    scene: &SceneOptions,
+    spots: Option<&RefCell<ArtworkSpots>>,
+) -> Result<DisplayList, PageCompileError> {
     let page = project
         .page(page)
         .ok_or(PageCompileError::PageNotFound(page))?;
@@ -212,8 +251,11 @@ pub fn compile_page_with(
             items: &page.items,
             colors: &colors,
             grid_labels: &grid_labels,
+            spots,
         };
-        if let Some(group) = compile_node(node, &IDENTITY, &context, &mut warnings)? {
+        if let Some(group) = compile_node(node, &IDENTITY, &context, &mut warnings)?
+            && spots.is_none()
+        {
             root.push(Item::Group(group));
         }
     }
@@ -229,6 +271,7 @@ pub fn compile_page_with(
 /// What compiling one node needs besides the node.
 struct Context<'a, 'c> {
     grid_labels: &'a RefCell<Vec<carto_labels::Obstacle>>,
+    spots: Option<&'a RefCell<ArtworkSpots>>,
     project: &'a Project,
     db: Option<&'a carto_data::Database>,
     scene: &'a SceneOptions,
@@ -268,6 +311,12 @@ fn compile_drawing(
         && let Some(g) = &mut group
     {
         context.colors.borrow_mut().manage(g, node);
+        if let Some(by_id) = context.spots {
+            let inks = crate::pdf::drawn_spot_inks(g);
+            if !inks.is_empty() {
+                by_id.borrow_mut().insert(node.id, inks);
+            }
+        }
     }
     Ok(group)
 }
@@ -373,6 +422,9 @@ fn compile_kind(
         }
         // A placed image (#874): its asset's pixels between its fill and
         // stroke, clipped to its box.
+        // An image's pixels are process RGBA. Inspect its actual background
+        // and border paints without decoding a potentially large raster.
+        ArtKind::Image { .. } if context.spots.is_some() => node_group(node),
         ArtKind::Image {
             asset,
             px,

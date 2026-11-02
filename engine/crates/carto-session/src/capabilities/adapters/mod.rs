@@ -112,7 +112,9 @@ mod page_export;
 mod page_furniture;
 #[cfg(test)]
 mod page_furniture_tests;
+mod page_preflight;
 // Graticules and projected grids of a map frame (#872).
+mod measurement;
 mod page_frame_grid;
 #[cfg(test)]
 mod page_frame_grid_tests;
@@ -187,6 +189,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     feature_override::HANDLERS,
     feature_override_conflict::HANDLERS,
     page_attribution::HANDLERS,
+    page_preflight::HANDLERS,
     art_image::HANDLERS,
     page_furniture::HANDLERS,
     art_path_edit::HANDLERS,
@@ -195,4 +198,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_svg::HANDLERS,
     page_frame_grid::HANDLERS,
     page_legend::HANDLERS,
+    measurement::HANDLERS,
 ];

@@ -165,14 +165,11 @@ struct CatalogUnavailableNote: View {
     let reason: String
 
     var body: some View {
-        GroupBox {
-            Label("Not addable in this build · \(reason)", systemImage: "nosign")
+        GroupBox("Availability") {
+            Text("Not addable in this build · \(reason)")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(4)
-        } label: {
-            Label("Scenes", systemImage: "photo.on.rectangle.angled")
         }
-        .accessibilityElement(children: .combine)
     }
 }

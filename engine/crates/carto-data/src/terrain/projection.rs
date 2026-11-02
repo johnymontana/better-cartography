@@ -51,6 +51,43 @@ unsafe extern "C" {
         logger: Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char)>,
     );
     fn proj_create(context: *mut c_void, definition: *const c_char) -> *mut c_void;
+    fn proj_create_operation_factory_context(
+        context: *mut c_void,
+        authority: *const c_char,
+    ) -> *mut c_void;
+    fn proj_operation_factory_context_destroy(factory: *mut c_void);
+    fn proj_operation_factory_context_set_area_of_interest(
+        context: *mut c_void,
+        factory: *mut c_void,
+        west: f64,
+        south: f64,
+        east: f64,
+        north: f64,
+    );
+    fn proj_operation_factory_context_set_spatial_criterion(
+        context: *mut c_void,
+        factory: *mut c_void,
+        criterion: c_int,
+    );
+    fn proj_operation_factory_context_set_allow_ballpark_transformations(
+        context: *mut c_void,
+        factory: *mut c_void,
+        allow: c_int,
+    );
+    fn proj_operation_factory_context_set_grid_availability_use(
+        context: *mut c_void,
+        factory: *mut c_void,
+        availability: c_int,
+    );
+    fn proj_create_operations(
+        context: *mut c_void,
+        source: *const c_void,
+        target: *const c_void,
+        factory: *const c_void,
+    ) -> *mut c_void;
+    fn proj_list_get_count(list: *const c_void) -> c_int;
+    fn proj_list_get(context: *mut c_void, list: *const c_void, index: c_int) -> *mut c_void;
+    fn proj_list_destroy(list: *mut c_void);
     fn proj_create_crs_to_crs_from_pj(
         context: *mut c_void,
         source: *const c_void,
@@ -74,6 +111,20 @@ unsafe extern "C" {
         kind: c_int,
         options: *const *const c_char,
     ) -> *const c_char;
+    fn proj_trans_bounds(
+        context: *mut c_void,
+        object: *mut c_void,
+        direction: c_int,
+        xmin: f64,
+        ymin: f64,
+        xmax: f64,
+        ymax: f64,
+        out_xmin: *mut f64,
+        out_ymin: *mut f64,
+        out_xmax: *mut f64,
+        out_ymax: *mut f64,
+        densify: c_int,
+    ) -> c_int;
     fn proj_trans_generic(
         object: *mut c_void,
         direction: c_int,
@@ -92,6 +143,16 @@ unsafe extern "C" {
     ) -> usize;
     fn proj_errno_reset(object: *const c_void) -> c_int;
     fn proj_errno(object: *const c_void) -> c_int;
+    fn proj_coordoperation_get_accuracy(context: *mut c_void, operation: *const c_void) -> f64;
+    fn proj_get_area_of_use(
+        context: *mut c_void,
+        operation: *const c_void,
+        west: *mut f64,
+        south: *mut f64,
+        east: *mut f64,
+        north: *mut f64,
+        name: *mut *const c_char,
+    ) -> c_int;
     fn proj_coordoperation_get_grid_used_count(
         context: *mut c_void,
         object: *const c_void,
@@ -296,8 +357,8 @@ fn validate_static_pipeline(pipeline: &str) -> Result<()> {
 
 pub(crate) fn horizontal(crs: &Crs) -> Result<Crs> {
     let _quiet = QuietErrors::new();
-    let mut srs = SpatialRef::from_definition(&crs.to_auth_string())
-        .map_err(|_| TerrainReadError::InvalidTransform("source CRS is invalid".into()))?;
+    let mut srs = crate::vector::quiet_spatial_ref(&crs.to_auth_string())
+        .ok_or_else(|| TerrainReadError::InvalidTransform("source CRS is invalid".into()))?;
     reject_dynamic(&srs)?;
     unsafe {
         gdal_sys::OSRStripVertical(srs.to_c_hsrs());
@@ -376,7 +437,7 @@ pub(crate) fn resolve(
     validate_grid(grid)?;
     control.check_cancelled()?;
     let aoi = area(grid, false)?;
-    resolve_in_area(grid, source, control, aoi)
+    resolve_in_area(&grid.crs, source, control, aoi, Selection::Terrain).map(|resolved| resolved.0)
 }
 
 pub(super) fn resolve_display(
@@ -386,23 +447,36 @@ pub(super) fn resolve_display(
 ) -> Result<ResolvedHorizontalOperation> {
     validate_grid(grid)?;
     control.check_cancelled()?;
-    resolve_in_area(grid, map_crs, control, area(grid, true)?)
+    resolve_in_area(
+        &grid.crs,
+        map_crs,
+        control,
+        area(grid, true)?,
+        Selection::Terrain,
+    )
+    .map(|resolved| resolved.0)
 }
 
-fn resolve_in_area(
-    grid: &ProcessingGrid,
-    source: &Crs,
-    control: &TerrainReadControl,
-    aoi: Bbox,
-) -> Result<ResolvedHorizontalOperation> {
-    let context = Context::new()?;
-    let from = Object::new(&context, &horizontal(&grid.crs)?.to_auth_string())?;
-    let to = Object::new(&context, &source.to_auth_string())?;
-    let area = unsafe { proj_area_create() };
-    if area.is_null() {
-        return Err(invalid("PROJ area allocation failed"));
-    }
-    unsafe { proj_area_set_bbox(area, aoi.min_x, aoi.min_y, aoi.max_x, aoi.max_y) };
+pub(crate) enum Selection {
+    Terrain,
+    WholeExtent,
+}
+fn strict_operation(
+    context: &Context,
+    from: &Object,
+    to: &Object,
+    aoi: Option<Bbox>,
+) -> Result<Object> {
+    let area = if let Some(aoi) = aoi {
+        let area = unsafe { proj_area_create() };
+        if area.is_null() {
+            return Err(invalid("PROJ area allocation failed"));
+        }
+        unsafe { proj_area_set_bbox(area, aoi.min_x, aoi.min_y, aoi.max_x, aoi.max_y) };
+        area
+    } else {
+        std::ptr::null_mut()
+    };
     let options = [
         c"ALLOW_BALLPARK=NO".as_ptr(),
         c"ONLY_BEST=YES".as_ptr(),
@@ -410,11 +484,121 @@ fn resolve_in_area(
     ];
     let raw =
         unsafe { proj_create_crs_to_crs_from_pj(context.0, from.0, to.0, area, options.as_ptr()) };
-    unsafe { proj_area_destroy(area) };
+    if !area.is_null() {
+        unsafe { proj_area_destroy(area) };
+    }
     if raw.is_null() {
         return Err(TerrainReadError::InvalidTransform("no available accurate horizontal operation for this region; install required PROJ resources or choose another explicit CRS".into()));
     }
-    let operation = Object(raw);
+    Ok(Object(raw))
+}
+
+/// Locate an input envelope to choose a fixed measurement operation. This
+/// provisional transform uses the same offline context and no-ballpark / best
+/// available accuracy policy. Only the subsequently pinned pipeline measures
+/// actual vertices. Densify all edges when the source CRS is projected.
+pub(crate) fn locate_bounds(horizontal: &Crs, bounds: Bbox) -> Result<Bbox> {
+    let ctx = Context::new()?;
+    let from = Object::new(&ctx, &horizontal.to_auth_string())?;
+    let to = Object::new(&ctx, "EPSG:4326")?;
+    let op = strict_operation(&ctx, &from, &to, None)?;
+    let norm = unsafe { proj_normalize_for_visualization(ctx.0, op.0) };
+    if norm.is_null() {
+        return Err(invalid("cannot normalize source envelope axes"));
+    }
+    let norm = Object(norm);
+    let mut out = Bbox::new(0., 0., 0., 0.);
+    let ok = unsafe {
+        proj_trans_bounds(
+            ctx.0,
+            norm.0,
+            1,
+            bounds.min_x,
+            bounds.min_y,
+            bounds.max_x,
+            bounds.max_y,
+            &mut out.min_x,
+            &mut out.min_y,
+            &mut out.max_x,
+            &mut out.max_y,
+            21,
+        )
+    };
+    if ok == 0 {
+        return Err(invalid(
+            "cannot locate source extent with the required local horizontal operation; verify the declared CRS and installed PROJ grids",
+        ));
+    }
+    Ok(out)
+}
+
+/// Select a single published operation over the entire AOI. With multiple
+/// regional transformations PROJ's dynamic chooser cannot serialize one fixed
+/// pipeline. Rank candidates as if all grids exist, then verify the winner's
+/// local resources; a missing grid cannot promote a less accurate substitute.
+fn whole_extent_operation(
+    context: &Context,
+    from: &Object,
+    to: &Object,
+    aoi: Bbox,
+) -> Result<Object> {
+    let ctx = context.0;
+    let factory = unsafe { proj_create_operation_factory_context(ctx, std::ptr::null()) };
+    if factory.is_null() {
+        return Err(invalid("cannot create local coordinate operation factory"));
+    }
+    // Public PROJ enum values from proj.h.
+    const STRICT_CONTAINMENT: c_int = 0;
+    const IGNORE_GRID_AVAILABILITY_WHEN_RANKING: c_int = 2;
+    let raw = unsafe {
+        proj_operation_factory_context_set_area_of_interest(
+            ctx, factory, aoi.min_x, aoi.min_y, aoi.max_x, aoi.max_y,
+        );
+        proj_operation_factory_context_set_spatial_criterion(ctx, factory, STRICT_CONTAINMENT);
+        proj_operation_factory_context_set_allow_ballpark_transformations(ctx, factory, 0);
+        proj_operation_factory_context_set_grid_availability_use(
+            ctx,
+            factory,
+            IGNORE_GRID_AVAILABILITY_WHEN_RANKING,
+        );
+        let list = proj_create_operations(ctx, from.0, to.0, factory);
+        proj_operation_factory_context_destroy(factory);
+        if list.is_null() {
+            std::ptr::null_mut()
+        } else {
+            let op = if proj_list_get_count(list) > 0 {
+                proj_list_get(ctx, list, 0)
+            } else {
+                std::ptr::null_mut()
+            };
+            proj_list_destroy(list);
+            op
+        }
+    };
+    if raw.is_null() {
+        return Err(invalid(
+            "no non-ballpark horizontal operation covers the entire extent; split the extent or select a different CRS",
+        ));
+    }
+    Ok(Object(raw))
+}
+
+/// Direction is from `from_crs` to `source`. The terrain provider maps processing
+/// coordinates to source pixels; measurement callers pass the natural forward pair.
+pub(crate) fn resolve_in_area(
+    from_crs: &Crs,
+    source: &Crs,
+    control: &TerrainReadControl,
+    aoi: Bbox,
+    selection: Selection,
+) -> Result<(ResolvedHorizontalOperation, Option<f64>, Option<Bbox>)> {
+    let context = Context::new()?;
+    let from = Object::new(&context, &horizontal(from_crs)?.to_auth_string())?;
+    let to = Object::new(&context, &source.to_auth_string())?;
+    let operation = match selection {
+        Selection::Terrain => strict_operation(&context, &from, &to, Some(aoi))?,
+        Selection::WholeExtent => whole_extent_operation(&context, &from, &to, aoi)?,
+    };
     let normal = unsafe { proj_normalize_for_visualization(context.0, operation.0) };
     if normal.is_null() {
         return Err(invalid("cannot normalize horizontal coordinate axis order"));
@@ -457,9 +641,9 @@ fn resolve_in_area(
                 &mut available,
             )
         };
-        if ok == 0 || available == 0 || name.is_null() || full.is_null() {
+        if ok == 0 || name.is_null() {
             return Err(invalid(
-                "required horizontal projection grid is unavailable offline",
+                "cannot identify a required local horizontal projection grid; restore the installed PROJ resources before retrying",
             ));
         }
         let name = unsafe { CStr::from_ptr(name) }
@@ -468,6 +652,11 @@ fn resolve_in_area(
             .to_owned();
         if Path::new(&name).file_name().and_then(|v| v.to_str()) != Some(name.as_str()) {
             return Err(invalid("projection grid must use a resource basename"));
+        }
+        if available == 0 || full.is_null() {
+            return Err(invalid(format!(
+                "Required horizontal projection grid '{name}' is unavailable offline. Install the required grid in the local PROJ resources and restart before retrying."
+            )));
         }
         let full = Path::new(
             unsafe { CStr::from_ptr(full) }
@@ -484,17 +673,34 @@ fn resolve_in_area(
     let mut minor = 0;
     let mut patch = 0;
     unsafe { gdal_sys::OSRGetPROJVersion(&mut major, &mut minor, &mut patch) };
-    Ok(ResolvedHorizontalOperation {
-        source_crs: source.clone(),
-        processing_crs: grid.crs.clone(),
-        pipeline,
-        area_of_interest_wgs84: aoi,
-        source_epoch: None,
-        processing_epoch: None,
-        proj_version: format!("{major}.{minor}.{patch}"),
-        proj_db_sha256: sha_file(&context.database()?, control)?,
-        grids,
-    })
+    let accuracy = unsafe { proj_coordoperation_get_accuracy(context.0, operation.0) };
+    let mut bounds = Bbox::new(0., 0., 0., 0.);
+    let has_bounds = unsafe {
+        proj_get_area_of_use(
+            context.0,
+            operation.0,
+            &mut bounds.min_x,
+            &mut bounds.min_y,
+            &mut bounds.max_x,
+            &mut bounds.max_y,
+            std::ptr::null_mut(),
+        )
+    };
+    Ok((
+        ResolvedHorizontalOperation {
+            source_crs: source.clone(),
+            processing_crs: from_crs.clone(),
+            pipeline,
+            area_of_interest_wgs84: aoi,
+            source_epoch: None,
+            processing_epoch: None,
+            proj_version: format!("{major}.{minor}.{patch}"),
+            proj_db_sha256: sha_file(&context.database()?, control)?,
+            grids,
+        },
+        (accuracy >= 0. && accuracy.is_finite()).then_some(accuracy),
+        (has_bounds != 0).then_some(bounds),
+    ))
 }
 
 struct ResourcePaths {

@@ -1,7 +1,282 @@
 {
   "schema_version": 1,
-  "cached_on": "2026-10-21",
+  "cached_on": "2026-11-01",
   "descriptors": [
+    {
+      "id": "ffla.montana-lookouts",
+      "provider_id": "ffla",
+      "provider_name": "Forest Fire Lookout Association",
+      "product": "montana-lookouts",
+      "title": "Montana fire lookouts — FFLA structure inventory",
+      "summary": "The FFLA Montana table lists names, counties, coordinates, structure types, structure statuses and some registry links. Its geographic datum and redistribution terms have not been established.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -116.25,
+          "south": 44.25,
+          "east": -103.9,
+          "north": 49.1
+        }
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "HTML table inspected 2026-11-01; no versioned structured download or reusable release was identified."
+      },
+      "licence": {
+        "status": "check",
+        "name": null,
+        "url": "https://firelookout.org/lookouts/us/mt/",
+        "attribution": "Forest Fire Lookout Association",
+        "checked_on": "2026-11-01",
+        "restrictions": [],
+        "note": "The publisher displays a copyright notice without verified permission to redistribute the inventory."
+      },
+      "attribution_required": true,
+      "columns": [
+      {
+            "name": "Name",
+            "data_type": "source text",
+            "doc": "Published site label."
+      },
+      {
+            "name": "County",
+            "data_type": "source text",
+            "doc": "Published county string."
+      },
+      {
+            "name": "Lat",
+            "data_type": "source text",
+            "doc": "Published latitude string; datum unverified."
+      },
+      {
+            "name": "Long",
+            "data_type": "source text",
+            "doc": "Published longitude string; datum unverified."
+      },
+      {
+            "name": "Type",
+            "data_type": "source text",
+            "doc": "Published structure type."
+      },
+      {
+            "name": "Status",
+            "data_type": "source text",
+            "doc": "Published structure status; staffing is unknown."
+      },
+      {
+            "name": "NHLR/FFLOS",
+            "data_type": "source text",
+            "doc": "Optional external registry references."
+      }
+],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Publisher-reported structure status; coordinate datum unverified",
+      "source_location": "https://firelookout.org/lookouts/us/mt/",
+      "network": {
+        "destination_host": "firelookout.org",
+        "sends": "No request is issued by this build. Open the publisher page to inspect its terms.",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "Montana",
+        "fire",
+        "lookouts",
+        "FFLA",
+        "standing",
+        "structures"
+      ],
+      "estimate_basis": "Unverified source access and redistribution permission.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null,
+      "unavailable": "FFLA reuse terms and horizontal datum are unverified. An FFLA acquisition requires a reusable release with source metadata. The separate USGS name-candidate dataset is available in Catalog by searching for GNIS."
+    },
+    {
+      "id": "gnis.montana-lookout-sites",
+      "provider_id": "gnis",
+      "provider_name": "U.S. Geological Survey · GNIS",
+      "product": "montana-lookout-sites",
+      "title": "Montana fire lookouts — USGS name candidates",
+      "summary": "82 candidate sites from the 2021 Montana GNIS archive. Names and approximate NAD83 points identify records to examine; structure condition, staffing and observer height are unknown.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -116.25,
+          "south": 44.25,
+          "east": -103.9,
+          "north": 49.1
+        }
+      },
+      "release": {
+        "id": "2021-08-25",
+        "date": "2021-08-25",
+        "pinned": true,
+        "verified_on": "2026-11-01",
+        "note": "Frozen legacy domestic names archive. The source contains 78,144 data rows. Parser v1 preserves each selected original line in the layer source record."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. public domain",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, Geographic Names Information System, Montana legacy names, 25 August 2021.",
+        "checked_on": "2026-11-01",
+        "restrictions": [],
+        "note": "USGS-produced domestic geographic names. USGS requests credit."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "site_id",
+          "data_type": "VARCHAR",
+          "doc": "Persistent GNIS site candidate key."
+        },
+        {
+          "name": "source_key",
+          "data_type": "VARCHAR",
+          "doc": "Exact GNIS feature ID."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Official name as published."
+        },
+        {
+          "name": "county",
+          "data_type": "VARCHAR",
+          "doc": "County of the primary position."
+        },
+        {
+          "name": "feature_class",
+          "data_type": "VARCHAR",
+          "doc": "Original GNIS feature class."
+        },
+        {
+          "name": "latitude",
+          "data_type": "DOUBLE",
+          "doc": "Primary latitude, NAD83 degrees."
+        },
+        {
+          "name": "longitude",
+          "data_type": "DOUBLE",
+          "doc": "Primary longitude, NAD83 degrees."
+        },
+        {
+          "name": "historical_name",
+          "data_type": "BOOLEAN",
+          "doc": "The official name carries the historical qualifier."
+        },
+        {
+          "name": "structure_status",
+          "data_type": "VARCHAR",
+          "doc": "Unknown in GNIS."
+        },
+        {
+          "name": "operational_status",
+          "data_type": "VARCHAR",
+          "doc": "Unknown in GNIS."
+        },
+        {
+          "name": "observer_height_m",
+          "data_type": "DOUBLE",
+          "doc": "Unknown in GNIS."
+        },
+        {
+          "name": "source_row",
+          "data_type": "INTEGER",
+          "doc": "Original archive line, counting the header as 1."
+        },
+        {
+          "name": "record_url",
+          "data_type": "VARCHAR",
+          "doc": "Text fragment for the record in the frozen archive."
+        },
+        {
+          "name": "raw_record",
+          "data_type": "VARCHAR",
+          "doc": "All original pipe-delimited fields."
+        }
+      ],
+      "sample_rows": [
+        {
+          "site_id": "gnis:768985",
+          "source_key": "768985",
+          "name": "Black Spring Lookout",
+          "feature_class": "Locale",
+          "county": "Big Horn",
+          "latitude": 45.6449894,
+          "longitude": -106.7900373,
+          "structure_status": null,
+          "operational_status": null,
+          "observer_height_m": null
+        },
+        {
+          "site_id": "gnis:769374",
+          "source_key": "769374",
+          "name": "Bull Creek Lookout",
+          "feature_class": "Locale",
+          "county": "Big Horn",
+          "latitude": 45.4138714,
+          "longitude": -106.8567197,
+          "structure_status": null,
+          "operational_status": null,
+          "observer_height_m": null
+        },
+        {
+          "site_id": "gnis:772830",
+          "source_key": "772830",
+          "name": "Jocko Lookout",
+          "feature_class": "Locale",
+          "county": "Lake",
+          "latitude": 47.20632,
+          "longitude": -113.8525976,
+          "structure_status": null,
+          "operational_status": null,
+          "observer_height_m": null
+        }
+      ],
+      "elevation": null,
+      "detail": "Approximate named-feature positions, NAD83 (EPSG:4269)",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/Archive/MainDomestic/MT_Features_20210825.txt",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "A HEAD and byte-range GETs of the complete pinned Montana text file. No map coordinates or project data are sent.",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "site_id",
+        "scope": "USGS GNIS feature ID",
+        "stability": "The GNIS feature ID identifies the source record independently of name, position or row order. Conflicting duplicate IDs require reconciliation."
+      },
+      "keywords": [
+        "Montana",
+        "fire",
+        "lookout",
+        "lookouts",
+        "tower",
+        "GNIS",
+        "sites",
+        "historical"
+      ],
+      "estimate_basis": "Each Add verifies the full 10,908,498-byte Montana archive, then applies the frozen candidate selection and the requested area.",
+      "pinned_assets": [
+        {
+          "location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/Archive/MainDomestic/MT_Features_20210825.txt",
+          "bytes": 10908498,
+          "sha256": "1f059ffa84eb7598f189d9ab7f6b85a7da1b382a1a7581b6961357f439ceba5e",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 82,
+      "xyz": null
+    },
     {
       "id": "aws.terrain-tiles",
       "provider_id": "aws",

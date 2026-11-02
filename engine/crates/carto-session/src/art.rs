@@ -81,7 +81,9 @@ pub use north_arrow::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthRe
 // Dynamic legends (#856).
 mod legend;
 pub(crate) use legend::local_box as legend_local_box;
-pub use legend::{LegendPatch, LegendRecord, LegendSpec};
+pub use legend::{
+    LegendOverrideAction, LegendOverridesRecord, LegendPatch, LegendRecord, LegendSpec,
+};
 
 /// A new page: its trim size and, optionally, its name, margins, bleed and
 /// position among the pages.
@@ -355,6 +357,8 @@ impl schemars::JsonSchema for DashOrNone {
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
 struct ArtSchemas {
+    preflight_request: crate::PreflightRequest,
+    preflight_report: crate::PreflightReport,
     page_spec: PageSpec,
     page_summary: PageSummary,
     page_patch: PagePatch,
@@ -429,6 +433,8 @@ struct ArtSchemas {
     legend_spec: LegendSpec,
     legend_patch: LegendPatch,
     legend_record: LegendRecord,
+    legend_override_action: LegendOverrideAction,
+    legend_overrides_record: LegendOverridesRecord,
     length_or_none: legend::LengthOrNone,
     heading_or_none: legend::HeadingOrNone,
     art_path_preview: crate::ArtPathPreview,

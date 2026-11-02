@@ -16,6 +16,11 @@ use crate::library::StylePreset;
 use crate::project::Project;
 use crate::style::VectorStyle;
 
+/// The schemas of measurement requests, exported records and processing diagnostics.
+pub fn measurement() -> Schema {
+    root::<crate::measurement::MeasurementSchema>()
+}
+
 /// The schema of `project.json` in a `.bcarto` package.
 pub fn project() -> Schema {
     root::<Project>()
@@ -56,8 +61,9 @@ pub fn eval_fixture() -> Schema {
 pub type Generate = fn() -> Schema;
 
 /// Each schema file under `schemas/` and what generates it.
-pub const FILES: [(&str, Generate); 7] = [
+pub const FILES: [(&str, Generate); 8] = [
     ("project.schema.json", project),
+    ("measurement.schema.json", measurement),
     ("style.schema.json", style),
     ("preset.schema.json", preset),
     ("terrain.schema.json", terrain),

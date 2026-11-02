@@ -69,6 +69,7 @@ fn legend(frame: &ArtNode, columns: u8, max_height_pt: Option<f64>) -> ArtNode {
     let mut node = ArtNode::new(
         "Legend",
         ArtKind::Legend {
+            overrides: Default::default(),
             frame: frame.id,
             entries_policy: LegendPolicy::AllRules,
             columns,

@@ -249,8 +249,8 @@ fn xyz_blocker(area: &Area, zoom: u8) -> Option<Blocker> {
 pub(crate) enum Family {
     /// GeoParquet on S3, read by footers and row groups (#340).
     Overture,
-    /// One pinned GeoJSON file per product (#339).
-    NaturalEarth,
+    /// A complete pinned file, with a format-specific verification step.
+    PinnedVector,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
     /// Terrarium PNG tiles by zoom (#352).
@@ -261,7 +261,7 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth" => Some(Family::NaturalEarth),
+            "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
             "aws" => Some(Family::AwsTerrain),
             _ => None,
@@ -343,7 +343,7 @@ impl Provider for BundledProvider {
                 ClipWrite,
                 AddLayer,
             ],
-            Family::NaturalEarth => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
+            Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
             Family::Copernicus | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
@@ -388,7 +388,7 @@ impl Provider for BundledProvider {
                     ..Estimates::unknown(OVERTURE_UNKNOWN)
                 }
             }
-            Family::NaturalEarth => {
+            Family::PinnedVector => {
                 // The whole pinned file is downloaded whatever the area, so
                 // its measured size is the download; only numbers measured
                 // from the pinned files are used.
@@ -554,7 +554,7 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
-            Family::Overture | Family::NaturalEarth | Family::AwsTerrain => Vec::new(),
+            Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
         }
     }
 }

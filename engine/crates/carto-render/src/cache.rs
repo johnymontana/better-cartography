@@ -244,6 +244,8 @@ impl Key {
             text_styles: _,
             // Declared analysis settings do not draw a layer.
             visibility: _,
+            // Ground measurements do not change map drawing.
+            measurement_policy: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -278,6 +280,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         text_styles: _,
         // Declared analysis settings do not draw a layer.
         visibility: _,
+        // Ground measurements do not change map drawing.
+        measurement_policy: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

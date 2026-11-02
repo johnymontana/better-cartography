@@ -261,6 +261,21 @@ pub(super) fn each_drawn_paint<'a>(
     }
 }
 
+/// All distinct spot-ink values drawn in a compiled artwork group. Preflight
+/// uses the same traversal as the PDF/X writer, including drawn strokes,
+/// text runs and the contents of generated furniture groups.
+pub(crate) fn drawn_spot_inks(group: &Group) -> Vec<ColorValue> {
+    let mut inks = Vec::new();
+    each_drawn_paint(group, Around::default(), &mut |_, paint| {
+        if let Some(ink @ ColorValue::Spot { .. }) = paint.tagged.as_deref()
+            && !inks.contains(ink)
+        {
+            inks.push(ink.clone());
+        }
+    });
+    inks
+}
+
 /// The first spot ink in `dl`, depth first, that cannot be a Separation: a
 /// spot ink named as a reserved PDF colorant ([`RESERVED_INKS`]), a spot
 /// paint with a gradient or a pattern, or one inside a group whose blend

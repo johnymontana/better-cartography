@@ -97,7 +97,7 @@ mod tests {
                 assert_eq!(p.schema_version, version);
                 assert!(validator.is_valid(&json));
                 assert_eq!(Project::from_json(&json.to_string()).unwrap(), *p);
-                for wrong in [6, 7, 8].into_iter().filter(|n| *n != version) {
+                for wrong in [6, 7, 8, 9].into_iter().filter(|n| *n != version) {
                     json["schema_version"] = wrong.into();
                     assert!(!validator.is_valid(&json));
                     assert!(Project::from_json(&json.to_string()).is_err());
@@ -128,7 +128,33 @@ mod tests {
                         )
                         .unwrap();
                 }
-                minimum(&mixed, if i == 0 { first_version } else { 8 });
+                let version = if i == 0 { first_version } else { 8 };
+                minimum(&mixed, version);
+                // A measurement policy raises either minimum to 9. Its Undo
+                // must restore the exact terrain/visibility minimum. A detached
+                // capture dropping all terrain groups still needs its policy.
+                let mut policy_history = History::new();
+                let mut measured = mixed.clone();
+                policy_history
+                    .execute(
+                        &mut measured,
+                        Box::new(crate::measurement::SetMeasurementPolicy::new(
+                            Default::default(),
+                        )),
+                    )
+                    .unwrap();
+                minimum(&measured, 9);
+                let mut capture = measured.clone();
+                capture.replace_layers(vec![]);
+                minimum(&capture, 9);
+                policy_history.undo(&mut measured).unwrap();
+                minimum(&measured, version);
+                policy_history.redo(&mut measured).unwrap();
+                minimum(&measured, 9);
+                let mut invalid = serde_json::to_value(&measured).unwrap();
+                invalid["measurement_policy"] = json!(null);
+                assert!(!validator.is_valid(&invalid));
+                assert!(Project::from_json(&invalid.to_string()).is_err());
             }
             history.undo(&mut mixed).unwrap();
             minimum(&mixed, first_version);

@@ -314,6 +314,7 @@ impl AcquisitionRunner for OvertureRunner {
             })
             .collect();
         Ok(Delivered {
+            lookout: None,
             file,
             assets,
             delivered_detail: Some(delivered_detail),

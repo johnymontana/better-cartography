@@ -20,7 +20,7 @@ use crate::capabilities::{Availability, Capability, Effect, Kind, Prerequisite};
 use crate::{Session, SessionError};
 
 /// One call of an operation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct InvokeRequest {
     /// A manifest row id, e.g. `layer.opacity.set`.
     pub operation_id: String,

@@ -144,6 +144,7 @@ enum MainMenu {
         m.addItem(item("Projection", projection))
         m.addItem(withTitle: "Projection…", action: #selector(MapDocument.chooseProjection(_:)), keyEquivalent: "P")
         m.addItem(withTitle: "Visibility Analysis Settings…", action: #selector(MapDocument.showVisibilitySettings(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Measurement Inspector…", action: #selector(MapDocument.showMeasurementInspector(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Ask Assistant", action: #selector(MapWindowController.askAssistant(_:)), keyEquivalent: "k")
         m.addItem(withTitle: "Apply Assistant Proposal", action: #selector(MapWindowController.applyAssistantProposal(_:)), keyEquivalent: "\r")
@@ -160,6 +161,7 @@ enum MainMenu {
         let m = NSMenu(title: "Layout")
         m.addItem(withTitle: "Add Map Frame", action: #selector(MapWindowController.addMapFrame(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Locator Frame", action: #selector(MapWindowController.addLocatorFrame(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Add Legend", action: #selector(MapWindowController.addLegend(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Edit Map Contents", action: #selector(MapWindowController.editMapContents(_:)), keyEquivalent: "")
         // #855: ⇧⌘G is Go to Place… on the map, which Layout disables.
         m.addItem(.separator())

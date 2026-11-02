@@ -1,0 +1,279 @@
+//! Print diagnostics captured at one document revision (#893). The captured model
+//! and managed bytes are independent of later edits and package replacements.
+use carto_core::art::{ArtId, ArtKind, ArtNode, AttributionScope, PT_PER_MM, Page, PageId};
+use carto_core::{Assets, DocumentId, Project};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{InvokeRequest, PdfxRequest, Session, SessionError};
+
+mod artwork;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PreflightProfile {
+    Pdfx4,
+    Proof,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PreflightScope {
+    #[default]
+    Document,
+    Page {
+        page_id: PageId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreflightRequest {
+    pub profile: PreflightProfile,
+    #[serde(default)]
+    pub scope: PreflightScope,
+    /// A PDF/X profile reference. When absent PDF/X uses the document press profile.
+    pub output_intent: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum FindingCode {
+    #[serde(rename = "BLEED-01")]
+    Bleed,
+    #[serde(rename = "FONT-01")]
+    Font,
+    #[serde(rename = "TXT-01")]
+    Text,
+    #[serde(rename = "IMG-02")]
+    Image,
+    #[serde(rename = "CLR-01")]
+    Color,
+    #[serde(rename = "ASSET-01")]
+    Asset,
+    #[serde(rename = "ATTR-01")]
+    Attribution,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingSeverity {
+    Error,
+    Warning,
+    Note,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FindingTarget {
+    Document { document_id: DocumentId },
+    Page { page_id: PageId },
+    Artwork { page_id: PageId, art_id: ArtId },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PreflightFinding {
+    pub code: FindingCode,
+    pub severity: FindingSeverity,
+    pub target: FindingTarget,
+    pub evidence: Value,
+    /// Operations for a user to review and run separately at this revision.
+    pub remedies: Vec<InvokeRequest>,
+}
+
+/// Receipt returned to the caller when a person accepts a report warning.
+/// A later report checks all fields before treating that warning as accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WarningAcceptance {
+    pub document_id: DocumentId,
+    pub revision: u64,
+    pub request: PreflightRequest,
+    pub code: FindingCode,
+    pub target: FindingTarget,
+    pub evidence_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PreflightReport {
+    pub document_id: DocumentId,
+    pub revision: u64,
+    pub request: PreflightRequest,
+    pub findings: Vec<PreflightFinding>,
+    pub accepted_warnings: Vec<WarningAcceptance>,
+}
+
+impl PreflightReport {
+    pub fn is_current(&self, document_id: DocumentId, revision: u64) -> bool {
+        self.document_id == document_id && self.revision == revision
+    }
+
+    /// Only a warning on this live document revision can be accepted.
+    pub fn accept_warning(
+        &mut self,
+        document_id: DocumentId,
+        revision: u64,
+        code: FindingCode,
+        target: FindingTarget,
+    ) -> Result<(), SessionError> {
+        if self.document_id != document_id {
+            return Err(SessionError::Other(
+                "Preflight belongs to another document".into(),
+            ));
+        }
+        if self.revision != revision {
+            return Err(SessionError::StaleRevision {
+                expected: self.revision,
+                actual: revision,
+            });
+        }
+        let finding = self
+            .findings
+            .iter()
+            .find(|f| {
+                f.target == target && f.code == code && f.severity == FindingSeverity::Warning
+            })
+            .ok_or_else(|| SessionError::Other("No matching warning on this report".into()))?;
+        let receipt = WarningAcceptance {
+            document_id,
+            revision,
+            request: self.request.clone(),
+            code,
+            target,
+            evidence_sha256: format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&finding.evidence)?)
+            ),
+        };
+        if !self.accepted_warnings.contains(&receipt) {
+            self.accepted_warnings.push(receipt);
+        }
+        Ok(())
+    }
+
+    /// Carry reviewed decisions onto a freshly computed report only when their
+    /// complete identity and evidence still match. Older revisions remain stale
+    /// even if Undo returns the artwork to its previous content.
+    pub fn retain_acceptances(
+        &mut self,
+        previous: &[WarningAcceptance],
+    ) -> Result<(), SessionError> {
+        for old in previous {
+            if old.document_id != self.document_id
+                || old.revision != self.revision
+                || old.request != self.request
+            {
+                continue;
+            }
+            if let Some(finding) = self.findings.iter().find(|f| {
+                f.code == old.code
+                    && f.target == old.target
+                    && f.severity == FindingSeverity::Warning
+            }) && format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&finding.evidence)?)
+            ) == old.evidence_sha256
+                && !self.accepted_warnings.contains(old)
+            {
+                self.accepted_warnings.push(old.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn push(
+        &mut self,
+        code: FindingCode,
+        severity: FindingSeverity,
+        target: FindingTarget,
+        evidence: Value,
+        remedy: Option<(&str, Value)>,
+    ) {
+        let remedies = remedy
+            .into_iter()
+            .map(|(id, args)| {
+                let mut call = InvokeRequest::new(id, args);
+                call.expected_revision = Some(self.revision);
+                call
+            })
+            .collect();
+        self.findings.push(PreflightFinding {
+            code,
+            severity,
+            target,
+            evidence,
+            remedies,
+        });
+    }
+}
+
+pub struct PreflightSnapshot {
+    project: Project,
+    assets: Assets,
+}
+
+impl Session {
+    pub fn preflight_snapshot(&self) -> PreflightSnapshot {
+        PreflightSnapshot {
+            project: self.project.clone(),
+            assets: self.assets.clone(),
+        }
+    }
+
+    pub fn preflight_run(
+        &self,
+        request: &PreflightRequest,
+    ) -> Result<PreflightReport, SessionError> {
+        if let PreflightScope::Page { page_id } = request.scope
+            && self.project.page(page_id).is_none()
+        {
+            return Err(SessionError::PageNotFound(page_id.to_string()));
+        }
+        let mut report = PreflightReport {
+            document_id: self.document_id(),
+            revision: self.revision(),
+            request: request.clone(),
+            findings: vec![],
+            accepted_warnings: vec![],
+        };
+        let intent = match request.profile {
+            PreflightProfile::Pdfx4 => match self.resolve_pdfx(&PdfxRequest {
+                output_intent: request.output_intent.clone(),
+                ..PdfxRequest::x4()
+            }) {
+                Ok(resolved) => Some(resolved.report),
+                Err(e) => {
+                    report.push(FindingCode::Color,FindingSeverity::Error,FindingTarget::Document {document_id:self.document_id()},json!({"reason":"output_intent","detail":e.to_string(),"requested":request.output_intent}),None);
+                    None
+                }
+            },
+            PreflightProfile::Proof if request.output_intent.is_some() => {
+                return Err(SessionError::Other(
+                    "An output intent requires the pdfx4 profile".into(),
+                ));
+            }
+            PreflightProfile::Proof => None,
+        };
+        let mut seen_assets = std::collections::HashMap::new();
+        for page in &self.project.pages {
+            if matches!(request.scope, PreflightScope::Page {page_id} if page.id!=page_id) {
+                continue;
+            }
+            artwork::inspect_page(self, page, intent.as_ref(), &mut seen_assets, &mut report)?;
+        }
+        Ok(report)
+    }
+}
+
+impl PreflightSnapshot {
+    pub fn run(self, request: &PreflightRequest) -> Result<PreflightReport, SessionError> {
+        // Artwork reads use only project state and managed source bytes. This
+        // detached session shares the domain readers without holding a live lock.
+        let mut reader = Session::new("Preflight snapshot");
+        reader.project = self.project;
+        reader.assets = self.assets;
+        reader.preflight_run(request)
+    }
+}

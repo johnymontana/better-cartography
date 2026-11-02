@@ -103,7 +103,7 @@ fn snapshot_of(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
 pub(crate) fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
     match &layer.source {
         None | Some(LayerSource::TerrainSurfaceV1 { .. }) => Ok(None),
-        Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::deserialize(snapshot).map(Some),
+        Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::from_stored(snapshot).map(Some),
     }
 }
 
@@ -146,6 +146,32 @@ fn walk<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
             walk(children, out);
         }
     }
+}
+
+/// Keep newer opaque records intact. This build knows the Montana release and
+/// must refuse a contradictory receipt before trusting either its files or credits.
+pub(crate) fn package_source(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
+    match &layer.source {
+        Some(LayerSource::Catalog { snapshot })
+            if SourceSnapshot::claims_frozen_lookout(snapshot) =>
+        {
+            snapshot_of(layer)
+        }
+        _ => Ok(parse_snapshot(layer).ok().flatten()),
+    }
+}
+
+pub(crate) fn validate_frozen_sources(layers: &[Layer]) -> Result<(), SessionError> {
+    let mut all = Vec::new();
+    walk(layers, &mut all);
+    for layer in all {
+        if let Some(LayerSource::Catalog { snapshot }) = &layer.source
+            && SourceSnapshot::claims_frozen_lookout(snapshot)
+        {
+            snapshot_of(layer)?;
+        }
+    }
+    Ok(())
 }
 
 /// The project's credit lines: the distinct [`SourceSnapshot::attribution_text`]s

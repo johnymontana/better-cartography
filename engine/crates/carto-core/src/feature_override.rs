@@ -585,6 +585,9 @@ mod tests {
         });
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 12);
+        p.measurement_policy = Some(crate::measurement::MeasurementPolicy::default());
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
         let held = serde_json::to_value(&p).unwrap();
         assert!(schema.is_valid(&held), "held path requires reader 12");
         assert_eq!(serde_json::from_value::<Project>(held.clone()).unwrap(), p);
@@ -601,6 +604,12 @@ mod tests {
             );
         }
         p.layer_mut(id).unwrap().feature_overrides.conflicts.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 9);
+        let measured = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&measured));
+        assert_eq!(serde_json::from_value::<Project>(measured).unwrap(), p);
+        p.measurement_policy = None;
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 8);
         assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));

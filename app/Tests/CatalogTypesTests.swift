@@ -6,13 +6,28 @@ import Testing
 /// The Swift mirrors decode the engine's own replies (offline inspections of
 /// the bundled descriptors; nothing is sent).
 struct CatalogTypesTests {
-    private func search(_ engine: Engine, _ text: String) throws -> CatalogSearchPage {
-        let request = try CatalogJSON.encodeText(CatalogSearchRequest(text: text, area: nil))
+    private func search(_ engine: Engine, _ text: String, offset: UInt32 = 0) throws -> CatalogSearchPage {
+        let request = try CatalogJSON.encodeText(CatalogSearchRequest(text: text, area: nil, offset: offset))
         return try CatalogJSON.decode(CatalogSearchPage.self, from: try engine.catalogSearch(requestJson: request))
     }
     private func plan(_ engine: Engine, _ id: String, area: CatalogAreaKind = .mapExtent) throws -> CatalogAcquisitionPlan {
         let request = try CatalogJSON.encodeText(CatalogPlanRequest(datasetId: id, area: area))
         return try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(requestJson: request))
+    }
+
+    @Test func pinnedLookoutReceiptDecodesAlongsideItsDescriptor() throws {
+        let engine = try Engine()
+        let inventory = try CatalogLookoutInventory.read(engine)
+        #expect(inventory.release == "2021-08-25" && inventory.crs == "EPSG:4269")
+        #expect(inventory.sourceRows == 78_144 && inventory.selectedRows == 82)
+        #expect(inventory.acceptedRows == inventory.records.count && inventory.rejectedRows == 0)
+        #expect(inventory.retrievedAtUtc != nil && inventory.acquiredAtUnixS == nil)
+        let duplicate = inventory.records.filter { $0.name == "Porcupine Lookout" }
+        #expect(duplicate.count == 2 && Set(duplicate.map(\.id)).count == 2)
+        #expect(inventory.records.allSatisfy { $0.observerHeightM == nil && $0.operationalStatus == nil })
+        #expect(inventory.diagnostics.contains { $0.code == "duplicate_name" })
+        #expect(try plan(engine, CatalogLookoutInventory.datasetID).acquirable)
+        #expect(try !plan(engine, "ffla.montana-lookouts").acquirable)
     }
 
     @Test func realRepliesDecode() throws {
@@ -24,9 +39,15 @@ struct CatalogTypesTests {
         #expect(page.hits.first?.estimates.features.value == nil)
         #expect(page.hits.first?.estimates.features.reason == "no area")
 
-        let all = try search(engine, "")
-        #expect(all.hits.count == Int(all.total) && all.hits.count >= 8)
-        for hit in all.hits {
+        let first = try search(engine, "")
+        var hits = first.hits
+        while hits.count < Int(first.total) {
+            let next = try search(engine, "", offset: UInt32(hits.count))
+            try #require(!next.hits.isEmpty)
+            hits.append(contentsOf: next.hits)
+        }
+        #expect(Set(hits.map(\.datasetId)).count == Int(first.total) && hits.count >= 8)
+        for hit in hits {
             let descriptor = try CatalogJSON.decode(CatalogDatasetDescriptor.self,
                                                     from: try engine.catalogDescribe(datasetId: hit.datasetId))
             #expect(descriptor.id == hit.datasetId)

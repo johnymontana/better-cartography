@@ -1,0 +1,1 @@
+Measure feature or test geometry on the WGS 84 ellipsoid, or choose a projected processing CRS for planar length and area. The numerical record includes horizontal units, Z/M presence, the applied operation, published accuracy and local PROJ resources. Saved measurement settings follow the document through Undo, Redo and reopen.
