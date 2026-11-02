@@ -94,6 +94,16 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
     }
     let mut files = BTreeMap::new();
     visit(&project.layers, &mut files)?;
+    for store in project.derived_results.values().flat_map(|r| r.storages()) {
+        if let carto_core::derived::DerivedStorage::File { file } = store
+            && let Some(old) = files.insert(file.path.clone(), file.clone())
+            && old != *file
+        {
+            return Err(fail(
+                "derived results disagree about a managed file identity",
+            ));
+        }
+    }
     Ok(files.into_values().collect())
 }
 fn control() -> TerrainReadControl {

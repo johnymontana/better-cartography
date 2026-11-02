@@ -904,6 +904,19 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
     }
     let mut tables = BTreeSet::new();
     visit(&project.layers, &mut tables);
+    use carto_core::derived::{DerivedLineage, DerivedStorage};
+    for r in project.derived_results.values() {
+        for store in r.storages() {
+            if let DerivedStorage::Table { table } = store {
+                tables.insert(table.clone());
+            }
+        }
+        for output in &r.outputs {
+            if let DerivedLineage::FeatureEdges { edges_table, .. } = &output.lineage {
+                tables.insert(edges_table.clone());
+            }
+        }
+    }
     tables
 }
 

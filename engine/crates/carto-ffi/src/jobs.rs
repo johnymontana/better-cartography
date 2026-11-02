@@ -38,6 +38,7 @@ impl From<core::JobState> for JobState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum JobKind {
+    Analysis,
     Export,
     TerrainRender,
     Import,
@@ -54,6 +55,7 @@ impl From<core::JobKind> for JobKind {
             core::JobKind::TerrainRender => JobKind::TerrainRender,
             core::JobKind::Import => JobKind::Import,
             core::JobKind::Terrain => JobKind::Terrain,
+            core::JobKind::Analysis => JobKind::Analysis,
             core::JobKind::Model => JobKind::Model,
         }
     }

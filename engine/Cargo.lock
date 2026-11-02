@@ -653,6 +653,7 @@ dependencies = [
  "carto-render",
  "carto-session",
  "carto-testkit",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",

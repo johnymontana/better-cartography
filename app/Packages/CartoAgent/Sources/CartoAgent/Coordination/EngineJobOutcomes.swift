@@ -12,6 +12,7 @@ public struct EngineJobOutcomeSource: JobOutcomeSource {
 
     static func observed(_ record: JobRecord) -> JobOutcome {
         let kind: String = switch record.kind {
+        case .analysis: "analysis"
         case .export: "export"
         case .import: "import"
         case .terrainRender: "terrain_render"

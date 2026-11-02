@@ -128,6 +128,7 @@ impl std::str::FromStr for JobId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
+    Analysis,
     Export,
     TerrainRender,
     Import,
@@ -199,6 +200,7 @@ impl JobState {
 impl JobKind {
     pub fn as_str(self) -> &'static str {
         match self {
+            JobKind::Analysis => "analysis",
             JobKind::Export => "export",
             JobKind::TerrainRender => "terrain_render",
             JobKind::Import => "import",

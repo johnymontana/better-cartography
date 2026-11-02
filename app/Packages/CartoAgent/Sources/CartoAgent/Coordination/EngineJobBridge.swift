@@ -142,7 +142,7 @@ extension JobKind {
     /// Inline jobs cannot be held; they still block later workers until physical settlement.
     var isHeavy: Bool {
         switch self {
-        case .export, .import, .terrain, .model: true
+        case .analysis, .export, .import, .terrain, .model: true
         case .terrainRender: false
         }
     }

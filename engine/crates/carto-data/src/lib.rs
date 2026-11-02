@@ -6,6 +6,7 @@ mod class_spool;
 mod contour_spool;
 pub mod crs_catalog;
 pub mod db;
+pub mod derived_result;
 pub mod derived_vector;
 mod domain;
 mod feature_keys;
