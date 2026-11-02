@@ -10,6 +10,8 @@ struct SavedJoinTable: Identifiable {
                     let name: String
                     let saved_type: String
                 }
+                struct Policy: Decodable { let kind: String }
+                let read_policy: Policy?
                 let kind: String
                 let fields: [Field]?
             }

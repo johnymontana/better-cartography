@@ -36,6 +36,7 @@ pub(crate) use adapters::output::{
 };
 pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
+    prepare_workbook_invocation,
 };
 mod art;
 mod art_appearance;

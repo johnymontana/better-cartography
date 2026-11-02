@@ -1023,6 +1023,10 @@ const SAFE_JOBS: &[&str] = &[
     "data.intake.describe",
     "data.intake.preview",
     "data.intake.import",
+    // Owned workbook reads and prepared refreshes recheck cancellation, approval and revision on return.
+    "data.intake.preview_range",
+    "data.intake.preview_refresh",
+    "data.intake.apply_refresh",
     // Private table staging registers the shared cancellation token before reading.
     // Apply resolves its output protection and enters the History publication gate.
     "data.result.preview",

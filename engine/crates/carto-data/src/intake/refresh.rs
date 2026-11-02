@@ -35,7 +35,24 @@ impl Physical {
             .join(",");
         format!("system.main.sha256(CAST(system.main.json_array({fields}) AS VARCHAR))")
     }
-    fn keyed(&self, key: &str) -> Result<String, DataError> {
+    fn keyed(mut self, key: &str, names: &[String]) -> Result<String, DataError> {
+        // GDAL may add storage-only row numbers. A reordered input row with the same
+        // stable key and exactly the same selected values is still unchanged.
+        let selected = names
+            .iter()
+            .map(|name| {
+                self.columns
+                    .iter()
+                    .find(|col| &col.name == name)
+                    .cloned()
+                    .ok_or_else(|| {
+                        DataError::Other(format!(
+                            "Retained field {name} is missing from a refresh generation"
+                        ))
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.columns = selected;
         if !self
             .columns
             .iter()
@@ -117,9 +134,11 @@ impl Database {
         old: &str,
         new: &str,
         key: &str,
+        old_columns: &[String],
+        new_columns: &[String],
     ) -> Result<IntakeKeyChanges, DataError> {
-        let a = self.intake_physical(old, key)?.keyed(key)?;
-        let b = self.intake_physical(new, key)?.keyed(key)?;
+        let a = self.intake_physical(old, key)?.keyed(key, old_columns)?;
+        let b = self.intake_physical(new, key)?.keyed(key, new_columns)?;
         for sql in [&a, &b] {
             let invalid: bool = self.conn().query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({sql}) GROUP BY k HAVING k IS NULL OR count(*) > 1)"), [], |r| r.get(0))?;
             if invalid {

@@ -77,11 +77,10 @@ impl Session {
         }
         let layer_id = request.layer.to_string();
         self.require_mutable_vector_data(&layer_id)?;
-        self.check_unlocked(request.layer)?;
         if request.columns.is_empty() || request.columns.len() > 256 {
             return Err(error("Choose between 1 and 256 source attributes"));
         }
-        let lease = self.capture_result_lease(vec![request.layer], control.clone())?;
+        let lease = self.capture_result_inspection_lease(vec![], control.clone())?;
         let source = match &request.source {
             JoinSource::File { path } => {
                 if path
@@ -242,6 +241,8 @@ impl Session {
             command,
             review,
         } = prepared;
+        self.terrain_writable()?;
+        self.check_unlocked(command.layer)?;
         lease.check(self)?;
         if accepted != review.preview_digest {
             return Err(error(

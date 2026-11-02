@@ -18,6 +18,39 @@ fn invoke(s: &mut Session, op: &str, args: Value) -> Value {
     }
 }
 
+fn agent_work(s: &mut Session, operation: &str, args: Value) -> Value {
+    use crate::PreparedInvocation;
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let request = InvokeRequest::new(operation, args);
+    let prepared = match s.prepare_agent_invocation(&run, request.clone()) {
+        PreparedInvocation::Complete(outcome) => {
+            let outcome = outcome.into_outcome();
+            let Outcome::NeedsApproval { approval_id, .. } = outcome else {
+                panic!("{operation} did not capture a worker: {outcome:?}")
+            };
+            s.grant_agent_approval(&run, &approval_id).unwrap();
+            s.prepare_agent_invocation(
+                &run,
+                InvokeRequest {
+                    approval_id: Some(approval_id),
+                    ..request
+                },
+            )
+        }
+        worker => worker,
+    };
+    let PreparedInvocation::Analysis(work) = prepared else {
+        panic!("{operation} is not an off-lock worker")
+    };
+    let finished = work
+        .run()
+        .unwrap_or_else(|e| panic!("{operation}: {}", e.to_json()));
+    match finished.finish(s).into_outcome() {
+        Outcome::Success { result, .. } => result,
+        other => panic!("{operation}: {other:?}"),
+    }
+}
+
 fn prepare(s: &Session, dir: &Path, id: Uuid) -> PreparedIntake {
     let ctl = TerrainReadControl::new(32 << 20).unwrap();
     // GPKG is already covered by raster and OGR controls; this portable
@@ -310,7 +343,7 @@ fn controlled_intake_reuses_the_reviewed_delimited_range() {
     let mut args = file.clone();
     args["range"] =
         json!({"member":member,"layer":layer,"expected_snapshot_sha256":hash,"policy":policy});
-    let preview = invoke(&mut s, "data.intake.preview_range", args);
+    let preview = agent_work(&mut s, "data.intake.preview_range", args);
     assert_eq!(preview["sample"][0]["values"][0], "00001");
     assert_eq!(preview["sample"][0]["values"][1], "Baptiste; West");
     assert_eq!(preview["sample"][1]["values"][1], "Thóma");
@@ -388,7 +421,7 @@ fn reviewed_join_copies_exact_intake_fields_and_rejects_conflicting_keys() {
     let request = make(session.revision(), source, "id", "x");
     let args = json!({"layer_id":layer.to_string(), "request":request});
     let native = session.prepare_table_join_review(&request, ctl()).unwrap();
-    let review = invoke(&mut session, "data.join.preview_keys", args.clone());
+    let review = agent_work(&mut session, "data.join.preview_keys", args.clone());
     assert_eq!(review, serde_json::to_value(&native.review).unwrap());
     assert_eq!(review["audit"]["cardinality"], "one_to_one");
     assert_eq!(review["audit"]["matched_layer_rows"], 2);
@@ -396,7 +429,7 @@ fn reviewed_join_copies_exact_intake_fields_and_rejects_conflicting_keys() {
     drop(native);
     let mut apply = args;
     apply["preview_digest"] = review["preview_digest"].clone();
-    let joined = invoke(&mut session, "data.join.apply_reviewed", apply);
+    let joined = agent_work(&mut session, "data.join.apply_reviewed", apply);
     assert_eq!(joined["matched"], 2);
     let values = format!(
         "SELECT id,season_x FROM {} ORDER BY id",
@@ -469,4 +502,113 @@ fn reviewed_join_copies_exact_intake_fields_and_rejects_conflicting_keys() {
             .iter()
             .any(|c| c.name == "season_staffed")
     );
+}
+
+#[test]
+fn reviewed_refresh_preserves_mapping_identity_and_previous_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("roster.csv");
+    fs::write(
+        &path,
+        "editor supplied\nid;name\n00001;Thoma\n00002;Baptiste\n",
+    )
+    .unwrap();
+    let mut s = Session::new("Seasonal evidence");
+    let paths = json!({"path":path,"scratch_directory":dir.path()});
+    let inspected = invoke(&mut s, "data.intake.describe", paths.clone());
+    let intake = Uuid::new_v4();
+    let mut args = paths.clone();
+    args["operation_id"] = json!(intake);
+    args["selection"] = json!({"name":"Seasonal evidence","expected_snapshot_sha256":inspected["snapshot_sha256"],"outputs":[{"kind":"table","name":"Roster","selection":{"member":"roster.csv","layer":"roster","fields":[{"name":"id","policy":"text"},{"name":"name","policy":"preserve"}],"geometry":{"type":"attribute_table"},"read_policy":{"kind":"delimited","delimiter":"semicolon","encoding":"utf8","header_row":2}}}]});
+    let reviewed = invoke(&mut s, "data.intake.preview", args.clone());
+    args["preview_digest"] = reviewed["digest"].clone();
+    invoke(&mut s, "data.intake.import", args);
+    let before = s.project.local_intakes[&intake].clone();
+    fs::write(
+        &path,
+        "reissued\nid;name\n00001;Thoma Mountain\n00003;Skookum\n",
+    )
+    .unwrap();
+    let mut args = paths.clone();
+    args["request"] = json!({"intake_id":intake,"revision":s.revision(),"keys":["id"]});
+    let report = agent_work(&mut s, "data.intake.preview_refresh", args.clone());
+    assert_eq!(report["outputs"][0]["conflicts"], json!([]));
+    let delta = &report["outputs"][0]["changes"];
+    assert_eq!(delta["added_examples"], json!(["00003"]));
+    assert_eq!(delta["removed_examples"], json!(["00002"]));
+    assert_eq!(delta["changed_examples"], json!(["00001"]));
+    assert_eq!(before, s.project.local_intakes[&intake]);
+    args["preview_digest"] = report["digest"].clone();
+    agent_work(&mut s, "data.intake.apply_refresh", args);
+    let after = s.project.local_intakes[&intake].clone();
+    assert_ne!(after.generation, before.generation);
+    assert_eq!(after.id, before.id);
+    let LocalIntakeStorage::Table {
+        table,
+        read_policy,
+        fields,
+        ..
+    } = &after.outputs[0].storage
+    else {
+        panic!()
+    };
+    let LocalIntakeStorage::Table {
+        read_policy: old_policy,
+        fields: old_fields,
+        ..
+    } = &before.outputs[0].storage
+    else {
+        panic!()
+    };
+    assert_eq!(read_policy, old_policy);
+    assert_eq!(fields, old_fields);
+    let value = |s: &Session| {
+        s.database()
+            .unwrap()
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT name FROM {} WHERE id = '00001'",
+                    carto_data::quote_ident(table)
+                ),
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(value(&s), "Thoma Mountain");
+    s.undo().unwrap();
+    assert_eq!(&s.project.local_intakes[&intake], &before);
+    s.redo().unwrap();
+    assert_eq!(&s.project.local_intakes[&intake], &after);
+    let package = dir.path().join("Evidence.bcarto");
+    s.save_package(&package).unwrap();
+    let mut s = Session::open_package(&package).unwrap();
+    assert_eq!(value(&s), "Thoma Mountain");
+    s.database()
+        .unwrap()
+        .execute_batch(&format!(
+            "UPDATE {} SET name='Manual correction' WHERE id='00001'",
+            carto_data::quote_ident(table)
+        ))
+        .unwrap();
+    let request = TableRefreshRequest {
+        intake_id: intake,
+        revision: s.revision(),
+        keys: vec!["id".into()],
+    };
+    let blocked = s
+        .capture_table_refresh(
+            request,
+            &path,
+            dir.path(),
+            TerrainReadControl::new(32 << 20).unwrap(),
+        )
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(!blocked.report.outputs[0].conflicts.is_empty());
+    let accepted = blocked.report.digest.clone();
+    assert!(s.apply_table_refresh(blocked, &accepted).is_err());
+    assert_eq!(value(&s), "Manual correction");
 }

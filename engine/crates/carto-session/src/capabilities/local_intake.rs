@@ -2,6 +2,104 @@
 use super::prelude::*;
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "data.intake.preview_refresh",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Job,
+        summary: "Compare incoming keys, source types and local edits using the saved reading policies.",
+        arguments: &[
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Incoming local workbook or delimited source.",
+            ),
+            opt(
+                "scratch_directory",
+                ValueType::Path,
+                Unit::None,
+                "Optional working directory for verified intake.",
+            ),
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "local-intake.schema.json#/$defs/TableRefreshRequest",
+                },
+                Unit::None,
+                "Saved source, expected revision and one stable key per output.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "local-intake.schema.json#/$defs/TableRefreshReport",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: true,
+        undoable: false,
+        owner: "#434",
+        tests: &["reviewed_refresh_preserves_mapping_identity_and_previous_values"],
+        bindings: Bindings {
+            session: &["Session.capture_table_refresh"],
+            ffi: &["Engine.preview_workbook_refresh"],
+            cli: &["capability invoke"],
+            native: &["WorkbookRefreshControls"],
+        },
+    },
+    Capability {
+        id: "data.intake.apply_refresh",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Job,
+        summary: "Replace the saved table generations after an exact, conflict-free refresh review.",
+        arguments: &[
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Incoming local workbook or delimited source.",
+            ),
+            opt(
+                "scratch_directory",
+                ValueType::Path,
+                Unit::None,
+                "Optional working directory for verified intake.",
+            ),
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "local-intake.schema.json#/$defs/TableRefreshRequest",
+                },
+                Unit::None,
+                "Saved source, expected revision and one stable key per output.",
+            ),
+            arg(
+                "preview_digest",
+                ValueType::String,
+                Unit::None,
+                "Exact accepted refresh digest.",
+            ),
+        ],
+        result: ValueType::String,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::TerrainWritable,
+        ],
+        cancellable: true,
+        undoable: true,
+        owner: "#434",
+        tests: &["reviewed_refresh_preserves_mapping_identity_and_previous_values"],
+        bindings: Bindings {
+            session: &["Session.apply_table_refresh"],
+            ffi: &["Engine.apply_workbook_refresh_native"],
+            cli: &["capability invoke"],
+            native: &["WorkbookRefreshControls"],
+        },
+    },
+    Capability {
         id: "data.join.preview_keys",
         version: 1,
         domain: Domain::Data,
@@ -37,8 +135,6 @@ pub(super) const ROWS: &[Capability] = &[
         prerequisites: &[
             Prerequisite::OpenDocument,
             Prerequisite::VectorLayer,
-            Prerequisite::Unlocked,
-            Prerequisite::TerrainWritable,
             Prerequisite::FileRead,
         ],
         cancellable: false,

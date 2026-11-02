@@ -27,6 +27,7 @@ struct LocalIntakeSheet: View {
                             ForEach(model.records, id: \.self) { Text($0).textSelection(.enabled) }
                         }
                     }
+                    WorkbookRefreshControls(model: model)
                     if let report = model.report {
                         Text("\(report.container.path) · \(report.container.bytes) bytes").font(.headline)
                         Text("Source SHA-256 \(report.container.sha256)").font(.caption.monospaced()).textSelection(.enabled)

@@ -758,6 +758,8 @@ mod tests;
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct LocalIntakeSchemas {
+    refresh_request: TableRefreshRequest,
+    refresh_report: TableRefreshReport,
     join_request: crate::joins::TableJoinRequest,
     join_review: crate::joins::TableJoinReview,
     range: RangeRequest,

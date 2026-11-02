@@ -243,6 +243,31 @@ impl Session {
                 ),
             };
         }
+        if matches!(
+            row.id,
+            "data.intake.preview_range"
+                | "data.intake.preview_refresh"
+                | "data.intake.apply_refresh"
+                | "data.join.preview_keys"
+                | "data.join.apply_reviewed"
+        ) {
+            return match crate::capabilities::prepare_workbook_invocation(
+                self,
+                row,
+                request.clone(),
+                &mut arguments,
+                registry,
+            ) {
+                Ok(work) => PreparedInvocation::Analysis(Box::new(work)),
+                Err(err) => PreparedInvocation::Complete(
+                    match arguments.take_decode_problem() {
+                        Some(problem) => Outcome::validation(vec![problem]),
+                        None => outcome_of_error(row, &request.arguments, err),
+                    }
+                    .into(),
+                ),
+            };
+        }
         if row.id == "data.database.query" {
             return match crate::database_read::prepare(self, &mut arguments) {
                 Ok(query) => PreparedInvocation::DatabaseQuery(Box::new(query)),

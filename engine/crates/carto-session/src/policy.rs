@@ -338,6 +338,21 @@ fn implicit_layer_ids(
             }
         }
     }
+    if row.id == "data.intake.apply_refresh"
+        && let Some(record) = arguments
+            .pointer("/request/intake_id")
+            .and_then(Value::as_str)
+            .and_then(|id| id.parse().ok())
+            .and_then(|id| session.project.local_intakes.get(&id))
+    {
+        out.extend(
+            record
+                .outputs
+                .iter()
+                .filter_map(|o| o.storage.layer_id())
+                .map(|id| id.to_string()),
+        );
+    }
     // Extraction reads its input. Only refreshing a result writes existing
     // layers, whose identities come from the saved descriptor, never the caller.
     if row.id == "data.result.apply" {

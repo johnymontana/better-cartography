@@ -50,6 +50,17 @@ impl Session {
         scratch: &Path,
         control: TerrainReadControl,
     ) -> Result<TableRefreshCapture, SessionError> {
+        self.capture_table_refresh_for(request, path, scratch, control, false, "data.intake.preview_refresh")
+    }
+    pub(crate) fn capture_table_refresh_for(
+        &self,
+        request: TableRefreshRequest,
+        path: &Path,
+        scratch: &Path,
+        control: TerrainReadControl,
+        inline: bool,
+        operation: &'static str,
+    ) -> Result<TableRefreshCapture, SessionError> {
         if request.revision != self.revision() {
             return Err(error("The document changed. Review the refresh again."));
         }
@@ -90,7 +101,8 @@ impl Session {
                 layers.push(layer.clone());
             }
         }
-        let source = self.capture_local_intake(path, scratch, request.intake_id, control)?;
+        let source =
+            self.capture_local_intake_for(path, scratch, request.intake_id, control, inline, operation)?;
         Ok(TableRefreshCapture {
             source,
             previous,
@@ -287,7 +299,20 @@ impl TableRefreshCapture {
                 return Err(error("Incoming table missing"));
             };
             control.check_cancelled()?;
-            let changes = db.compare_intake_keys(old_table, new_table, key)?;
+            let fields = |attributes: &[IntakeField], spatial: &Option<IntakeSpatialColumn>| {
+                attributes
+                    .iter()
+                    .map(|field| field.name.clone())
+                    .chain(spatial.iter().map(|geom| geom.column.clone()))
+                    .collect::<Vec<_>>()
+            };
+            let changes = db.compare_intake_keys(
+                old_table,
+                new_table,
+                key,
+                &fields(old_fields, old_spatial),
+                &fields(new_fields, new_spatial),
+            )?;
             let mut conflicts = Vec::new();
             let live = db.intake_read_baseline(old_table, key)?;
             if read_baseline.as_deref() != Some(live.as_str()) {
