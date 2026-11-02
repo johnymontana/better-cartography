@@ -319,6 +319,20 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     }
 }
 
+/// Cheap use-at-publication identity for the original file. This does not hold
+/// GDAL/PROJ handles or move their thread-confined contexts into the Session.
+pub struct SampleSourceStamp(terrain::FileStamp);
+impl SampleSourceStamp {
+    pub fn check(&self) -> Result<()> {
+        self.0.check().map_err(error)
+    }
+}
+impl PointRaster {
+    pub fn source_stamp(&self) -> SampleSourceStamp {
+        SampleSourceStamp(self.source.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,19 +599,5 @@ mod tests {
             r.sample(Some([lon, lat])).unwrap(),
             PointValue::Valid { value: 28. }
         );
-    }
-}
-
-/// Cheap use-at-publication identity for the original file. This does not hold
-/// GDAL/PROJ handles or move their thread-confined contexts into the Session.
-pub struct SampleSourceStamp(terrain::FileStamp);
-impl SampleSourceStamp {
-    pub fn check(&self) -> Result<()> {
-        self.0.check().map_err(error)
-    }
-}
-impl PointRaster {
-    pub fn source_stamp(&self) -> SampleSourceStamp {
-        SampleSourceStamp(self.source.clone())
     }
 }
