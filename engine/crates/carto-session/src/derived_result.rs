@@ -20,6 +20,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::Arc};
 
 mod inspection;
+mod points;
+pub use points::*;
 pub(crate) mod invocation;
 mod publication;
 pub use inspection::*;
@@ -88,6 +90,7 @@ pub struct ExtractSnapshot {
     db: Option<Database>,
     request: ExtractResultRequest,
     signature: String,
+    sampling: Option<points::SamplingWork>,
     source: Layer,
     previous: Option<DerivedResult>,
     destination: Option<Layer>,
@@ -109,6 +112,10 @@ pub struct ExtractPreview {
 pub struct PreparedResult {
     snapshot: ExtractSnapshot,
     stage: PreparedExtract,
+    sampled: Option<(
+        carto_data::raster_samples::SampleSourceStamp,
+        Option<StagedResultAssets>,
+    )>,
     preview: ExtractPreview,
     output: Layer,
 }
@@ -223,7 +230,19 @@ impl Session {
         preview_only: bool,
         inline: bool,
     ) -> Result<BeginExtract, SessionError> {
-        let sig = signature(&request)?;
+        self.begin_vector_result(request, None, preview_only, inline)
+    }
+    fn begin_vector_result(
+        &self,
+        request: ExtractResultRequest,
+        sample: Option<SamplePointsRequest>,
+        preview_only: bool,
+        inline: bool,
+    ) -> Result<BeginExtract, SessionError> {
+        let sig = match &sample {
+            Some(r) => signature(r)?,
+            None => signature(&request)?,
+        };
         if request.operation_id.is_nil()
             || request.name.trim().is_empty()
             || request.name.len() > 256
@@ -247,6 +266,14 @@ impl Session {
                     operation_id: request.operation_id,
                 }));
             }
+        }
+        if sample
+            .as_ref()
+            .is_some_and(|s| s.expected_revision != self.revision())
+        {
+            return Err(error(
+                "The document changed; inspect the current source before sampling",
+            ));
         }
         let source = self
             .project
@@ -273,20 +300,57 @@ impl Session {
             })
             .transpose()?;
         let mut sources = vec![source.id];
+        let sampling = sample
+            .map(|r| -> Result<_, SessionError> {
+                let raster = self.snapshot_raster_input(r.raster)?;
+                let raster_parent = self
+                    .project
+                    .derived_results
+                    .values()
+                    .find(|d| d.outputs.iter().any(|o| o.layer_id == Some(r.raster.layer)))
+                    .map(|d| d.id);
+                sources.push(r.raster.layer);
+                Ok(points::SamplingWork {
+                    request: r,
+                    raster,
+                    raster_parent,
+                })
+            })
+            .transpose()?;
         let destination = if let Some(old) = &previous {
             let id = old
                 .outputs
                 .first()
                 .and_then(|o| o.layer_id)
                 .ok_or_else(|| error("The result has no extract output"))?;
-            if old.recipe.sources.len() != 1
-                || old.recipe.sources[0].layer_id != request.source
+            if old
+                .recipe
+                .sources
+                .first()
+                .is_none_or(|s| s.layer_id != request.source)
                 || old.outputs.len() != 1
+                || id != LayerId(old.id)
             {
                 return Err(error("A refresh must keep the original source identity"));
             }
-            let DerivedOperation::ExtractByKeyV1 { key_column, .. } = &old.recipe.parameters else {
-                return Err(error("Select an Extract features result to refresh"));
+            let key_column = match (&old.recipe.parameters, &sampling) {
+                (DerivedOperation::ExtractByKeyV1 { key_column, .. }, None) => key_column,
+                (DerivedOperation::SamplePointsV1 { record }, Some(work))
+                    if old
+                        .recipe
+                        .sources
+                        .get(1)
+                        .is_some_and(|s| s.layer_id == work.request.raster.layer)
+                        && record.terrain.as_ref().map(|t| t.source_id)
+                            == work.request.raster.terrain_source =>
+                {
+                    &record.key_column
+                }
+                _ => {
+                    return Err(error(
+                        "A refresh must use the original operation, source layers and terrain tile",
+                    ));
+                }
             };
             if key_column != &request.key_column {
                 return Err(error("A new source key needs a separate result"));
@@ -323,7 +387,11 @@ impl Session {
             source.id,
             request.operation_id,
             &sig,
-            ["data.result.preview", "data.result.apply"],
+            if sampling.is_some() {
+                ["data.samples.preview", "data.samples.apply"]
+            } else {
+                ["data.result.preview", "data.result.apply"]
+            },
             format!("Prepare {}", request.name),
             preview_only,
             inline,
@@ -337,6 +405,7 @@ impl Session {
             db: Some(db),
             request,
             signature: sig,
+            sampling,
             source,
             previous,
             destination,
@@ -427,24 +496,28 @@ impl ExtractSnapshot {
             .as_ref()
             .map(|r| result_table(r.run_id, "edges"));
         let run = self.request.operation_id;
-        let stage = prepare_extract(
-            self.db.take().ok_or(SessionError::NoDatabase)?,
-            ExtractSpec {
-                operation: &operation,
-                table,
-                geometry: geometry_column,
-                crs: &crs.to_auth_string(),
-                run_id: run,
-                previous_edges: edges.as_deref(),
-                label_ids: &labels,
-                override_keys: &overrides,
-                override_column: self
-                    .destination
-                    .as_ref()
-                    .and_then(|l| l.feature_overrides.key_column.as_deref()),
-            },
-            &self.lease.capture.control,
-        )?;
+        let db = self.db.take().ok_or(SessionError::NoDatabase)?;
+        let spec = ExtractSpec {
+            operation: &operation,
+            table,
+            geometry: geometry_column,
+            crs: &crs.to_auth_string(),
+            run_id: run,
+            previous_edges: edges.as_deref(),
+            label_ids: &labels,
+            override_keys: &overrides,
+            override_column: self
+                .destination
+                .as_ref()
+                .and_then(|l| l.feature_overrides.key_column.as_deref()),
+        };
+        let (stage, sampling) = match &self.sampling {
+            Some(work) => {
+                let (stage, sampled) = work.prepare(db, spec, crs, self.lease.control())?;
+                (stage, Some(sampled))
+            }
+            None => (prepare_extract(db, spec, self.lease.control())?, None),
+        };
         let new_source = VectorSource::Table {
             table: result_table(run, "output"),
             geometry_column: geometry_column.clone(),
@@ -479,7 +552,7 @@ impl ExtractSnapshot {
             .map(|r| r.applied_runs.clone())
             .unwrap_or_default();
         applied.insert(run, self.signature.clone());
-        let descriptor = DerivedResult {
+        let mut descriptor = DerivedResult {
             id: self.request.replace.unwrap_or(run),
             run_id: run,
             applied_runs: applied,
@@ -509,7 +582,14 @@ impl ExtractSnapshot {
                     name: "rowid".into(),
                     data_type: "BIGINT".into(),
                 })
-                .chain(stage.estimate.fields.iter().cloned())
+                .chain(
+                    stage
+                        .estimate
+                        .fields
+                        .iter()
+                        .chain(&stage.sample_fields)
+                        .cloned(),
+                )
                 .collect(),
                 content_sha256: stage.output_hash.clone(),
                 records: stage.output_rows,
@@ -519,15 +599,29 @@ impl ExtractSnapshot {
                 },
             }],
         };
+        let sampled = sampling.map(|sample| {
+            descriptor.warnings.extend(points::sample_warnings(
+                Some(&sample.record.evidence),
+                &sample.record.counts,
+            ));
+            descriptor.recipe.sources.push(sample.source);
+            descriptor.recipe.parameters = DerivedOperation::SamplePointsV1 {
+                record: Box::new(sample.record),
+            };
+            (sample.stamp, sample.assets)
+        });
         descriptor.validate().map_err(error)?;
         let schema_changed = self
             .previous
             .as_ref()
             .is_some_and(|r| r.outputs[0].schema != descriptor.outputs[0].schema);
-        let source_changed = self
-            .previous
-            .as_ref()
-            .is_some_and(|r| r.recipe.sources[0].content_sha256 != stage.input_hash);
+        let source_changed = self.previous.as_ref().is_some_and(|r| {
+            r.recipe
+                .sources
+                .iter()
+                .zip(&descriptor.recipe.sources)
+                .any(|(a, b)| a.content_sha256 != b.content_sha256)
+        });
         let requires_review = !stage.delta.affected_label_ids.is_empty()
             || !stage.delta.affected_override_keys.is_empty()
             || (schema_changed
@@ -554,6 +648,7 @@ impl ExtractSnapshot {
         Ok(PreparedResult {
             snapshot: self,
             stage,
+            sampled,
             preview,
             output,
         })
@@ -568,6 +663,7 @@ impl Session {
         let PreparedResult {
             mut snapshot,
             stage,
+            sampled,
             preview,
             output,
         } = prepared;
@@ -583,7 +679,8 @@ impl Session {
         let result=(||{
             if accepted_digest!=preview.preview_digest{return Err(error("The reviewed result does not match this preview"))}
             if preview.requires_review{return Err(error("This refresh affects manual labels or representation edits. Retain this result and create a separate one, or explicitly resolve those edits before refreshing."))}
-            self.publish_derived_result(&snapshot.lease,preview.result,vec![output],Box::new(stage),None,||Ok(()))?;
+            let (stamp,assets)=match sampled{Some((stamp,assets))=>(Some(stamp),assets),None=>(None,None)};
+            self.publish_derived_result(&snapshot.lease,preview.result,vec![output],Box::new(stage),assets,||{if let Some(stamp)=stamp{stamp.check()?;}Ok(())})?;
             Ok(receipt)
         })().map_err(|e|if self.revision()==prior_revision && snapshot.lease.control().check_cancelled().is_err(){SessionError::Cancelled}else{e});
         let value = result.as_ref().ok().map(|r| serde_json::json!(r));
@@ -617,6 +714,9 @@ pub enum ResultRunOutcome {
 struct ResultSchemas {
     raster: crate::raster_analysis::RasterSchemas,
     request: ExtractResultRequest,
+    sample_points: SamplePointsRequest,
+    read_points: PointReadRequest,
+    point_report: PointReadReport,
     summary: ResultSummary,
     status: ResultStatus,
     estimate: ExtractEstimate,

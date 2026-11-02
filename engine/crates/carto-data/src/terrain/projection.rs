@@ -1208,7 +1208,7 @@ impl Projection {
         }
     }
 
-    fn map(&self, point: [f64; 2]) -> Result<[f64; 2]> {
+    pub(crate) fn map(&self, point: [f64; 2]) -> Result<[f64; 2]> {
         let (mut x, mut y) = (point[0], point[1]);
         let mut unknown_time = f64::INFINITY;
         unsafe {

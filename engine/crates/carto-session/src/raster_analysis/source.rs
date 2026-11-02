@@ -195,3 +195,81 @@ impl Session {
         })
     }
 }
+
+impl RasterSourceSnapshot {
+    pub(crate) fn read_points<T>(
+        &self,
+        crs: &carto_core::Crs,
+        sampling: carto_core::raster_samples::PointSampling,
+        staging: &std::path::Path,
+        ctl: &TerrainReadControl,
+        read: impl FnOnce(
+            Option<&mut carto_data::raster_samples::PointRaster>,
+        ) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        // Only a confirmed absent file produces missing_tile. Permission, driver,
+        // integrity, resource and cancellation faults remain actionable errors.
+        let lease = self.guard.register(ctl)?;
+        let _agent_read = self
+            .agent
+            .as_ref()
+            .map(|a| a.track_read_cancellation(ctl.cancellation_token()))
+            .transpose()?;
+        let mut raster = match std::fs::metadata(&self.location) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(err(e)),
+            Ok(_) => {
+                let vertical = self
+                    .terrain
+                    .as_ref()
+                    .filter(|t| t.elevation_band.band == sampling.band)
+                    .map(|t| t.elevation_band.vertical_reference.clone())
+                    .unwrap_or(carto_core::terrain::VerticalReference::Unknown);
+                let r = carto_data::raster_samples::PointRaster::open(
+                    &self.location,
+                    staging,
+                    crs,
+                    sampling,
+                    vertical,
+                    ctl,
+                )?;
+                if self
+                    .expected
+                    .as_ref()
+                    .is_some_and(|h| h != &r.evidence.source_sha256)
+                {
+                    return Err(err(
+                        "The source differs from its recorded revision. Refresh or restore it before sampling.",
+                    ));
+                }
+                Some(r)
+            }
+        };
+        let result = read(raster.as_mut());
+        if let Some(r) = raster {
+            r.check_source()?;
+        }
+        lease.check()?;
+        result
+    }
+    pub(crate) fn sampled_source(
+        &self,
+        r: &carto_data::raster_samples::PointRaster,
+        store: &TerrainAssetStore,
+        ctl: &TerrainReadControl,
+    ) -> Result<(ManagedTerrainFile, bool), SessionError> {
+        if let Some(held) = &self.hold {
+            return Ok((held.descriptor().clone(), false));
+        }
+        let file = ManagedTerrainFile {
+            path: format!("assets/sources/{}.tif", r.evidence.source_sha256),
+            sha256: r.evidence.source_sha256.clone(),
+            bytes: r.evidence.source_bytes,
+        };
+        store.import_file(&r.snapshot, Some(&file), ctl)?;
+        Ok((file, true))
+    }
+    pub(crate) fn terrain_identity(&self) -> Option<TerrainRasterIdentity> {
+        self.terrain.clone()
+    }
+}

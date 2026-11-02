@@ -1025,6 +1025,8 @@ const SAFE_JOBS: &[&str] = &[
     "data.result.apply",
     // Prepared rasters share the job Stop token through GDAL and staged History
     // publication. GeoTIFF delivery uses the run-owned external effect permit.
+    "data.samples.preview",
+    "data.samples.apply",
     "data.raster.preview_preparation",
     "data.raster.apply_preparation",
     "data.raster.export",

@@ -34,6 +34,7 @@ pub mod raster;
 pub mod raster_crop;
 mod raster_pmtiles;
 pub mod raster_prepare;
+pub mod raster_samples;
 pub mod runtime;
 mod sql_functions;
 mod strict_feature_bounds;

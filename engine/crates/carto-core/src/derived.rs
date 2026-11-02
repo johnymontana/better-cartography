@@ -25,6 +25,9 @@ pub enum DerivedSelection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DerivedOperation {
+    SamplePointsV1 {
+        record: Box<crate::raster_samples::PointSamplingRecord>,
+    },
     PrepareRasterV1 {
         record: Box<crate::raster_preparation::RasterPreparationRecord>,
     },
@@ -146,6 +149,7 @@ impl DerivedOperation {
     pub fn validate(&self) -> Result<(), String> {
         match self {
             Self::PrepareRasterV1 { record } => record.validate(),
+            Self::SamplePointsV1 { record } => record.validate(),
             Self::ExtractByKeyV1 {
                 key_column,
                 selection,
@@ -221,11 +225,53 @@ impl DerivedResult {
                     return Err("Inconsistent raster source, grid or output manifest".into());
                 }
             }
-            DerivedOperation::ExtractByKeyV1 { .. } => {
+            DerivedOperation::ExtractByKeyV1 { .. } | DerivedOperation::SamplePointsV1 { .. } => {
+                let is_sampling = if let DerivedOperation::SamplePointsV1 { record } =
+                    &self.recipe.parameters
+                {
+                    let [points, raster] = self.recipe.sources.as_slice() else {
+                        return Err(
+                            "Point sampling requires ordered point and raster snapshots".into()
+                        );
+                    };
+                    let [out] = self.outputs.as_slice() else {
+                        return Err("Point sampling requires one generated point layer".into());
+                    };
+                    let e = &record.evidence;
+                    let total = record
+                        .counts
+                        .missing
+                        .values()
+                        .try_fold(record.counts.valid, |n, v| n.checked_add(*v));
+                    let n = out.schema.len();
+                    let fields = n
+                        .checked_sub(3)
+                        .and_then(|split| out.schema.get(..split))
+                        .ok_or("Missing sampled attributes")?;
+                    let expected = record.fields.resolve(fields)?;
+                    if total != Some(out.records)
+                        || out.layer_id != Some(LayerId(self.id))
+                        || points.layer_id == raster.layer_id
+                        || points.crs != e.points_crs.to_auth_string()
+                        || raster.crs != e.raster_crs.to_auth_string()
+                        || raster.content_sha256 != e.source_sha256
+                        || !matches!(&raster.snapshot,DerivedStorage::File{file} if file.sha256==e.source_sha256 && file.bytes==e.source_bytes)
+                        || !out.schema[n - 3..]
+                            .iter()
+                            .zip(expected)
+                            .zip(["DOUBLE", "BOOLEAN", "VARCHAR"])
+                            .all(|((f, name), ty)| f.name == name && f.data_type == ty)
+                    {
+                        return Err("Sampled-point manifest differs from its original sources, fields or counts".into());
+                    }
+                    true
+                } else {
+                    false
+                };
                 let input = result_table(self.run_id, "input");
                 let output = result_table(self.run_id, "output");
                 let edges = result_table(self.run_id, "edges");
-                if self.recipe.sources.len() != 1
+                if self.recipe.sources.len() != (if is_sampling { 2 } else { 1 })
                     || self.outputs.len() != 1
                     || self.outputs[0].role != "features"
                     || self.outputs[0].layer_id != Some(LayerId(self.id))

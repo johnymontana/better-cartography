@@ -77,7 +77,7 @@ impl Engine {
             Ok(serde_json::to_string(
                 &s.result_summaries()
                     .into_iter()
-                    .filter(|r| r.source_key.is_some())
+                    .filter(|r| r.operation == "extract_by_key_v1")
                     .collect::<Vec<_>>(),
             )?)
         })
@@ -118,19 +118,33 @@ impl Engine {
         request_json: String,
     ) -> Result<Arc<ExtractResultOperation>, EngineError> {
         let request = serde_json::from_str(&request_json).map_err(failed)?;
-        let (work, job_id, applied) = match self.with(|s| s.begin_extract_result(request))? {
-            result::BeginExtract::Applied(receipt) => (None, None, Some(json(&receipt)?)),
-            result::BeginExtract::Existing(record) => (None, Some(record.id.to_string()), None),
-            result::BeginExtract::New(snapshot) => {
-                let id = snapshot.job_id().map(ToString::to_string);
-                (Some(snapshot), id, None)
-            }
-        };
-        Ok(Arc::new(ExtractResultOperation {
-            work: Mutex::new(work),
-            job_id,
-            applied,
-        }))
+        operation(self.with(|s| s.begin_extract_result(request))?)
+    }
+    pub fn inspect_raster_at_points(
+        &self,
+        request_json: String,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        let work = self.with(|s| s.snapshot_point_samples(request))?;
+        json(&work.read(&control.control)?)
+    }
+    pub fn begin_point_samples(
+        &self,
+        request_json: String,
+    ) -> Result<Arc<ExtractResultOperation>, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        operation(self.with(|s| s.begin_sample_points(request))?)
+    }
+    pub fn sampled_point_results(&self) -> Result<String, EngineError> {
+        self.with(|s| {
+            Ok(serde_json::to_string(
+                &s.result_summaries()
+                    .into_iter()
+                    .filter(|r| r.operation == "sample_points_v1")
+                    .collect::<Vec<_>>(),
+            )?)
+        })
     }
     pub fn commit_extract_result_native(
         &self,
@@ -145,4 +159,20 @@ impl Engine {
             )?)
         })
     }
+}
+
+fn operation(started: result::BeginExtract) -> Result<Arc<ExtractResultOperation>, EngineError> {
+    let (work, job_id, applied) = match started {
+        result::BeginExtract::Applied(receipt) => (None, None, Some(json(&receipt)?)),
+        result::BeginExtract::Existing(record) => (None, Some(record.id.to_string()), None),
+        result::BeginExtract::New(snapshot) => {
+            let id = snapshot.job_id().map(ToString::to_string);
+            (Some(snapshot), id, None)
+        }
+    };
+    Ok(Arc::new(ExtractResultOperation {
+        work: Mutex::new(work),
+        job_id,
+        applied,
+    }))
 }

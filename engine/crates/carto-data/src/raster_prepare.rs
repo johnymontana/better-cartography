@@ -41,7 +41,7 @@ pub struct PreparedRasterFile {
     pub samples: Vec<BandResult>,
 }
 
-fn fingerprint(
+pub(crate) fn fingerprint(
     input: &Path,
     mut copy: Option<&mut fs::File>,
     control: &TerrainReadControl,
@@ -75,7 +75,7 @@ pub fn source_digest(input: &Path, control: &TerrainReadControl) -> Result<Strin
     Ok(fingerprint(input, None, control)?.0)
 }
 
-fn self_contained(input: &Path) -> Result<()> {
+pub(crate) fn self_contained(input: &Path) -> Result<()> {
     if input.as_os_str().as_encoded_bytes().starts_with(b"/vsi")
         || !fs::metadata(input).map_err(fail)?.is_file()
     {
@@ -95,7 +95,7 @@ fn self_contained(input: &Path) -> Result<()> {
     Ok(())
 }
 
-fn available_bytes(dir: &Path) -> Result<u64> {
+pub(crate) fn available_bytes(dir: &Path) -> Result<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = CString::new(dir.as_os_str().as_bytes()).map_err(fail)?;
     let mut status = std::mem::MaybeUninit::uninit();
@@ -210,15 +210,19 @@ fn band_info(ds: &Dataset, n: u32) -> Result<PreparedBandInfo> {
 /// fingerprinted. A changed file between metadata lookup and hashing can
 /// otherwise pair one geotransform with a different sequence of pixels.
 #[derive(PartialEq)]
-struct SourceHeader {
-    crs: Crs,
-    affine: [f64; 6],
-    size: [u32; 2],
-    bands: Vec<PreparedBandInfo>,
-    alpha_band: Option<u32>,
+pub(crate) struct SourceHeader {
+    pub(crate) crs: Crs,
+    pub(crate) affine: [f64; 6],
+    pub(crate) size: [u32; 2],
+    pub(crate) bands: Vec<PreparedBandInfo>,
+    pub(crate) alpha_band: Option<u32>,
 }
 
-fn source_header(ds: &Dataset, spec: &RasterPreparation) -> Result<SourceHeader> {
+pub(crate) fn source_header(
+    ds: &Dataset,
+    selected: &[u32],
+    alpha: RasterAlphaPolicy,
+) -> Result<SourceHeader> {
     if !ds.gcps().is_empty()
         || ["RPC", "GEOLOCATION"].iter().any(|domain| {
             ds.metadata_domain(domain)
@@ -245,8 +249,10 @@ fn source_header(ds: &Dataset, spec: &RasterPreparation) -> Result<SourceHeader>
         &projection::wkt2(&source_ref).map_err(fail)?,
     ))
     .map_err(fail)?;
-    let bands = spec
-        .bands
+    if ds.raster_count() > 1024 {
+        return Err(fail("The source exceeds the 1,024-band inspection limit"));
+    }
+    let bands = selected
         .iter()
         .map(|&n| band_info(ds, n))
         .collect::<Result<Vec<_>>>()?;
@@ -258,7 +264,7 @@ fn source_header(ds: &Dataset, spec: &RasterPreparation) -> Result<SourceHeader>
             return Err(fail("More than one source alpha band is ambiguous"));
         }
     }
-    if spec.alpha == RasterAlphaPolicy::Coverage && alpha_band.is_none() {
+    if alpha == RasterAlphaPolicy::Coverage && alpha_band.is_none() {
         return Err(fail(
             "Coverage weighting requires a declared source alpha band",
         ));
@@ -299,7 +305,7 @@ impl RasterPreparationPlan {
         let source_stamp = crate::terrain::FileStamp::read(input).map_err(fail)?;
         raster::configure_gdal();
         let ds = raster::open_geotiff_only(input)?;
-        let source = source_header(&ds, &spec)?;
+        let source = source_header(&ds, &spec.bands, spec.alpha)?;
         let target_ref = crate::vector::quiet_spatial_ref(&spec.grid.crs.to_auth_string())
             .ok_or_else(|| fail("Target CRS is invalid"))?;
         if target_ref.is_compound() || !(target_ref.is_projected() || target_ref.is_geographic()) {
@@ -409,7 +415,7 @@ impl RasterPreparationPlan {
             .ok_or_else(|| fail("Native raster working-set estimate overflowed"))?;
         let _reservation = control.reserve_bytes(memory).map_err(fail)?;
         let src = raster::open_geotiff_only(&snapshot)?;
-        let header = source_header(&src, &self.spec)?;
+        let header = source_header(&src, &self.spec.bands, self.spec.alpha)?;
         if header.crs != self.info.source_crs
             || header.affine != self.info.source_affine
             || header.size != self.info.source_size

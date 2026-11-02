@@ -52,7 +52,31 @@ fn run(s: &mut Session, args: &mut Arguments, apply: bool) -> Result<Reply, Sess
     let (result, summary) = call.prepare()?.finish(s)?;
     Ok(Reply::value(result, summary))
 }
+fn sample_inspect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let r = s
+        .snapshot_point_samples(a.get("request")?)?
+        .read(&TerrainReadControl::new(256 << 20)?)?;
+    Ok(Reply::value(
+        result_json(&r)?,
+        "Read numeric raster samples",
+    ))
+}
+
+fn sample_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    sample(s, a, false)
+}
+fn sample_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    sample(s, a, true)
+}
+fn sample(s: &mut Session, a: &mut Arguments, apply: bool) -> Result<Reply, SessionError> {
+    let operation = invocation::ExtractCall::capture_samples(s, a, apply, true)?;
+    let (result, summary) = operation.prepare()?.finish(s)?;
+    Ok(Reply::value(result, summary))
+}
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.samples.query", sample_inspect),
+    ("data.samples.preview", sample_preview),
+    ("data.samples.apply", sample_apply),
     ("data.result.list", list),
     ("data.result.get", get),
     ("data.result.check", status),

@@ -218,7 +218,10 @@ impl Session {
             };
         }
         let analysis = match row.id {
-            "data.result.preview"
+            "data.samples.preview"
+            | "data.samples.apply"
+            | "data.samples.query"
+            | "data.result.preview"
             | "data.result.apply"
             | "data.result.check"
             | "data.result.check_estimate" => Some(self.prepare_extract_invocation(

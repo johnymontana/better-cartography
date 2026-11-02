@@ -9,6 +9,9 @@ use carto_terrain::TerrainReadControl;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+mod point_samples;
+pub use point_samples::SampleStage;
+
 const MAX_ROWS: u64 = 500_000;
 const MAX_SOURCE_BYTES: u64 = 256 << 20;
 const MAX_ROW_BYTES: u64 = 4 << 20;
@@ -246,6 +249,8 @@ pub struct PreparedExtract {
     pub output_hash: String,
     pub output_rows: u64,
     pub missing_selected: u64,
+    pub sample_fields: Vec<DerivedField>,
+    pub sample_counts: carto_core::raster_samples::SampleCounts,
     pub delta: ExtractDelta,
     committed: bool,
     retained: bool,
@@ -377,6 +382,35 @@ pub fn prepare_extract(
     s: ExtractSpec<'_>,
     control: &TerrainReadControl,
 ) -> Result<PreparedExtract, DataError> {
+    prepare_features(db, s, control, None)
+}
+
+pub fn prepare_sampled_points(
+    db: Database,
+    s: ExtractSpec<'_>,
+    control: &TerrainReadControl,
+    sampling: SampleStage<'_>,
+) -> Result<PreparedExtract, DataError> {
+    if !matches!(
+        s.operation,
+        DerivedOperation::ExtractByKeyV1 {
+            selection: DerivedSelection::All,
+            ..
+        }
+    ) {
+        return Err(invalid(
+            "Point sampling requires the complete selected source table",
+        ));
+    }
+    prepare_features(db, s, control, Some(sampling))
+}
+
+fn prepare_features(
+    db: Database,
+    s: ExtractSpec<'_>,
+    control: &TerrainReadControl,
+    sampling: Option<SampleStage<'_>>,
+) -> Result<PreparedExtract, DataError> {
     s.operation.validate().map_err(invalid)?;
     if s.run_id.is_nil() {
         return Err(invalid("Missing materialization identity"));
@@ -401,6 +435,8 @@ pub fn prepare_extract(
         output_hash: String::new(),
         output_rows: 0,
         missing_selected: 0,
+        sample_fields: Vec::new(),
+        sample_counts: Default::default(),
         delta: ExtractDelta::default(),
         committed: false,
         retained: false,
@@ -457,10 +493,35 @@ pub fn prepare_extract(
         .map(|f| format!("src.{}", quote_ident(&f.name)))
         .collect::<Vec<_>>()
         .join(", ");
-    db.conn().execute_batch(&format!("CREATE TABLE {output} AS SELECT edge.fid AS rowid,{output_columns} FROM {input} src JOIN {edges} edge ON src.{key}::VARCHAR=edge.k ORDER BY edge.k; CREATE UNIQUE INDEX {} ON {output}(rowid); CREATE INDEX {} ON {output} USING RTREE({})",quote_ident(&format!("__carto_fid_{}",s.run_id.simple())),quote_ident(&format!("__carto_rtree_{}",s.run_id.simple())),quote_ident(s.geometry)))?;
+    let sampled = sampling
+        .map(|stage| {
+            point_samples::stage_samples(
+                db,
+                &input,
+                s.geometry,
+                key_column,
+                &facts.estimate,
+                stage,
+                control,
+            )
+        })
+        .transpose()?;
+    let (extra, join) = sampled
+        .as_ref()
+        .map(|s| (s.projection.as_str(), s.join.as_str()))
+        .unwrap_or_default();
+    db.conn().execute_batch(&format!("CREATE TABLE {output} AS SELECT edge.fid AS rowid,{output_columns}{extra} FROM {input} src JOIN {edges} edge ON src.{key}::VARCHAR=edge.k{join} ORDER BY edge.k; CREATE UNIQUE INDEX {} ON {output}(rowid); CREATE INDEX {} ON {output} USING RTREE({})",quote_ident(&format!("__carto_fid_{}",s.run_id.simple())),quote_ident(&format!("__carto_rtree_{}",s.run_id.simple())),quote_ident(s.geometry)))?;
     check(control)?;
     prepared.input_hash = hash_ledger(db, ledger, fields, s.crs, control)?;
-    prepared.output_hash = hash_ledger(db, &edges, fields, s.crs, control)?;
+    let mut output_fields = fields.clone();
+    if let Some(sampled) = sampled {
+        output_fields.extend(sampled.fields.iter().cloned());
+        prepared.sample_fields = sampled.fields;
+        prepared.sample_counts = sampled.counts;
+        let digest = row_digest(&output_fields, s.geometry);
+        db.conn().execute_batch(&format!("UPDATE {edges} AS e SET sig=v.sig FROM (SELECT {key}::VARCHAR AS k,{digest} AS sig FROM {output}) v WHERE v.k=e.k"))?;
+    }
+    prepared.output_hash = hash_ledger(db, &edges, &output_fields, s.crs, control)?;
     prepared.output_rows =
         db.conn()
             .query_row(&format!("SELECT count(*) FROM {edges}"), [], |r| r.get(0))?;

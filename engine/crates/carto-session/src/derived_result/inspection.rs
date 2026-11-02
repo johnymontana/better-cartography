@@ -19,6 +19,9 @@ impl Session {
                     DerivedOperation::ExtractByKeyV1 { key_column, .. } => {
                         ("extract_by_key_v1", Some(key_column.clone()))
                     }
+                    DerivedOperation::SamplePointsV1 { record } => {
+                        ("sample_points_v1", Some(record.key_column.clone()))
+                    }
                     DerivedOperation::PrepareRasterV1 { .. } => ("prepare_raster_v1", None),
                 };
                 let first = r.outputs.first()?;
@@ -94,6 +97,22 @@ impl Session {
                     .map(StatusInput::Extract),
                 captured.content_sha256.clone(),
             ),
+            DerivedOperation::SamplePointsV1 { record } => {
+                let dem = &result.recipe.sources[1];
+                let raster = self.snapshot_raster_input(crate::raster_analysis::RasterInput {
+                    layer: dem.layer_id,
+                    terrain_source: record.terrain.as_ref().map(|t| t.source_id),
+                });
+                let points =
+                    self.snapshot_extract_inspection(captured.layer_id, record.key_column.clone());
+                (
+                    points.and_then(|p| raster.map(|r| StatusInput::Points(p, r))),
+                    super::signature(&(
+                        &captured.content_sha256,
+                        super::signature(&(&dem.content_sha256, &record.terrain))?,
+                    ))?,
+                )
+            }
             DerivedOperation::PrepareRasterV1 { record } => (
                 self.snapshot_raster_input(crate::raster_analysis::RasterInput {
                     layer: captured.layer_id,
@@ -192,6 +211,10 @@ impl ExtractInspection {
     }
 }
 enum StatusInput {
+    Points(
+        ExtractInspection,
+        crate::raster_analysis::RasterSourceSnapshot,
+    ),
     Extract(ExtractInspection),
     Raster(crate::raster_analysis::RasterSourceSnapshot),
 }
@@ -218,6 +241,12 @@ impl ResultStatusInspection {
     pub fn read(self, control: &TerrainReadControl) -> Result<ResultStatus, SessionError> {
         control.check_cancelled()?;
         let result = self.source.and_then(|s| match s {
+            StatusInput::Points(p, r) => Ok(Some(super::signature(&(
+                p.read(true, control)?
+                    .1
+                    .ok_or_else(|| error("Point identity is unavailable"))?,
+                r.status_digest(control)?,
+            ))?)),
             StatusInput::Extract(inspection) => Ok(inspection.read(true, control)?.1),
             StatusInput::Raster(source) => Ok(Some(source.status_digest(control)?)),
         });
