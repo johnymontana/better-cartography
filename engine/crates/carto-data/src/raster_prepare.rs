@@ -104,7 +104,10 @@ fn available_bytes(dir: &Path) -> Result<u64> {
         return Err(fail(std::io::Error::last_os_error()));
     }
     let status = unsafe { status.assume_init() };
-    Ok((status.f_bavail as u64).saturating_mul(status.f_frsize as u64))
+    Ok(
+        u64::try_from(u128::from(status.f_bavail) * u128::from(status.f_frsize))
+            .unwrap_or(u64::MAX),
+    )
 }
 
 fn band_info(ds: &Dataset, n: u32) -> Result<PreparedBandInfo> {
@@ -245,14 +248,14 @@ fn source_header(ds: &Dataset, spec: &RasterPreparation) -> Result<SourceHeader>
     let bands = spec
         .bands
         .iter()
-        .map(|&n| band_info(&ds, n))
+        .map(|&n| band_info(ds, n))
         .collect::<Result<Vec<_>>>()?;
     let mut alpha_band = None;
     for n in 1..=ds.raster_count() {
-        if ds.rasterband(n)?.color_interpretation() == ColorInterpretation::AlphaBand {
-            if alpha_band.replace(n as u32).is_some() {
-                return Err(fail("More than one source alpha band is ambiguous"));
-            }
+        if ds.rasterband(n)?.color_interpretation() == ColorInterpretation::AlphaBand
+            && alpha_band.replace(n as u32).is_some()
+        {
+            return Err(fail("More than one source alpha band is ambiguous"));
         }
     }
     if spec.alpha == RasterAlphaPolicy::Coverage && alpha_band.is_none() {

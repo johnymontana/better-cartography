@@ -29,6 +29,13 @@
             "null"
           ]
         },
+        "request_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A bound filesystem effect can only replay the same reviewed request."
+        },
         "label": {
           "type": "string"
         },
@@ -202,6 +209,13 @@
             "string",
             "null"
           ]
+        },
+        "request_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A bound filesystem effect can only replay the same reviewed request."
         },
         "label": {
           "type": "string"

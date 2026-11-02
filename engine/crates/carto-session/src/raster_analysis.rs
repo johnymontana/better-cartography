@@ -792,6 +792,75 @@ mod tests {
     }
 
     #[test]
+    fn raster_analysis_delivery_replays_only_the_bound_generation_and_exact_destination() {
+        let (dir, mut session, r) = fixture();
+        let stage = prepare(&session, r.clone());
+        let digest = stage.preview().preview_digest.clone();
+        let id = session
+            .commit_prepared_raster(stage, &digest)
+            .unwrap()
+            .result_id;
+        let request = crate::JobRequest {
+            idempotency_key: Some("qa-exact-export".into()),
+            label: None,
+        };
+        let target = dir.path().join("export.tif");
+        let begin = |s: &Session, path: &std::path::Path, req: crate::JobRequest| {
+            s.begin_raster_delivery(
+                id,
+                s.revision(),
+                path.into(),
+                req,
+                TerrainReadControl::new(32 << 20).unwrap(),
+                true,
+            )
+        };
+        let BeginRasterDelivery::New(work) = begin(&session, &target, request.clone()).unwrap()
+        else {
+            panic!("expected first job")
+        };
+        let other = dir.path().join("other.tif");
+        assert!(begin(&session, &other, request.clone()).is_err());
+        work.run().unwrap();
+        assert!(matches!(
+            begin(&session, &target, request.clone()).unwrap(),
+            BeginRasterDelivery::Previous(RasterDeliveryReceipt::PreviousJob {
+                state_name: crate::JobState::Completed,
+                ..
+            })
+        ));
+        assert!(begin(&session, &other, request.clone()).is_err());
+        assert!(!other.exists());
+        let before = std::fs::read(&target).unwrap();
+        let second = PrepareRasterRequest {
+            replace: Some(id),
+            operation_id: ResultId::new_v4(),
+            expected_revision: session.revision(),
+            ..r
+        };
+        let stage = prepare(&session, second);
+        let digest = stage.preview().preview_digest.clone();
+        session.commit_prepared_raster(stage, &digest).unwrap();
+        assert!(begin(&session, &target, request).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), before);
+        let foreign = crate::JobRequest {
+            idempotency_key: Some("import-key".into()),
+            label: None,
+        };
+        let JobTicket::New(import) = session
+            .register_job(crate::JobSpec::import(
+                "data.vector.import",
+                foreign.clone(),
+            ))
+            .unwrap()
+        else {
+            panic!("new import")
+        };
+        import.finish(Ok(()), vec![], None).unwrap();
+        assert!(begin(&session, &other, foreign).is_err());
+        assert!(!other.exists());
+    }
+    #[test]
     fn raster_analysis_capabilities_preview_apply_export_and_retry() {
         use crate::{InvokeRequest, Outcome};
         use serde_json::{Value, json};

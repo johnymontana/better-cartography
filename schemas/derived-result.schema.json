@@ -1779,16 +1779,6 @@
             "null"
           ]
         },
-        "selection": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DerivedSelection"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "output_layer": {
           "type": [
             "string",

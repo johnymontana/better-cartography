@@ -140,6 +140,7 @@ fn record(id: &str, state: JobState, key: Option<&str>) -> JobRecord {
         id: JobId::from_raw(id),
         kind: JobKind::Export,
         operation_id: Some("export.raster.run".into()),
+        request_sha256: None,
         idempotency_key: key.map(str::to_string),
         label: "Export map.png".into(),
         state,

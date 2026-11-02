@@ -237,6 +237,9 @@ pub struct JobRecord {
     /// for a canvas terrain render.
     pub operation_id: Option<String>,
     pub idempotency_key: Option<String>,
+    /// A bound filesystem effect can only replay the same reviewed request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) request_sha256: Option<String>,
     pub label: String,
     pub state: JobState,
     pub cancel_requested: bool,
@@ -344,6 +347,7 @@ impl JobInspection {
                 kind: record.kind,
                 operation_id: record.operation_id.as_ref().map(|s| clipped(s, 128)),
                 idempotency_key: None,
+                request_sha256: None,
                 label: clipped(&record.label, 512),
                 state: record.state,
                 cancel_requested: record.cancel_requested,
@@ -380,6 +384,7 @@ pub struct JobSpec {
     pub kind: JobKind,
     pub operation_id: Option<&'static str>,
     pub request: JobRequest,
+    pub(crate) request_sha256: Option<String>,
     pub label: String,
     /// Called (outside the registry lock) when cancel is acknowledged, to
     /// stop the work: an export's control, a terrain read control.
@@ -395,6 +400,12 @@ pub struct JobSpec {
 }
 
 impl JobSpec {
+    pub(crate) fn verify_replay(&self, record: &JobRecord) -> Result<(), SessionError> {
+        if self.request_sha256 != record.request_sha256 {
+            return Err(SessionError::JobRefused {reason:"This job key already belongs to a different operation, result generation or destination. Choose a new key for another export.".into()});
+        }
+        Ok(())
+    }
     fn with(kind: JobKind, operation_id: Option<&'static str>, request: JobRequest) -> Self {
         let label = request
             .label
@@ -404,6 +415,7 @@ impl JobSpec {
             kind,
             operation_id,
             request,
+            request_sha256: None,
             label,
             on_cancel: None,
             inline: false,
@@ -1446,6 +1458,7 @@ impl JobRegistry {
         if let Some(key) = &spec.request.idempotency_key
             && let Some(record) = self.journaled_key(key)
         {
+            spec.verify_replay(&record)?;
             return Ok(JobTicket::Existing(record));
         }
         let ticket = {
@@ -1466,6 +1479,7 @@ impl JobRegistry {
                     .values()
                     .find(|e| e.record.idempotency_key.as_deref() == Some(key))
             {
+                spec.verify_replay(&entry.record)?;
                 return Ok(JobTicket::Existing(entry.record.clone()));
             }
             struct OwnerLease(Option<Arc<JobHookRegistration>>);
@@ -1534,6 +1548,7 @@ impl JobRegistry {
                 kind: spec.kind,
                 operation_id: spec.operation_id.map(str::to_string),
                 idempotency_key: spec.request.idempotency_key,
+                request_sha256: spec.request_sha256,
                 label: spec.label,
                 state: JobState::Queued,
                 cancel_requested: false,
@@ -2191,6 +2206,7 @@ impl JobRegistry {
                             kind: JobKind::TerrainRender,
                             operation_id: None,
                             idempotency_key: None,
+                            request_sha256: None,
                             label: spec.label,
                             state: JobState::Queued,
                             cancel_requested: false,

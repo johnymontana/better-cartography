@@ -89,6 +89,14 @@ fn check_target(path: &Path, source: Option<&Path>) -> Result<(), SessionError> 
     Ok(())
 }
 
+fn previous(record: JobRecord) -> BeginRasterDelivery {
+    BeginRasterDelivery::Previous(RasterDeliveryReceipt::PreviousJob {
+        id: record.id.to_string(),
+        state_name: record.state,
+        diagnostic: record.diagnostic,
+    })
+}
+
 impl Session {
     pub fn begin_raster_delivery(
         &self,
@@ -115,6 +123,25 @@ impl Session {
         let DerivedStorage::File { file } = &r.outputs[0].storage else {
             return Err(err("The saved grid has no file"));
         };
+        let cancel = control.clone();
+        let mut spec = JobSpec::export_to("data.raster.export", &path, request)
+            .on_cancel(move || cancel.cancel());
+        if let Some(key) = &spec.request.idempotency_key {
+            // Include the complete freeze and exact absolute target. Do not claim an
+            // old successful external effect for another target, even if it has
+            // the same filename or its expected output bytes happen to match.
+            spec.request_sha256 = Some(result::signature(&(
+                self.document_id(),
+                id,
+                r.run_id,
+                &file.sha256,
+                &path,
+            ))?);
+            if let Some(old) = self.jobs().existing_key(key) {
+                spec.verify_replay(&old)?;
+                return Ok(previous(old));
+            }
+        }
         let input = self
             .snapshot_raster_input(RasterInput {
                 layer: r.recipe.sources[0].layer_id,
@@ -130,24 +157,13 @@ impl Session {
             .ok_or_else(|| err("The stored grid is unavailable"))?;
         let owner = self.agent_export_binding();
         let read = self.terrain_read_guard()?.register(&control)?;
-        let cancel = control.clone();
-        let mut spec = JobSpec::export_to("data.raster.export", &path, request)
-            .on_cancel(move || cancel.cancel());
         if inline {
             spec = spec.run_inline();
         }
         let job =
             match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
                 JobTicket::New(handle) => handle,
-                JobTicket::Existing(r) => {
-                    return Ok(BeginRasterDelivery::Previous(
-                        RasterDeliveryReceipt::PreviousJob {
-                            id: r.id.to_string(),
-                            state_name: r.state,
-                            diagnostic: r.diagnostic,
-                        },
-                    ));
-                }
+                JobTicket::Existing(r) => return Ok(previous(r)),
             };
         Ok(BeginRasterDelivery::New(Box::new(RasterDelivery {
             id,

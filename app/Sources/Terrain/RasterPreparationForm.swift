@@ -320,8 +320,15 @@ struct RasterPreparationForm: View {
                 }
             }
             if !model.message.isEmpty { Text(model.message).textSelection(.enabled) }
+        }
+    }
+}
+
+struct RasterPreparationReview: View {
+    @Bindable var model: RasterPreparationModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let p = model.preview {
-                Divider()
                 let record = p.result.recipe.parameters.record
                 Text("Review prepared grid").font(.headline)
                 Text(RasterPreparationModel.space(record.input)).font(.caption)
@@ -339,6 +346,8 @@ struct RasterPreparationForm: View {
                     Button(model.savedId.isEmpty ? "Add to Map" : "Refresh Prepared Raster") { model.accept() }.disabled(model.document.isLocked)
                     Button("Discard Preview") { model.invalidate() }
                 }
+            } else {
+                Text(model.status.isEmpty ? "Prepare a preview to review the grid and check how many cells contain data." : "Saved raster · " + model.status)
             }
         }
     }

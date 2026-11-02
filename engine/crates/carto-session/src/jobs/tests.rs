@@ -123,6 +123,7 @@ fn prepared_registration_moves_large_metadata_and_events_without_copying_at_publ
         id: JobId::new(),
         kind: JobKind::Import,
         operation_id: Some("data.raster.import".into()),
+        request_sha256: None,
         idempotency_key: Some(key),
         label,
         state: JobState::Queued,

@@ -234,6 +234,8 @@ private struct TerrainRecipeReview: View {
                     Text("Recipe results").font(.headline)
                     if workspace.recipe == .surface {
                         TerrainSurfaceRecipeResults(model: workspace.surface)
+                    } else if workspace.recipe == .prepareRaster {
+                        RasterPreparationReview(model: workspace.rasterPreparation)
                     } else if workspace.recipe == .extract {
                         Text("Choose a stable identifier such as a GNIS feature ID. Review the changes before adding or refreshing the result.")
                     } else if workspace.recipe == .settings {

@@ -18,8 +18,7 @@ private struct ResultSummaryInfo: Decodable, Identifiable, Sendable {
     let result_id: String
     let name: String
     let source: String
-    let source_key: String?
-    let operation: String
+    let source_key: String
     let records: UInt64
     var id: String { result_id }
 }
@@ -93,7 +92,7 @@ final class SpatialResultModel {
     @discardableResult func reload() -> Task<Void, Never>? {
         retire()
         do {
-            saved = try decodeResult([ResultSummaryInfo].self, document.engine.listAnalysisResults()).filter { $0.operation == "extract_by_key_v1" }
+            saved = try decodeResult([ResultSummaryInfo].self, document.engine.listAnalysisResults())
             let eligible = document.state.layers.filter { $0.kind == "vector" }
             if source.isEmpty {
                 source = eligible.first(where: { $0.id == document.state.selectedLayerID })?.id ?? eligible.first?.id ?? ""
@@ -107,7 +106,7 @@ final class SpatialResultModel {
         if let result = saved.first(where: { $0.id == id }) {
             source = result.source
             name = result.name
-            key = result.source_key ?? ""
+            key = result.source_key
         }
         return loadSource()
     }
