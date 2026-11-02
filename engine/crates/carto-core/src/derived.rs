@@ -22,12 +22,18 @@ pub enum DerivedSelection {
         values: Vec<String>,
     },
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DerivedOperation {
     ExtractByKeyV1 {
         key_column: String,
         selection: DerivedSelection,
+    },
+    /// One output row per source key, including reconstructed collections and collapsed members.
+    RepairLineworkV1 {
+        key_column: String,
+        coverage_gap_width: Option<f64>,
+        geos_version: String,
     },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -140,15 +146,33 @@ impl DerivedStorage {
     }
 }
 impl DerivedOperation {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn key_column(&self) -> &str {
         match self {
-            Self::ExtractByKeyV1 {
-                key_column,
-                selection,
+            Self::ExtractByKeyV1 { key_column, .. } | Self::RepairLineworkV1 { key_column, .. } => {
+                key_column
+            }
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if !printable(self.key_column(), 256) || self.key_column().eq_ignore_ascii_case("rowid") {
+            return Err("Choose a persistent attribute for the source key".into());
+        }
+        match self {
+            Self::RepairLineworkV1 {
+                coverage_gap_width,
+                geos_version,
+                ..
             } => {
-                if !printable(key_column, 256) || key_column.eq_ignore_ascii_case("rowid") {
-                    return Err("choose a persistent attribute for the source key".into());
+                if !printable(geos_version, 128)
+                    || coverage_gap_width.is_some_and(|n| !n.is_finite() || n < 0.)
+                {
+                    return Err(
+                        "Repair requires a GEOS version and a finite nonnegative gap width".into(),
+                    );
                 }
+                Ok(())
+            }
+            Self::ExtractByKeyV1 { selection, .. } => {
                 if let DerivedSelection::Keys { values } = selection
                     && (values.is_empty()
                         || values.len() > MAX_FEATURE_KEYS
@@ -195,7 +219,7 @@ impl DerivedResult {
             }
         }
         match &self.recipe.parameters {
-            DerivedOperation::ExtractByKeyV1 { .. } => {
+            DerivedOperation::ExtractByKeyV1 { .. } | DerivedOperation::RepairLineworkV1 { .. } => {
                 let input = result_table(self.run_id, "input");
                 let output = result_table(self.run_id, "output");
                 let edges = result_table(self.run_id, "edges");
@@ -207,7 +231,10 @@ impl DerivedResult {
                     || !matches!(&self.outputs[0].storage,DerivedStorage::Table{table} if table==&output)
                     || !matches!(&self.outputs[0].lineage,DerivedLineage::FeatureEdges{cardinality:LineageCardinality::OneToOne,edges_table} if edges_table==&edges)
                 {
-                    return Err("Extraction requires its own source, output and one-to-one lineage generations".into());
+                    return Err(
+                        "This operation requires its own input, output and one-to-one source keys"
+                            .into(),
+                    );
                 }
             }
         }

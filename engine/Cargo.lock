@@ -625,6 +625,7 @@ dependencies = [
  "gdal",
  "gdal-sys",
  "geographiclib-rs",
+ "geos-sys",
  "geozero",
  "libc",
  "pkg-config",
@@ -1536,6 +1537,17 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "geos-sys"
+version = "2.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd0fc1bcdc69e16138f10ea038a3ef9f83931eb0d75a903543ca683e8b75d56"
+dependencies = [
+ "libc",
+ "pkg-config",
+ "semver",
 ]
 
 [[package]]

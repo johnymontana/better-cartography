@@ -239,6 +239,7 @@ pub struct ExtractSpec<'a> {
 }
 
 pub struct PreparedExtract {
+    pub geometry_report: Option<crate::geometry_validation::GeometryReport>,
     db: Database,
     pub run_id: ResultId,
     pub estimate: ExtractEstimate,
@@ -372,6 +373,68 @@ pub fn inspect_extract_input(
 /// Execute on a dedicated connection. The single SQL transaction also pins
 /// the read snapshot: intake, estimates, checksums, copied values and lineage
 /// describe identical input bytes.
+/// Examine the same finite, typed physical table admitted by derived operations.
+pub fn inspect_geometry_input(
+    db: Database,
+    table: &str,
+    geometry: &str,
+    key: &str,
+    gap: Option<f64>,
+    control: &TerrainReadControl,
+) -> Result<crate::geometry_validation::GeometryReport, DataError> {
+    check(control)?;
+    db.conn().execute_batch("BEGIN TRANSACTION")?;
+    let _guard = InterruptGuard::new(
+        db.conn(),
+        control.cancellation_token().clone(),
+        "check-geometry-cancel",
+    )
+    .map_err(invalid)?;
+    let source = inspect(&db, table, geometry, key)?;
+    Ok(check_geometry_table(
+        &db,
+        &source.qualified,
+        &quote_ident(key),
+        geometry,
+        gap,
+        false,
+        control,
+    )?
+    .report)
+}
+fn check_geometry_table(
+    db: &Database,
+    table: &str,
+    quoted_key: &str,
+    geometry: &str,
+    gap: Option<f64>,
+    repair: bool,
+    control: &TerrainReadControl,
+) -> Result<crate::geometry_validation::CheckedGeometries, DataError> {
+    use crate::geometry_validation::{MAX_BYTES, MAX_FEATURE_BYTES, MAX_FEATURES};
+    let geom = quote_ident(geometry);
+    let (count, total, largest):(u64,u64,u64) = db.conn().query_row(&format!("SELECT count(*),coalesce(sum(n),0)::UBIGINT,coalesce(max(n),0)::UBIGINT FROM (SELECT system.main.octet_length(system.main.ST_AsWKB({geom})) n FROM {table})"),[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if count > MAX_FEATURES as u64 || total > MAX_BYTES as u64 || largest > MAX_FEATURE_BYTES as u64
+    {
+        return Err(invalid(
+            "Choose a smaller input. Validation supports 8192 features, 512 KiB per geometry and 16 MiB of geometry per run.",
+        ));
+    }
+    let _buffer = control
+        .reserve_bytes(total + count * 600)
+        .map_err(invalid)?;
+    let mut q = db.conn().prepare(&format!(
+        "SELECT {quoted_key}::VARCHAR, system.main.ST_AsWKB({geom}) FROM {table} ORDER BY 1"
+    ))?;
+    let mut cursor = q.query([])?;
+    let mut rows = Vec::with_capacity(count as usize);
+    while let Some(row) = cursor.next()? {
+        check(control)?;
+        rows.push((row.get(0)?, row.get(1)?));
+    }
+    crate::geometry_validation::check_geometries(&rows, gap, repair, control)
+}
+
 pub fn prepare_extract(
     db: Database,
     s: ExtractSpec<'_>,
@@ -381,12 +444,14 @@ pub fn prepare_extract(
     if s.run_id.is_nil() {
         return Err(invalid("Missing materialization identity"));
     }
-    let DerivedOperation::ExtractByKeyV1 {
-        key_column,
-        selection,
-    } = s.operation;
+    let key_column = s.operation.key_column();
+    let selection = match s.operation {
+        DerivedOperation::ExtractByKeyV1 { selection, .. } => selection,
+        DerivedOperation::RepairLineworkV1 { .. } => &DerivedSelection::All,
+    };
     db.conn().execute_batch("BEGIN TRANSACTION")?;
     let mut prepared = PreparedExtract {
+        geometry_report: None,
         db,
         run_id: s.run_id,
         estimate: ExtractEstimate {
@@ -456,6 +521,45 @@ pub fn prepare_extract(
         .join(", ");
     db.conn().execute_batch(&format!("CREATE TABLE {output} AS SELECT edge.fid AS rowid,{output_columns} FROM {input} src JOIN {edges} edge ON src.{key}::VARCHAR=edge.k ORDER BY edge.k; CREATE UNIQUE INDEX {} ON {output}(rowid); CREATE INDEX {} ON {output} USING RTREE({})",quote_ident(&format!("__carto_fid_{}",s.run_id.simple())),quote_ident(&format!("__carto_rtree_{}",s.run_id.simple())),quote_ident(s.geometry)))?;
     check(control)?;
+    if let DerivedOperation::RepairLineworkV1 {
+        coverage_gap_width,
+        geos_version,
+        ..
+    } = s.operation
+    {
+        if geos_version != &crate::geometry_validation::engine_version() {
+            return Err(invalid(
+                "The GEOS engine version changed. Prepare a new repair with the installed algorithm.",
+            ));
+        }
+        let checked = check_geometry_table(
+            db,
+            &input,
+            &key,
+            s.geometry,
+            *coverage_gap_width,
+            true,
+            control,
+        )?;
+        // Update private output only, by the stable original attribute. Every attribute and
+        // original geometry remains in the immutable input. Re-hash the *output* ledger.
+        db.conn().execute_batch(
+            "CREATE TEMP TABLE __carto_geometry_repairs(k VARCHAR PRIMARY KEY,wkb BLOB)",
+        )?;
+        {
+            let mut appender =
+                db.conn()
+                    .appender_to_catalog_and_db("__carto_geometry_repairs", "temp", "main")?;
+            for (source_key, wkb) in checked.replacements {
+                check(control)?;
+                appender.append_row(duckdb::params![source_key, wkb])?;
+            }
+            appender.flush()?;
+        }
+        let geom = quote_ident(s.geometry);
+        db.conn().execute_batch(&format!("UPDATE {output} AS o SET {geom}=system.main.ST_GeomFromWKB(r.wkb) FROM __carto_geometry_repairs r WHERE o.{key}::VARCHAR=r.k; UPDATE {edges} e SET sig=o.hash FROM (SELECT {key}::VARCHAR AS k, {expression} AS hash FROM {output}) o WHERE e.k=o.k"))?;
+        prepared.geometry_report = Some(checked.report);
+    }
     prepared.input_hash = hash_ledger(db, ledger, fields, s.crs, control)?;
     prepared.output_hash = hash_ledger(db, &edges, fields, s.crs, control)?;
     prepared.output_rows =

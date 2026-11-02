@@ -24,13 +24,15 @@ const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 const DERIVED_RESULT_SCHEMA_VERSION: u32 = 18;
-pub const SCHEMA_VERSION: u32 = DERIVED_RESULT_SCHEMA_VERSION;
+const GEOMETRY_REPAIR_SCHEMA_VERSION: u32 = 22;
+pub const SCHEMA_VERSION: u32 = GEOMETRY_REPAIR_SCHEMA_VERSION;
 pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12 and 18";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(REPRESENTATION_SCHEMA_VERSION)
         || version == u64::from(DERIVED_RESULT_SCHEMA_VERSION)
+        || version == u64::from(GEOMETRY_REPAIR_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -162,7 +164,7 @@ impl FromStr for DocumentId {
     {"properties":{"schema_version":{"const":18},"derived_results":{"type":"object","minProperties":1,"maxProperties":4096},"visibility":{"type":"object"},"measurement_policy":{"type":"object"}},"required":["derived_results"]}
 ]))]
 pub struct Project {
-    #[schemars(range(min = 6, max = 18))]
+    #[schemars(range(min = 6, max = 22))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -415,6 +417,9 @@ impl<'de> Deserialize<'de> for Project {
             measurement_policy: wire.measurement_policy,
             derived_results: wire.derived_results,
         };
+        if version < u64::from(GEOMETRY_REPAIR_SCHEMA_VERSION) && project.has_geometry_repair() {
+            return Err(serde::de::Error::custom("GEOS make-valid results require schema 22"));
+        }
         project
             .validate_terrain_storage()
             .map_err(serde::de::Error::custom)?;
@@ -474,7 +479,11 @@ impl Serialize for Project {
 }
 
 impl Project {
+    fn has_geometry_repair(&self) -> bool {
+        self.derived_results.values().any(|r| matches!(r.recipe.parameters, crate::derived::DerivedOperation::RepairLineworkV1 { .. }))
+    }
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.has_geometry_repair() { return GEOMETRY_REPAIR_SCHEMA_VERSION; }
         if !self.derived_results.is_empty() {
             return DERIVED_RESULT_SCHEMA_VERSION;
         }

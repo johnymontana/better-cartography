@@ -9,6 +9,10 @@ license.workspace = true
 carto-core = { workspace = true }
 carto-terrain = { workspace = true }
 sha2 = "0.10"
+# geos-sys selects prebuilt bindings cumulatively. Use the shipped 3.14 ABI.
+geos-sys = { version = "2.0.10", features = [
+    "v3_7_0", "v3_8_0", "v3_9_0", "v3_10_0", "v3_11_0", "v3_12_0", "v3_13_0", "v3_14_0",
+] }
 geographiclib-rs = { version = "0.2", default-features = false }
 url = "2"
 libc = "0.2"
