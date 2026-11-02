@@ -1,11 +1,10 @@
 //! Headless and controlled local intake use the native worker's exact preparation.
+use crate::local_intake::invocation::IntakeCall;
 use crate::{
     Session, SessionError,
     capabilities::registry::{Arguments, Handler, Reply, result_json},
     local_intake::*,
 };
-use carto_terrain::TerrainReadControl;
-use std::path::{Path, PathBuf};
 fn matrix(_: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(
         result_json(&intake_matrix())?,
@@ -18,64 +17,19 @@ fn list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
         "Original local data in this document",
     ))
 }
-fn capture(
-    s: &Session,
-    a: &mut Arguments,
-    id: uuid::Uuid,
-) -> Result<LocalIntakeCapture, SessionError> {
-    let path = a.str("path")?;
-    let scratch = a
-        .opt_str("scratch_directory")?
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let control = TerrainReadControl::new(128 << 20)?;
-    s.capture_local_intake_for(Path::new(&path), &scratch, id, control, true)
+fn run(s: &mut Session, a: &mut Arguments, operation: &'static str) -> Result<Reply, SessionError> {
+    let completion = IntakeCall::capture(s, a, operation, true)?.prepare()?;
+    let (value, summary) = completion.finish(s)?;
+    Ok(Reply::value(value, summary))
 }
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    let source = capture(s, a, uuid::Uuid::new_v4())?
-        .inspect()?
-        .finish_inspection()?;
-    Ok(Reply::value(
-        result_json(&source)?,
-        "Inspected original dataset and sidecars",
-    ))
+    run(s, a, "data.intake.describe")
 }
 fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    run(s, a, false)
+    run(s, a, "data.intake.preview")
 }
 fn import(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    run(s, a, true)
-}
-fn run(s: &mut Session, a: &mut Arguments, apply: bool) -> Result<Reply, SessionError> {
-    let id = a.get("operation_id")?;
-    let selection: LocalSelection = a.get("selection")?;
-    let digest = if apply {
-        Some(a.str("preview_digest")?)
-    } else {
-        None
-    };
-    if let Some(accepted) = &digest {
-        s.check_terrain_write_constraints(&[], crate::constraint_edits::EditIntent::Capability)?;
-        if s.local_intake_applied(id, &selection, accepted)? {
-            let _path = a.str("path")?;
-            let _scratch = a.opt_str("scratch_directory")?;
-            return Ok(Reply::value(
-                id.to_string(),
-                "Local intake was already published",
-            ));
-        }
-    }
-    let prepared = capture(s, a, id)?.inspect()?.prepare(selection)?;
-    match digest {
-        Some(digest) => Ok(Reply::value(
-            s.commit_local_intake(prepared, &digest)?.to_string(),
-            "Published local intake",
-        )),
-        None => Ok(Reply::value(
-            result_json(&prepared.finish_review()?)?,
-            "Prepared selected source outputs",
-        )),
-    }
+    run(s, a, "data.intake.import")
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.intake.get_matrix", matrix),

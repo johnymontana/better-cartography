@@ -1019,6 +1019,9 @@ const SAFE_ACTIONS: &[&str] = &[
 /// External job completion needs its own staged/owned publication contract;
 /// queue/start admission by itself does not prove the filesystem effect safe.
 const SAFE_JOBS: &[&str] = &[
+    "data.intake.describe",
+    "data.intake.preview",
+    "data.intake.import",
     // Private table staging registers the shared cancellation token before reading.
     // Apply resolves its output protection and enters the History publication gate.
     "data.result.preview",

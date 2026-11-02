@@ -1,5 +1,7 @@
 //! Prepare a local source collection off the document lock, then admit its
 //! selected map layers and attribute tables in one ordinary History change.
+pub(crate) mod invocation;
+
 use crate::{
     JobHandle, JobSpec, JobTicket, Session, SessionError, TerrainAssetStore,
     derived_result::{ResultLease, StagedDatabase, StagedEdit, StagedResult, StagedResultAssets},
@@ -100,7 +102,7 @@ impl Session {
         id: Uuid,
         ctl: TerrainReadControl,
     ) -> Result<LocalIntakeCapture, SessionError> {
-        self.capture_local_intake_for(path, scratch, id, ctl, false)
+        self.capture_local_intake_for(path, scratch, id, ctl, false, "data.intake.import")
     }
     pub(crate) fn capture_local_intake_for(
         &self,
@@ -109,13 +111,14 @@ impl Session {
         id: Uuid,
         ctl: TerrainReadControl,
         inline: bool,
+        operation: &'static str,
     ) -> Result<LocalIntakeCapture, SessionError> {
         if id.is_nil() {
             return Err(error("Missing local intake identity"));
         }
         let lease = Arc::new(self.capture_result_inspection_lease(vec![], ctl.clone())?);
         let stop = lease.clone();
-        let spec = JobSpec::import("data.intake.import", Default::default())
+        let spec = JobSpec::import(operation, Default::default())
             .labelled("Import local dataset")
             .on_cancel(move || stop.cancel());
         let spec = if inline { spec.run_inline() } else { spec };

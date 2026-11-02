@@ -199,3 +199,95 @@ fn controlled_local_intake_inspects_and_publishes_reviewed_originals() {
         2
     );
 }
+
+#[test]
+fn agent_local_intake_runs_off_lock_and_gates_stop_close_and_stale_publication() {
+    use crate::{AgentRunControl, InvokeRequest, Outcome, PreparedInvocation};
+    use serde_json::{Value, json};
+    fn worker(
+        s: &mut Session,
+        run: &AgentRunControl,
+        op: &str,
+        args: Value,
+    ) -> Box<crate::analysis_invocation::AnalysisInvocation> {
+        let mut request = InvokeRequest::new(op, args);
+        let mut response = s.prepare_agent_invocation(run, request.clone());
+        if let PreparedInvocation::Complete(v) = response {
+            let Outcome::NeedsApproval { approval_id, .. } = v.into_outcome() else {
+                panic!("expected approval or detached work for {op}")
+            };
+            s.grant_approval(&approval_id).unwrap();
+            request.approval_id = Some(approval_id);
+            response = s.prepare_agent_invocation(run, request);
+        }
+        let PreparedInvocation::Analysis(work) = response else {
+            panic!("expected detached work for {op}")
+        };
+        work
+    }
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("observations.csv");
+    fs::write(&path, "code,name\n0012,First\n0045,Second\n").unwrap();
+    for case in ["publish", "stop", "close", "revise"] {
+        let mut s = Session::new("Local intake owner");
+        let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let args = json!({"path":path,"scratch_directory":d.path()});
+        let inspect = worker(&mut s, &run, "data.intake.describe", args.clone())
+            .run()
+            .unwrap_or_else(|e| panic!("{}", e.to_json()))
+            .finish(&mut s);
+        let Outcome::Success {
+            result: inspection, ..
+        } = inspect.into_outcome()
+        else {
+            panic!("inspection was not delivered")
+        };
+        let id = Uuid::new_v4();
+        let mut args = json!({"path":path,"scratch_directory":d.path(),"operation_id":id,
+            "selection":{"name":"Intake","expected_snapshot_sha256":inspection["snapshot_sha256"],
+                "outputs":[{"kind":"table","name":"Observations","selection":{"member":"observations.csv","layer":"observations","geometry":{"type":"attribute_table"}}}]}});
+        let review = worker(&mut s, &run, "data.intake.preview", args.clone())
+            .run()
+            .unwrap_or_else(|e| panic!("{}", e.to_json()))
+            .finish(&mut s);
+        let Outcome::Success { result: review, .. } = review.into_outcome() else {
+            panic!("preview was not delivered")
+        };
+        args["preview_digest"] = review["digest"].clone();
+        let staged = worker(&mut s, &run, "data.intake.import", args)
+            .run()
+            .unwrap_or_else(|e| panic!("{}", e.to_json()));
+        assert!(!s.can_undo());
+        assert!(s.database().is_none());
+        match case {
+            "stop" => {
+                run.stop();
+            }
+            "close" => s.agent_document_control().invalidate(),
+            "revise" => {
+                s.add_page(serde_json::from_value(json!({"size_pt":[100,100]})).unwrap())
+                    .unwrap();
+            }
+            _ => {}
+        };
+        let revision = s.revision();
+        let outcome = staged.finish(&mut s).into_outcome();
+        if case == "publish" {
+            assert!(matches!(outcome, Outcome::Success { .. }));
+            assert_eq!(s.revision(), revision + 1);
+            assert!(s.project.local_intakes.contains_key(&id));
+            s.undo().unwrap();
+            assert!(s.project.local_intakes.is_empty());
+        } else {
+            assert!(matches!(
+                (case, outcome),
+                ("stop", Outcome::Cancelled { .. })
+                    | ("close", Outcome::Denied { .. })
+                    | ("revise", Outcome::StaleRevision { .. })
+            ));
+            assert_eq!(s.revision(), revision);
+            assert!(s.project.local_intakes.is_empty());
+            assert!(s.database().is_none());
+        }
+    }
+}

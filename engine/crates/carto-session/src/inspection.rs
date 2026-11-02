@@ -219,17 +219,20 @@ impl Session {
         }
         if matches!(
             row.id,
-            "data.result.preview"
+            "data.intake.describe"
+                | "data.intake.preview"
+                | "data.intake.import"
+                | "data.result.preview"
                 | "data.result.apply"
                 | "data.result.check"
                 | "data.result.check_estimate"
         ) {
-            return match self.prepare_extract_invocation(
-                row,
-                request.clone(),
-                &mut arguments,
-                registry,
-            ) {
+            let work = if row.id.starts_with("data.intake.") {
+                self.prepare_intake_invocation(row, request.clone(), &mut arguments, registry)
+            } else {
+                self.prepare_extract_invocation(row, request.clone(), &mut arguments, registry)
+            };
+            return match work {
                 Ok(work) => PreparedInvocation::Analysis(Box::new(work)),
                 Err(err) => PreparedInvocation::Complete(
                     match arguments.take_decode_problem() {
