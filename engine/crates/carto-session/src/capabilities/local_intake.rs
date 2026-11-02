@@ -83,7 +83,13 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["controlled_local_intake_inspects_and_publishes_reviewed_originals"],
         bindings: Bindings {
             session: &["Session.capture_local_intake"],
-            ffi: &["LocalIntakeOperation.inspect"],
+            ffi: &[
+                "Engine.begin_local_intake",
+                "LocalIntakeOperation.job_id",
+                "LocalIntakeOperation.inspect",
+                "InspectedLocalData.report_json",
+                "LocalIntakeOperation.discard",
+            ],
             cli: &["capability invoke"],
             native: &["MapDocument.showLocalIntake", "LocalIntakeSheet"],
         },
@@ -134,7 +140,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["controlled_local_intake_inspects_and_publishes_reviewed_originals"],
         bindings: Bindings {
             session: &["Session.capture_local_intake"],
-            ffi: &["InspectedLocalData.prepare"],
+            ffi: &[
+                "InspectedLocalData.prepare",
+                "InspectedLocalData.discard",
+                "PreparedLocalData.review_json",
+                "PreparedLocalData.discard",
+            ],
             cli: &["capability invoke"],
             native: &["LocalIntakeSheet"],
         },
