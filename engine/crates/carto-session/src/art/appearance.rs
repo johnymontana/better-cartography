@@ -683,6 +683,11 @@ mod tests {
                 },
             )
             .unwrap();
+        s.set_measurement_policy(
+            s.revision(),
+            carto_core::measurement::MeasurementPolicy::default(),
+        )
+        .unwrap();
         let value = serde_json::to_value(&s.project).unwrap();
         assert_eq!(value["schema_version"], 15);
         assert_eq!(
@@ -691,7 +696,7 @@ mod tests {
                 .schema_version,
             15
         );
-        for version in [6, 7, 8, 14, 16] {
+        for version in [6, 7, 8, 9, 14, 16] {
             let mut under = value.clone();
             under["schema_version"] = version.into();
             assert!(
@@ -700,11 +705,11 @@ mod tests {
             );
         }
         assert!(s.art_appearance_remove(&art, &slot.id.to_string()).unwrap());
-        assert_eq!(s.project.schema_version, 6);
+        assert_eq!(s.project.schema_version, 9);
         s.undo().unwrap();
         assert_eq!(s.project.schema_version, 15);
         s.redo().unwrap();
-        assert_eq!(s.project.schema_version, 6);
+        assert_eq!(s.project.schema_version, 9);
     }
 
     #[test]
