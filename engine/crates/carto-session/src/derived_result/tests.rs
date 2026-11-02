@@ -302,20 +302,51 @@ fn source_inspection_aborts_on_document_close() {
     ));
 }
 
+fn controlled_analysis(
+    session: &mut Session,
+    run: &crate::AgentRunControl,
+    request: crate::InvokeRequest,
+) -> crate::analysis_invocation::AnalysisInvocation {
+    use crate::{InvokeRequest, Outcome, PreparedInvocation};
+    let call = session.prepare_agent_invocation(run, request.clone());
+    let call = match call {
+        PreparedInvocation::Complete(value) => {
+            let Outcome::NeedsApproval { approval_id, .. } = value.into_outcome() else {
+                panic!("expected a new approval or a worker")
+            };
+            session.grant_agent_approval(run, &approval_id).unwrap();
+            session.prepare_agent_invocation(
+                run,
+                InvokeRequest {
+                    approval_id: Some(approval_id),
+                    ..request
+                },
+            )
+        }
+        work => work,
+    };
+    let PreparedInvocation::Analysis(work) = call else {
+        panic!("expected off-lock analysis")
+    };
+    *work
+}
+
 #[test]
 fn repair_materializes_valid_geometry_and_retains_source_identity() {
     use crate::{InvokeRequest, Outcome};
     use serde_json::{Value, json};
     fn invoke(s: &mut Session, name: &str, arguments: Value) -> Value {
         let req = InvokeRequest::new(name, arguments);
-        let mut out = s.invoke(req.clone());
-        if let Outcome::NeedsApproval { approval_id, .. } = out {
-            s.grant_approval(&approval_id).unwrap();
-            out = s.invoke(InvokeRequest {
-                approval_id: Some(approval_id),
-                ..req
-            });
-        }
+        let out = if name == "data.geometry.set_view" {
+            s.invoke(req)
+        } else {
+            let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+            controlled_analysis(s, &run, req)
+                .run()
+                .unwrap_or_else(|e| panic!("{name}: {}", e.to_json()))
+                .finish(s)
+                .into_outcome()
+        };
         let Outcome::Success { result, .. } = out else {
             panic!("{name}: {}", out.to_json())
         };
@@ -386,6 +417,34 @@ fn repair_materializes_valid_geometry_and_retains_source_identity() {
     );
     assert!(s.inspect_results().is_empty());
     let args = json!({"request":request,"preview_digest":preview["preview_digest"]});
+    // Stage a second, independently identified repair, then stop its owning run.
+    let stopped_request = RepairGeometryRequest {
+        operation_id: ResultId::new_v4(),
+        ..request.clone()
+    };
+    let stopped_preview = invoke(
+        &mut s,
+        "data.geometry.preview_repair",
+        json!({"request":stopped_request}),
+    );
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let apply = InvokeRequest::new(
+        "data.geometry.apply_repair",
+        json!({
+            "request":stopped_request, "preview_digest":stopped_preview["preview"]["preview_digest"]
+        }),
+    );
+    let revision = s.revision();
+    let staged = controlled_analysis(&mut s, &run, apply)
+        .run()
+        .unwrap_or_else(|e| panic!("{}", e.to_json()));
+    run.stop();
+    assert!(matches!(
+        staged.finish(&mut s).outcome(),
+        Outcome::Cancelled { .. }
+    ));
+    assert_eq!(s.revision(), revision);
+    assert!(s.inspect_results().is_empty());
     let receipt = invoke(&mut s, "data.geometry.apply_repair", args.clone());
     let saved = s.revision();
     assert_eq!(invoke(&mut s, "data.geometry.apply_repair", args), receipt);
@@ -459,30 +518,7 @@ fn controlled_analysis_stages_off_lock_and_rechecks_run_revision_and_approval() 
         .begin_agent_run(&session.document_id().to_string())
         .unwrap();
     let preview = InvokeRequest::new("data.result.preview", json!({"request":request}));
-    let prepared = |session: &mut Session, request: InvokeRequest| {
-        let call = session.prepare_agent_invocation(&run, request.clone());
-        let call = match call {
-            PreparedInvocation::Complete(value) => {
-                let Outcome::NeedsApproval { approval_id, .. } = value.into_outcome() else {
-                    panic!("expected a new approval or a worker")
-                };
-                session.grant_approval(&approval_id).unwrap();
-                session.prepare_agent_invocation(
-                    &run,
-                    InvokeRequest {
-                        approval_id: Some(approval_id),
-                        ..request
-                    },
-                )
-            }
-            work => work,
-        };
-        let PreparedInvocation::Analysis(work) = call else {
-            panic!("expected off-lock analysis")
-        };
-        work
-    };
-    let worker = prepared(&mut session, preview.clone());
+    let worker = controlled_analysis(&mut session, &run, preview.clone());
     let staged = worker.run().unwrap_or_else(|e| panic!("{}", e.to_json()));
     let value = staged.finish(&mut session).into_outcome();
     let Outcome::Success { result, .. } = value else {
@@ -492,7 +528,7 @@ fn controlled_analysis_stages_off_lock_and_rechecks_run_revision_and_approval() 
         "data.result.apply",
         json!({"request":request,"preview_digest":result["preview"]["preview_digest"]}),
     );
-    let worker = prepared(&mut session, apply);
+    let worker = controlled_analysis(&mut session, &run, apply);
     let staged = worker.run().unwrap_or_else(|e| panic!("{}", e.to_json()));
     run.stop();
     assert!(matches!(

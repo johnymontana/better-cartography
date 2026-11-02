@@ -26,28 +26,34 @@ impl ExtractCall {
         operation: &str,
         inline: bool,
     ) -> Result<Self, SessionError> {
-        let apply = matches!(operation,"data.result.apply" | "data.geometry.apply_repair");
+        let apply = matches!(
+            operation,
+            "data.result.apply" | "data.geometry.apply_repair"
+        );
         let accepted = apply.then(|| args.str("preview_digest")).transpose()?;
-        let check = |source: LayerId, replace: Option<ResultId>| -> Result<(),SessionError> {
+        let check = |source: LayerId, replace: Option<ResultId>| -> Result<(), SessionError> {
             if apply {
                 let mut targets = vec![source];
-                if let Some(old)=replace.and_then(|id| session.project.derived_results.get(&id)) {
-                    targets.extend(old.outputs.iter().filter_map(|o|o.layer_id));
+                if let Some(old) = replace.and_then(|id| session.project.derived_results.get(&id)) {
+                    targets.extend(old.outputs.iter().filter_map(|o| o.layer_id));
                 }
-                session.check_terrain_write_constraints(&targets,crate::constraint_edits::EditIntent::Capability)?;
+                session.check_terrain_write_constraints(
+                    &targets,
+                    crate::constraint_edits::EditIntent::Capability,
+                )?;
             }
             Ok(())
         };
-        let begin=match operation {
-            "data.geometry.preview_repair"|"data.geometry.apply_repair" => {
-                let spec:RepairGeometryRequest = args.get("request")?;
-                check(spec.source,spec.replace)?;
-                session.begin_geometry_repair(spec,!apply,inline)?
+        let begin = match operation {
+            "data.geometry.preview_repair" | "data.geometry.apply_repair" => {
+                let spec: RepairGeometryRequest = args.get("request")?;
+                check(spec.source, spec.replace)?;
+                session.begin_geometry_repair(spec, !apply, inline)?
             }
             _ => {
-                let spec:ExtractResultRequest = args.get("request")?;
-                check(spec.source,spec.replace)?;
-                session.begin_extract_for(spec,!apply,inline)?
+                let spec: ExtractResultRequest = args.get("request")?;
+                check(spec.source, spec.replace)?;
+                session.begin_extract_for(spec, !apply, inline)?
             }
         };
         Ok(Self { begin, accepted })
@@ -111,11 +117,23 @@ impl Session {
         match row.id {
             "data.geometry.check" => {
                 let snapshot = self.snapshot_extract_table(args.get("source")?)?;
-                let key=args.str("key_column")?;
-                let gap=args.opt_f64("coverage_gap_width")?;
-                Ok(AnalysisInvocation::new(self,row,request,registry,
-                    move || snapshot.inspect_geometry(&key,gap,&TerrainReadControl::new(256 <<20)?),
-                    |_,report|Ok((result_json(&report)?,"Inspected individual geometries and requested coverage"))))
+                let key = args.str("key_column")?;
+                let gap = args.opt_f64("coverage_gap_width")?;
+                Ok(AnalysisInvocation::new(
+                    self,
+                    row,
+                    request,
+                    registry,
+                    move || {
+                        snapshot.inspect_geometry(&key, gap, &TerrainReadControl::new(256 << 20)?)
+                    },
+                    |_, report| {
+                        Ok((
+                            result_json(&report)?,
+                            "Inspected individual geometries and requested coverage",
+                        ))
+                    },
+                ))
             }
             "data.result.check" => {
                 let snapshot = self.snapshot_result_status(args.get("result_id")?)?;

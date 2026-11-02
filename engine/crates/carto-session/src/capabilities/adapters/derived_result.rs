@@ -60,14 +60,22 @@ fn locate(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         "Framed the diagnostic location",
     ))
 }
-fn preview(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.result.preview") }
-fn apply(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.result.apply") }
-fn repair_preview(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.geometry.preview_repair") }
-fn repair_apply(s: &mut Session,a:&mut Arguments)->Result<Reply,SessionError>{ run(s,a,"data.geometry.apply_repair") }
-fn run(s:&mut Session,args:&mut Arguments,operation:&str)->Result<Reply,SessionError>{
-    let call=invocation::ExtractCall::capture(s,args,operation,true)?;
-    let (result,label)=call.prepare()?.finish(s)?;
-    Ok(Reply::value(result,label))
+fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    run(s, a, "data.result.preview")
+}
+fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    run(s, a, "data.result.apply")
+}
+fn repair_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    run(s, a, "data.geometry.preview_repair")
+}
+fn repair_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    run(s, a, "data.geometry.apply_repair")
+}
+fn run(s: &mut Session, args: &mut Arguments, operation: &str) -> Result<Reply, SessionError> {
+    let call = invocation::ExtractCall::capture(s, args, operation, true)?;
+    let (result, label) = call.prepare()?.finish(s)?;
+    Ok(Reply::value(result, label))
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.geometry.check", geometry_inspect),
