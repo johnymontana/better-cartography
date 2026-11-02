@@ -15,17 +15,13 @@ struct LayoutTextOverlay: View {
             let font = max(1, min(draft.sizePt * geometry.scale, 512))
             let anchor = geometry.viewPoint(draft.anchor)
             let box = draft.box.map(geometry.viewRect)
-            // A point-text anchor is a baseline. An area starts at the
-            // corner of its frame. Leave room to type even in tiny frames.
-            let x = min(max(0, anchor.x), max(0, canvas.width - 1))
-            let y = min(max(0, anchor.y - (box == nil ? font : 0)), max(0, canvas.height - 48))
-            let width = max(1, min(box?.width ?? 250, canvas.width - x))
-            let height = min(max(48, box?.height ?? (font * 3)), max(48, canvas.height - y))
+            let drawn = draft.artID.flatMap { id in model.pageItems.first { $0.id == id } }.map { geometry.viewRect($0.bounds) }
+            let bounds = Self.editorBounds(anchor: anchor, box: box, drawn: drawn, font: font, canvas: canvas)
             LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font, typography: model.typographyTarget()?.record)
                 .id(draft.id)
-                .frame(width: width, height: height)
+                .frame(width: bounds.width, height: bounds.height)
                 .overlay { RoundedRectangle(cornerRadius: 2).stroke(Color.accentColor).allowsHitTesting(false) }
-                .offset(x: x, y: y)
+                .offset(x: bounds.minX, y: bounds.minY)
         } else if let press = model.textPress, press.pageID == page.id {
             let rect = geometry.viewRect(press.bounds)
             Rectangle().strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [4, 2]))
@@ -33,6 +29,20 @@ struct LayoutTextOverlay: View {
                 .offset(x: rect.minX, y: rect.minY)
                 .allowsHitTesting(false)
         }
+    }
+    /// A point title may grow immediately after a font or range edit. Cover its
+    /// entire committed drawing while TextKit owns the caret. Preserve an area
+    /// text's authored width so its line breaks remain stable.
+    static func editorBounds(anchor: CGPoint, box: CGRect?, drawn: CGRect?, font: CGFloat, canvas: CGSize) -> CGRect {
+        var frame = CGRect(x: anchor.x, y: anchor.y - (box == nil ? font : 0),
+                           width: box?.width ?? 250, height: max(48, box?.height ?? font * 3))
+        if box == nil, let drawn, !drawn.isEmpty {
+            frame = frame.union(drawn.insetBy(dx: -4, dy: -3))
+        }
+        let x = min(max(0, frame.minX), max(0, canvas.width - 1))
+        let y = min(max(0, frame.minY), max(0, canvas.height - 48))
+        return CGRect(x: x, y: y, width: max(1, min(frame.maxX - x, canvas.width - x)),
+                      height: max(48, min(frame.maxY - y, canvas.height - y)))
     }
 }
 

@@ -29,7 +29,7 @@ struct LayoutTextStylesLibrary: View {
                 }.disabled(removing)
                 if let entry = library.styles.first(where: { $0.id == choice }) {
                     let children = library.children(of: entry)
-                    Text("\(entry.text_count) text blocks · \(entry.run_count) runs · \(children.count) derived styles")
+                    Text("\(entry.text_count) text block\(entry.text_count == 1 ? "" : "s") · \(entry.run_count) run\(entry.run_count == 1 ? "" : "s") · \(children.count) derived style\(children.count == 1 ? "" : "s")")
                         .font(.callout).foregroundStyle(.secondary)
                     if removing {
                         Text("Choose a replacement for all users and derived styles, or cancel.")

@@ -22,9 +22,13 @@ struct LayoutTypographyTests {
         let content = "🗺️ Northern Peaks"
         let spec: JSONValue = .object(["at_pt":.array([.integer(50),.integer(70)]), "content":.string(content),
                                        "font":.object(["family":.string("Georgia"),"size_pt":.integer(32)])])
-        let added = try JSONValue.parse(document.engine.artAddText(pageId: page.id, specJson: spec.jsonText))
+        let added = try step {
+            let added = try JSONValue.parse(document.engine.artAddText(pageId: page.id, specJson: spec.jsonText))
+            _ = try document.engine.textStyleAdd(specJson: #"{"name":"Heading","kind":"character","size_pt":52,"weight":600}"#)
+            document.consumeNativeHistory()
+            return added
+        }
         let id = try #require(added.objectValue?["node"]?.objectValue?["id"]?.stringValue)
-        _ = try document.engine.textStyleAdd(specJson: #"{"name":"Heading","kind":"character","size_pt":52,"weight":600}"#)
         document.state.refresh(from: document.engine)
         model.setSelection([id])
         let original = document.engine.documentLifecycleControl()
@@ -68,6 +72,16 @@ struct LayoutTypographyTests {
         document.state.refresh(from: document.engine)
         #expect(!last.set("size_pt", .integer(8)))
         #expect(model.typographyTarget() == nil)
+    }
+
+    @Test func editorEnclosesTheEntireStyledTitleAndPreservesAnAreaBoxWidth() {
+        let canvas = CGSize(width: 1000, height: 700)
+        let anchor = CGPoint(x: 70, y: 160)
+        let drawn = CGRect(x: 70, y: 90, width: 420, height: 87)
+        let point = LayoutTextOverlay.editorBounds(anchor: anchor, box: nil, drawn: drawn, font: 32, canvas: canvas)
+        #expect(point.contains(drawn.insetBy(dx: -3, dy: -2)))
+        let box = CGRect(x: 70, y: 160, width: 110, height: 90)
+        #expect(LayoutTextOverlay.editorBounds(anchor: anchor, box: box, drawn: drawn, font: 32, canvas: canvas) == box)
     }
 
     @Test func inspectorShowsOnlySubstitutionsInSelectedCharacters() throws {
