@@ -10802,7 +10802,12 @@
           "Session.begin_prepare_raster"
         ],
         "ffi": [
-          "Engine.begin_prepare_raster"
+          "Engine.begin_prepare_raster",
+          "RasterPrepareOperation.applied_receipt",
+          "RasterPrepareOperation.job_id",
+          "RasterPrepareOperation.prepare",
+          "PreparedAnalysisRaster.preview_json",
+          "PreparedAnalysisRaster.discard"
         ],
         "cli": [
           "capability invoke"
@@ -10975,7 +10980,8 @@
           "Session.publish_staged_command"
         ],
         "ffi": [
-          "Engine.commit_extract_result_native"
+          "Engine.commit_extract_result_native",
+          "ExtractResultOperation.applied_receipt"
         ],
         "cli": [
           "capability invoke"
@@ -11221,7 +11227,11 @@
           "Session.capture_result_lease"
         ],
         "ffi": [
-          "Engine.begin_extract_result"
+          "Engine.begin_extract_result",
+          "ExtractResultOperation.job_id",
+          "ExtractResultOperation.prepare",
+          "PreparedExtractResult.preview_json",
+          "PreparedExtractResult.discard"
         ],
         "cli": [
           "capability invoke"
