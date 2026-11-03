@@ -70,6 +70,8 @@
 
 mod appearance;
 pub mod attribution;
+pub mod marker;
+pub mod stroke_detail;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
 pub mod effects;
@@ -616,6 +618,8 @@ pub enum ArtField {
     SlotJoin,
     SlotDash,
     SlotAlign,
+    SlotWidthProfile,
+    SlotMarkers,
     SlotEnabled,
     SlotKind,
     /// A group's children (#855): too deep, a duplicate id or an invalid
@@ -662,6 +666,8 @@ pub enum ArtField {
     EffectColor,
     EffectOpacity,
     EffectRadiusPt,
+    EffectSizePt,
+    EffectChoke,
     /// A group's mask (#882): a child that is not directly in it, a map
     /// frame, the clip child, or masked groups nested too deep.
     Mask,
@@ -768,6 +774,8 @@ impl ArtField {
             ArtField::SlotJoin => "join",
             ArtField::SlotDash => "dash",
             ArtField::SlotAlign => "align",
+            ArtField::SlotWidthProfile => "width_profile",
+            ArtField::SlotMarkers => "markers",
             ArtField::SlotEnabled => "enabled",
             ArtField::SlotKind => "kind",
             ArtField::Children => "children",
@@ -796,6 +804,8 @@ impl ArtField {
             ArtField::EffectColor => "color",
             ArtField::EffectOpacity => "opacity",
             ArtField::EffectRadiusPt => "radius_pt",
+            ArtField::EffectSizePt => "size_pt",
+            ArtField::EffectChoke => "choke",
             ArtField::Mask => "mask",
             ArtField::Grids => "grids",
             ArtField::ParagraphStyle => "paragraph_style",
@@ -1005,6 +1015,12 @@ impl Page {
 }
 
 impl ArtNode {
+    /// Whether this subtree requires the reader that introduced edge effects.
+    pub(crate) fn contains_edge_effect(&self) -> bool {
+        self.appearance.contains_edge_effect()
+            || matches!(&self.kind, ArtKind::Group {children, ..} if children.iter().any(Self::contains_edge_effect))
+    }
+
     /// A visible, unlocked node of `kind` with the identity transform and no
     /// fill or stroke.
     pub fn new(name: impl Into<String>, kind: ArtKind) -> ArtNode {
@@ -1028,7 +1044,6 @@ impl ArtNode {
     pub fn validate(&self) -> Result<(), ArtError> {
         check_name("artwork", &self.name)?;
         let name = &self.name;
-        let transform = |message: String| Err(ArtError::new(ArtField::Transform, message));
         check_transform(name, &self.transform)?;
         let context = |e: ArtError| ArtError {
             message: format!("artwork “{name}”: {e}"),
@@ -1055,15 +1070,22 @@ impl ArtNode {
         if let ArtKind::Legend { .. } = self.kind {
             legend::validate_transform(&self.transform).map_err(context)?;
         }
-        // A clipping group's bounds are its clip's (#879); every child is
-        // still bounded, so the reach is of everything in it.
-        let reach = mask::content_bounds_through(self, &self.transform)
+        self.check_reach_through(&self.transform)
+    }
+
+    /// Check the complete content, including clipped and masked children.
+    pub(crate) fn check_reach_through(&self, transform: &[f64; 6]) -> Result<(), ArtError> {
+        let name = &self.name;
+        let reach = mask::content_bounds_through(self, transform)
             .iter()
             .fold(0.0_f64, |m, v| m.max(v.abs()));
         if !reach.is_finite() || reach > MAX_ART_EXTENT_PT {
-            return transform(format!(
-                "artwork “{name}” reaches {reach} pt from the page origin once transformed; \
+            return Err(ArtError::new(
+                ArtField::Transform,
+                format!(
+                    "artwork “{name}” reaches {reach} pt from the page origin once transformed; \
                  it must stay within ±{MAX_ART_EXTENT_PT} pt"
+                ),
             ));
         }
         Ok(())
@@ -1094,7 +1116,7 @@ impl ArtNode {
     /// The geometry's bounds through `t`, the node's whole transform to the
     /// space they are in. A group's are its children's, through `t`.
     pub fn bounds_through(&self, t: &[f64; 6]) -> [f64; 4] {
-        match &self.kind {
+        let mut bounds = match &self.kind {
             ArtKind::Rect { w, h, .. }
             | ArtKind::Frame { w, h, .. }
             | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
@@ -1108,7 +1130,27 @@ impl ArtNode {
             ArtKind::ScaleBar { .. } | ArtKind::Legend { .. } | ArtKind::NorthArrow { .. } => {
                 transformed_box(t, self.kind.local_bounds())
             }
+        };
+        for slot in self
+            .appearance
+            .slots()
+            .iter()
+            .filter(|s| s.enabled && s.kind.uses_stroke_detail())
+        {
+            if let Some((paths, rule)) = stroke_detail::shape_paths(&self.kind)
+                && let Ok(ink) = stroke_detail::outline(&paths, rule, slot)
+                && !ink.is_empty()
+            {
+                let paint = path::bounds(&ink, t);
+                bounds = [
+                    bounds[0].min(paint[0]),
+                    bounds[1].min(paint[1]),
+                    bounds[2].max(paint[2]),
+                    bounds[3].max(paint[3]),
+                ];
+            }
         }
+        bounds
     }
 }
 
@@ -1278,6 +1320,29 @@ impl ArtKind {
     /// ([`text`]) and takes at most one plain fill (#866); a group takes no
     /// slot of its own (#855): its items carry their own.
     pub fn check_appearance(&self, appearance: &Appearance) -> Result<(), ArtError> {
+        if appearance
+            .slots()
+            .iter()
+            .any(|s| s.kind.uses_stroke_detail())
+        {
+            self.validate()?;
+        }
+        for (i, slot) in appearance
+            .slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind.uses_stroke_detail())
+        {
+            let (paths, rule) = stroke_detail::shape_paths(self).ok_or_else(|| {
+                ArtError::in_slot(
+                    i,
+                    ArtField::SlotKind,
+                    "Detailed strokes require a path or rectangle",
+                )
+            })?;
+            stroke_detail::outline(&paths, rule, slot)
+                .map_err(|e| ArtError { slot: Some(i), ..e })?;
+        }
         match self {
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }

@@ -25,11 +25,54 @@ use crate::{open_cli_session, save_cli_session};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum FeatureAction {
+    /// Inspect or edit representation anchors in map or frame coordinates.
+    Anchor {
+        #[command(subcommand)]
+        action: AnchorCommand,
+    },
     /// One feature's representation overrides (#876).
     Override {
         #[command(subcommand)]
         action: OverrideAction,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AnchorCommand {
+    /// Return the feature and its source/drawn anchors or null for a miss.
+    Inspect {
+        package: PathBuf,
+        #[arg(long)]
+        request: String,
+    },
+    /// Apply one revision- and source-guarded anchor move or Reset to Source.
+    Edit {
+        package: PathBuf,
+        #[arg(long)]
+        request: String,
+    },
+}
+fn anchors(action: AnchorCommand, events: bool) -> Result<()> {
+    match action {
+        AnchorCommand::Inspect { package, request } => {
+            let s = open_cli_session(&package)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &s.feature_anchor_inspect(serde_json::from_str(&request)?)?
+                )?
+            );
+        }
+        AnchorCommand::Edit { package, request } => {
+            let mut s = open_cli_session(&package)?;
+            let edited = s.feature_anchor_edit(serde_json::from_str(&request)?)?;
+            if edited.changed {
+                save_cli_session(&mut s, &package, events)?;
+            }
+            println!("{}", serde_json::to_string_pretty(&edited)?);
+        }
+    }
+    Ok(())
 }
 
 /// The feature an override is for.
@@ -438,7 +481,10 @@ pub(crate) fn conflict_command_lines(action: OverrideAction, events: bool) -> Re
 }
 
 pub(crate) fn run(action: FeatureAction, events: bool) -> Result<()> {
-    let FeatureAction::Override { action } = action;
+    let action = match action {
+        FeatureAction::Anchor { action } => return anchors(action, events),
+        FeatureAction::Override { action } => action,
+    };
     match action {
         OverrideAction::Geometry { action } => geometry(action, events),
         action @ (OverrideAction::Conflicts { .. } | OverrideAction::Resolve { .. }) => {

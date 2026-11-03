@@ -997,6 +997,31 @@ pub fn crs_esri_wkt(definition: &str) -> Result<String, DataError> {
     Ok(srs.to_wkt()?)
 }
 
+/// Write GDAL's auxiliary georeference for a private, freshly rendered PNG.
+/// GDAL's PNG driver consumes a world file but does not consume an ESRI PRJ.
+/// GDAL serializes the WKT, axis mapping and pixel-corner affine itself.
+pub fn write_png_georeference(
+    path: &Path,
+    wkt: &str,
+    affine: &[f64; 6],
+) -> Result<PathBuf, DataError> {
+    configure_gdal();
+    let mut dataset = Dataset::open(path)?;
+    let mut srs = SpatialRef::from_wkt(wkt)?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    dataset.set_spatial_ref(&srs)?;
+    dataset.set_geo_transform(affine)?;
+    dataset.close()?;
+    let companion = path.with_added_extension("aux.xml");
+    if !companion.is_file() {
+        return Err(DataError::Other(
+            "GDAL could not write PNG georeferencing metadata. Enable GDAL PAM or choose GeoTIFF."
+                .into(),
+        ));
+    }
+    Ok(companion)
+}
+
 /// How a [`GeoTiffWriter`] lays its file out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeoTiffLayout {

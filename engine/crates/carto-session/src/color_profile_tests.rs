@@ -468,6 +468,99 @@ fn convert_rewrites_a_drop_shadow_colour_and_undo_restores_it() {
     assert_eq!(effects[0].color(), Some(&navy()));
 }
 
+/// Map geometry has an sRGB compositing pass. Profile-dependent inks stay
+/// on artwork until that pass can resolve the document's profiles itself.
+#[test]
+fn nested_map_effects_refuse_cmyk_while_artwork_glows_convert_and_undo() {
+    use crate::{EffectEdit, EffectKindName, EffectPatch, EffectSpec};
+    use carto_core::Layer;
+
+    let (mut s, _, _, artwork) = session();
+    let coast = Layer::group("Coast", vec![]);
+    let id = coast.id.to_string();
+    s.project
+        .replace_layers(vec![Layer::group("Atlas", vec![coast])]);
+
+    let add = |color| EffectEdit::Add {
+        spec: EffectSpec {
+            enabled: Some(false),
+            color: Some(color),
+            ..EffectSpec::new(EffectKindName::InnerGlow)
+        },
+    };
+    let rgb = ColorValue::spot("Shore", 60.0, ColorValue::rgb(Color::WHITE));
+    s.layer_effect_edit(&id, s.revision(), add(rgb.clone()))
+        .unwrap();
+    let effect = s.layer_effect_get(&id).unwrap().effects[0].id();
+    let before = s.project_json().unwrap();
+    let revision = s.revision();
+    for ink in [navy(), ColorValue::spot("Press", 45.0, navy())] {
+        let set = EffectEdit::Set {
+            effect_id: effect.to_string(),
+            patch: EffectPatch {
+                color: Some(ink.clone()),
+                ..Default::default()
+            },
+        };
+        for edit in [add(ink.clone()), set] {
+            let error = s.layer_effect_edit(&id, revision, edit).unwrap_err();
+            assert!(error.to_string().contains("sRGB alternate"), "{error}");
+            assert_eq!(s.revision(), revision);
+            assert_eq!(s.project_json().unwrap(), before);
+        }
+        let mut invalid: serde_json::Value = serde_json::from_str(&before).unwrap();
+        invalid["layers"][0]["children"][0]["effects"][0]["kind"]["color"] =
+            serde_json::to_value(ink).unwrap();
+        let error = Project::from_json(&invalid.to_string()).unwrap_err();
+        assert!(error.to_string().contains("sRGB alternate"), "{error}");
+    }
+    s.undo().unwrap();
+    assert!(s.layer_effect_get(&id).unwrap().effects.is_empty());
+    s.redo().unwrap();
+
+    let Some(bytes) = generic_cmyk() else { return };
+    with_profiles(&mut s, &bytes);
+    let glow = s
+        .art_effect_add(
+            &artwork,
+            EffectSpec {
+                enabled: Some(false),
+                color: Some(navy()),
+                ..EffectSpec::new(EffectKindName::InnerGlow)
+            },
+        )
+        .unwrap();
+    s.color_profile_assign(request("asset:press-a.icc"), false)
+        .unwrap();
+    let assigned = content(&s);
+    let report = s
+        .color_profile_convert(request("asset:press-b.icc"), false)
+        .unwrap();
+    let change = report
+        .values
+        .iter()
+        .find(|v| {
+            v.location
+                == ColorLocation::Effect {
+                    art: shadow_art(&s, &artwork),
+                    effect: glow.id(),
+                }
+        })
+        .expect("the disabled artwork glow is converted");
+    assert_eq!(change.what, "inner_glow");
+    assert_eq!(change.before, navy());
+    assert_ne!(change.after, change.before);
+    assert_eq!(
+        s.layer_effect_get(&id).unwrap().effects[0].color(),
+        Some(&rgb)
+    );
+    let converted = content(&s);
+    s.undo().unwrap();
+    assert_eq!(content(&s), assigned);
+    s.redo().unwrap();
+    assert_eq!(content(&s), converted);
+}
+
 fn shadow_art(s: &Session, art: &str) -> carto_core::art::ArtId {
     s.art_get(art).unwrap().node.id
 }

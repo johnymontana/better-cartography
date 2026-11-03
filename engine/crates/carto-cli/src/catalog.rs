@@ -3089,7 +3089,9 @@ mod tests {
             let Command::Feature { action } = Cli::try_parse_from(command).unwrap().command else {
                 panic!("expected carto feature")
             };
-            let crate::feature::FeatureAction::Override { action } = action;
+            let crate::feature::FeatureAction::Override { action } = action else {
+                panic!("expected carto feature override")
+            };
             crate::feature::conflict_command_lines(action, false)
         };
         assert_eq!(

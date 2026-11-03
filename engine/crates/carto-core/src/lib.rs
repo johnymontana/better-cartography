@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Core domain model for Better Cartography.
 //!
 //! This crate holds plain data (project, layers, styles, terrain pipelines,

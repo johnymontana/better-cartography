@@ -43,6 +43,33 @@ fn pdfx_summary(pdfx: Option<&PdfxReport>) -> String {
     .unwrap_or_default()
 }
 
+fn run_frame_raster(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = PathBuf::from(a.str("path")?);
+    let options = a.get::<crate::FrameRasterOptions>("options")?;
+    let request = super::data::job_request(a);
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(a.refuse(
+            "path",
+            "destination",
+            "Choose an absolute output filename.".into(),
+        ));
+    }
+    let job = s.prepare_frame_raster(&options)?;
+    match job.run(&s.jobs(), request, &path, &mut |_| true, &|| false)? {
+        Started::Existing(record) => Ok(Reply::Outcome(super::data::existing(s, &record))),
+        Started::New(done) => Ok(Reply::Outcome(Outcome::Success {
+            revision: s.revision(),
+            result: result_json(&done)?,
+            summary: format!(
+                "Exported {} × {} georeferenced pixels to {}",
+                done.width,
+                done.height,
+                path.display()
+            ),
+        })),
+    }
+}
+
 fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     // Every argument is read before any is refused, so none is dropped.
     let page_id = a.str("page_id")?;
@@ -182,8 +209,11 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
     }))
 }
 
-pub(super) const HANDLERS: &[(&str, Handler)] =
-    &[("export.page.run", run), ("export.pages.run", run_pages)];
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("export.frame_raster.run", run_frame_raster),
+    ("export.page.run", run),
+    ("export.pages.run", run_pages),
+];
 
 #[cfg(test)]
 mod tests;

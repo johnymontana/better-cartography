@@ -63,10 +63,15 @@ pub(crate) enum AppearanceAction {
         // Fully qualified so clap takes one `a,b,…` value, not many f64s.
         #[arg(long, value_parser = parse_dash)]
         dash: Option<::std::vec::Vec<f64>>,
-        /// A stroke's alignment on the outline: center (inside and outside
-        /// arrive with #894).
+        /// Center, or inside/outside a closed contour.
         #[arg(long, value_parser = parse_align)]
         align: Option<StrokeAlignRequest>,
+        /// JSON pairs [fraction,width in points], for example [[0,0],[0.5,6],[1,0]].
+        #[arg(long)]
+        width_profile: Option<String>,
+        /// JSON start/end marker shapes and sizes in points, or {} to clear.
+        #[arg(long)]
+        markers: Option<String>,
         /// 0 to 1; 1 when omitted.
         #[arg(long)]
         opacity: Option<f64>,
@@ -117,6 +122,12 @@ pub(crate) enum AppearanceAction {
         solid: bool,
         #[arg(long, value_parser = parse_align)]
         align: Option<StrokeAlignRequest>,
+        /// JSON pairs [fraction,width in points], for example [[0,0],[0.5,6],[1,0]].
+        #[arg(long)]
+        width_profile: Option<String>,
+        /// JSON start/end marker shapes and sizes in points, or {} to clear.
+        #[arg(long)]
+        markers: Option<String>,
         #[arg(long)]
         opacity: Option<f64>,
         #[arg(long, value_parser = parse_blend)]
@@ -229,6 +240,7 @@ fn slot_line(slot: &AppearanceSlot) -> String {
             join,
             dash,
             align,
+            ..
         } => {
             let dash = match dash {
                 Some(d) => format!(
@@ -245,10 +257,35 @@ fn slot_line(slot: &AppearanceSlot) -> String {
                 name_of(*join, &JOINS),
                 match align {
                     StrokeAlign::Center => "center",
+                    StrokeAlign::Inside => "inside",
+                    StrokeAlign::Outside => "outside",
                 },
             )
         }
     };
+    if let SlotKind::Stroke {
+        width_profile,
+        markers,
+        ..
+    } = &slot.kind
+    {
+        if !width_profile.is_empty() {
+            let values = width_profile
+                .iter()
+                .map(|[t, w]| format!("{}% {} pt", pt(t * 100.), pt(*w)))
+                .collect::<Vec<_>>();
+            line.push_str(&format!(" profile [{}]", values.join(", ")));
+        }
+        for (end, marker) in [("start", markers.start), ("end", markers.end)] {
+            if let Some(marker) = marker {
+                line.push_str(&format!(
+                    " {end} {:?} {} pt",
+                    marker.shape,
+                    pt(marker.size_pt)
+                ));
+            }
+        }
+    }
     if slot.opacity < 1.0 {
         line.push_str(&format!(" opacity {}", pt(slot.opacity)));
     }
@@ -306,6 +343,8 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             join,
             dash,
             align,
+            width_profile,
+            markers,
             opacity,
             blend,
             disabled,
@@ -332,6 +371,11 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             spec.join = join;
             spec.dash = dash;
             spec.align = align;
+            spec.width_profile = width_profile
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            spec.markers = markers.as_deref().map(serde_json::from_str).transpose()?;
             spec.opacity = opacity;
             spec.blend = blend;
             spec.enabled = disabled.then_some(false);
@@ -360,6 +404,8 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
             dash,
             solid,
             align,
+            width_profile,
+            markers,
             opacity,
             blend,
             enable,
@@ -374,6 +420,11 @@ pub(crate) fn run(action: AppearanceAction, events: bool) -> Result<()> {
                 join,
                 dash: if solid { Some(None) } else { dash.map(Some) },
                 align,
+                width_profile: width_profile
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?,
+                markers: markers.as_deref().map(serde_json::from_str).transpose()?,
                 opacity,
                 blend,
                 enabled: (enable || disable).then_some(enable),

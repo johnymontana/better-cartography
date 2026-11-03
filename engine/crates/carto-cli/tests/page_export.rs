@@ -439,3 +439,162 @@ fn several_pages_export_to_one_pdf_from_the_cli() {
         );
     }
 }
+
+/// A georeference applies to one explicit frame or a page with one frame.
+/// A refusal to georeference a composite must still allow its ordinary PNG.
+#[test]
+fn frame_raster_export_preserves_the_selected_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("rotated.bcarto");
+    let p = path(&package);
+    carto(&["new", p, "--crs", "EPSG:32632"]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let frame = |center: &str| {
+        let lines = carto(&[
+            "art",
+            "add",
+            p,
+            "frame",
+            "--page",
+            "1",
+            "--size",
+            "72pt,54pt",
+            "--center",
+            center,
+            "--scale",
+            "25000",
+            "--rotation",
+            "30",
+        ]);
+        lines[0].split_whitespace().nth(2).unwrap().to_owned()
+    };
+    let first = frame("652049,5207105");
+    let _inset = frame("658000,5207105");
+    let tiff = dir.path().join("frame.tif");
+    let lines = carto(&[
+        "page",
+        "export",
+        p,
+        "--frame",
+        &first,
+        "--world-file",
+        "--dpi",
+        "72",
+        "-o",
+        path(&tiff),
+        "--json",
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(report["frame_id"], first);
+    assert_eq!(report["frame_only"], true);
+    assert_eq!(report["width"], 72);
+    assert_eq!(report["height"], 54);
+    assert!(report["geo_transform"][2].as_f64().unwrap() > 0.);
+    assert!(tiff.with_extension("tfw").is_file() && tiff.with_extension("prj").is_file());
+    let prior = std::fs::read(&tiff).unwrap();
+    let denied = run(&["page", "export", p, "--page", "1", "-o", path(&tiff)]);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8(denied.stderr)
+            .unwrap()
+            .contains("multiple map frames")
+    );
+    assert_eq!(std::fs::read(&tiff).unwrap(), prior);
+    let png = dir.path().join("page.png");
+    carto(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--dpi",
+        "72",
+        "-o",
+        path(&png),
+    ]);
+    let image = std::fs::read(&png).unwrap();
+    let rejected = run(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--world-file",
+        "-o",
+        path(&png),
+    ]);
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8(rejected.stderr)
+            .unwrap()
+            .contains("multiple map frames")
+    );
+    assert!(!png.with_extension("pgw").exists());
+    // A PRJ may belong to a same-basename vector layer. It is preserved.
+    std::fs::write(png.with_extension("prj"), b"vector SRS").unwrap();
+    carto(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--dpi",
+        "72",
+        "-o",
+        path(&png),
+    ]);
+    assert_eq!(
+        std::fs::read(png.with_extension("prj")).unwrap(),
+        b"vector SRS"
+    );
+    for suffix in ["pgw", "pngw", "wld"] {
+        let sidecar = png.with_extension(suffix);
+        let previous = b"2\n0\n0\n-2\n11\n19\n";
+        std::fs::write(&sidecar, previous).unwrap();
+        let denied = run(&[
+            "page",
+            "export",
+            p,
+            "--page",
+            "1",
+            "--dpi",
+            "72",
+            "-o",
+            path(&png),
+        ]);
+        assert!(!denied.status.success());
+        assert!(
+            String::from_utf8(denied.stderr)
+                .unwrap()
+                .contains("existing world file")
+        );
+        assert_eq!(std::fs::read(&png).unwrap(), image);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), previous);
+        std::fs::remove_file(sidecar).unwrap();
+    }
+    let stale = b"<PAMDataset><SRS>EPSG:4326</SRS><GeoTransform>-114,1,0,49,0,-1</GeoTransform></PAMDataset>";
+    for (file, selector, value) in [(&png, "--page", "1"), (&tiff, "--frame", &*first)] {
+        let previous = std::fs::read(file).unwrap();
+        let pam = file.with_added_extension("aux.xml");
+        std::fs::write(&pam, stale).unwrap();
+        let denied = run(&[
+            "page",
+            "export",
+            p,
+            selector,
+            value,
+            "--dpi",
+            "72",
+            "-o",
+            path(file),
+        ]);
+        assert!(!denied.status.success());
+        assert!(
+            String::from_utf8(denied.stderr)
+                .unwrap()
+                .contains("existing GDAL auxiliary metadata")
+        );
+        assert_eq!(std::fs::read(file).unwrap(), previous);
+        assert_eq!(std::fs::read(pam).unwrap(), stale);
+    }
+}

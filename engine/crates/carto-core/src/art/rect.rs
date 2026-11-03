@@ -1,6 +1,6 @@
 //! The rectangle kind: `(0, 0)–(w, h)` in the node's own space.
 
-use super::appearance::layer_items;
+use super::appearance::layer_shape_items;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::display_list::{Item, Path, PathItem};
 
@@ -41,14 +41,24 @@ pub(super) fn to_items(w: f64, h: f64, corner: f64, appearance: &Appearance) -> 
         return Vec::new();
     }
     let path = outline(w as f32, h as f32, corner.min(w.min(h) / 2.0) as f32);
-    layer_items(appearance, |fill, stroke| {
-        vec![Item::Path(PathItem {
-            path: path.clone(),
-            fill,
-            stroke,
-            feature: None,
-        })]
-    })
+    layer_shape_items(
+        appearance,
+        |fill, stroke| {
+            vec![Item::Path(PathItem {
+                path: path.clone(),
+                fill,
+                stroke,
+                feature: None,
+            })]
+        },
+        |slot| {
+            super::stroke_detail::items(
+                &[super::boolean::rect_subpath(w, h, corner)],
+                super::FillRule::Nonzero,
+                slot,
+            )
+        },
+    )
 }
 
 /// Clockwise from the top-left corner (y down), closed.

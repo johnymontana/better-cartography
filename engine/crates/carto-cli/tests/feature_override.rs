@@ -333,3 +333,74 @@ fn cli_moves_road_representation_without_writing_the_source_geometry() {
     ]);
     assert_eq!(inspect()["origin"], "source");
 }
+
+#[test]
+fn cli_moves_and_resets_the_drawn_anchor_across_reopen() {
+    if carto_data::Database::open_in_memory().is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("road.geojson");
+    std::fs::write(&source, r#"{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[1,1],[8,1],[15,1]]}}"#).unwrap();
+    let package = dir.path().join("road.bcarto");
+    let p = path(&package);
+    carto(&["new", p, "--crs", "EPSG:4326"]);
+    carto(&["add", p, path(&source)]);
+    let layer = carto(&["layers", p])[0]
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .to_owned();
+    let surface = serde_json::json!({"type":"map","width":320,"height":200});
+    let inspect = |selector: Value| -> Value {
+        let q = serde_json::json!({"surface":surface,"selector":selector});
+        serde_json::from_str(
+            &carto(&[
+                "feature",
+                "anchor",
+                "inspect",
+                p,
+                "--request",
+                &q.to_string(),
+            ])
+            .join("\n"),
+        )
+        .unwrap()
+    };
+    let current = || inspect(serde_json::json!({"type":"feature","key":"0","layer_id":layer}));
+    let before = current();
+    let source_nodes = before["source_display"]["coordinates"].as_array().unwrap();
+    let first = source_nodes[1].as_array().unwrap();
+    let new = [first[0].as_f64().unwrap(), first[1].as_f64().unwrap() - 35.];
+    let request = |selected: &Value, action: Value| {
+        let g = &selected["geometry"];
+        serde_json::json!({
+            "surface":surface, "layer_id":layer, "key":"0", "document_id":g["document_id"],
+            "revision":g["revision"], "base_hash":g["base_hash"], "action":action
+        })
+        .to_string()
+    };
+    let move_it = request(
+        &before,
+        serde_json::json!({"type":"move","point":new,"vertex":1,"snap_radius":0}),
+    );
+    let edit = ["feature", "anchor", "edit", p, "--request", &move_it];
+    carto(&edit);
+    assert!(!run(&edit).status.success());
+    let drawn =
+        inspect(serde_json::json!({"type":"hit","point":new,"tolerance":2,"layer_id":layer}));
+    assert_eq!(drawn["geometry"]["key"], "0");
+    assert_eq!(
+        before["geometry"]["source_path"],
+        drawn["geometry"]["source_path"]
+    );
+    assert_eq!(
+        before["geometry"]["base_hash"],
+        drawn["geometry"]["base_hash"]
+    );
+    assert_eq!(drawn["source_display"], before["drawn_display"]);
+    assert_ne!(drawn["source_display"], drawn["drawn_display"]);
+    let reset = request(&drawn, serde_json::json!({"type":"reset"}));
+    carto(&["feature", "anchor", "edit", p, "--request", &reset]);
+    assert_eq!(before["drawn_display"], current()["drawn_display"]);
+}

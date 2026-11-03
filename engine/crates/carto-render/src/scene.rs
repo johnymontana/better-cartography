@@ -635,7 +635,17 @@ fn build_admitted_scene(
     if options.labels
         && let Some(group) = labels.finish_export(&root, vp, &mut warnings)?
     {
-        root.push(Item::Group(group));
+        let placed = if layers_use_knockouts(&project.layers) {
+            // Only layer metadata and small wrappers move. The placed glyphs,
+            // leaders and geometry retain their admitted backing allocations.
+            admission.charge(group.items.len() as u64 * 2048, "knockout label groups")?;
+            place_labels_before_knockouts(&mut root, group, None)
+        } else {
+            Some(group)
+        };
+        if let Some(above) = placed {
+            root.push(Item::Group(above));
+        }
     }
     Ok(DisplayList { root, warnings })
 }
@@ -715,6 +725,13 @@ pub(crate) fn assemble(
     } else {
         None
     };
+    let placed = placed.and_then(|group| {
+        if layers_use_knockouts(&project.layers) {
+            place_labels_before_knockouts(&mut root, group, turn)
+        } else {
+            Some(group)
+        }
+    });
     if let Some(turn) = turn {
         let layers = std::mem::take(&mut root.items);
         root.push(Item::Group(Group {
@@ -728,6 +745,130 @@ pub(crate) fn assemble(
         root.push(Item::Group(g));
     }
     DisplayList { root, warnings }
+}
+
+// Check style metadata first so a normal map's label pass never has to
+// search the entire display list for an eraser.
+fn layers_use_knockouts(layers: &[Layer]) -> bool {
+    layers.iter().any(|layer| match &layer.kind {
+        LayerKind::Vector { style, .. } => style.rules.iter().any(|rule| {
+            rule.symbol
+                .layers
+                .iter()
+                .any(|symbol| matches!(symbol, SymbolLayer::Knockout(_)))
+        }),
+        LayerKind::Group { children } => layers_use_knockouts(children),
+        _ => false,
+    })
+}
+
+/// Placement still sees all layers together. A lower layer's labels and
+/// leaders must be painted before an erasing overlay in the same composite.
+/// Labels without such an overlay retain the normal above-map paint order.
+fn place_labels_before_knockouts(
+    root: &mut Group,
+    mut placed: Group,
+    turn: Option<&SceneTurn>,
+) -> Option<Group> {
+    if !root.contains_knockout() {
+        return Some(placed);
+    }
+    let inverse_turn = turn
+        .and_then(|t| carto_core::art::transform::invert(&t.transform))
+        .map(|matrix| matrix.map(|v| v as f32));
+    let mut by_layer = BTreeMap::new();
+    for item in std::mem::take(&mut placed.items) {
+        if let Item::Group(group) = item
+            && let Some(id) = group
+                .id
+                .as_deref()
+                .and_then(|id| id.strip_suffix("-labels"))
+        {
+            by_layer.insert(id.to_owned(), group);
+        }
+    }
+
+    // Carry labels past ordinary paint. A pass-through group shares its
+    // pending labels with its parent. An isolated group can erase only
+    // labels from its own children. Any survivors rejoin the parent pass.
+    fn paint(
+        parent: &mut Group,
+        pending: &mut Vec<Item>,
+        by_layer: &mut BTreeMap<String, Group>,
+        inverse_turn: Option<[f32; 6]>,
+    ) {
+        let mut at = 0;
+        while at < parent.items.len() {
+            let mut before = None;
+            if let Item::Group(layer) = &mut parent.items[at]
+                && let Some(id) = layer.id.clone()
+            {
+                let has_children = layer
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::Group(child) if child.id.is_some()));
+                if has_children && layer.isolates() {
+                    let mut local = Vec::new();
+                    paint(layer, &mut local, by_layer, inverse_turn);
+                    for item in &mut local {
+                        if let Item::Group(labels) = item {
+                            labels.opacity *= layer.opacity;
+                            if labels.blend == carto_core::display_list::BlendMode::Normal {
+                                labels.blend = layer.blend;
+                            }
+                        }
+                    }
+                    pending.append(&mut local);
+                } else if has_children {
+                    paint(layer, pending, by_layer, inverse_turn);
+                } else if !pending.is_empty() && layer.erases_backdrop() {
+                    let mut batch = Group::named("labels");
+                    batch.items = std::mem::take(pending);
+                    // Labels were placed in page coordinates; undo the map
+                    // turn that will wrap this batch during final assembly.
+                    if let Some(inverse) = inverse_turn {
+                        batch.transform = inverse;
+                    }
+                    before = Some(Item::Group(batch));
+                }
+                if let Some(mut labels) = by_layer.remove(&id) {
+                    labels.opacity = layer.opacity;
+                    labels.blend = layer.blend;
+                    pending.push(Item::Group(labels));
+                }
+            }
+            if let Some(batch) = before {
+                parent.items.insert(at, batch);
+                at += 1;
+            }
+            at += 1;
+        }
+    }
+    paint(root, &mut placed.items, &mut by_layer, inverse_turn);
+    debug_assert!(
+        by_layer.is_empty(),
+        "placed labels name a layer in the assembled tree"
+    );
+    (!placed.is_empty()).then_some(placed)
+}
+
+/// Label batches in paint order. Most scenes have one final batch; knockouts
+/// can put an earlier batch beside its source layer inside the map tree.
+pub fn placed_label_groups(root: &Group) -> Vec<&Group> {
+    fn collect<'a>(group: &'a Group, out: &mut Vec<&'a Group>) {
+        for item in &group.items {
+            if let Item::Group(child) = item {
+                if child.id.is_none() && child.name.as_deref() == Some("labels") {
+                    out.push(child);
+                } else if child.id.is_some() || child.name.as_deref() == Some(TURNED_MAP_GROUP) {
+                    collect(child, out);
+                }
+            }
+        }
+    }
+    let mut groups = Vec::new();
+    collect(root, &mut groups);
+    groups
 }
 
 fn assemble_layer(
@@ -745,6 +886,7 @@ fn assemble_layer(
         name: Some(layer.name.clone()),
         opacity: layer.opacity,
         blend: layer.blend,
+        effects: carto_core::art::effects::ir_effects(&layer.effects),
         ..Default::default()
     };
     match &layer.kind {
@@ -1222,6 +1364,12 @@ fn build_fragment_turned(
             }
         }
         let mut label = labels.template(label_layer, &rule.symbol, slots);
+        let uses_knockout = rule
+            .symbol
+            .layers
+            .iter()
+            .any(|layer| matches!(layer, SymbolLayer::Knockout(_)));
+        let mut invalid_knockouts = 0;
         for feature in features.iter().filter(|f| f.drawn) {
             let fref = FeatureRef {
                 layer: layer.id,
@@ -1236,6 +1384,11 @@ fn build_fragment_turned(
             }
             let offset = feature_overrides::offset_of(over, offset_turn_deg);
             let symbol = feature_overrides::recolour(template.resolve(&feature.values), over);
+            if uses_knockout && symbol.layers.iter().any(|layer| {
+                matches!(layer, ResolvedLayer::Knockout { width: Some(w), .. } if !knockout_applies(&feature.geom, *w))
+            }) {
+                invalid_knockouts += 1;
+            }
             if style.symbol_levels {
                 if levels.len() < symbol.layers.len() {
                     levels.resize_with(symbol.layers.len(), Group::default);
@@ -1291,6 +1444,9 @@ fn build_fragment_turned(
                 anchors.get(&feature.id).copied(),
             );
             labels.export_result()?;
+        }
+        if invalid_knockouts > 0 {
+            warnings.push(format!("layer “{}”, rule “{}”: knockout skipped unsupported parts of {invalid_knockouts} feature(s); use a positive width on lines or zero to erase polygon interiors. Point geometry cannot erase.", layer.name, rule.name));
         }
         template.report(&layer.name, &rule.name, &mut warnings);
         label.report(&layer.name, &rule.name, &mut warnings);
@@ -1704,6 +1860,10 @@ enum ResolvedLayer {
     Hatch(Hatch),
     Pattern(Result<Paint, String>),
     Stroke(LineSymbol),
+    Knockout {
+        width: Option<f32>,
+        feather: f32,
+    },
     Marker(Marker),
     SvgMarker(SvgMarker),
     /// A label, which the label pass draws (`crate::labels`); here it only
@@ -1898,6 +2058,13 @@ impl ResolvedSymbol {
                     })
                 })()),
                 SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(line_symbol_of(s)),
+                SymbolLayer::Knockout(k) => ResolvedLayer::Knockout {
+                    width: k
+                        .width_pt
+                        .constant()
+                        .and_then(|w| carto_core::style::KnockoutSymbol::drawing_width(*w)),
+                    feather: k.feather_pt as f32,
+                },
                 SymbolLayer::Marker(m) => ResolvedLayer::Marker(Marker {
                     shape: m.shape,
                     size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
@@ -1970,6 +2137,9 @@ impl ResolvedSymbol {
                     s.width = w;
                 }
             }
+            (L::Knockout { width, .. }, Property::KnockoutWidth, Value::Length(w)) => {
+                *width = Some(w)
+            }
             (L::Marker(m), Property::MarkerRotation, Value::Angle(a)) => m.rotation = a,
             (L::SvgMarker(m), Property::SvgMarkerSize, Value::Length(size)) => m.size = size,
             (L::SvgMarker(m), Property::SvgMarkerOffset, Value::Length(offset)) => {
@@ -2011,6 +2181,7 @@ fn has_stop(gradient: Option<&GradientSpec>, n: u8) -> bool {
 fn has_property(layer: &SymbolLayer, property: Property) -> bool {
     match property {
         Property::FillColor => matches!(layer, SymbolLayer::Fill(_)),
+        Property::KnockoutWidth => matches!(layer, SymbolLayer::Knockout(_)),
         Property::HatchColor | Property::HatchWidth => matches!(layer, SymbolLayer::Hatch(_)),
         Property::HatchBackground => {
             matches!(layer, SymbolLayer::Hatch(h) if h.background.is_some())
@@ -2071,6 +2242,9 @@ impl Value {
         );
         match (property.is_color(), value?) {
             (true, SlotValue::Text(s)) => Color::from_hex(s).ok().map(Value::Color),
+            (false, SlotValue::Number(n)) if property == Property::KnockoutWidth => {
+                carto_core::style::KnockoutSymbol::drawing_width(*n).map(Value::Length)
+            }
             (false, SlotValue::Number(n))
                 if matches!(
                     property,
@@ -2236,6 +2410,7 @@ struct Pass<'a> {
     stroke: Option<&'a LineSymbol>,
     marker: Option<PassMarker<'a>>,
     hatch: Option<&'a Hatch>,
+    knockout: Option<(f32, f32)>,
 }
 
 /// The marker a [`Pass`] draws: a shape, or an SVG marker with its symbol.
@@ -2309,6 +2484,10 @@ fn append_passes<'a>(layers: &'a [ResolvedLayer], out: &mut Vec<Pass<'a>>) {
                 i += 1;
                 continue;
             }
+            (ResolvedLayer::Knockout { width, feather }, _) => Pass {
+                knockout: width.map(|w| (w, *feather)),
+                ..Default::default()
+            },
             (ResolvedLayer::Stroke(stroke), _) => Pass {
                 stroke: Some(stroke),
                 ..Default::default()
@@ -2445,7 +2624,11 @@ fn push_polygons(
         push_markers(group, marker, &anchors, fref);
         return;
     }
-    if pass.fill.is_none() && pass.stroke.is_none() && pass.hatch.is_none() {
+    if pass.fill.is_none()
+        && pass.stroke.is_none()
+        && pass.hatch.is_none()
+        && pass.knockout.is_none()
+    {
         return;
     }
     let mut path = Path {
@@ -2463,6 +2646,10 @@ fn push_polygons(
             };
             path.add_ring(&points);
         }
+    }
+    if let Some((width, feather)) = pass.knockout {
+        push_knockout(group, path, width, feather, fref);
+        return;
     }
     if let Some(hatch) = pass.hatch {
         if let Some(bounds) = path.bounds() {
@@ -2524,6 +2711,40 @@ fn plain_line_path(
     buffers.path
 }
 
+fn knockout_applies(geom: &Geometry<f64>, width: f32) -> bool {
+    match geom {
+        Geometry::Point(_) | Geometry::MultiPoint(_) => false,
+        Geometry::Line(_) | Geometry::LineString(_) | Geometry::MultiLineString(_) => width > 0.,
+        Geometry::GeometryCollection(collection) => collection
+            .0
+            .iter()
+            .all(|part| knockout_applies(part, width)),
+        _ => true,
+    }
+}
+
+fn push_knockout(group: &mut Group, path: Path, width: f32, feather: f32, feature: FeatureRef) {
+    if path.is_empty() {
+        return;
+    }
+    let mut erase = Group {
+        knockout: true,
+        ..Group::default()
+    };
+    if feather > 0.0 {
+        erase.effects.push(carto_core::display_list::Effect::Blur {
+            sigma: feather * 0.5,
+        });
+    }
+    erase.push(Item::Path(PathItem {
+        path,
+        fill: (width == 0.0).then(|| Color::BLACK.into()),
+        stroke: (width > 0.0).then(|| Stroke::new(Color::BLACK, width)),
+        feature: Some(feature),
+    }));
+    group.push(Item::Group(erase));
+}
+
 fn push_line_path(group: &mut Group, path: Path, stroke: &Stroke, fref: FeatureRef) {
     if !path.is_empty() {
         group.push(Item::Path(PathItem {
@@ -2562,6 +2783,13 @@ fn push_lines(
             _ => line_anchors(parts.iter(), marker, vp),
         };
         push_markers(group, marker, &anchors, fref);
+        return;
+    }
+    if let Some((width, feather)) = pass.knockout {
+        if width > 0.0 {
+            let path = plain_line_path(lines, vp, PlainLineBuffers::default());
+            push_knockout(group, path, width, feather, fref);
+        }
         return;
     }
     let Some(line) = pass.stroke else { return };
@@ -4217,7 +4445,7 @@ mod tests {
     }
 
     #[test]
-    fn an_offset_does_not_move_labels() {
+    fn a_geometry_offset_and_layer_effect_leave_placed_labels_unchanged() {
         let Some(db) = test_db() else {
             return;
         };
@@ -4240,13 +4468,25 @@ mod tests {
         let mut project = Project::new("labels");
         project.crs = carto_core::Crs::WGS84;
         project.layers.push(table_layer("rivers", style(0.0)));
-        let mut draw = |offset: f64| {
+        let mut draw = |offset: f64, effects| {
+            project.layers[0].effects = effects;
             if let LayerKind::Vector { style: s, .. } = &mut project.layers[0].kind {
                 *s = style(offset);
             }
             build_scene(&db, &project, &vp).unwrap()
         };
-        let (plain, offset) = (draw(0.0), draw(8.0));
+        let plain = draw(0.0, vec![]);
+        let offset = draw(8.0, vec![]);
+        let glow = carto_core::art::Effect::new(carto_core::art::EffectKind::InnerGlow(
+            carto_core::art::effects::EdgeLight {
+                size_pt: 5.0,
+                choke: 0.5,
+                opacity: 0.75,
+                color: carto_core::color::ColorValue::rgb(Color::WHITE),
+                blend: Default::default(),
+            },
+        ));
+        let lit = draw(0.0, vec![glow]);
         let line = |dl: &DisplayList| {
             let Item::Group(g) = &dl.root.items[0] else {
                 panic!("the layer's group");
@@ -4262,6 +4502,15 @@ mod tests {
         };
         assert!(labels(&plain).contains("Long River"), "{}", labels(&plain));
         assert_eq!(labels(&plain), labels(&offset));
+        let Item::Group(features) = &lit.root.items[0] else {
+            panic!("the feature group")
+        };
+        assert_eq!(features.effects.len(), 1);
+        assert_eq!(
+            plain.root.items.last(),
+            lit.root.items.last(),
+            "placed lettering keeps its original colour, shape and position"
+        );
     }
 
     #[test]

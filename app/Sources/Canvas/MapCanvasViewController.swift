@@ -2,6 +2,7 @@
 import AppKit
 import CartoEngine
 import MetalKit
+import SwiftUI
 
 /// Owns the canvas view, the viewport (pan/zoom) and the canvas renderer.
 /// Gestures move `extent` and ask for a frame; the engine draws the moving
@@ -19,6 +20,10 @@ final class MapCanvasViewController: NSViewController {
     private var canvas: MapCanvasView?
     private var observing = false
     private var labelEditor: CanvasLabelEditor?
+    private(set) lazy var anchorEditor = RepresentationAnchorEditor(document: document, followsCanvasFrames: true)
+    private var anchorBar: NSView?
+    private(set) var anchorsMode = false
+    private var settledAnchorSurface: RepresentationAnchorSurface?
     var onLabelsModeChanged: ((Bool) -> Void)?
     private(set) var labelsMode = false
 
@@ -42,7 +47,7 @@ final class MapCanvasViewController: NSViewController {
     private var gestureActive = false {
         didSet {
             renderer.live = gestureActive
-            if gestureActive { labelEditor?.suspend() }
+            if gestureActive { labelEditor?.suspend(); anchorEditor.retire() }
         }
     }
 
@@ -85,6 +90,25 @@ final class MapCanvasViewController: NSViewController {
         let overlay = LabelOverlayView(frame: v.bounds)
         overlay.autoresizingMask = [.width, .height]
         v.addSubview(overlay)
+        let nodes = MapRepresentationOverlayHost(rootView: MapRepresentationDrawing(editor:anchorEditor))
+        nodes.frame = v.bounds; nodes.autoresizingMask = [.width, .height]
+        v.addSubview(nodes)
+        let bar = NSHostingView(rootView:RepresentationAnchorBar(editor:anchorEditor))
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(bar)
+        NSLayoutConstraint.activate([bar.leadingAnchor.constraint(equalTo:v.leadingAnchor,constant:10),
+                                     bar.topAnchor.constraint(equalTo:v.topAnchor,constant:10),
+                                     bar.widthAnchor.constraint(lessThanOrEqualTo:v.widthAnchor,constant:-20)])
+        bar.isHidden = true; anchorBar = bar
+        v.onAnchorDown = { [weak self] p in
+            guard let self, !gestureActive, !document.proposalModel.hasComparison,
+                  let surface = anchorSurface, settledAnchorSurface == surface else { return }
+            anchorEditor.activate(surface); anchorEditor.down(p)
+        }
+        v.onAnchorDrag = { [weak self] p in self?.anchorEditor.drag(to:p) }
+        v.onAnchorUp = { [weak self] p in self?.anchorEditor.up(at:p) }
+        v.onAnchorEscape = { [weak self] in self?.anchorEditor.cancel() == true }
+        v.onChooseAnchors = { [weak self] in self?.setAnchorsMode() }
         let resourceStatus = CanvasResourceStatusView()
         v.addSubview(resourceStatus)
         NSLayoutConstraint.activate([
@@ -116,7 +140,9 @@ final class MapCanvasViewController: NSViewController {
         }
         v.onClearLabelSelection = { [weak editor] in editor?.clearSelection() }
         v.onToggleLabels = { [weak self] in self?.toggleLabels(nil) }
-        renderer.onUnsettledFrame = { [weak editor] in editor?.suspend() }
+        renderer.onUnsettledFrame = { [weak self, weak editor] in
+            editor?.suspend(); self?.settledAnchorSurface = nil; self?.anchorEditor.suspendCanvasFrame()
+        }
         renderer.redrawWhenScenesAreReady(in: v)
         renderer.onSceneReady = { [weak self] in self?.document.state.schemas.sceneDidLoad() }
         renderer.onTerrainStatus = { [weak self] status in
@@ -126,8 +152,13 @@ final class MapCanvasViewController: NSViewController {
         renderer.onSettledFrame = { [weak self] in
             guard let self else { return }
             document.state.updateRenderWarnings(document.engine.lastRenderWarnings())
-            if document.engine.lastFrameWasStale() { labelEditor?.suspend() }
-            else { labelEditor?.refresh() }
+            if document.engine.lastFrameWasStale() {
+                labelEditor?.suspend(); settledAnchorSurface = nil; anchorEditor.suspendCanvasFrame()
+            } else {
+                labelEditor?.refresh()
+                settledAnchorSurface = anchorSurface
+                if anchorsMode, let surface = settledAnchorSurface { anchorEditor.settleCanvasFrame(surface) }
+            }
         }
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
@@ -171,18 +202,21 @@ final class MapCanvasViewController: NSViewController {
     override func viewWillDisappear() {
         super.viewWillDisappear()
         canvas?.finishPendingGesture()
+        anchorEditor.retire()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        if anchorsMode, let surface = anchorSurface { anchorEditor.activate(surface) }
         // The map scale, which the layer list checks scale ranges at,
         // depends on the canvas size.
         document.state.setCanvasSize(view.bounds.size, engine: document.engine)
         redraw()
     }
 
-    var hasActiveLabelGesture: Bool { labelEditor?.hasActiveGesture == true }
+    var hasActiveLabelGesture: Bool { labelEditor?.hasActiveGesture == true || anchorEditor.hasDrag }
     func cancelLabelGesture() -> Bool {
+        if anchorEditor.hasDrag { return anchorEditor.cancel() }
         guard labelEditor?.hasActiveGesture == true else { return false }
         labelEditor?.suspend(); return true
     }
@@ -204,6 +238,7 @@ final class MapCanvasViewController: NSViewController {
     /// gesture without committing it, including forwarded momentum callbacks.
     private func resetComparisonViewport() {
         gestureActive = false
+        anchorEditor.retire()
         labelEditor?.suspend()
         let current = document.engine.viewExtent()
         committedExtent = current
@@ -228,7 +263,9 @@ final class MapCanvasViewController: NSViewController {
     /// redraw for whatever else changed (a layer, a style).
     private func syncWithEngine() {
         document.proposalModel.refreshBinding()
+        settledAnchorSurface = nil
         renderer.clearSupersededResourceStatus()
+        anchorEditor.suspendCanvasFrame()
         labelEditor?.suspend()
         let engineExtent = document.engine.viewExtent()
         if engineExtent != committedExtent {
@@ -244,6 +281,20 @@ final class MapCanvasViewController: NSViewController {
         canvas?.needsDisplay = true
     }
 
+    private var anchorSurface: RepresentationAnchorSurface? {
+        guard let size = canvas?.bounds.size, size.width >= 1, size.height >= 1 else { return nil }
+        return .map(width:Int(size.width.rounded()),height:Int(size.height.rounded()))
+    }
+
+    func setAnchorsMode() {
+        guard !document.proposalModel.hasComparison else { return }
+        setLabelsMode(false)
+        anchorsMode = true; canvas?.anchorsMode = true; anchorBar?.isHidden = false
+        if let surface = anchorSurface { anchorEditor.activate(surface) }
+        canvas?.toolTip = "Edit the drawn feature only. Click its line and drag a square. Escape cancels a drag."
+        onLabelsModeChanged?(false)
+    }
+
     @IBAction func toggleLabels(_ sender: Any?) { setLabelsMode(!labelsMode) }
 
     func setLabelsMode(_ enabled: Bool) {
@@ -251,6 +302,7 @@ final class MapCanvasViewController: NSViewController {
         loadViewIfNeeded()
         canvas?.finishPendingGesture()
         if gestureActive { commitExtent() }
+        anchorsMode = false; canvas?.anchorsMode = false; anchorBar?.isHidden = true; anchorEditor.retire()
         labelsMode = enabled
         canvas?.labelsMode = enabled
         labelEditor?.enabled = enabled

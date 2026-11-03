@@ -573,6 +573,20 @@ mod tests {
         assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
         p.attach(None, 0, removed).unwrap();
         assert_eq!(p.schema_version, 12);
+        // A parent with effects cannot hide a newer reader required by a descendant.
+        use crate::art::{Effect, EffectKind, effects::EdgeLight};
+        p.layer_mut(edited_group)
+            .unwrap()
+            .effects
+            .push(Effect::new(EffectKind::InnerGlow(EdgeLight {
+                size_pt: 2.,
+                choke: 0.,
+                opacity: 0.5,
+                color: crate::color::ColorValue::rgb(Color::BLACK),
+                blend: Default::default(),
+            })));
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
         let o = &mut p.layer_mut(id).unwrap().feature_overrides;
         o.set(FeatureScope::Frame(frame), "0", None);
         o.push_conflict(FeatureOverrideConflict {
@@ -603,7 +617,57 @@ mod tests {
                 "{bad_version}"
             );
         }
+        // A detailed stroke nested in the page and a held road edit both survive reopen.
+        use crate::art::{AppearanceSlot, SlotId, SlotKind, StrokeAlign};
+        use crate::{Appearance, ArtKind, ArtNode, Page, Paint};
+        let mut page = Page::new("Inset", [180., 120.]);
+        let mut casing = ArtNode::new(
+            "Casing",
+            ArtKind::Rect {
+                w: 20.,
+                h: 20.,
+                corner: 0.,
+            },
+        );
+        let mut stroke = SlotKind::stroke(4.);
+        if let SlotKind::Stroke { align, .. } = &mut stroke {
+            *align = StrokeAlign::Inside;
+        }
+        casing.appearance = Appearance::from_slots(vec![AppearanceSlot::new(
+            SlotId::new(),
+            stroke,
+            Paint::solid(Color::BLACK),
+        )]);
+        page.items.push(ArtNode::new(
+            "Inset key",
+            ArtKind::Group {
+                children: vec![casing],
+                clip: None,
+                mask: None,
+            },
+        ));
+        p.pages.push(page);
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 15);
+        let combined = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&combined));
+        assert_eq!(Project::from_json(&combined.to_string()).unwrap(), p);
+        for wrong in [9, 12, 14] {
+            let mut bad = combined.clone();
+            bad["schema_version"] = wrong.into();
+            assert!(!schema.is_valid(&bad));
+            assert!(Project::from_json(&bad.to_string()).is_err());
+        }
+        p.pages.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 12);
         p.layer_mut(id).unwrap().feature_overrides.conflicts.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 11);
+        let effects = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&effects));
+        assert_eq!(serde_json::from_value::<Project>(effects).unwrap(), p);
+        p.layer_mut(edited_group).unwrap().effects.clear();
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 9);
         let measured = serde_json::to_value(&p).unwrap();

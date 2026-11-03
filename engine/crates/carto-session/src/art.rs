@@ -52,7 +52,9 @@ mod appearance;
 pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
 // Drop shadows and blurs (#885).
 mod effects;
-pub use effects::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
+pub use effects::{
+    EffectEdit, EffectKindName, EffectPatch, EffectRecord, EffectSpec, LayerEffectRecord,
+};
 
 // Attribution blocks (#884).
 mod attribution;
@@ -377,6 +379,8 @@ struct ArtSchemas {
     path_nodes: PathNodes,
     path_record: PathRecord,
     page_export: crate::PageExport,
+    frame_raster_options: crate::FrameRasterOptions,
+    frame_raster_export: crate::FrameRasterExport,
     page_scene: crate::PageScene,
     text_spec: TextSpec,
     text_patch: TextPatch,
@@ -424,6 +428,8 @@ struct ArtSchemas {
     effect_record: EffectRecord,
     effect_spec: EffectSpec,
     effect_patch: EffectPatch,
+    effect_edit: EffectEdit,
+    layer_effect_record: LayerEffectRecord,
     // A map frame's grids (#872).
     frame_grid: carto_core::art::FrameGrid,
     frame_grids: FrameGrids,
@@ -497,9 +503,8 @@ fn parse_art_id(id: &str) -> Result<ArtId, SessionError> {
 /// under `prefix` (`""` for top-level arguments, `"/patch"` for
 /// `page.setup.set`'s), except that a new rectangle's, path's, text's,
 /// map frame's or attribution block's translation is its `/at_pt` (prefix
-/// `"/rect"`, `"/path"`, `"/text"`, `"/frame"` or `"/attribution"`). A value that asks for what is not implemented
-/// yet (a stroke aligned inside or outside, #894) is `unavailable` rather than `range`; its
-/// message names the issue. A field of an appearance slot is at
+/// `"/rect"`, `"/path"`, `"/text"`, `"/frame"` or `"/attribution"`). A recognized operation awaiting implementation
+/// is `unavailable` and names the owning issue. A field of an appearance slot is at
 /// `/slots/<i>/<field>` (#866), one of an effect at `/effects/<i>/<field>`
 /// (#885).
 fn refused(prefix: &str, error: ArtError) -> SessionError {

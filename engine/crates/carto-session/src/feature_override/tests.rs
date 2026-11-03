@@ -783,3 +783,479 @@ fn a_returned_rowid_cannot_consume_an_unidentifiable_parked_path() {
         Some(&conflict)
     );
 }
+
+#[test]
+fn anchors_pick_and_move_the_drawn_road_without_changing_source() {
+    if !spatial() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let road = dir.path().join("road.geojson");
+    std::fs::write(&road,r#"{"type":"Feature","properties":{"code":"road"},"geometry":{"type":"LineString","coordinates":[[0,0],[2,0],[4,0]]}}"#).unwrap();
+    let mut s = Session::new("Anchors");
+    let layer = s.import_vector(&road, None).unwrap().id;
+    s.project.layer_mut(layer.parse().unwrap()).unwrap().source = Some(keyed_source("code"));
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(carto_core::Bbox::new(-1., -1., 5., 5.))
+        .unwrap();
+    let surface = AnchorSurface::Map {
+        width: 360,
+        height: 360,
+    };
+    let pick = |s: &Session, p| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: surface.clone(),
+            selector: AnchorSelector::Hit {
+                point: p,
+                tolerance: 3.,
+                layer_id: Some(layer.clone()),
+            },
+        })
+        .unwrap()
+    };
+    let source = pick(&s, [180., 300.]).unwrap();
+    let edit = |i: &AnchorInspection, point, snap_radius| AnchorEdit {
+        surface: surface.clone(),
+        layer_id: layer.clone(),
+        key: i.geometry.key.clone(),
+        document_id: i.geometry.document_id.clone(),
+        revision: i.geometry.revision,
+        base_hash: i.geometry.base_hash.clone(),
+        action: AnchorAction::Move {
+            vertex: 1,
+            point,
+            snap_radius,
+        },
+    };
+    assert!(
+        !s.feature_anchor_edit(edit(&source, [180., 300.], 4.))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(s.revision(), source.geometry.revision);
+    let move_up = edit(&source, [180., 180.], 0.);
+    assert!(s.feature_anchor_edit(move_up.clone()).unwrap().changed);
+    assert!(s.feature_anchor_edit(move_up).is_err(), "stale drag");
+    assert!(
+        pick(&s, [180., 300.]).is_none(),
+        "the surveyed line is no longer drawn there"
+    );
+    let drawn = pick(&s, [180., 180.]).unwrap();
+    assert_eq!(drawn.geometry.key, "road");
+    assert_eq!(drawn.geometry.source_path, source.geometry.source_path);
+    assert_eq!(drawn.geometry.base_hash, source.geometry.base_hash);
+    assert!((200_000.0..240_000.0).contains(&drawn.deviation_m.unwrap()));
+    assert!(
+        s.feature_anchor_edit(edit(&drawn, [181., 299.], 4.))
+            .unwrap()
+            .changed
+    );
+    let back = pick(&s, [180., 300.]).unwrap();
+    assert_eq!(
+        back.geometry.representation.as_ref().unwrap().path,
+        source.geometry.source_path,
+        "snapping uses the exact source vertex"
+    );
+    s.undo().unwrap();
+    let after_undo = pick(&s, [180., 180.]).unwrap();
+    assert_eq!(after_undo.drawn_display, drawn.drawn_display);
+    let pkg = dir.path().join("road.bcarto");
+    s.save_package(&pkg).unwrap();
+    let mut reopened = Session::open_package(&pkg).unwrap();
+    assert_eq!(
+        pick(&reopened, [180., 180.]).unwrap().drawn_display,
+        drawn.drawn_display
+    );
+    reopened.set_layer_locked(&layer, true).unwrap();
+    let locked = pick(&reopened, [180., 180.]).unwrap();
+    assert!(locked.edit_blocked.is_some());
+    assert!(
+        reopened
+            .feature_anchor_edit(edit(&locked, [160., 160.], 0.))
+            .is_err()
+    );
+    assert_eq!(reopened.revision(), locked.geometry.revision);
+}
+
+/// A 10-point-per-degree view in these near-equatorial fixture coordinates.
+fn add_anchor_frame(s: &mut Session, page: &str, at: [f64; 2], side: f64, rotation: f64) -> String {
+    let spec = json!({
+        "at_pt": at,
+        "size_pt": [side, side],
+        "center": [2., 2.],
+        "scale_denominator": 11132. * 72. / 0.0254,
+        "rotation_deg": rotation
+    });
+    s.add_frame(page, serde_json::from_value(spec).unwrap())
+        .unwrap()
+        .node
+        .id
+        .to_string()
+}
+
+#[test]
+fn rotated_nested_frame_anchors_reset_only_the_frame_and_reject_a_locked_parent() {
+    if !spatial() {
+        return;
+    }
+    let (mut s, _dir, layer) = squares();
+    s.set_crs("EPSG:4326").unwrap();
+    let id = layer.parse().unwrap();
+    s.project.layer_mut(id).unwrap().source = Some(keyed_source("code"));
+    let base = s.feature_geometry_get(&layer, "A", None).unwrap();
+    let mut shifted = base.source_path.clone();
+    let carto_core::feature_override::SourcePath::Polygon(parts) = &mut shifted else {
+        unreachable!()
+    };
+    for p in parts.iter_mut().flatten() {
+        p[0] += 4.;
+    }
+    s.feature_geometry_edit(
+        &layer,
+        "A",
+        None,
+        FeatureGeometryEdit {
+            document_id: base.document_id.clone(),
+            revision: s.revision(),
+            base_hash: base.base_hash.clone(),
+            path: Some(shifted.clone()),
+        },
+    )
+    .unwrap();
+    let page = s
+        .add_page(serde_json::from_value(json!({"size_pt":[240.,240.]})).unwrap())
+        .unwrap()
+        .id
+        .to_string();
+    let frame = add_anchor_frame(&mut s, &page, [20., 30.], 100., 90.);
+    let group = s
+        .art_group(std::slice::from_ref(&frame), None)
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.set_art(
+        &group,
+        serde_json::from_value(json!({"transform":[0.,-1.,1.,0.,10.,150.]})).unwrap(),
+    )
+    .unwrap();
+    let surface = AnchorSurface::Frame {
+        page_id: page,
+        frame_id: frame.clone(),
+    };
+    let inspect = |s: &Session, selector| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: surface.clone(),
+            selector,
+        })
+        .unwrap()
+    };
+    let feature = || AnchorSelector::Feature {
+        layer_id: layer.clone(),
+        key: "A".into(),
+    };
+    let hit = |p| AnchorSelector::Hit {
+        point: p,
+        tolerance: 1.,
+        layer_id: Some(layer.clone()),
+    };
+    let inherited = inspect(&s, feature()).unwrap();
+    let carto_core::feature_override::SourcePath::Polygon(ref r) = inherited.source_display else {
+        unreachable!()
+    };
+    assert!(
+        (r[0][0][0] - 70.).abs() < 0.05 && (r[0][0][1] - 100.).abs() < 0.05,
+        "{:?}",
+        r[0][0]
+    );
+    assert!(!inspect(&s, hit([90., 80.])).is_some_and(|a| a.geometry.key == "A"));
+    let reset = |i: &AnchorInspection| AnchorEdit {
+        surface: surface.clone(),
+        layer_id: layer.clone(),
+        key: "A".into(),
+        document_id: base.document_id.clone(),
+        revision: i.geometry.revision,
+        base_hash: base.base_hash.clone(),
+        action: AnchorAction::Reset,
+    };
+    assert!(s.feature_anchor_edit(reset(&inherited)).unwrap().changed);
+    let restored = inspect(&s, hit([90., 80.])).unwrap();
+    assert_eq!(restored.geometry.key, "A");
+    assert_eq!(restored.deviation_m, Some(0.));
+    assert_eq!(
+        s.feature_geometry_get(&layer, "A", None)
+            .unwrap()
+            .representation
+            .unwrap()
+            .path,
+        shifted
+    );
+    s.undo().unwrap();
+    assert_eq!(
+        inspect(&s, feature()).unwrap().drawn_display,
+        inherited.drawn_display
+    );
+    s.set_art_locked(&group, true).unwrap();
+    let locked = inspect(&s, feature()).unwrap();
+    assert!(locked.edit_blocked.is_some());
+    assert!(s.feature_anchor_edit(reset(&locked)).is_err());
+}
+
+#[test]
+fn anchor_key_refresh_and_write_require_drawn_ink_and_preserve_parked_edits() {
+    if !spatial() {
+        return;
+    }
+    let (mut s, _dir, layer) = squares();
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(carto_core::Bbox::new(-1., -1., 9., 9.))
+        .unwrap();
+    let surface = AnchorSurface::Map {
+        width: 200,
+        height: 200,
+    };
+    let current = |s: &Session| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: surface.clone(),
+            selector: AnchorSelector::Feature {
+                layer_id: layer.clone(),
+                key: "0".into(),
+            },
+        })
+        .unwrap()
+    };
+    let selected = current(&s).unwrap();
+    let edit = |rev, action| AnchorEdit {
+        surface: surface.clone(),
+        layer_id: layer.clone(),
+        key: "0".into(),
+        document_id: selected.geometry.document_id.clone(),
+        revision: rev,
+        base_hash: selected.geometry.base_hash.clone(),
+        action,
+    };
+    s.set_layer_visibility(&layer, false).unwrap();
+    assert!(current(&s).is_none());
+    let rev = s.revision();
+    assert!(
+        s.feature_anchor_edit(edit(rev, AnchorAction::Reset))
+            .is_err()
+    );
+    assert_eq!(s.revision(), rev);
+    s.undo().unwrap();
+    assert!(current(&s).is_some());
+    s.set_view_extent(carto_core::Bbox::new(22., 22., 29., 29.))
+        .unwrap();
+    assert!(current(&s).is_none());
+    s.undo().unwrap();
+    let conflict = serde_json::from_value(json!({
+        "scope":"layer", "key":"0", "reason":"geometry_changed", "kept":true,
+        "from_release":"2025",
+        "override":{"geometry":{
+            "crs":selected.geometry.crs,
+            "base_hash":"d".repeat(64),
+            "path":selected.geometry.source_path
+        }}
+    }))
+    .unwrap();
+    s.project
+        .layer_mut(layer.parse().unwrap())
+        .unwrap()
+        .feature_overrides
+        .push_conflict(conflict);
+    s.project.refresh_schema_version();
+    let parked = current(&s).unwrap();
+    assert!(parked.geometry.held.is_some());
+    assert!(parked.edit_blocked.unwrap().contains("parked"));
+    let bytes = s.project_json().unwrap();
+    let rev = s.revision();
+    for action in [
+        AnchorAction::Move {
+            vertex: 0,
+            point: [35., 140.],
+            snap_radius: 4.,
+        },
+        AnchorAction::Reset,
+    ] {
+        assert!(
+            s.feature_anchor_edit(edit(rev, action))
+                .unwrap_err()
+                .to_string()
+                .contains("parked")
+        );
+        assert_eq!(s.project_json().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn anchor_snap_lands_the_drawn_handle_on_source_for_displaced_map_and_rotated_frame() {
+    use carto_core::feature_override::SourcePath;
+    if !spatial() {
+        return;
+    }
+    let (mut s, _dir, layer) = squares();
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(carto_core::Bbox::new(-5., -5., 9., 9.))
+        .unwrap();
+    let page = s
+        .add_page(serde_json::from_value(json!({"size_pt":[260.,260.]})).unwrap())
+        .unwrap()
+        .id
+        .to_string();
+    let frame = add_anchor_frame(&mut s, &page, [40., 50.], 150., 28.);
+    let initial = s.feature_geometry_get(&layer, "0", None).unwrap();
+    for surface in [
+        AnchorSurface::Map {
+            width: 280,
+            height: 280,
+        },
+        AnchorSurface::Frame {
+            page_id: page,
+            frame_id: frame,
+        },
+    ] {
+        let scope = surface.frame();
+        s.feature_override_set(
+            &layer,
+            "0",
+            scope,
+            FeatureOverridePatch {
+                offset_pt: Some([12., -9.]),
+                ..FeatureOverridePatch::default()
+            },
+        )
+        .unwrap();
+        let get = |s: &Session| {
+            s.feature_anchor_inspect(AnchorQuery {
+                surface: surface.clone(),
+                selector: AnchorSelector::Feature {
+                    layer_id: layer.clone(),
+                    key: "0".into(),
+                },
+            })
+            .unwrap()
+            .unwrap()
+        };
+        let selected = get(&s);
+        let start = |p: &SourcePath| {
+            let SourcePath::Polygon(r) = p else {
+                unreachable!()
+            };
+            r[0][0]
+        };
+        let [x, y] = start(&selected.source_display);
+        s.feature_anchor_edit(AnchorEdit {
+            surface: surface.clone(),
+            layer_id: layer.clone(),
+            key: "0".into(),
+            document_id: selected.geometry.document_id,
+            revision: selected.geometry.revision,
+            base_hash: initial.base_hash.clone(),
+            action: AnchorAction::Move {
+                vertex: 0,
+                point: [x + 1., y + 1.],
+                snap_radius: 3.,
+            },
+        })
+        .unwrap();
+        let final_state = get(&s);
+        let [a, b] = start(&final_state.drawn_display);
+        assert!((x - a).hypot(y - b) < 1e-6, "{x} {y} vs {a} {b}");
+        assert_eq!(final_state.display_offset, selected.display_offset);
+        assert_eq!(final_state.geometry.source_path, initial.source_path);
+        s.undo().unwrap();
+        assert_eq!(get(&s).drawn_display, selected.drawn_display);
+    }
+}
+
+#[test]
+fn anchor_frame_group_clip_limits_hits_handles_release_and_snap_candidates() {
+    use carto_core::feature_override::SourcePath;
+    if !spatial() {
+        return;
+    }
+    let (mut s, _dir, layer) = squares();
+    s.set_crs("EPSG:4326").unwrap();
+    let page = s
+        .add_page(serde_json::from_value(json!({"size_pt":[260.,260.]})).unwrap())
+        .unwrap()
+        .id
+        .to_string();
+    let frame = add_anchor_frame(&mut s, &page, [40., 50.], 150., 0.);
+    let cover = s
+        .add_rect(
+            &page,
+            serde_json::from_value(json!({"at_pt":[100.,100.],"size_pt":[120.,100.]})).unwrap(),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let group = s
+        .art_group(&[frame.clone(), cover.clone()], None)
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_clip_make(&group, Some(&cover)).unwrap();
+    let surface = AnchorSurface::Frame {
+        page_id: page,
+        frame_id: frame,
+    };
+    let query = |s: &Session, selector| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: surface.clone(),
+            selector,
+        })
+        .unwrap()
+    };
+    let key = || AnchorSelector::Feature {
+        layer_id: layer.clone(),
+        key: "0".into(),
+    };
+    let selected = query(&s, key()).unwrap();
+    assert_eq!(selected.ancestor_clips.len(), 1);
+    assert!(
+        query(
+            &s,
+            AnchorSelector::Hit {
+                point: [99., 144.],
+                tolerance: 4.,
+                layer_id: None
+            }
+        )
+        .is_none()
+    );
+    let edit = |vertex, point| AnchorEdit {
+        surface: surface.clone(),
+        layer_id: layer.clone(),
+        key: "0".into(),
+        document_id: selected.geometry.document_id.clone(),
+        revision: selected.geometry.revision,
+        base_hash: selected.geometry.base_hash.clone(),
+        action: AnchorAction::Move {
+            vertex,
+            point,
+            snap_radius: 12.,
+        },
+    };
+    assert!(
+        s.feature_anchor_edit(edit(0, [101., 144.])).is_err(),
+        "the first handle starts behind the clip"
+    );
+    assert!(
+        s.feature_anchor_edit(edit(1, [99., 144.])).is_err(),
+        "the pointer released behind the clip"
+    );
+    assert_eq!(s.revision(), selected.geometry.revision);
+    let target = [101., 144.];
+    assert!(s.feature_anchor_edit(edit(1, target)).unwrap().changed);
+    let SourcePath::Polygon(r) = query(&s, key()).unwrap().drawn_display else {
+        unreachable!()
+    };
+    assert!(
+        (r[0][1][0] - target[0]).hypot(r[0][1][1] - target[1]) < 1e-5,
+        "the hidden first source vertex must not attract the snap: {:?}",
+        r[0][1]
+    );
+}

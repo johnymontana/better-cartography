@@ -49,6 +49,12 @@
     "page_export": {
       "$ref": "#/$defs/PageExport"
     },
+    "frame_raster_options": {
+      "$ref": "#/$defs/FrameRasterOptions"
+    },
+    "frame_raster_export": {
+      "$ref": "#/$defs/FrameRasterExport"
+    },
     "page_scene": {
       "$ref": "#/$defs/PageScene"
     },
@@ -190,6 +196,12 @@
     "effect_patch": {
       "$ref": "#/$defs/EffectPatch"
     },
+    "effect_edit": {
+      "$ref": "#/$defs/EffectEdit"
+    },
+    "layer_effect_record": {
+      "$ref": "#/$defs/LayerEffectRecord"
+    },
     "frame_grid": {
       "$ref": "#/$defs/FrameGrid"
     },
@@ -267,6 +279,8 @@
     "path_nodes",
     "path_record",
     "page_export",
+    "frame_raster_options",
+    "frame_raster_export",
     "page_scene",
     "text_spec",
     "text_patch",
@@ -314,6 +328,8 @@
     "effect_record",
     "effect_spec",
     "effect_patch",
+    "effect_edit",
+    "layer_effect_record",
     "frame_grid",
     "frame_grids",
     "text_style",
@@ -3006,6 +3022,21 @@
               "$ref": "#/$defs/StrokeAlign",
               "default": "center"
             },
+            "width_profile": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "markers": {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
             "type": {
               "type": "string",
               "const": "stroke"
@@ -3038,10 +3069,92 @@
       ]
     },
     "StrokeAlign": {
-      "description": "Where a stroke slot's line sits on the outline: centred on it. Inside\nand outside alignment arrive with #894; nothing that cannot be drawn is\nstored.",
+      "description": "Placement of the stroke relative to a path. Inside and outside apply to closed contours.",
       "type": "string",
       "enum": [
-        "center"
+        "center",
+        "inside",
+        "outside"
+      ]
+    },
+    "StrokeMarkers": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StrokeMarker": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "$ref": "#/$defs/MarkerShape"
+        },
+        "size_pt": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shape",
+        "size_pt"
+      ]
+    },
+    "MarkerShape": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "circle",
+            "square",
+            "triangle"
+          ]
+        },
+        {
+          "description": "A square standing on a corner.",
+          "type": "string",
+          "const": "diamond"
+        },
+        {
+          "description": "A plus sign.",
+          "type": "string",
+          "const": "cross"
+        },
+        {
+          "description": "A diagonal cross.",
+          "type": "string",
+          "const": "x"
+        },
+        {
+          "description": "A five-pointed star.",
+          "type": "string",
+          "const": "star"
+        },
+        {
+          "description": "A rectangle `size` long and `size / 4` wide, lying across the line\nwhen aligned to it: railway ticks, hatching-like effects.",
+          "type": "string",
+          "const": "bar"
+        }
       ]
     },
     "BlendMode": {
@@ -3127,6 +3240,127 @@
             "dx_pt",
             "dy_pt",
             "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "inner_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "inner_glow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "outer_glow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size_pt",
             "color"
           ]
         },
@@ -4473,6 +4707,181 @@
         }
       ]
     },
+    "FrameRasterOptions": {
+      "type": "object",
+      "properties": {
+        "basis": {
+          "description": "A native picker can bind its choices to one document instance/revision.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrameRasterBasis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "page_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frame_id": {
+          "description": "With a frame ID, export just that frame in its own axes. Otherwise\nexport the complete page and invert its only frame's placement.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "$ref": "#/$defs/FrameRasterFormat"
+        },
+        "dpi": {
+          "type": "number",
+          "format": "double"
+        },
+        "world_file": {
+          "type": "boolean",
+          "default": false
+        },
+        "include_bleed": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "dpi"
+      ]
+    },
+    "FrameRasterBasis": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "instance": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "revision",
+        "instance"
+      ]
+    },
+    "FrameRasterFormat": {
+      "type": "string",
+      "enum": [
+        "png",
+        "tiff"
+      ]
+    },
+    "FrameRasterExport": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "frame_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "frame_only": {
+          "type": "boolean"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "geo_transform": {
+          "description": "GDAL pixel-corner coefficients in the frame CRS.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "footprint": {
+          "description": "Outer pixel corners in clockwise raster order, top left first.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "page_id",
+        "frame_id",
+        "frame_only",
+        "crs",
+        "geo_transform",
+        "footprint",
+        "width",
+        "height",
+        "files",
+        "warnings"
+      ]
+    },
     "PageScene": {
       "description": "What the Layout canvas draws of one page: [`Session::page_scene`].",
       "type": "object",
@@ -5453,6 +5862,33 @@
           ],
           "default": null
         },
+        "width_profile": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "default": null
+        },
+        "markers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "opacity": {
           "description": "0 to 1; 1 when absent.",
           "type": [
@@ -5516,7 +5952,7 @@
       ]
     },
     "StrokeAlignRequest": {
-      "description": "Where a stroke sits on the outline, as asked: only `center` draws today;\n`inside` and `outside` are refused as unavailable until #894.",
+      "description": "Where the stroke sits relative to a closed outline. Open paths use center.",
       "type": "string",
       "enum": [
         "center",
@@ -5585,6 +6021,33 @@
               "type": "null"
             }
           ]
+        },
+        "width_profile": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "default": null
+        },
+        "markers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeMarkers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "opacity": {
           "type": [
@@ -6457,7 +6920,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
+          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
           "type": "string"
         },
         "name": {
@@ -6595,7 +7058,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or `drop_shadow` (#885).",
+          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
           "type": "string"
         },
         "name": {
@@ -7790,6 +8253,30 @@
           "format": "double",
           "default": null
         },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "choke": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "enabled": {
           "description": "True when absent.",
           "type": [
@@ -7819,7 +8306,10 @@
       "type": "string",
       "enum": [
         "drop_shadow",
-        "blur"
+        "blur",
+        "inner_shadow",
+        "inner_glow",
+        "outer_glow"
       ]
     },
     "EffectPatch": {
@@ -7871,6 +8361,30 @@
           ],
           "format": "double"
         },
+        "size_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "choke": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "blend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "enabled": {
           "type": [
             "boolean",
@@ -7879,6 +8393,105 @@
         }
       },
       "additionalProperties": false
+    },
+    "EffectEdit": {
+      "description": "One edit to a layer's effect stack.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "spec": {
+              "$ref": "#/$defs/EffectSpec"
+            },
+            "op": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effect_id": {
+              "type": "string"
+            },
+            "patch": {
+              "$ref": "#/$defs/EffectPatch"
+            },
+            "op": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "effect_id",
+            "patch"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effect_id": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "effect_id"
+          ]
+        }
+      ]
+    },
+    "LayerEffectRecord": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "outset_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "layer_id",
+        "revision",
+        "name",
+        "effects",
+        "outset_pt"
+      ]
     },
     "FrameGrids": {
       "description": "A map frame's grids, as `page.frame_grid.list` reports them.",

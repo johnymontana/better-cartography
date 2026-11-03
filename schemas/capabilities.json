@@ -1817,6 +1817,27 @@
           "doc": "A stroke's dash and gap lengths, an even number (2 to 64) of them, not all 0; solid when omitted. Not for a fill."
         },
         {
+          "name": "width_profile",
+          "type": "array",
+          "of": {
+            "type": "array",
+            "of": {
+              "type": "number"
+            }
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Increasing [fraction of length, width in points] stops from 0 to 1. An empty array restores constant width."
+        },
+        {
+          "name": "markers",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/StrokeMarkers",
+          "unit": "none",
+          "required": false,
+          "doc": "Start and end symbol shapes and sizes in points. An empty object removes both."
+        },
+        {
           "name": "align",
           "type": "enum",
           "values": [
@@ -1826,7 +1847,7 @@
           ],
           "unit": "none",
           "required": false,
-          "doc": "A stroke's alignment on the outline; center when omitted. inside and outside are unavailable until #894. Not for a fill."
+          "doc": "A stroke's alignment on the outline; center when omitted. open paths use center; closed paths also support inside and outside. Not for a fill."
         },
         {
           "name": "opacity",
@@ -1898,12 +1919,15 @@
           "Session.art_appearance_add"
         ],
         "ffi": [
-          "Engine.art_appearance_add"
+          "Engine.art_appearance_add",
+          "Engine.art_appearance_stroke_native"
         ],
         "cli": [
           "art appearance add"
         ],
-        "native": []
+        "native": [
+          "LayoutStrokeInspector"
+        ]
       }
     },
     {
@@ -2073,6 +2097,27 @@
           "doc": "A stroke's dash and gap lengths, an even number of them, or null for a solid line."
         },
         {
+          "name": "width_profile",
+          "type": "array",
+          "of": {
+            "type": "array",
+            "of": {
+              "type": "number"
+            }
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Increasing [fraction of length, width in points] stops from 0 to 1. An empty array restores constant width."
+        },
+        {
+          "name": "markers",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/StrokeMarkers",
+          "unit": "none",
+          "required": false,
+          "doc": "Start and end symbol shapes and sizes in points. An empty object removes both."
+        },
+        {
           "name": "align",
           "type": "enum",
           "values": [
@@ -2082,7 +2127,7 @@
           ],
           "unit": "none",
           "required": false,
-          "doc": "A stroke's alignment; inside and outside are unavailable until #894."
+          "doc": "A stroke's alignment; open paths use center; closed paths also support inside and outside."
         },
         {
           "name": "opacity",
@@ -2146,12 +2191,15 @@
           "Session.art_appearance_set"
         ],
         "ffi": [
-          "Engine.art_appearance_set"
+          "Engine.art_appearance_set",
+          "Engine.art_appearance_stroke_native"
         ],
         "cli": [
           "art appearance set"
         ],
-        "native": []
+        "native": [
+          "LayoutStrokeInspector"
+        ]
       }
     },
     {
@@ -2490,7 +2538,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Add a drop shadow or a Gaussian blur to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
+      "summary": "Add a drop shadow, Gaussian blur, inner shadow, inner glow or outer glow to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
       "arguments": [
         {
           "name": "art_id",
@@ -2504,25 +2552,28 @@
           "type": "enum",
           "values": [
             "drop_shadow",
-            "blur"
+            "blur",
+            "inner_shadow",
+            "inner_glow",
+            "outer_glow"
           ],
           "unit": "none",
           "required": true,
-          "doc": "A drop shadow under the node's drawing, or a blur of it."
+          "doc": "Gaussian blur, drop or inner shadow, or an inner or outer glow."
         },
         {
           "name": "dx_pt",
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset to the right, -144 to 144; 2 pt when omitted. Not for a blur."
+          "doc": "A shadow's offset to the right, -144 to 144. Defaults to 2 pt."
         },
         {
           "name": "dy_pt",
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset down, -144 to 144; 2 pt when omitted. Not for a blur."
+          "doc": "A shadow's offset down, -144 to 144. Defaults to 2 pt."
         },
         {
           "name": "blur_pt",
@@ -2537,14 +2588,35 @@
           "schema": "art.schema.json#/$defs/ColorValue",
           "unit": "none",
           "required": false,
-          "doc": "A drop shadow's colour: a #rrggbb(aa) hex, or a CMYK or spot colour object; black when omitted. Not for a blur."
+          "doc": "A shadow or glow's colour: a #rrggbb(aa) hex, or a CMYK or spot colour object; black for shadows and white for glows when omitted."
         },
         {
           "name": "opacity",
           "type": "number",
           "unit": "fraction",
           "required": false,
-          "doc": "A drop shadow's opacity, 0 to 1; 0.5 when omitted. Not for a blur."
+          "doc": "A shadow or glow's opacity, 0 to 1. Defaults to 0.5 for a drop shadow and 1 for an inner shadow or glow."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Width of an inner shadow or glow, in points."
+        },
+        {
+          "name": "choke",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Hard fraction of an edge effect, from 0 to 1."
+        },
+        {
+          "name": "blend",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Blend mode of an edge effect."
         },
         {
           "name": "radius_pt",
@@ -2589,16 +2661,23 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_effect_add"
+          "Session.art_effect_add",
+          "Session.art_effect_edit"
         ],
         "ffi": [
-          "Engine.art_effect_add"
+          "Engine.art_effect_add",
+          "Engine.art_effect_set_native"
         ],
         "cli": [
           "art effect add shadow",
-          "art effect add blur"
+          "art effect add blur",
+          "art effect add inner-shadow",
+          "art effect add inner-glow",
+          "art effect add outer-glow"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector"
+        ]
       }
     },
     {
@@ -2606,7 +2685,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "One artwork node's effects, in the order they apply: each drop shadow (dx_pt, dy_pt, blur_pt, color, opacity) or Gaussian blur (radius_pt) with its id and whether it is enabled, and outset_pt, how far the enabled ones draw past the node.",
+      "summary": "One artwork node's effects, in the order they apply: each shadow, blur or glow with its id and whether it is enabled, and outset_pt, how far the enabled ones draw past the node.",
       "arguments": [
         {
           "name": "art_id",
@@ -2643,7 +2722,10 @@
         "cli": [
           "art effect get"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector",
+          "MapWindowController.editArtworkEffects"
+        ]
       }
     },
     {
@@ -2688,15 +2770,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_effect_remove"
+          "Session.art_effect_remove",
+          "Session.art_effect_edit"
         ],
         "ffi": [
-          "Engine.art_effect_remove"
+          "Engine.art_effect_remove",
+          "Engine.art_effect_set_native"
         ],
         "cli": [
           "art effect remove"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector"
+        ]
       }
     },
     {
@@ -2725,14 +2811,14 @@
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset to the right, -144 to 144."
+          "doc": "A shadow's offset to the right, -144 to 144."
         },
         {
           "name": "dy_pt",
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset down, -144 to 144."
+          "doc": "A shadow's offset down, -144 to 144."
         },
         {
           "name": "blur_pt",
@@ -2747,14 +2833,35 @@
           "schema": "art.schema.json#/$defs/ColorValue",
           "unit": "none",
           "required": false,
-          "doc": "A drop shadow's colour."
+          "doc": "A shadow or glow's colour."
         },
         {
           "name": "opacity",
           "type": "number",
           "unit": "fraction",
           "required": false,
-          "doc": "A drop shadow's opacity, 0 to 1."
+          "doc": "A shadow or glow's opacity, 0 to 1."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Width of an inner shadow or glow, in points."
+        },
+        {
+          "name": "choke",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Hard fraction of an edge effect, from 0 to 1."
+        },
+        {
+          "name": "blend",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Blend mode of an edge effect."
         },
         {
           "name": "radius_pt",
@@ -2791,15 +2898,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_effect_set"
+          "Session.art_effect_set",
+          "Session.art_effect_edit"
         ],
         "ffi": [
-          "Engine.art_effect_set"
+          "Engine.art_effect_set",
+          "Engine.art_effect_set_native"
         ],
         "cli": [
           "art effect set"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector"
+        ]
       }
     },
     {
@@ -11436,6 +11547,67 @@
       }
     },
     {
+      "id": "export.frame_raster.run",
+      "version": 1,
+      "domain": "export",
+      "kind": "job",
+      "summary": "Export a rotated map frame or a single-frame page as PNG or GeoTIFF with its frame CRS and affine transform.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute image destination. Optional world and projection sidecars share the stem."
+        },
+        {
+          "name": "options",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/FrameRasterOptions",
+          "unit": "none",
+          "required": true,
+          "doc": "Choose a frame alone (excluding parent placement, other artwork and page bleed), or a complete page containing exactly one visible frame and no other frames. Set format, DPI and whether to write pixel-centre world and projection sidecars. Georeferenced PNG includes GDAL .png.aux.xml metadata. The result reports all four outer pixel corners."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/FrameRasterExport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#898",
+      "tests": [
+        "rotated_frame_samples_and_scoped_page_georeferencing",
+        "frame_raster_registry_reads_every_argument"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_frame_raster",
+          "Session.frame_raster_targets"
+        ],
+        "ffi": [
+          "Engine.prepare_frame_raster",
+          "Engine.frame_raster_targets",
+          "FrameRasterJob.run"
+        ],
+        "cli": [
+          "page export"
+        ],
+        "native": [
+          "PageExportSheet",
+          "PageExportRunner"
+        ]
+      }
+    },
+    {
       "id": "export.job.cancel",
       "version": 2,
       "domain": "export",
@@ -12549,6 +12721,148 @@
           "export"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "feature.anchor.get",
+      "version": 1,
+      "domain": "feature",
+      "kind": "inspect",
+      "summary": "Locate a drawn feature and inspect its source and representation anchors.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorQuery",
+          "unit": "none",
+          "required": true,
+          "doc": "Surface and target in map view points or frame trim-page points. See the typed request for the coordinate and revision guards."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/AnchorSelection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#904",
+      "tests": [
+        "anchors_pick_and_move_the_drawn_road_without_changing_source"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_anchor_inspect"
+        ],
+        "ffi": [
+          "Engine.feature_anchor_inspect"
+        ],
+        "cli": [
+          "feature anchor inspect"
+        ],
+        "native": [
+          "RepresentationAnchorEditor"
+        ]
+      }
+    },
+    {
+      "id": "feature.anchor.set",
+      "version": 1,
+      "domain": "feature",
+      "kind": "action",
+      "summary": "Move a representation anchor or restore its source path.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The feature's key: the value, as text, of the layer's feature key column (feature.override.get reports it as key_column), or its rowid when the layer has none."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable ID of the inspected document."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision at inspection."
+        },
+        {
+          "name": "base_hash",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "SHA-256 of the source WKB returned by geometry.get."
+        },
+        {
+          "name": "surface",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorSurface",
+          "unit": "none",
+          "required": true,
+          "doc": "Map viewport in view points or layout frame in trim-page points."
+        },
+        {
+          "name": "action",
+          "type": "json",
+          "schema": "representation.schema.json#/$defs/AnchorAction",
+          "unit": "none",
+          "required": true,
+          "doc": "Move one displayed anchor with optional snapping, or reset this representation to its source."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "representation.schema.json#/$defs/FeatureOverrideEdit"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#904",
+      "tests": [
+        "anchors_pick_and_move_the_drawn_road_without_changing_source"
+      ],
+      "bindings": {
+        "session": [
+          "Session.feature_anchor_edit"
+        ],
+        "ffi": [
+          "Engine.feature_anchor_edit"
+        ],
+        "cli": [
+          "feature anchor edit"
+        ],
+        "native": [
+          "RepresentationAnchorEditor"
+        ]
       }
     },
     {
@@ -15080,6 +15394,116 @@
       }
     },
     {
+      "id": "layer.effect.get",
+      "version": 1,
+      "domain": "layer",
+      "kind": "inspect",
+      "summary": "Inspect the ordered effects on a map layer’s features and imagery, their physical outset and the revision. Placed map labels draw above these effects.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/LayerEffectRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#891",
+      "tests": [
+        "layer_edge_effects_preserve_original_style_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.layer_effect_get"
+        ],
+        "ffi": [
+          "Engine.layer_effect_get"
+        ],
+        "cli": [
+          "layer effects"
+        ],
+        "native": [
+          "EffectsInspector",
+          "MapWindowController.editLayerEffects"
+        ]
+      }
+    },
+    {
+      "id": "layer.effect.set",
+      "version": 1,
+      "domain": "layer",
+      "kind": "action",
+      "summary": "Edit a map layer’s ordered effect stack, including blur, shadow, inner glow and outer glow, at the inspected revision. Store sRGB colours or spot inks with sRGB alternates in one undo step.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Inspected document revision."
+        },
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/EffectEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Typed effect edit."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#891",
+      "tests": [
+        "layer_edge_effects_preserve_original_style_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.layer_effect_edit"
+        ],
+        "ffi": [
+          "Engine.layer_effect_set_native"
+        ],
+        "cli": [
+          "layer effects"
+        ],
+        "native": [
+          "EffectsInspector"
+        ]
+      }
+    },
+    {
       "id": "layer.lock.set",
       "version": 1,
       "domain": "layer",
@@ -15415,11 +15839,13 @@
       "bindings": {
         "session": [
           "Session.set_style",
+          "Session.set_style_if_current",
           "Session.set_style_json"
         ],
         "ffi": [
           "Engine.set_style",
-          "Engine.set_style_rules"
+          "Engine.set_style_rules",
+          "Engine.set_style_rules_native"
         ],
         "cli": [
           "style set"
@@ -19612,6 +20038,7 @@
             "fill",
             "hatch",
             "pattern",
+            "knockout",
             "stroke",
             "marker",
             "label"

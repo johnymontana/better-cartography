@@ -7,13 +7,14 @@ import UniformTypeIdentifiers
 /// What Layout › Export… writes (#901): several pages into one PDF, or one
 /// page as a PNG or an SVG.
 enum PageExportFormat: String, CaseIterable, Sendable {
-    case pdf, svg, png
+    case pdf, svg, png, tiff
 
     var title: String {
         switch self {
         case .pdf: "PDF"
         case .svg: "SVG"
         case .png: "PNG"
+        case .tiff: "GeoTIFF"
         }
     }
 
@@ -24,6 +25,7 @@ enum PageExportFormat: String, CaseIterable, Sendable {
         case .pdf: .pdf
         case .svg: .svg
         case .png: .png
+        case .tiff: .tiff
         }
     }
 }
@@ -49,6 +51,10 @@ struct PageExportChoices: Sendable {
     /// PNG only.
     var dpi = 300.0
     var includeBleed = false
+    var worldFile = false
+    var frameID: String?
+    var isRaster: Bool { format == .png || format == .tiff }
+    var isGeographic: Bool { isRaster && (format == .tiff || worldFile || frameID != nil) }
     /// SVG only.
     var svgUnit: PageSvgUnit = .mm
 }
@@ -67,6 +73,54 @@ private struct PagesExportResult: Decodable {
 /// `PageExport` JSON, for a PNG or an SVG page.
 private struct PageExportResult: Decodable {
     let file: String
+    let warnings: [String]
+}
+
+struct LayoutRasterTarget: Decodable, Identifiable {
+    let page_id: String
+    let page_name: String
+    let frame_id: String
+    let frame_name: String
+    let visible: Bool
+    var id: String { frame_id }
+}
+
+private struct FrameRasterBasis: Codable, Sendable {
+    let document_id: String
+    let revision: UInt64
+    let instance: UInt64
+}
+
+private struct FrameRasterTargets: Decodable {
+    let basis: FrameRasterBasis
+    let frames: [LayoutRasterTarget]
+}
+
+private struct FrameRasterRequest: Encodable {
+    let basis: FrameRasterBasis
+    let page_id: String
+    let frame_id: String?
+    let format: String
+    let dpi: Double
+    let world_file: Bool
+    let include_bleed: Bool
+}
+
+private struct FrameRasterResult: Decodable {
+    struct CRS: Decodable {
+        let code: Int?
+        let definition: String?
+        var title: String { code.map { "EPSG:\($0)" } ?? definition ?? "Frame CRS" }
+    }
+    let frame_only: Bool
+    let crs: CRS
+    let footprint: [[Double]]
+    var description: String {
+        let scope = frame_only ? "Frame only, in its box axes" : "Complete page with one frame"
+        let corners = footprint.map { point in point.map { $0.formatted(.number.precision(.fractionLength(0...6))) }.joined(separator: ", ") }.joined(separator: " · ")
+        return "\(scope) · \(crs.title)\nOuter pixel corners, clockwise from top left: \(corners)"
+    }
+    let files: [String]
     let warnings: [String]
 }
 
@@ -94,12 +148,15 @@ final class PageExportRunner {
     /// `PAGE_TERRAIN_DPI` (fixed; presets will choose it).
     static let pdfImageDPI = 300
     static let dpiPresets: [Double] = [150, 300, 600]
-    static let onePagePerFile = "PNG and SVG write one page per file; choose PDF for several pages."
+    static let onePagePerFile = "PNG, GeoTIFF and SVG write one page per file. Choose PDF for several pages."
     static let cancelledMessage = "The export was cancelled; nothing was written and an existing file was preserved."
 
     var choices = PageExportChoices()
     private(set) var phase: Phase = .editing(message: nil)
     /// The document's page count when the sheet opened, for its subtitle.
+    let frameTargets: [LayoutRasterTarget]
+    private let frameBasis: FrameRasterBasis?
+    private(set) var rasterFootprint: String?
     let pageCount: Int
     let documentName: String
 
@@ -123,6 +180,9 @@ final class PageExportRunner {
         self.preflight = preflight
         let pages = try? JSONSerialization.jsonObject(with: Data(engine.pageList().utf8)) as? [Any]
         pageCount = pages?.count ?? 0
+        let targets = try? JSONDecoder().decode(FrameRasterTargets.self, from: Data(engine.frameRasterTargets().utf8))
+        frameTargets = targets?.frames ?? []
+        frameBasis = targets?.basis
     }
 
     deinit { relay?.cancel() }
@@ -130,10 +190,10 @@ final class PageExportRunner {
     /// Why the choices cannot be exported, or `nil`. The page range itself
     /// is the engine's to judge, when Export is chosen.
     var problem: String? {
-        if choices.pages.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !(choices.isGeographic && choices.frameID != nil), choices.pages.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Name the pages to export: e.g. 1-2, 3,1 or all."
         }
-        if choices.format == .png,
+        if choices.isRaster,
            !(choices.dpi.isFinite && choices.dpi > 0 && choices.dpi <= Self.maximumDPI) {
             return "The resolution must be more than 0 and at most \(Int(Self.maximumDPI)) dpi."
         }
@@ -181,7 +241,15 @@ final class PageExportRunner {
         let ids: [String]
         do {
             try preflight()
-            ids = try engine.resolvePageRange(pages: choices.pages)
+            if choices.isGeographic, let id = choices.frameID {
+                guard let frame = frameTargets.first(where: { $0.frame_id == id && $0.visible }) else {
+                    phase = .editing(message: "Choose a visible map frame.")
+                    return nil
+                }
+                ids = [frame.page_id]
+            } else {
+                ids = try engine.resolvePageRange(pages: choices.pages)
+            }
         } catch {
             phase = .editing(message: ExportRunner.message(of: error))
             return nil
@@ -200,10 +268,13 @@ final class PageExportRunner {
     func run(to url: URL) {
         guard !isDismissed, !isRunning, let ids = validatedPages() else { return }
         let choices = self.choices
+        let basis = frameBasis
+        rasterFootprint = nil
         guard let (id, relay) = beginOperation(format: choices.format) else { return }
         let engine = self.engine
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<([URL], [String]), Error>
+            var footprint: String?
             do {
                 switch choices.format {
                 case .pdf:
@@ -214,6 +285,19 @@ final class PageExportRunner {
                     let json = try job.run(path: url.path, listener: relay)
                     let result = try JSONDecoder().decode(PagesExportResult.self, from: Data(json.utf8))
                     outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings))
+                case .tiff,
+                     .png where choices.isGeographic:
+                    guard let basis else { throw EngineError.Failed(message: "The frame list is unavailable. Reopen Export.") }
+                    let request = FrameRasterRequest(basis: basis, page_id: ids[0], frame_id: choices.frameID,
+                        format: choices.format.rawValue, dpi: choices.dpi, world_file: choices.worldFile,
+                        include_bleed: choices.frameID == nil && choices.includeBleed)
+                    let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+                    let job = try engine.prepareFrameRaster(optionsJson: json)
+                    await self?.prepared(id: id)
+                    let result = try JSONDecoder().decode(FrameRasterResult.self,
+                        from: Data(job.run(path: url.path, listener: relay).utf8))
+                    footprint = result.description
+                    outcome = .success((result.files.map { URL(fileURLWithPath: $0) },result.warnings))
                 case .png, .svg:
                     let job = try engine.preparePageExport(
                         pageId: ids[0], svg: choices.format == .svg,
@@ -227,7 +311,7 @@ final class PageExportRunner {
             } catch {
                 outcome = .failure(error)
             }
-            await self?.finish(outcome, id: id)
+            await self?.finish(outcome, id: id, footprint: footprint)
         }
     }
 
@@ -284,13 +368,14 @@ final class PageExportRunner {
         phase = .running(status: status, fraction: Double(min(done, total)) / Double(total), cancellable: cancellable)
     }
 
-    func finish(_ outcome: Result<([URL], [String]), Error>, id: UUID) {
+    func finish(_ outcome: Result<([URL], [String]), Error>, id: UUID, footprint: String? = nil) {
         guard operationID == id else { return }
         let cancelled = operationPrepared && relay?.isCancelled == true
         operationID = nil
         relay = nil
         switch outcome {
         case let .success((files, warnings)):
+            rasterFootprint = footprint
             phase = .finished(files: files, warnings: warnings)
         case let .failure(error):
             phase = .editing(message: cancelled ? Self.cancelledMessage : ExportRunner.message(of: error))
@@ -305,7 +390,7 @@ final class PageExportRunner {
         if done >= total { return "Publishing…" }
         switch format {
         case .pdf: return done == 0 ? "Rendering pages…" : "Writing staged file…"
-        case .png: return "Writing strip \(min(done + 1, total)) of \(total)"
+        case .png, .tiff: return "Writing strip \(min(done + 1, total)) of \(total)"
         case .svg: return done == 0 ? "Rendering pages…" : "Writing staged file…"
         }
     }

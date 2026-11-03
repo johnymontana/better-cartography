@@ -1,5 +1,5 @@
-//! Non-destructive effects of an artwork node (#885): a drop shadow or a
-//! Gaussian blur of what the node draws, sized in points, each with a
+//! Non-destructive shadows, glows and Gaussian blurs of artwork and map
+//! layers (#885, #891), sized in points, each with a
 //! stable id and an enabled flag, kept in the node's [`Appearance`] after
 //! its fill and stroke slots.
 //!
@@ -12,7 +12,7 @@
 //! length when the node is rotated or scaled, and a resolution never
 //! changes them: a backend maps them to pixels through its own transform.
 //!
-//! The softness of both effects follows one convention, CSS's for a
+//! Drop shadow and blur softness follow the CSS convention for a
 //! shadow's blur: the Gaussian's standard deviation σ is half the given
 //! length, `σ = blur_pt / 2` and `σ = radius_pt / 2`. The length is then
 //! the width over which a straight edge goes from 15.9 % to 84.1 % (from
@@ -56,6 +56,21 @@ fn yes() -> bool {
     true
 }
 
+/// Physical size sets the full-strength edge and its soft tail. A choke of
+/// zero uses the entire size for blur. At one the edge is entirely hard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeLight {
+    pub size_pt: f64,
+    #[serde(default)]
+    pub choke: f64,
+    pub color: ColorValue,
+    #[serde(default = "one")]
+    pub opacity: f64,
+    #[serde(default)]
+    pub blend: dl::BlendMode,
+}
+
 /// What an effect does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -75,6 +90,14 @@ pub enum EffectKind {
         #[serde(default = "one")]
         opacity: f64,
     },
+    InnerShadow {
+        dx_pt: f64,
+        dy_pt: f64,
+        #[serde(flatten)]
+        light: EdgeLight,
+    },
+    InnerGlow(EdgeLight),
+    OuterGlow(EdgeLight),
     /// The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.
     Blur {
         /// 0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].
@@ -105,11 +128,14 @@ impl EffectKind {
         EffectKind::Blur { radius_pt }
     }
 
-    /// `"drop_shadow"` or `"blur"`, as serialized.
+    /// The persisted effect type.
     pub fn name(&self) -> &'static str {
         match self {
             EffectKind::DropShadow { .. } => "drop_shadow",
             EffectKind::Blur { .. } => "blur",
+            EffectKind::InnerShadow { .. } => "inner_shadow",
+            EffectKind::InnerGlow(_) => "inner_glow",
+            EffectKind::OuterGlow(_) => "outer_glow",
         }
     }
 
@@ -130,6 +156,26 @@ impl EffectKind {
                     offset: [*dx_pt as f32, *dy_pt as f32],
                     sigma: (*blur_pt / 2.0) as f32,
                     color: Color { a: alpha, ..c },
+                }
+            }
+            EffectKind::InnerShadow { light, .. }
+            | EffectKind::InnerGlow(light)
+            | EffectKind::OuterGlow(light) => {
+                let offset = match self {
+                    EffectKind::InnerShadow { dx_pt, dy_pt, .. } => [*dx_pt as f32, *dy_pt as f32],
+                    _ => [0.0; 2],
+                };
+                let color = Color::from(&light.color);
+                dl::Effect::EdgeLight {
+                    inner: !matches!(self, EffectKind::OuterGlow(_)),
+                    offset,
+                    spread: (light.size_pt * light.choke) as f32,
+                    sigma: (light.size_pt * (1.0 - light.choke) / 2.0) as f32,
+                    color: Color {
+                        a: (f64::from(color.a) * light.opacity).round() as u8,
+                        ..color
+                    },
+                    blend: light.blend,
                 }
             }
             EffectKind::Blur { radius_pt } => dl::Effect::Blur {
@@ -193,6 +239,9 @@ impl Effect {
     pub fn color(&self) -> Option<&ColorValue> {
         match &self.kind {
             EffectKind::DropShadow { color, .. } => Some(color),
+            EffectKind::InnerShadow { light, .. }
+            | EffectKind::InnerGlow(light)
+            | EffectKind::OuterGlow(light) => Some(&light.color),
             EffectKind::Blur { .. } => None,
         }
     }
@@ -238,14 +287,60 @@ impl Effect {
                 }
                 Ok(())
             }
+            EffectKind::InnerShadow { light, .. }
+            | EffectKind::InnerGlow(light)
+            | EffectKind::OuterGlow(light) => {
+                if let EffectKind::InnerShadow { dx_pt, dy_pt, .. } = &self.kind {
+                    length(ArtField::EffectDxPt, *dx_pt, true)?;
+                    length(ArtField::EffectDyPt, *dy_pt, true)?;
+                }
+                length(ArtField::EffectSizePt, light.size_pt, false)?;
+                for (field, value) in [
+                    (ArtField::EffectChoke, light.choke),
+                    (ArtField::EffectOpacity, light.opacity),
+                ] {
+                    if !(0.0..=1.0).contains(&value) {
+                        return Err(ArtError::new(
+                            field,
+                            format!("{} must be between 0 and 1", field.name()),
+                        ));
+                    }
+                }
+                light
+                    .color
+                    .validate()
+                    .map_err(|e| ArtError::new(ArtField::EffectColor, e.to_string()))
+            }
             EffectKind::Blur { radius_pt } => length(ArtField::EffectRadiusPt, *radius_pt, false),
         }
     }
 }
 
+/// Map scene effects operate on sRGB pixels. A CMYK value or a spot with a
+/// CMYK alternate needs the artwork colour resolver before it can be drawn
+/// or converted between working profiles. Disabled effects are persisted too.
+pub fn validate_layer(effects: &[Effect]) -> Result<(), ArtError> {
+    validate(effects)?;
+    if let Some(i) = effects.iter().position(|effect| {
+        effect
+            .color()
+            .and_then(crate::color_profile::cmyk_part)
+            .is_some()
+    }) {
+        return Err(ArtError {
+            effect: Some(i),
+            ..ArtError::new(
+                ArtField::EffectColor,
+                "map-layer effects require sRGB or a spot ink with an sRGB alternate",
+            )
+        });
+    }
+    Ok(())
+}
+
 /// At most [`MAX_EFFECTS`] effects with unique ids, each valid; an
 /// effect's error carries its index.
-pub(super) fn validate(effects: &[Effect]) -> Result<(), ArtError> {
+pub fn validate(effects: &[Effect]) -> Result<(), ArtError> {
     if effects.len() > MAX_EFFECTS {
         return Err(ArtError::new(
             ArtField::Effects,
@@ -291,6 +386,17 @@ pub fn outset_pt(effects: &[Effect]) -> [f64; 4] {
 }
 
 impl Appearance {
+    pub(crate) fn contains_edge_effect(&self) -> bool {
+        self.effects().iter().any(|effect| {
+            matches!(
+                effect.kind(),
+                EffectKind::InnerShadow { .. }
+                    | EffectKind::InnerGlow(_)
+                    | EffectKind::OuterGlow(_)
+            )
+        })
+    }
+
     /// The effects, in the order they apply.
     pub fn effects(&self) -> &[Effect] {
         &self.effects
@@ -323,6 +429,16 @@ impl Appearance {
                 ..
             }) => {
                 *color = value;
+                true
+            }
+            Some(Effect {
+                kind:
+                    EffectKind::InnerShadow { light, .. }
+                    | EffectKind::InnerGlow(light)
+                    | EffectKind::OuterGlow(light),
+                ..
+            }) => {
+                light.color = value;
                 true
             }
             _ => false,

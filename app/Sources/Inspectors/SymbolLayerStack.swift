@@ -22,6 +22,8 @@ struct SymbolLayerStack: View {
                         Spacer(minLength: 4)
                     }
                     .tag(index)
+                    .contextMenu { orderActions(index) }
+                    .accessibilityActions { orderActions(index) }
                 }
                 .onMove(perform: move)
                 .onDelete { rows in
@@ -70,6 +72,16 @@ struct SymbolLayerStack: View {
         selection = layers.isEmpty ? nil : max(0, index - 1)
     }
 
+    @ViewBuilder private func orderActions(_ index: Int) -> some View {
+        let row = layers.count - 1 - index
+        if row > 0 {
+            Button("Move Forward") { move(from: IndexSet(integer: row), to: row - 1) }
+        }
+        if row + 1 < layers.count {
+            Button("Move Backward") { move(from: IndexSet(integer: row), to: row + 2) }
+        }
+    }
+
     /// `offsets` and `destination` are list positions (the stack reversed);
     /// the selection follows a moved layer.
     private func move(from offsets: IndexSet, to destination: Int) {
@@ -88,10 +100,11 @@ struct SymbolLayerStack: View {
 }
 
 extension SymbolLayerKind {
-    static let all: [SymbolLayerKind] = [.fill, .hatch, .pattern, .stroke, .marker, .label]
+    static let all: [SymbolLayerKind] = [.fill, .hatch, .pattern, .knockout, .stroke, .marker, .label]
 
     var title: String {
         switch self {
+        case .knockout: "Knockout"
         case .fill: "Fill"
         case .hatch: "Hatch"
         case .pattern: "Pattern"
@@ -105,6 +118,7 @@ extension SymbolLayerKind {
 extension SymbolLayerSpec {
     var kind: SymbolLayerKind {
         switch self {
+        case .knockout: .knockout
         case .fill: .fill
         case .hatch: .hatch
         case .pattern: .pattern
@@ -125,7 +139,7 @@ extension SymbolLayerSpec {
         switch self {
         case let .fill(color, _): color
         case let .hatch(color, _, _, _, _, _): color
-        case .pattern: nil
+        case .pattern, .knockout: nil
         case let .stroke(stroke): stroke.color
         case let .marker(_, _, fill, _, _, _, _, _): fill
         case let .svgMarker(_, _, _, _, fill, _, _, _): fill

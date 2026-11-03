@@ -124,8 +124,14 @@ pub(crate) enum PageAction {
     Export {
         package: PathBuf,
         /// A 1-based page number or a page id.
-        #[arg(long, conflicts_with = "pages", required_unless_present = "pages")]
+        #[arg(long, conflicts_with = "pages", required_unless_present_any = ["pages", "frame"])]
         page: Option<String>,
+        /// Export this frame alone, in its box axes, excluding the page and its other artwork.
+        #[arg(long, conflicts_with = "pages")]
+        frame: Option<String>,
+        /// Add the pixel-centre world file and .prj to a PNG or GeoTIFF. A complete page needs exactly one frame.
+        #[arg(long, conflicts_with = "pages")]
+        world_file: bool,
         /// Several pages into one PDF: `all`, or 1-based page numbers and
         /// ranges, or page ids, separated by commas (`1-2`, `3,1`), in the
         /// file's order. `--out` must be a `.pdf`.
@@ -510,6 +516,8 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             package,
             page,
             pages,
+            frame,
+            world_file,
             out,
             dpi,
             bleed,
@@ -520,6 +528,89 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             idempotency_key,
             json,
         } => {
+            let extension = out
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if world_file || frame.is_some() || matches!(extension.as_str(), "tif" | "tiff") {
+                if pages.is_some()
+                    || fonts.is_some()
+                    || pdfx.is_some()
+                    || output_intent.is_some()
+                    || svg_unit != SvgSizeUnit::Mm
+                {
+                    bail!("Georeferenced export accepts one page or frame with raster options.");
+                }
+                let format = match extension.as_str() {
+                    "png" => carto_session::FrameRasterFormat::Png,
+                    "tif" | "tiff" => carto_session::FrameRasterFormat::Tiff,
+                    _ => bail!(
+                        "Choose a .tif, .tiff or .png destination for a georeferenced raster."
+                    ),
+                };
+                let s = open_cli_session(&package)?;
+                crate::jobs::print_events(&s, events);
+                let page_id = page
+                    .as_deref()
+                    .map(|id| resolve_page(&s, id))
+                    .transpose()?
+                    .map(|id| id.parse())
+                    .transpose()
+                    .context("invalid page ID")?;
+                let options = carto_session::FrameRasterOptions {
+                    basis: None,
+                    page_id,
+                    frame_id: frame
+                        .as_deref()
+                        .map(str::parse)
+                        .transpose()
+                        .context("invalid frame ID")?,
+                    format,
+                    dpi: dpi.unwrap_or(PageExportOptions::default().dpi),
+                    world_file,
+                    include_bleed: bleed,
+                };
+                let job = s.prepare_frame_raster(&options)?;
+                let started = job.run(
+                    &s.jobs(),
+                    JobRequest {
+                        idempotency_key,
+                        label: None,
+                    },
+                    &out,
+                    &mut |_| true,
+                    &|| false,
+                )?;
+                let result = match started {
+                    Started::New(done) => done,
+                    Started::Existing(record) => return crate::jobs::existing_export(&record),
+                };
+                if json {
+                    println!("{}", serde_json::to_string(&result)?);
+                } else {
+                    let subject = if result.frame_only {
+                        "frame only"
+                    } else {
+                        "page with one frame"
+                    };
+                    println!(
+                        "Wrote {subject} {} × {} pixels in {} to {}",
+                        result.width,
+                        result.height,
+                        result.crs.to_auth_string(),
+                        out.display()
+                    );
+                    println!(
+                        "Outer pixel corners (clockwise from top left): {:?}",
+                        result.footprint
+                    );
+                    for warning in result.warnings {
+                        eprintln!("warning: {warning}");
+                    }
+                }
+                return Ok(());
+            }
             let Some(format) = PageExportFormat::from_path(&out) else {
                 bail!("--out {} must end in .png, .svg or .pdf", out.display());
             };

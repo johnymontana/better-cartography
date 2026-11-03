@@ -53,7 +53,6 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::appearance::layer_items;
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT, apply_transform};
 use crate::display_list::{self, Item, PathItem};
 
@@ -376,21 +375,25 @@ pub fn to_items(subpaths: &[Subpath], fill_rule: FillRule, appearance: &Appearan
             feature: None,
         })
     };
-    layer_items(appearance, |fill, stroke| {
-        let fill = fill.filter(|_| !closed.is_empty());
-        if fill.is_none() && stroke.is_none() {
-            return Vec::new();
-        }
-        // `fill` is only set when a subpath is closed.
-        if fill.is_some() && closed.len() < subpaths.len() {
-            let mut items = vec![item(&closed, fill, None)];
-            if stroke.is_some() {
-                items.push(item(subpaths, None, stroke));
+    super::appearance::layer_shape_items(
+        appearance,
+        |fill, stroke| {
+            let fill = fill.filter(|_| !closed.is_empty());
+            if fill.is_none() && stroke.is_none() {
+                return Vec::new();
             }
-            return items;
-        }
-        vec![item(subpaths, fill, stroke)]
-    })
+            // `fill` is only set when a subpath is closed.
+            if fill.is_some() && closed.len() < subpaths.len() {
+                let mut items = vec![item(&closed, fill, None)];
+                if stroke.is_some() {
+                    items.push(item(subpaths, None, stroke));
+                }
+                return items;
+            }
+            vec![item(subpaths, fill, stroke)]
+        },
+        |slot| super::stroke_detail::items(subpaths, fill_rule, slot),
+    )
 }
 
 // --- SVG path data ------------------------------------------------------------

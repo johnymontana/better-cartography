@@ -21,6 +21,9 @@ struct PageExportSheet: View {
             case let .running(status, fraction, cancellable):
                 running(status: status, fraction: fraction, cancellable: cancellable)
             case let .finished(files, warnings):
+                if let footprint = runner.rasterFootprint {
+                    Text(footprint).font(.caption).textSelection(.enabled)
+                }
                 ExportResultView(files: files, warnings: warnings,
                                  exportAgain: { runner.exportAgain() }, done: { runner.done() })
             }
@@ -92,10 +95,23 @@ private struct PageExportForm: View {
                     ForEach(PageExportFormat.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                TextField("Pages", text: $runner.choices.pages)
+                if runner.choices.isRaster {
+                    Picker("Artwork", selection: $runner.choices.frameID) {
+                        Text("Complete page").tag(Optional<String>.none)
+                        ForEach(runner.frameTargets.filter(\.visible)) { frame in
+                            Text("\(frame.page_name) · \(frame.frame_name)").tag(Optional(frame.frame_id))
+                        }
+                    }
+                    .accessibilityIdentifier("page-export-frame")
+                    Toggle("Write world and projection files", isOn: $runner.choices.worldFile)
+                        .help("PNG also includes GDAL auxiliary metadata so GIS reads its coordinate system and rotation.")
+                }
+                if !runner.choices.isRaster || runner.choices.frameID == nil {
+                    TextField("Pages", text: $runner.choices.pages)
                     .help("1-2, 3,1, page ids or all")
                     .accessibilityIdentifier("page-export-pages")
-                if format == .png {
+                }
+                if runner.choices.isRaster {
                     resolution
                 } else if format == .pdf {
                     LabeledContent("Raster / effects") {
@@ -103,8 +119,10 @@ private struct PageExportForm: View {
                     }
                     .help("Terrain and raster images in the PDF are drawn at \(PageExportRunner.pdfImageDPI) ppi; text and vectors stay vector")
                 }
-                Toggle("Include bleed", isOn: $runner.choices.includeBleed)
+                if !runner.choices.isRaster || runner.choices.frameID == nil {
+                    Toggle("Include bleed", isOn: $runner.choices.includeBleed)
                     .help("Export each page’s media box: its trim box grown by its bleed on every side")
+                }
                 if format == .svg {
                     Picker("Unit", selection: $runner.choices.svgUnit) {
                         ForEach(PageSvgUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -115,7 +133,11 @@ private struct PageExportForm: View {
             }
             .formStyle(.columns)
             VStack(alignment: .leading, spacing: 4) {
-                if format != .pdf {
+                if runner.choices.isGeographic {
+                    Text(runner.choices.frameID == nil
+                         ? "A georeferenced page needs exactly one map frame. To export a page with several frames, choose plain PNG, PDF or SVG."
+                         : "Only the selected frame is exported in its own axes. The image excludes its page placement, other artwork and bleed.")
+                } else if format != .pdf {
                     Text(PageExportRunner.onePagePerFile)
                 }
                 Text("Export runs from a prepared snapshot of the pages and publishes the file only when it is complete. A cancelled or failed run never replaces an existing file.")

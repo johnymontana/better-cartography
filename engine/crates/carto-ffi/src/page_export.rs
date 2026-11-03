@@ -14,6 +14,56 @@ use carto_session::{
 
 use crate::{Engine, EngineError, ExportListener, SvgUnit, jobs};
 
+/// A captured frame or single-frame page. Writing happens outside the engine lock.
+#[derive(uniffi::Object)]
+pub struct FrameRasterJob {
+    job: carto_session::FrameRasterJob,
+    jobs: Arc<carto_session::JobRegistry>,
+}
+
+#[uniffi::export]
+impl FrameRasterJob {
+    pub fn run(
+        &self,
+        path: String,
+        listener: Option<Arc<dyn ExportListener>>,
+    ) -> Result<String, EngineError> {
+        let result = self
+            .job
+            .run(
+                &self.jobs,
+                JobRequest::default(),
+                Path::new(&path),
+                &mut |p| {
+                    listener
+                        .as_ref()
+                        .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
+                },
+                &|| listener.as_ref().is_some_and(|l| l.cancel_requested()),
+            )?
+            .into_new()?;
+        serde_json::to_string(&result).map_err(|e| EngineError::from(SessionError::from(e)))
+    }
+}
+#[uniffi::export]
+impl Engine {
+    pub fn frame_raster_targets(&self) -> Result<String, EngineError> {
+        self.with(|s| Ok(serde_json::to_string(&s.frame_raster_targets())?))
+    }
+    pub fn prepare_frame_raster(
+        &self,
+        options_json: String,
+    ) -> Result<Arc<FrameRasterJob>, EngineError> {
+        let options = serde_json::from_str(&options_json).map_err(SessionError::from)?;
+        self.with(|s| {
+            Ok(Arc::new(FrameRasterJob {
+                job: s.prepare_frame_raster(&options)?,
+                jobs: s.jobs(),
+            }))
+        })
+    }
+}
+
 /// A page export with its page compiled, from `Engine.prepare_page_export`.
 #[derive(uniffi::Object)]
 pub struct PageExportJob {

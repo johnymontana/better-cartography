@@ -244,12 +244,14 @@ pub enum PdfError {
     #[error("{}", .0.message())]
     Pdfx(PdfxRefusal),
     /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
-    #[error("drop shadows and blurs in PDF arrive with #900")]
+    #[error("shadows, glows and blurs in PDF arrive with #900")]
     Effects,
     /// An opacity or luminance mask (#882), which the PDF writer maps to
     /// soft masks with #900.
     #[error("opacity and luminance masks in PDF arrive with #900")]
     Mask,
+    #[error("cartographic knockout in PDF requires the print compositor (#900)")]
+    Knockout,
 }
 
 /// Whether `g` or a group under it carries effects (#885).
@@ -276,6 +278,9 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 /// text that is not set as asked ([`crate::font_report::FontIssue`]).
 /// Shapes the text, as writing does; the page size is not checked.
 pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
+    if dl.root.contains_knockout() {
+        return Err(PdfError::Knockout);
+    }
     if has_effects(&dl.root) {
         return Err(PdfError::Effects);
     }
