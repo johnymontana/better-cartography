@@ -7363,6 +7363,324 @@
       }
     },
     {
+      "id": "asset.link.add",
+      "version": 1,
+      "domain": "asset",
+      "kind": "action",
+      "summary": "Place host-authorized bytes as an external image. Store a grant ID and accepted SHA-256 in the document. The host supplies explicitly chosen copy permission.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Page id supplied by the host."
+        },
+        {
+          "name": "bookmark",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Account-local grant UUID, scoped to the document."
+        },
+        {
+          "name": "source_name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Plain source file name. No file path is stored."
+        },
+        {
+          "name": "portability",
+          "type": "enum",
+          "values": [
+            "permitted",
+            "restricted",
+            "unknown"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "User-declared permission to copy the source into a package."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#913",
+      "tests": [
+        "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+        "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+        "link_restrictions_and_shared_locks_are_atomic",
+        "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+        "portable_image_cli_uses_only_explicit_file_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_linked_image"
+        ],
+        "ffi": [
+          "Engine.art_add_linked_image"
+        ],
+        "cli": [
+          "asset link add"
+        ],
+        "native": [
+          "LinkedImageCoordinator",
+          "MapWindowController.placeLinkedImage"
+        ]
+      }
+    },
+    {
+      "id": "asset.link.list",
+      "version": 1,
+      "domain": "asset",
+      "kind": "inspect",
+      "summary": "Inspect link identity, accepted and observed hashes, copy permission, verification state and every placement in the document, without opening any external source.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ImageLinkInventory"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#913",
+      "tests": [
+        "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+        "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+        "link_restrictions_and_shared_locks_are_atomic",
+        "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+        "portable_image_cli_uses_only_explicit_file_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.image_links"
+        ],
+        "ffi": [
+          "Engine.asset_links",
+          "PreparedPackageContents.linked_image_bookmarks"
+        ],
+        "cli": [
+          "asset link list"
+        ],
+        "native": [
+          "LinkedImageInventory",
+          "LinkedImagesSheet",
+          "MapWindowController.manageLinkedImages"
+        ]
+      }
+    },
+    {
+      "id": "asset.link.observe",
+      "version": 1,
+      "domain": "asset",
+      "kind": "action",
+      "summary": "Observe a user-authorized source at the exact document incarnation, revision, grant and accepted hash. Only confirmed absence records missing. Revocation resets verification. Changed bytes are never adopted implicitly.",
+      "arguments": [
+        {
+          "name": "bookmark",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Account-local grant UUID, scoped to the document."
+        },
+        {
+          "name": "expected_hash",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Expected hash supplied by the host."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ImageLinkInventory"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#913",
+      "tests": [
+        "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+        "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+        "link_restrictions_and_shared_locks_are_atomic",
+        "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+        "portable_image_cli_uses_only_explicit_file_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.observe_image_link",
+          "Session.unverify_image_link"
+        ],
+        "ffi": [
+          "Engine.asset_link_observe",
+          "Engine.asset_link_unverify"
+        ],
+        "cli": [
+          "asset link list"
+        ],
+        "native": [
+          "LinkedImageCoordinator"
+        ]
+      }
+    },
+    {
+      "id": "asset.link.set_embedded",
+      "version": 1,
+      "domain": "asset",
+      "kind": "action",
+      "summary": "Embed a currently verified image with permitted copy rights for all its users in one history step.",
+      "arguments": [
+        {
+          "name": "bookmark",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Account-local grant UUID, scoped to the document."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ImageLinkInventory"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#913",
+      "tests": [
+        "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+        "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+        "link_restrictions_and_shared_locks_are_atomic",
+        "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+        "portable_image_cli_uses_only_explicit_file_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.embed_image_link"
+        ],
+        "ffi": [
+          "Engine.asset_link_embed"
+        ],
+        "cli": [
+          "asset link embed"
+        ],
+        "native": [
+          "LinkedImagesSheet",
+          "LinkedImageCoordinator"
+        ]
+      }
+    },
+    {
+      "id": "asset.link.set_source",
+      "version": 1,
+      "domain": "asset",
+      "kind": "action",
+      "summary": "Explicitly accept replacement pixels for all users of a link. Preserve the normalized crop, transform, object identity and physical size across source resolutions. Refuse locked users or a crop smaller than one source pixel.",
+      "arguments": [
+        {
+          "name": "old_bookmark",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Old bookmark supplied by the host."
+        },
+        {
+          "name": "bookmark",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Account-local grant UUID, scoped to the document."
+        },
+        {
+          "name": "source_name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Plain source file name. No file path is stored."
+        },
+        {
+          "name": "portability",
+          "type": "enum",
+          "values": [
+            "permitted",
+            "restricted",
+            "unknown"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "User-declared permission to copy the source into a package."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ImageLinkInventory"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#913",
+      "tests": [
+        "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+        "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+        "link_restrictions_and_shared_locks_are_atomic",
+        "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+        "portable_image_cli_uses_only_explicit_file_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.relink_image"
+        ],
+        "ffi": [
+          "Engine.asset_link_relink"
+        ],
+        "cli": [
+          "asset link relink"
+        ],
+        "native": [
+          "LinkedImagesSheet",
+          "LinkedImageCoordinator"
+        ]
+      }
+    },
+    {
       "id": "capability.engine.describe",
       "version": 1,
       "domain": "capability",
@@ -11345,6 +11663,60 @@
         "native": [
           "DocumentPackageIO",
           "MapDocument"
+        ]
+      }
+    },
+    {
+      "id": "document.package.save_portable",
+      "version": 1,
+      "domain": "document",
+      "kind": "action",
+      "summary": "Write a new atomic package with its own document identity and approved embedded resources. Report all unavailable and restricted images without replacing an output.",
+      "arguments": [
+        {
+          "name": "destination",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Destination supplied by the host."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Identity and destination of the new package."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#913",
+      "tests": [
+        "linked_images_preserve_placement_and_undo_without_packaging_transient_bytes",
+        "portable_images_reopen_without_grants_and_refuse_restricted_sources",
+        "link_restrictions_and_shared_locks_are_atomic",
+        "linked_image_ffi_preserves_native_admission_and_returns_typed_users",
+        "portable_image_cli_uses_only_explicit_file_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_portable_package"
+        ],
+        "ffi": [
+          "Engine.save_as_portable"
+        ],
+        "cli": [
+          "asset portable"
+        ],
+        "native": [
+          "MapDocument.saveAsPortable",
+          "LinkedImageCoordinator"
         ]
       }
     },

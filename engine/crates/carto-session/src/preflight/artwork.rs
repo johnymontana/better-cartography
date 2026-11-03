@@ -7,6 +7,7 @@ const PRINT_BLEED_PT: f64 = 3.0 * PT_PER_MM;
 const PRINT_IMAGE_PPI: f64 = 300.0;
 
 type Bounds = [f64; 4];
+type AssetDigests = HashMap<(Option<uuid::Uuid>, String), Option<String>>;
 
 fn intersection(a: Bounds, b: Bounds) -> Option<Bounds> {
     let c = [
@@ -133,7 +134,7 @@ struct PageCheck<'a> {
     session: &'a Session,
     page: &'a Page,
     intent: Option<&'a crate::PdfxReport>,
-    assets: &'a mut HashMap<String, Option<String>>,
+    assets: &'a mut AssetDigests,
     report: &'a mut PreflightReport,
     spots: std::collections::BTreeMap<ArtId, Vec<ColorValue>>,
     first_trim: Option<(ArtId, Bounds)>,
@@ -145,7 +146,7 @@ pub(super) fn inspect_page(
     session: &Session,
     page: &Page,
     intent: Option<&crate::PdfxReport>,
-    assets: &mut HashMap<String, Option<String>>,
+    assets: &mut AssetDigests,
     report: &mut PreflightReport,
 ) -> Result<(), SessionError> {
     let spots = if intent.is_some_and(|i| i.components == 3) {
@@ -210,6 +211,57 @@ pub(super) fn inspect_page(
 }
 
 impl PageCheck<'_> {
+    fn image_damage(
+        &mut self,
+        node: &ArtNode,
+        asset: &str,
+        expected: &str,
+        link: Option<&carto_core::art::image::ImageLink>,
+        source_name: &str,
+    ) -> Option<Value> {
+        use crate::art::image_links::{LinkStatus, link_status};
+        let assets = &self.session.assets;
+        // A cached accepted preview can outlive its original. Only a current
+        // host observation establishes whether that linked source is available.
+        if let Some(link) = link {
+            let status = link_status(assets, link);
+            if status != LinkStatus::Available {
+                return Some(json!({
+                    "reason":status, "source_kind":"linked", "source_name":source_name,
+                    "bookmark":link.bookmark, "asset":asset, "expected_sha256":expected,
+                    "observed_sha256":assets.observed_link(&link.bookmark).and_then(Option::as_ref),
+                    "preview_available":assets.image_asset(&node.kind).is_some()
+                }));
+            }
+        }
+        let key = match link {
+            Some(link) => (Some(link.bookmark), link.last_hash.clone()),
+            None => (None, asset.to_owned()),
+        };
+        let actual = self.assets.entry(key).or_insert_with(|| {
+            assets
+                .image_asset(&node.kind)
+                .map(|a| format!("{:x}", Sha256::digest(a.bytes.as_ref())))
+        });
+        if actual.as_deref() == Some(expected) {
+            return None;
+        }
+        let reason = if actual.is_some() {
+            "hash_mismatch"
+        } else {
+            "missing"
+        };
+        let mut evidence = json!({
+            "reason": reason, "asset":asset, "expected_sha256":expected, "actual_sha256":actual
+        });
+        if let Some(link) = link {
+            evidence["source_kind"] = json!("linked");
+            evidence["source_name"] = json!(source_name);
+            evidence["bookmark"] = json!(link.bookmark);
+        }
+        Some(evidence)
+    }
+
     fn walk(
         &mut self,
         nodes: &[ArtNode],
@@ -287,32 +339,22 @@ impl PageCheck<'_> {
                 ArtKind::Image {
                     asset,
                     sha256,
+                    link,
+                    source_name,
                     crop_px,
                     w,
                     h,
                     ..
                 } => {
-                    let actual = self.assets.entry(asset.clone()).or_insert_with(|| {
-                        self.session
-                            .assets
-                            .get(asset)
-                            .map(|a| format!("{:x}", Sha256::digest(a.bytes.as_ref())))
-                    });
-                    if actual.as_ref() != Some(sha256) {
-                        let reason = if actual.is_some() {
-                            "hash_mismatch"
-                        } else {
-                            "missing"
-                        };
-                        let evidence = json!({
-                            "reason":reason, "asset":asset, "expected_sha256":sha256, "actual_sha256":actual
-                        });
+                    if let Some(evidence) =
+                        self.image_damage(node, asset, sha256, link.as_ref(), source_name)
+                    {
                         self.report.push(
                             FindingCode::Asset,
                             FindingSeverity::Error,
                             target,
                             evidence,
-                            None,
+                            link.as_ref().map(|_| ("asset.link.list", json!({}))),
                         );
                     } else {
                         let ppi = carto_core::art::image::effective_ppi(&world, *crop_px, *w, *h);

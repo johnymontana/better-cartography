@@ -20,6 +20,7 @@ extension UTType {
 class MapDocument: DraftAwareDocument {
     let engine: Engine
     @MainActor private(set) lazy var printReview = PrintPreflightReview()
+    @MainActor lazy var linkedImages = LinkedImageCoordinator(document: self)
     nonisolated private let nativeHistory = NativeDocumentHistory()
     @MainActor private var nativeUndoTargets: [String: NativeHistoryUndoTarget] = [:]
     @MainActor private var nativeRedoSteps: Set<String> = []
@@ -194,6 +195,7 @@ class MapDocument: DraftAwareDocument {
         state.refresh(from: engine)
         markMigratedDocumentEdited()
         hostContextSync.start()
+        linkedImages.start()
         if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
         addWindowController(MapWindowController(document: self))
         #if DEBUG
@@ -228,6 +230,7 @@ class MapDocument: DraftAwareDocument {
         let closingEngine=engine
         DispatchQueue.global(qos:.utility).async { _ = closingEngine.closeAgentDocumentResources(control:lifecycle) }
         copySVGTask?.cancel()
+        linkedImages.stop()
         hostContextSync.stop()
         jobBridge?.detach()
         jobBridge = nil
@@ -343,7 +346,11 @@ class MapDocument: DraftAwareDocument {
     override func duplicate() throws -> NSDocument {
         let copy = try super.duplicate()
         if let copy = copy as? MapDocument {
-            DocumentIdentitySaves.didDuplicate(copy.engine, of: engine)
+            if DocumentIdentitySaves.didDuplicate(copy.engine, of: engine) {
+                let inventory = try LinkedImageInventory.read(copy.engine)
+                try linkedImages.store.copyGrants(inventory.links.map(\.bookmark),
+                                                 from: engine.documentId(), to: inventory.documentId)
+            }
             copy.state.refresh(from: copy.engine)
         }
         return copy

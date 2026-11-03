@@ -659,6 +659,10 @@ fn prepare_offline_copies_a_remote_dem_and_the_reopened_package_renders() {
         readiness(&s, &id).state,
         OfflineState::NeedsNetwork { .. }
     ));
+    assert!(
+        s.snapshot_portable_package(&s.document_id().to_string(), s.revision())
+            .is_err()
+    );
     let staging = tempfile::tempdir().unwrap();
     let outcome = s
         .run_terrain_offline(
@@ -734,6 +738,20 @@ fn prepare_offline_copies_a_remote_dem_and_the_reopened_package_renders() {
         server.requests().len(),
         requests,
         "no request after the copy"
+    );
+    let portable = s
+        .snapshot_portable_package(&s.document_id().to_string(), s.revision())
+        .unwrap();
+    let target = _dir.path().join("offline-portable.bcarto");
+    s.complete_package_write(portable.prepare().unwrap())
+        .unwrap()
+        .write_portable_new(&target)
+        .unwrap();
+    renders(&Session::open_package(&target).unwrap());
+    assert_eq!(
+        server.requests().len(),
+        requests,
+        "portable copy makes no request"
     );
     drop(server);
 

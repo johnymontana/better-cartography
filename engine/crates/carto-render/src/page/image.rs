@@ -102,8 +102,15 @@ pub(super) fn image_group(f: &ImageNode<'_>, assets: &Assets, warnings: &mut Vec
         h,
     } = *f;
     let mut items = background_items(w, h, &node.appearance);
-    let pixels = match assets.get(asset) {
+    let pixels = match assets.image_asset(&node.kind) {
         Some(a) => decoded(a).map_err(|e| format!("its asset “{asset}” does not decode: {e}")),
+        None if matches!(
+            node.kind,
+            carto_core::art::ArtKind::Image { link: Some(_), .. }
+        ) =>
+        {
+            Err(format!("its linked source “{asset}” is unavailable"))
+        }
         None => Err(format!("its asset “{asset}” is not in the package")),
     };
     match pixels {
@@ -160,6 +167,7 @@ mod tests {
                 w,
                 h,
                 profile: None,
+                link: None,
                 source_name: "q.png".into(),
             },
         )

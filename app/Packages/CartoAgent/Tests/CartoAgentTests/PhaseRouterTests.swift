@@ -79,6 +79,22 @@ struct PhaseRouterTests {
         #expect(bridge.router.plan(for: "hello") == [.documentData])
     }
 
+    @Test func lockRequestsKeepTheLayerSetterAndTreeReadWithinTheBudget() throws {
+        let bridge = try Self.bridge()
+        for text in ["List layers and set the layer locked", "Unlock the selected layer"] {
+            let names = Self.names(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: text)))
+            #expect(names.count <= PhaseRouter.maximumTools)
+            #expect(names.contains("layer_tree_list"))
+            #expect(names.contains("layer_lock_set"))
+        }
+        for target in ["page", "frame", "agent constraints"] {
+            let text = "List layers and lock the \(target)"
+            let names = Self.names(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: text)))
+            #expect(names.dropFirst(ControlToolName.all.count).first == "layer_tree_list")
+            #expect(!names.dropFirst(ControlToolName.all.count).prefix(2).contains("layer_lock_set"))
+        }
+    }
+
     @Test func aSwitchPhaseChangesTheNextTurnsTools() async throws {
         let bridge = try Self.bridge()
         let before = Self.names(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "export a PNG")))

@@ -172,6 +172,9 @@
     "image_spec": {
       "$ref": "#/$defs/ImageSpec"
     },
+    "image_links": {
+      "$ref": "#/$defs/ImageLinkInventory"
+    },
     "image_patch": {
       "$ref": "#/$defs/ImagePatch"
     },
@@ -326,6 +329,7 @@
     "attribution_record",
     "attribution_regeneration",
     "image_spec",
+    "image_links",
     "image_patch",
     "image_record",
     "scale_bar_spec",
@@ -3845,6 +3849,17 @@
               ],
               "default": null
             },
+            "link": {
+              "description": "An external source. Its grant lives on the linking account.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ImageLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "source_name": {
               "description": "The file name the image was placed from.",
               "type": "string"
@@ -4365,6 +4380,36 @@
       "additionalProperties": false,
       "required": [
         "font"
+      ]
+    },
+    "ImageLink": {
+      "description": "A link refers to a file grant held by the host that obtained it. Moving\nthe project to another account does not grant access to any local path.",
+      "type": "object",
+      "properties": {
+        "bookmark": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "last_hash": {
+          "type": "string"
+        },
+        "portability": {
+          "$ref": "#/$defs/ImagePortability"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bookmark",
+        "last_hash",
+        "portability"
+      ]
+    },
+    "ImagePortability": {
+      "type": "string",
+      "enum": [
+        "permitted",
+        "restricted",
+        "unknown"
       ]
     },
     "ScaleLabelFormat": {
@@ -8673,6 +8718,105 @@
       "additionalProperties": false,
       "required": [
         "path"
+      ]
+    },
+    "ImageLinkInventory": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "instance": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImageLinkRow"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "instance",
+        "revision",
+        "links"
+      ]
+    },
+    "ImageLinkRow": {
+      "type": "object",
+      "properties": {
+        "bookmark": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "last_hash": {
+          "type": "string"
+        },
+        "source_name": {
+          "type": "string"
+        },
+        "portability": {
+          "$ref": "#/$defs/ImagePortability"
+        },
+        "status": {
+          "$ref": "#/$defs/LinkStatus"
+        },
+        "observed_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "users": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImageUser"
+          }
+        }
+      },
+      "required": [
+        "bookmark",
+        "last_hash",
+        "source_name",
+        "portability",
+        "status",
+        "users"
+      ]
+    },
+    "LinkStatus": {
+      "type": "string",
+      "enum": [
+        "unverified",
+        "available",
+        "changed",
+        "missing"
+      ]
+    },
+    "ImageUser": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "art_id",
+        "name"
       ]
     },
     "ImagePatch": {

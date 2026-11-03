@@ -19,6 +19,25 @@
 
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT, transform::Affine};
 use crate::display_list::Item;
+use serde::{Deserialize, Serialize};
+
+/// A link refers to a file grant held by the host that obtained it. Moving
+/// the project to another account does not grant access to any local path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageLink {
+    pub bookmark: uuid::Uuid,
+    pub last_hash: String,
+    pub portability: ImagePortability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImagePortability {
+    Permitted,
+    Restricted,
+    Unknown,
+}
 
 /// The longest side of a placed image, in pixels: the largest texture the
 /// Metal canvas draws in one piece.
@@ -44,6 +63,7 @@ fn printable(s: &str) -> bool {
 pub(super) struct ImageFields<'a> {
     pub asset: &'a str,
     pub sha256: &'a str,
+    pub link: Option<&'a ImageLink>,
     pub px: [u32; 2],
     pub crop_px: [f64; 4],
     pub w: f64,
@@ -78,6 +98,14 @@ pub(super) fn validate(f: &ImageFields<'_>) -> Result<(), ArtError> {
         return Err(ArtError::new(
             ArtField::Sha256,
             "an image's sha256 must be 64 lowercase hexadecimal digits",
+        ));
+    }
+    if let Some(link) = f.link
+        && (link.bookmark.is_nil() || link.last_hash != f.sha256)
+    {
+        return Err(ArtError::new(
+            ArtField::Sha256,
+            "a linked image needs a nonempty bookmark and the digest of its last accepted source",
         ));
     }
     let [pw, ph] = f.px;
@@ -119,6 +147,12 @@ pub(super) fn validate(f: &ImageFields<'_>) -> Result<(), ArtError> {
                  {MAX_ART_EXTENT_PT} pt, not {}×{}",
                 f.w, f.h
             ),
+        ));
+    }
+    if f.link.is_some() && !crate::assets::is_plain_name(f.source_name) {
+        return Err(ArtError::new(
+            ArtField::SourceName,
+            "a linked image stores only a plain source file name",
         ));
     }
     if !printable(f.source_name) {
@@ -207,6 +241,7 @@ mod tests {
                 w,
                 h,
                 profile: None,
+                link: None,
                 source_name: "photo.jpg".into(),
             },
         )

@@ -110,6 +110,15 @@ public struct PhaseRanking: Sendable {
         add(rows.map(\.id).filter { request.requestedOperationIDs.contains($0) })
         add(citedRows(in: text).map(\.id))
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
+        // Keep the setter beside the layer read when a request explicitly locks a layer.
+        // Other operations can mention locked layers in their capability descriptions.
+        if phase == .documentData, !words.isDisjoint(with: ["lock", "unlock", "locked", "unlocked"]),
+           !words.isDisjoint(with: ["layer", "layers"]) {
+            let target = #"(?:(?:a|the|this|that|all|selected|current|map)\s+)*layers?\b"#
+            let action = #"\b(?:un)?lock\s+"# + target + #"|\bset\s+"# + target + #"\s+(?:to\s+)?(?:un)?locked\b"#
+            let intent = text.replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            if intent.range(of: action, options: .regularExpression) != nil { hinted.append("layer.lock.set") }
+        }
         if !words.isDisjoint(with: ToolPhase.colourWords) { hinted.append("layer.style.set") }
         add(hinted)
         add(words.sorted().flatMap { ToolPhase.rankingHints[$0] ?? [] })

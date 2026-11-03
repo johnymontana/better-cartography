@@ -22,17 +22,17 @@ pub const BASE_SCHEMA_VERSION: u32 = 6;
 const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
+/// Minimum reader for an external artwork link.
+pub(crate) const LINKED_IMAGE_SCHEMA_VERSION: u32 = 10;
 pub(crate) const LAYER_EFFECT_SCHEMA_VERSION: u32 = 11;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 pub(crate) const ART_PAINT_SCHEMA_VERSION: u32 = 13;
 pub(crate) const STROKE_SCHEMA_VERSION: u32 = 15;
 pub const SCHEMA_VERSION: u32 = STROKE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 11–13 and 15";
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
-    (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
-        || (u64::from(LAYER_EFFECT_SCHEMA_VERSION)..=u64::from(ART_PAINT_SCHEMA_VERSION))
-            .contains(&version)
+    (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
 }
 
@@ -202,9 +202,15 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     let has_art = json!({"anyOf":[{"$ref":"#complexArtwork"}, has_detail]});
     let after_effects = json!({"anyOf":[has_art,has_representation]});
     let modern = json!({"anyOf":[{"$ref":"#edgeEffects"},after_effects]});
+    let linked_node = json!({"$anchor":"linkedImageNode","anyOf":[
+        field("kind",json!({"allOf":[field("type",json!({"const":"image"})),field("link",json!({"type":"object"}))]})),
+        field("kind",contains("children",json!({"$ref":"#linkedImageNode"})))
+    ]});
+    let linked = contains("pages", contains("items", linked_node));
+    let links_or_newer = json!({"anyOf":[{"$ref":"#linkedArtwork"}, modern]});
     let surface = contains("layers", surface_layer);
     let higher_than_visibility = json!({"anyOf": [
-        contains("layers", json!({"$ref": "#surfaceLayer"})), modern
+        contains("layers", json!({"$ref": "#surfaceLayer"})), links_or_newer
     ]});
     schema.insert(
         "oneOf".into(),
@@ -214,9 +220,11 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
             {"properties": {"schema_version": {"const": 7}, "measurement_policy": false, "visibility": {"type": "object"}},
              "required": ["visibility"], "not": higher_than_visibility},
             {"properties": {"schema_version": {"const": 8}, "measurement_policy": false, "visibility": {"type": "object"}},
-             "allOf": [surface], "not": modern},
+             "allOf": [surface], "not": links_or_newer},
             {"properties": {"schema_version": {"const": 9}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "required": ["measurement_policy"], "not": modern},
+             "required": ["measurement_policy"], "not": links_or_newer},
+            {"properties": {"schema_version": {"const": 10}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "allOf": [{"$anchor":"linkedArtwork","allOf":[linked]}], "not": modern},
             {"properties": {"schema_version": {"const": 11}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
              "allOf": [edges], "not": after_effects},
             {"properties": {"schema_version": {"const": 12}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
@@ -543,7 +551,7 @@ impl Project {
             .chain(
                 self.pages
                     .iter()
-                    .flat_map(|p| p.items.iter().map(crate::art::ArtNode::appearance_reader)),
+                    .flat_map(|p| p.items.iter().map(crate::art::ArtNode::required_reader)),
             )
             .fold(declarations, u32::max)
     }

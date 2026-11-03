@@ -538,7 +538,7 @@ struct AgentRunnerTests {
                                          .success(revision: 1, result: .null, summary: "locked")]])
         let stream = fixture.runner.subscribe()
         let id = try await fixture.runner.start(goal: "List layers and set the layer locked", profile: Self.profile)
-        for await event in stream { if case .approval = event.value { break } }
+        _ = try await Self.wait(stream) { if case .approval = $0.value { true } else { false } }
         #expect(fixture.host.calls.count == 1)
         #expect(fixture.host.granted.isEmpty)
         #expect(fixture.store.pendingApprovals().count == 1)

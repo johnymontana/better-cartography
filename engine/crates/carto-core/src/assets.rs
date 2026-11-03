@@ -8,12 +8,14 @@
 //! the CLI) has nowhere else to keep them until it is saved. It is cheap to
 //! clone (one shared map), so a scene build can take the set it draws with.
 
-use std::collections::BTreeMap;
+use crate::art::{ArtKind, image::ImageLink};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
+use uuid::Uuid;
 
 use crate::package::PackageError;
 
@@ -91,6 +93,12 @@ pub fn is_plain_name(name: &str) -> bool {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Assets {
     map: Arc<BTreeMap<String, Asset>>,
+    // Render/Undo leases for linked originals. Never enumerated as package assets.
+    linked: Arc<BTreeMap<(Uuid, String), Asset>>,
+    // Absent = no current grant, None = positively observed missing, Some = observed digest.
+    observed: Arc<BTreeMap<Uuid, Option<String>>>,
+    // Only materialize explicit embeds still referenced by artwork in the saved revision.
+    promoted: Arc<BTreeSet<String>>,
 }
 
 impl fmt::Debug for Assets {
@@ -106,6 +114,131 @@ impl Assets {
 
     pub fn get(&self, name: &str) -> Option<&Asset> {
         self.map.get(name)
+    }
+
+    /// A linked image can draw its last accepted pixels while a change awaits review.
+    /// Package bytes with a matching name never satisfy an external link.
+    pub fn image_asset(&self, kind: &ArtKind) -> Option<&Asset> {
+        match kind {
+            ArtKind::Image {
+                link: Some(link), ..
+            } if self.observed.contains_key(&link.bookmark) => {
+                self.linked.get(&(link.bookmark, link.last_hash.clone()))
+            }
+            ArtKind::Image {
+                link: None, asset, ..
+            } => self.get(asset),
+            _ => None,
+        }
+    }
+
+    pub fn observed_link(&self, bookmark: &Uuid) -> Option<&Option<String>> {
+        self.observed.get(bookmark)
+    }
+
+    pub fn observe_link(&mut self, bookmark: Uuid, digest: Option<String>) {
+        if self.observed.get(&bookmark) != Some(&digest) {
+            Arc::make_mut(&mut self.observed).insert(bookmark, digest);
+        }
+    }
+
+    pub fn forget_observation(&mut self, bookmark: Uuid) {
+        if self.observed.contains_key(&bookmark) {
+            Arc::make_mut(&mut self.observed).remove(&bookmark);
+        }
+    }
+
+    pub fn retain_link_pixels(&mut self, link: &ImageLink, pixels: Asset) {
+        let key = (link.bookmark, link.last_hash.clone());
+        if !self.linked.contains_key(&key) {
+            Arc::make_mut(&mut self.linked).insert(key, pixels);
+        }
+        self.observe_link(link.bookmark, Some(link.last_hash.clone()));
+    }
+
+    pub fn promote_image(&mut self, kind: &ArtKind, name: &str) -> Option<String> {
+        let ArtKind::Image {
+            link: Some(link), ..
+        } = kind
+        else {
+            return None;
+        };
+        if link.portability != crate::art::image::ImagePortability::Permitted
+            || self.observed_link(&link.bookmark)?.as_ref()? != &link.last_hash
+        {
+            return None;
+        }
+        let asset = self.image_asset(kind)?.clone();
+        if let Some((name, _)) = self.iter().find(|(name, other)| {
+            crate::art::image::IMAGE_ASSET_KINDS.contains(&Asset::kind(name))
+                && other.hash == asset.hash
+                && other.bytes == asset.bytes
+        }) {
+            return Some(name.into());
+        }
+        let name = self.free_name(name);
+        Arc::make_mut(&mut self.map).insert(name.clone(), asset);
+        Arc::make_mut(&mut self.promoted).insert(name.clone());
+        Some(name)
+    }
+
+    /// Before writing, drop all transient pixels and retired explicit embeds.
+    /// Retain their names so an atomic resave cannot recover them from its old package.
+    pub fn for_package(&self, project: &crate::Project) -> Self {
+        let mut result = Self {
+            map: self.map.clone(),
+            promoted: self.promoted.clone(),
+            ..Default::default()
+        };
+        if !self.promoted.is_empty() {
+            let mut retired = (*self.promoted).clone();
+            for page in &project.pages {
+                for node in &page.items {
+                    crate::art::group::walk(node, &mut |node| {
+                        if let ArtKind::Image {
+                            asset, link: None, ..
+                        } = &node.kind
+                        {
+                            retired.remove(asset);
+                        }
+                    });
+                }
+            }
+            fn retain_symbol_users(layers: &[crate::Layer], retired: &mut BTreeSet<String>) {
+                for layer in layers {
+                    match &layer.kind {
+                        crate::LayerKind::Group { children } => {
+                            retain_symbol_users(children, retired)
+                        }
+                        crate::LayerKind::Vector { style, .. } => {
+                            for rule in &style.rules {
+                                for symbol in &rule.symbol.layers {
+                                    match symbol {
+                                        crate::style::SymbolLayer::Pattern(p) => {
+                                            retired.remove(&p.asset);
+                                        }
+                                        crate::style::SymbolLayer::SvgMarker(m) => {
+                                            retired.remove(&m.asset);
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            retain_symbol_users(&project.layers, &mut retired);
+            if !retired.is_empty() {
+                Arc::make_mut(&mut result.map).retain(|name, _| !retired.contains(name));
+            }
+        }
+        result
+    }
+
+    pub fn owns_package_name(&self, name: &str) -> bool {
+        self.contains(name) || self.promoted.contains(name)
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -129,6 +262,8 @@ impl Assets {
     /// bytes: one is a clone of the other, unchanged since.
     pub fn same(&self, other: &Assets) -> bool {
         Arc::ptr_eq(&self.map, &other.map)
+            && Arc::ptr_eq(&self.linked, &other.linked)
+            && Arc::ptr_eq(&self.observed, &other.observed)
     }
 
     /// `file_name` if no asset has that name yet, else `stem-2.ext`,

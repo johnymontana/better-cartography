@@ -3675,3 +3675,5 @@ mod page_north_arrow;
 // Dynamic legends on pages, as JSON text (#856).
 mod measurement;
 mod page_legend;
+
+mod image_links;

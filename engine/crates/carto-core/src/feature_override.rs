@@ -602,6 +602,32 @@ mod tests {
         p.measurement_policy = Some(crate::measurement::MeasurementPolicy::default());
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 12);
+        let hash = "1".repeat(64);
+        let mut sheet = crate::art::Page::new("Sources", [420., 594.]);
+        sheet.items.push(crate::art::ArtNode::new(
+            "Relief",
+            crate::art::ArtKind::Image {
+                asset: "relief.png".into(),
+                sha256: hash.clone(),
+                px: [2, 2],
+                crop_px: [0., 0., 2., 2.],
+                w: 20.,
+                h: 20.,
+                profile: None,
+                link: Some(crate::art::image::ImageLink {
+                    bookmark: uuid::Uuid::new_v4(),
+                    last_hash: hash,
+                    portability: crate::art::image::ImagePortability::Permitted,
+                }),
+                source_name: "relief.png".into(),
+            },
+        ));
+        p.pages.push(sheet);
+        p.refresh_schema_version();
+        assert_eq!(
+            p.schema_version, 12,
+            "linked artwork must not hide a held path"
+        );
         let held = serde_json::to_value(&p).unwrap();
         assert!(schema.is_valid(&held), "held path requires reader 12");
         assert_eq!(serde_json::from_value::<Project>(held.clone()).unwrap(), p);
@@ -683,7 +709,7 @@ mod tests {
             let combined = serde_json::to_value(&p).unwrap();
             assert!(schema.is_valid(&combined));
             assert_eq!(Project::from_json(&combined.to_string()).unwrap(), p);
-            for wrong in [9, 12, 13, 14] {
+            for wrong in [9, 10, 11, 12, 13, 14] {
                 let mut bad = combined.clone();
                 bad["schema_version"] = wrong.into();
                 assert!(!schema.is_valid(&bad));
@@ -724,6 +750,21 @@ mod tests {
         assert!(schema.is_valid(&effects));
         assert_eq!(serde_json::from_value::<Project>(effects).unwrap(), p);
         p.layer_mut(edited_group).unwrap().effects.clear();
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 10, "removing effects retains the link");
+        let linked = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&linked));
+        assert_eq!(
+            serde_json::from_value::<Project>(linked.clone()).unwrap(),
+            p
+        );
+        for wrong in [9, 11, 12] {
+            let mut invalid = linked.clone();
+            invalid["schema_version"] = wrong.into();
+            assert!(!schema.is_valid(&invalid));
+            assert!(serde_json::from_value::<Project>(invalid).is_err());
+        }
+        p.pages.clear();
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 9);
         let measured = serde_json::to_value(&p).unwrap();

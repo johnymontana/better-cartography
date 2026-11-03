@@ -76,6 +76,44 @@ struct LayoutImageTests {
         return try body()
     }
 
+    @Test func linkedFileChangesRefreshThePreflightInspectorAtTheSameRevision() async throws {
+        let f = try fixture("linkedPreflight")
+        defer { close(f) }
+        let url = try png("Lookout.png", in: f.directory)
+        let data = try Data(contentsOf: url)
+        let store = LinkedImageGrantStore(directory: f.directory.appendingPathComponent("Grants"))
+        let doc = f.document
+        let grant = try LinkedImageGrant(url: url, portability: "permitted", documentID: doc.engine.documentId())
+        let token = try store.register(grant)
+        let added = step(f) {
+            doc.performScopedEngineEdit("Place linked image") { engine, admission in
+                _ = try engine.artAddLinkedImage(admission: admission, documentId: engine.documentId(),
+                    expectedRevision: engine.revision(), pageId: f.page.id, specJson: #"{"path":"","at_pt":[30,30]}"#,
+                    bookmark: token, sourceName: "Lookout.png", bytes: data, portability: "permitted")
+                return true
+            }
+        }
+        #expect(added)
+        let coordinator = LinkedImageCoordinator(document: doc, store: store)
+        _ = try await coordinator.refresh(force: true)
+        let review = doc.printReview
+        review.request.profile = "proof"
+        let before = review.key(doc)
+        await review.refresh(doc, for: before)
+        let initial = try #require(review.result)
+        #expect(!initial.report.findings.contains { $0.code == "ASSET-01" })
+        try FileManager.default.moveItem(at: url, to: f.directory.appendingPathComponent("Moved.png"))
+        _ = try await coordinator.refresh(force: true)
+        let changed = review.key(doc)
+        #expect(before.revision == changed.revision && before.pageGeneration != changed.pageGeneration)
+        await review.refresh(doc, for: changed)
+        let finding = try #require(review.result?.report.findings.first { $0.code == "ASSET-01" })
+        #expect(finding.evidence["reason"]?.stringValue == "missing")
+        #expect(finding.remedies.first?.operationID == "asset.link.list")
+        f.model.locatePreflight(finding.target)
+        #expect(doc.state.selectedArtIDs.first == finding.target.artID)
+    }
+
     // MARK: Pure
 
     @Test func cropHandlesMoveTheirEdgesToWholePixelsInsideTheSource() {

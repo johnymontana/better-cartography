@@ -235,6 +235,36 @@ impl PreflightReport {
 pub struct PreflightSnapshot {
     project: Project,
     assets: Assets,
+    instance: u64,
+}
+
+/// A cheap identity check for publishing the result of detached inspection.
+/// Source observations can change while the saved project revision stays fixed.
+pub struct PreflightBasis {
+    document_id: DocumentId,
+    revision: u64,
+    instance: u64,
+    assets: Assets,
+}
+
+impl PreflightBasis {
+    pub fn verify(&self, session: &Session) -> Result<(), SessionError> {
+        if self.instance != session.terrain_instance()
+            || self.document_id != session.document_id()
+            || session.agent_epoch.is_invalidated()
+        {
+            return Err(SessionError::Other(
+                "The preflight document was closed or replaced.".into(),
+            ));
+        }
+        session.check_revision(Some(self.revision))?;
+        if !self.assets.same(&session.assets) {
+            return Err(SessionError::Other(
+                "Image evidence changed during preflight. Run preflight again.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Session {
@@ -242,6 +272,7 @@ impl Session {
         PreflightSnapshot {
             project: self.project.clone(),
             assets: self.assets.clone(),
+            instance: self.terrain_instance(),
         }
     }
 
@@ -323,6 +354,15 @@ impl Session {
 }
 
 impl PreflightSnapshot {
+    pub fn basis(&self) -> PreflightBasis {
+        PreflightBasis {
+            document_id: self.project.document_id,
+            revision: self.project.revision,
+            instance: self.instance,
+            assets: self.assets.clone(),
+        }
+    }
+
     pub fn run(self, request: &PreflightRequest) -> Result<PreflightReport, SessionError> {
         // Artwork reads use only project state and managed source bytes. This
         // detached session shares the domain readers without holding a live lock.

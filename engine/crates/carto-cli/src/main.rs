@@ -23,6 +23,7 @@ mod visibility;
 mod art_frame_grid;
 mod art_image;
 mod art_text;
+mod image_links;
 // `carto art text-style` (#867).
 mod art_text_style;
 mod art_transform;
@@ -646,6 +647,18 @@ enum AssetAction {
     Add { package: PathBuf, file: PathBuf },
     /// List the package's assets: name, kind and size in bytes.
     List { package: PathBuf },
+    /// Inspect and manage user-authorized image links.
+    Link {
+        #[command(subcommand)]
+        action: image_links::LinkAction,
+    },
+    /// Save a verified offline copy to a new package.
+    Portable {
+        package: PathBuf,
+        destination: PathBuf,
+        #[arg(long = "source")]
+        sources: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2234,6 +2247,17 @@ fn main() -> Result<()> {
             ..
         }) => layer_action(action, events)?,
         Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit, events)?,
+        Command::Asset {
+            action: AssetAction::Link { action },
+        } => image_links::run(action)?,
+        Command::Asset {
+            action:
+                AssetAction::Portable {
+                    package,
+                    destination,
+                    sources,
+                },
+        } => image_links::portable(package, destination, sources)?,
         Command::Asset {
             action: AssetAction::Add { package, file },
         } => {

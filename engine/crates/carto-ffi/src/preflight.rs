@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[derive(uniffi::Object)]
 pub struct PreparedPreflightRemedy {
     document: carto_session::AgentDocumentControl,
+    basis: carto_session::PreflightBasis,
     request: carto_session::InvokeRequest,
 }
 
@@ -25,12 +26,14 @@ impl Engine {
         let request: PreflightRequest =
             serde_json::from_str(&request_json).map_err(SessionError::from)?;
         let snapshot = self.with(|s| Ok(s.preflight_snapshot()))?;
+        let basis = snapshot.basis();
         let mut report = snapshot.run(&request)?;
         if let Some(previous) = previous_json {
             let reviewed: PreflightReport =
                 serde_json::from_str(&previous).map_err(SessionError::from)?;
             report.retain_acceptances(&reviewed.accepted_warnings)?;
         }
+        self.with(|s| basis.verify(s))?;
         serde_json::to_string(&report).map_err(|e| EngineError::from(SessionError::from(e)))
     }
 
@@ -44,10 +47,16 @@ impl Engine {
             serde_json::from_str(&report_json).map_err(SessionError::from)?;
         let (snapshot, document) =
             self.with(|s| Ok((s.preflight_snapshot(), s.agent_document_control())))?;
+        let basis = snapshot.basis();
         let request = snapshot
             .run(&reviewed.request)?
             .reviewed_remedy(&reviewed, row, choice)?;
-        Ok(Arc::new(PreparedPreflightRemedy { document, request }))
+        self.with(|s| basis.verify(s))?;
+        Ok(Arc::new(PreparedPreflightRemedy {
+            document,
+            request,
+            basis,
+        }))
     }
 
     pub fn preflight_apply_remedy(
@@ -56,6 +65,7 @@ impl Engine {
         remedy: Arc<PreparedPreflightRemedy>,
     ) -> Result<bool, EngineError> {
         self.with_native_edit(&admission, |s| {
+            remedy.basis.verify(s)?;
             s.apply_preflight_remedy(&remedy.document, remedy.request.clone())
         })
     }
@@ -75,6 +85,7 @@ impl Engine {
         let code: FindingCode =
             serde_json::from_value(serde_json::Value::String(code)).map_err(SessionError::from)?;
         let snapshot = self.with(|s| Ok(s.preflight_snapshot()))?;
+        let basis = snapshot.basis();
         let mut report = snapshot.run(&old.request)?;
         // A receipt for the selected row is derived independently on each side,
         // catching changes to available fonts or assets even at an equal revision.
@@ -91,7 +102,10 @@ impl Engine {
             )
             .into());
         }
-        self.with(|s| report.accept_warning(s.document_id(), s.revision(), code, target))?;
+        self.with(|s| {
+            basis.verify(s)?;
+            report.accept_warning(s.document_id(), s.revision(), code, target)
+        })?;
         serde_json::to_string(&report).map_err(|e| EngineError::from(SessionError::from(e)))
     }
 }
@@ -153,6 +167,80 @@ mod tests {
         );
         assert!(engine.preflight_apply_remedy(admission, remedy).is_err());
         assert_eq!(before + 1, engine.revision());
+    }
+
+    #[test]
+    fn reviewed_preflight_button_rechecks_link_observations_at_the_same_revision() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[200,200]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let page_id = page["id"].as_str().unwrap();
+        let admission = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        let token = uuid::Uuid::new_v4().to_string();
+        let png = carto_data::placed_image::test_images::quadrants("PNG", 8, 4, &[]);
+        engine
+            .art_add_linked_image(
+                admission.clone(),
+                engine.document_id(),
+                engine.revision(),
+                page_id.into(),
+                json!({"path":"","at_pt":[10,10]}).to_string(),
+                token.clone(),
+                "Lookout.png".into(),
+                png,
+                "permitted".into(),
+            )
+            .unwrap();
+        engine.art_add_text(page_id.into(), json!({
+            "at_pt":[60,60],"content":"First line\nSecond line\nThird line","font":{"family":"Helvetica","size_pt":12},
+            "frame":{"type":"area","w":140,"h":15}
+        }).to_string()).unwrap();
+        let r = engine
+            .preflight_run(r#"{"profile":"proof"}"#.into())
+            .unwrap();
+        let report: PreflightReport = serde_json::from_str(&r).unwrap();
+        let row = report
+            .findings
+            .iter()
+            .position(|f| f.code == FindingCode::Text)
+            .unwrap();
+        let prepared = engine
+            .preflight_prepare_remedy(r.clone(), row as u32, 0)
+            .unwrap();
+        let inventory: Value = serde_json::from_str(&engine.asset_links().unwrap()).unwrap();
+        let revision = engine.revision();
+        engine
+            .asset_link_observe(
+                engine.document_id(),
+                inventory["instance"].as_u64().unwrap(),
+                revision,
+                token,
+                inventory["links"][0]["last_hash"].as_str().unwrap().into(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(engine.revision(), revision);
+        assert!(engine.preflight_apply_remedy(admission, prepared).is_err());
+        assert_eq!(engine.revision(), revision);
+        let refreshed: PreflightReport = serde_json::from_str(
+            &engine
+                .preflight_refresh(r#"{"profile":"proof"}"#.into(), Some(r))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            refreshed
+                .findings
+                .iter()
+                .any(|f| f.code == FindingCode::Asset && f.evidence["reason"] == "missing")
+        );
     }
 
     #[test]
