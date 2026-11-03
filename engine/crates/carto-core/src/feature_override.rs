@@ -668,6 +668,7 @@ mod tests {
                 stroke,
                 Paint::solid(Color::BLACK),
             )]);
+            let casing_id = casing.id;
             page.items.push(ArtNode::new(
                 "Inset key",
                 ArtKind::Group {
@@ -688,6 +689,27 @@ mod tests {
                 assert!(!schema.is_valid(&bad));
                 assert!(Project::from_json(&bad.to_string()).is_err());
             }
+            // Clear the casing through the real appearance command. The paint,
+            // held road geometry and parent glow remain present on every edit.
+            let appearance = p.art(casing_id).unwrap().appearance.clone();
+            let mut history = crate::command::History::new();
+            history
+                .execute(
+                    &mut p,
+                    Box::new(crate::command::SetArtAppearance::new(
+                        casing_id,
+                        appearance,
+                        Appearance::fill(Paint::solid(Color::BLACK)),
+                    )),
+                )
+                .unwrap();
+            assert_eq!(p.schema_version, 13);
+            assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+            history.undo(&mut p).unwrap();
+            assert_eq!(p.schema_version, 15);
+            assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+            history.redo(&mut p).unwrap();
+            assert_eq!(p.schema_version, 13);
             p.pages.pop();
             p.refresh_schema_version();
             assert_eq!(p.schema_version, 13);

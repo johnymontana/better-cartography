@@ -614,7 +614,19 @@ impl Appearance {
         })
     }
 
-    /// Every slot, bottom first.
+    /// Earliest reader that preserves every saved appearance slot and effect.
+    pub(crate) fn required_reader(&self) -> u32 {
+        if self.slots.iter().any(|slot| slot.kind.uses_stroke_detail()) {
+            crate::project::STROKE_SCHEMA_VERSION
+        } else if self.contains_surface_paint() {
+            crate::project::ART_PAINT_SCHEMA_VERSION
+        } else if self.contains_edge_effect() {
+            crate::project::LAYER_EFFECT_SCHEMA_VERSION
+        } else {
+            crate::project::BASE_SCHEMA_VERSION
+        }
+    }
+
     pub(crate) fn contains_surface_paint(&self) -> bool {
         self.slots.iter().any(|slot| slot.paint.is_surface())
     }

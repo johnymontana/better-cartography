@@ -79,7 +79,7 @@ impl Command for SetArtAppearance {
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?
             .appearance = self.after.clone();
-        if self.before.contains_edge_effect() != self.after.contains_edge_effect() {
+        if self.before.required_reader() != self.after.required_reader() {
             project.refresh_schema_version();
         }
         Ok(())
@@ -96,7 +96,7 @@ impl Command for SetArtAppearance {
             )));
         }
         node.appearance = self.before.clone();
-        if self.before.contains_edge_effect() != self.after.contains_edge_effect() {
+        if self.before.required_reader() != self.after.required_reader() {
             project.refresh_schema_version();
         }
         Ok(())
