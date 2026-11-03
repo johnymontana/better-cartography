@@ -130,8 +130,10 @@
           {
             "anyOf": [
               {
+                "type": "object",
                 "properties": {
                   "layers": {
+                    "type": "array",
                     "contains": {
                       "$ref": "#surfaceLayer"
                     }
@@ -149,8 +151,20 @@
                   {
                     "anyOf": [
                       {
+                        "anyOf": [
+                          {
+                            "$ref": "#complexArtwork"
+                          },
+                          {
+                            "$ref": "#detailedStrokes"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
                         "properties": {
                           "layers": {
+                            "type": "array",
                             "contains": {
                               "$ref": "#representationLayer"
                             }
@@ -159,9 +173,6 @@
                         "required": [
                           "layers"
                         ]
-                      },
-                      {
-                        "$ref": "#detailedStrokes"
                       }
                     ]
                   }
@@ -188,8 +199,10 @@
       "not": {
         "anyOf": [
           {
+            "type": "object",
             "properties": {
               "layers": {
+                "type": "array",
                 "contains": {
                   "$ref": "#surfaceLayer"
                 }
@@ -207,8 +220,20 @@
               {
                 "anyOf": [
                   {
+                    "anyOf": [
+                      {
+                        "$ref": "#complexArtwork"
+                      },
+                      {
+                        "$ref": "#detailedStrokes"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "object",
                     "properties": {
                       "layers": {
+                        "type": "array",
                         "contains": {
                           "$ref": "#representationLayer"
                         }
@@ -217,9 +242,6 @@
                     "required": [
                       "layers"
                     ]
-                  },
-                  {
-                    "$ref": "#detailedStrokes"
                   }
                 ]
               }
@@ -240,12 +262,15 @@
       },
       "allOf": [
         {
+          "type": "object",
           "properties": {
             "layers": {
+              "type": "array",
               "contains": {
                 "$anchor": "surfaceLayer",
                 "anyOf": [
                   {
+                    "type": "object",
                     "properties": {
                       "provenance": {
                         "type": "object",
@@ -264,8 +289,10 @@
                     ]
                   },
                   {
+                    "type": "object",
                     "properties": {
                       "children": {
+                        "type": "array",
                         "contains": {
                           "$ref": "#surfaceLayer"
                         }
@@ -292,8 +319,20 @@
           {
             "anyOf": [
               {
+                "anyOf": [
+                  {
+                    "$ref": "#complexArtwork"
+                  },
+                  {
+                    "$ref": "#detailedStrokes"
+                  }
+                ]
+              },
+              {
+                "type": "object",
                 "properties": {
                   "layers": {
+                    "type": "array",
                     "contains": {
                       "$ref": "#representationLayer"
                     }
@@ -302,9 +341,6 @@
                 "required": [
                   "layers"
                 ]
-              },
-              {
-                "$ref": "#detailedStrokes"
               }
             ]
           }
@@ -334,8 +370,20 @@
           {
             "anyOf": [
               {
+                "anyOf": [
+                  {
+                    "$ref": "#complexArtwork"
+                  },
+                  {
+                    "$ref": "#detailedStrokes"
+                  }
+                ]
+              },
+              {
+                "type": "object",
                 "properties": {
                   "layers": {
+                    "type": "array",
                     "contains": {
                       "$ref": "#representationLayer"
                     }
@@ -344,9 +392,6 @@
                 "required": [
                   "layers"
                 ]
-              },
-              {
-                "$ref": "#detailedStrokes"
               }
             ]
           }
@@ -370,12 +415,15 @@
           "$anchor": "edgeEffects",
           "anyOf": [
             {
+              "type": "object",
               "properties": {
                 "layers": {
+                  "type": "array",
                   "contains": {
                     "$anchor": "effectLayer",
                     "anyOf": [
                       {
+                        "type": "object",
                         "properties": {
                           "effects": {
                             "type": "array",
@@ -387,8 +435,10 @@
                         ]
                       },
                       {
+                        "type": "object",
                         "properties": {
                           "children": {
+                            "type": "array",
                             "contains": {
                               "$ref": "#effectLayer"
                             }
@@ -407,22 +457,31 @@
               ]
             },
             {
+              "type": "object",
               "properties": {
                 "pages": {
+                  "type": "array",
                   "contains": {
+                    "type": "object",
                     "properties": {
                       "items": {
+                        "type": "array",
                         "contains": {
                           "$anchor": "edgeArtwork",
                           "anyOf": [
                             {
+                              "type": "object",
                               "properties": {
                                 "appearance": {
+                                  "type": "object",
                                   "properties": {
                                     "effects": {
+                                      "type": "array",
                                       "contains": {
+                                        "type": "object",
                                         "properties": {
                                           "kind": {
+                                            "type": "object",
                                             "properties": {
                                               "type": {
                                                 "enum": [
@@ -453,10 +512,13 @@
                               ]
                             },
                             {
+                              "type": "object",
                               "properties": {
                                 "kind": {
+                                  "type": "object",
                                   "properties": {
                                     "children": {
+                                      "type": "array",
                                       "contains": {
                                         "$ref": "#edgeArtwork"
                                       }
@@ -491,8 +553,20 @@
       "not": {
         "anyOf": [
           {
+            "anyOf": [
+              {
+                "$ref": "#complexArtwork"
+              },
+              {
+                "$ref": "#detailedStrokes"
+              }
+            ]
+          },
+          {
+            "type": "object",
             "properties": {
               "layers": {
+                "type": "array",
                 "contains": {
                   "$ref": "#representationLayer"
                 }
@@ -501,9 +575,6 @@
             "required": [
               "layers"
             ]
-          },
-          {
-            "$ref": "#detailedStrokes"
           }
         ]
       }
@@ -522,14 +593,18 @@
       },
       "allOf": [
         {
+          "type": "object",
           "properties": {
             "layers": {
+              "type": "array",
               "contains": {
                 "$anchor": "representationLayer",
                 "anyOf": [
                   {
+                    "type": "object",
                     "properties": {
                       "children": {
+                        "type": "array",
                         "contains": {
                           "$ref": "#representationLayer"
                         }
@@ -540,16 +615,19 @@
                     ]
                   },
                   {
+                    "type": "object",
                     "properties": {
                       "feature_overrides": {
                         "anyOf": [
                           {
+                            "type": "object",
                             "properties": {
                               "layer": {
                                 "$anchor": "representationMap",
                                 "not": {
                                   "additionalProperties": {
                                     "not": {
+                                      "type": "object",
                                       "properties": {
                                         "geometry": {
                                           "type": "object"
@@ -568,6 +646,7 @@
                             ]
                           },
                           {
+                            "type": "object",
                             "properties": {
                               "frames": {
                                 "not": {
@@ -584,11 +663,15 @@
                             ]
                           },
                           {
+                            "type": "object",
                             "properties": {
                               "conflicts": {
+                                "type": "array",
                                 "contains": {
+                                  "type": "object",
                                   "properties": {
                                     "override": {
+                                      "type": "object",
                                       "properties": {
                                         "geometry": {
                                           "type": "object"
@@ -626,6 +709,182 @@
         }
       ],
       "not": {
+        "anyOf": [
+          {
+            "$ref": "#complexArtwork"
+          },
+          {
+            "$ref": "#detailedStrokes"
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 13
+        },
+        "measurement_policy": {
+          "type": "object"
+        },
+        "visibility": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "$anchor": "complexArtwork",
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pages": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "contains": {
+                          "$anchor": "paintedArt",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "appearance": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "fill": {
+                                          "type": "object",
+                                          "properties": {
+                                            "type": {
+                                              "enum": [
+                                                "gradient",
+                                                "pattern"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "fill"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "stroke": {
+                                          "type": "object",
+                                          "properties": {
+                                            "paint": {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "enum": [
+                                                    "gradient",
+                                                    "pattern"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "type"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "paint"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "stroke"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "slots": {
+                                          "type": "array",
+                                          "contains": {
+                                            "type": "object",
+                                            "properties": {
+                                              "paint": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "enum": [
+                                                      "gradient",
+                                                      "pattern"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "type"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "paint"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "slots"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "appearance"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "object",
+                                  "properties": {
+                                    "children": {
+                                      "type": "array",
+                                      "contains": {
+                                        "$ref": "#paintedArt"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "children"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pages"
+              ]
+            }
+          ]
+        }
+      ],
+      "not": {
         "$ref": "#detailedStrokes"
       }
     },
@@ -646,24 +905,33 @@
           "$anchor": "detailedStrokes",
           "allOf": [
             {
+              "type": "object",
               "properties": {
                 "pages": {
+                  "type": "array",
                   "contains": {
+                    "type": "object",
                     "properties": {
                       "items": {
+                        "type": "array",
                         "contains": {
                           "$anchor": "strokeDetailNode",
                           "anyOf": [
                             {
+                              "type": "object",
                               "properties": {
                                 "appearance": {
+                                  "type": "object",
                                   "properties": {
                                     "slots": {
+                                      "type": "array",
                                       "contains": {
+                                        "type": "object",
                                         "properties": {
                                           "kind": {
                                             "allOf": [
                                               {
+                                                "type": "object",
                                                 "properties": {
                                                   "type": {
                                                     "const": "stroke"
@@ -676,6 +944,7 @@
                                               {
                                                 "anyOf": [
                                                   {
+                                                    "type": "object",
                                                     "properties": {
                                                       "align": {
                                                         "enum": [
@@ -689,8 +958,10 @@
                                                     ]
                                                   },
                                                   {
+                                                    "type": "object",
                                                     "properties": {
                                                       "width_profile": {
+                                                        "type": "array",
                                                         "minItems": 1
                                                       }
                                                     },
@@ -699,10 +970,12 @@
                                                     ]
                                                   },
                                                   {
+                                                    "type": "object",
                                                     "properties": {
                                                       "markers": {
                                                         "anyOf": [
                                                           {
+                                                            "type": "object",
                                                             "properties": {
                                                               "start": {
                                                                 "type": "object"
@@ -713,6 +986,7 @@
                                                             ]
                                                           },
                                                           {
+                                                            "type": "object",
                                                             "properties": {
                                                               "end": {
                                                                 "type": "object"
@@ -750,10 +1024,13 @@
                               ]
                             },
                             {
+                              "type": "object",
                               "properties": {
                                 "kind": {
+                                  "type": "object",
                                   "properties": {
                                     "children": {
+                                      "type": "array",
                                       "contains": {
                                         "$ref": "#strokeDetailNode"
                                       }
@@ -6067,6 +6344,93 @@
         {
           "type": "object",
           "properties": {
+            "shape": {
+              "$ref": "#/$defs/GradientShape2"
+            },
+            "units": {
+              "$ref": "#/$defs/GradientSpace"
+            },
+            "start": {
+              "description": "Linear endpoints, or the centre and a point on the radius.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtGradientStop"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "gradient"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "shape",
+            "units",
+            "start",
+            "end",
+            "stops"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "scale": {
+              "description": "Page points per tile pixel.",
+              "type": "number",
+              "format": "double"
+            },
+            "origin_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "rotation_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "pattern"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset",
+            "scale",
+            "origin_pt",
+            "rotation_deg"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "color": {
               "$ref": "#/$defs/ColorValue"
             },
@@ -6092,6 +6456,37 @@
             "color"
           ]
         }
+      ]
+    },
+    "GradientShape2": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "radial"
+      ]
+    },
+    "GradientSpace": {
+      "type": "string",
+      "enum": [
+        "object",
+        "page"
+      ]
+    },
+    "ArtGradientStop": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "color": {
+          "$ref": "#/$defs/ColorValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "color"
       ]
     },
     "SwatchId": {

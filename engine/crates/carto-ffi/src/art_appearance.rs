@@ -14,6 +14,20 @@ fn failed(e: serde_json::Error) -> EngineError {
 
 #[uniffi::export]
 impl Engine {
+    /// Apply the exact slot edit authorized by the open document's inspector.
+    pub fn art_appearance_edit_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        art_id: String,
+        expected_revision: u64,
+        edit_json: String,
+    ) -> Result<bool, EngineError> {
+        let edit = serde_json::from_str(&edit_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.art_appearance_edit(&art_id, expected_revision, edit)
+        })
+    }
+
     /// Artwork `art_id`'s appearance as an `AppearanceRecord` JSON object:
     /// its fill and stroke slots, bottom first.
     pub fn art_appearance_get(&self, art_id: String) -> Result<String, EngineError> {

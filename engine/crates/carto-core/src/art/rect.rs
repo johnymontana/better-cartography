@@ -1,6 +1,6 @@
 //! The rectangle kind: `(0, 0)–(w, h)` in the node's own space.
 
-use super::appearance::layer_shape_items;
+use super::appearance::{AppearanceSlot, layer_items_with};
 use super::{Appearance, ArtError, ArtField, MAX_ART_EXTENT_PT};
 use crate::display_list::{Item, Path, PathItem};
 
@@ -37,12 +37,23 @@ pub(super) fn bounds(w: f64, h: f64) -> [f64; 4] {
 /// unless it says). Nothing when the rectangle has no area or nothing
 /// paints it.
 pub(super) fn to_items(w: f64, h: f64, corner: f64, appearance: &Appearance) -> Vec<Item> {
+    to_items_with(w, h, corner, appearance, &mut AppearanceSlot::ir_paint)
+}
+
+pub(super) fn to_items_with(
+    w: f64,
+    h: f64,
+    corner: f64,
+    appearance: &Appearance,
+    paint: &mut dyn FnMut(&AppearanceSlot) -> crate::display_list::Paint,
+) -> Vec<Item> {
     if w <= 0.0 || h <= 0.0 {
         return Vec::new();
     }
     let path = outline(w as f32, h as f32, corner.min(w.min(h) / 2.0) as f32);
-    layer_shape_items(
+    layer_items_with(
         appearance,
+        paint,
         |fill, stroke| {
             vec![Item::Path(PathItem {
                 path: path.clone(),
@@ -51,11 +62,12 @@ pub(super) fn to_items(w: f64, h: f64, corner: f64, appearance: &Appearance) -> 
                 feature: None,
             })]
         },
-        |slot| {
+        |slot, ink| {
             super::stroke_detail::items(
                 &[super::boolean::rect_subpath(w, h, corner)],
                 super::FillRule::Nonzero,
                 slot,
+                ink,
             )
         },
     )

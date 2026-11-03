@@ -156,7 +156,12 @@ impl Session {
         let (id, name, w, h, view) = self.grid_frame(art_id)?;
         let drawn = frame_grid_lines(view, w, h, &self.project.crs);
         let counts = if view.grids.iter().any(|grid| grid.labels.is_some()) {
-            carto_render::page::grid::frame_grid_label_counts(&self.project, id, &drawn)
+            carto_render::page::grid::frame_grid_label_counts_with_assets(
+                &self.project,
+                id,
+                &drawn,
+                &self.assets,
+            )
         } else {
             vec![(0, 0); view.grids.len()]
         };

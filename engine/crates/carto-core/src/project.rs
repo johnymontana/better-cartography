@@ -22,16 +22,16 @@ pub const BASE_SCHEMA_VERSION: u32 = 6;
 const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
-const LAYER_EFFECT_SCHEMA_VERSION: u32 = 11;
+pub(crate) const LAYER_EFFECT_SCHEMA_VERSION: u32 = 11;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
-/// The first reader which preserves detailed stroke geometry on page artwork.
-const STROKE_SCHEMA_VERSION: u32 = 15;
+pub(crate) const ART_PAINT_SCHEMA_VERSION: u32 = 13;
+pub(crate) const STROKE_SCHEMA_VERSION: u32 = 15;
 pub const SCHEMA_VERSION: u32 = STROKE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 11–12 and 15";
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 11–13 and 15";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
-        || (u64::from(LAYER_EFFECT_SCHEMA_VERSION)..=u64::from(REPRESENTATION_SCHEMA_VERSION))
+        || (u64::from(LAYER_EFFECT_SCHEMA_VERSION)..=u64::from(ART_PAINT_SCHEMA_VERSION))
             .contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
 }
@@ -147,8 +147,9 @@ impl FromStr for DocumentId {
 fn project_reader_schema(schema: &mut schemars::Schema) {
     use serde_json::{Value, json};
     // Requiring the property also matters for empty layers and absent pages.
-    let field = |name: &str, condition: Value| json!({"required": [name], "properties": {(name): condition}});
-    let contains = |name: &str, item: Value| field(name, json!({"contains": item}));
+    let field = |name: &str, condition: Value| json!({"type": "object", "required": [name], "properties": {(name): condition}});
+    let contains =
+        |name: &str, item: Value| field(name, json!({"type": "array", "contains": item}));
     let layer = json!({"$anchor": "effectLayer", "anyOf": [
         field("effects", json!({"type": "array", "minItems": 1})),
         contains("children", json!({"$ref": "#effectLayer"}))
@@ -183,16 +184,24 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     ]});
     let representation = contains("layers", representation_layer);
     let has_representation = contains("layers", json!({"$ref":"#representationLayer"}));
-    let marker = json!({"anyOf":[field("start", json!({"type":"object"})), field("end", json!({"type":"object"}))]});
-    let stroke = json!({"allOf":[field("type",json!({"const":"stroke"})),{"anyOf":[
-        field("align",json!({"enum":["inside","outside"]})),field("width_profile",json!({"minItems":1})),field("markers",marker)]}]});
-    let detail_node = json!({"$anchor":"strokeDetailNode","anyOf":[
-        field("appearance",contains("slots",field("kind",stroke))),
+    let detail = json!({"allOf":[field("type",json!({"const":"stroke"})), {"anyOf":[
+        field("align",json!({"enum":["inside","outside"]})),
+        field("width_profile",json!({"type":"array","minItems":1})),
+        field("markers",json!({"anyOf":[field("start", json!({"type":"object"})),field("end", json!({"type":"object"}))]}))
+    ]}]});
+    let detailed_node = json!({"$anchor":"strokeDetailNode","anyOf":[
+        field("appearance",contains("slots",field("kind",detail))),
         field("kind",contains("children",json!({"$ref":"#strokeDetailNode"})))
     ]});
-    let details = json!({"$anchor":"detailedStrokes","allOf":[contains("pages",contains("items",detail_node))]});
-    let newer_than_effects = json!({"anyOf":[has_representation,{"$ref":"#detailedStrokes"}]});
-    let modern = json!({"anyOf":[{"$ref":"#edgeEffects"},newer_than_effects]});
+    let detailed = contains("pages", contains("items", detailed_node));
+    let paint = field("type", json!({"enum":["gradient","pattern"]}));
+    let appearance = json!({"anyOf":[field("fill", paint.clone()), field("stroke", field("paint", paint.clone())), contains("slots", field("paint", paint))]});
+    let node = json!({"$anchor":"paintedArt","anyOf":[field("appearance", appearance), field("kind", contains("children", json!({"$ref":"#paintedArt"})))]});
+    let art = contains("pages", contains("items", node));
+    let has_detail = json!({"$ref":"#detailedStrokes"});
+    let has_art = json!({"anyOf":[{"$ref":"#complexArtwork"}, has_detail]});
+    let after_effects = json!({"anyOf":[has_art,has_representation]});
+    let modern = json!({"anyOf":[{"$ref":"#edgeEffects"},after_effects]});
     let surface = contains("layers", surface_layer);
     let higher_than_visibility = json!({"anyOf": [
         contains("layers", json!({"$ref": "#surfaceLayer"})), modern
@@ -209,11 +218,13 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
             {"properties": {"schema_version": {"const": 9}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
              "required": ["measurement_policy"], "not": modern},
             {"properties": {"schema_version": {"const": 11}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [edges], "not": newer_than_effects},
+             "allOf": [edges], "not": after_effects},
             {"properties": {"schema_version": {"const": 12}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [representation], "not":{"$ref":"#detailedStrokes"}},
+             "allOf": [representation], "not": has_art},
+            {"properties": {"schema_version": {"const": 13}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "allOf": [{"$anchor":"complexArtwork","allOf":[art]}], "not": has_detail},
             {"properties": {"schema_version": {"const": 15}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-            "allOf":[details]}
+             "allOf": [{"$anchor":"detailedStrokes","allOf":[detailed]}]}
         ]),
     );
 }
@@ -519,26 +530,7 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
-        fn detailed(node: &crate::art::ArtNode) -> bool {
-            node.appearance
-                .slots()
-                .iter()
-                .any(|s| s.kind.uses_stroke_detail())
-                || matches!(&node.kind, crate::art::ArtKind::Group { children, .. } if children.iter().any(detailed))
-        }
-        let declarations = if self
-            .pages
-            .iter()
-            .any(|page| page.items.iter().any(detailed))
-        {
-            STROKE_SCHEMA_VERSION
-        } else if self.pages.iter().any(|page| {
-            page.items
-                .iter()
-                .any(crate::art::ArtNode::contains_edge_effect)
-        }) {
-            LAYER_EFFECT_SCHEMA_VERSION
-        } else if self.measurement_policy.is_some() {
+        let declarations = if self.measurement_policy.is_some() {
             MEASUREMENT_SCHEMA_VERSION
         } else if self.visibility.is_some() {
             VISIBILITY_SCHEMA_VERSION
@@ -548,6 +540,11 @@ impl Project {
         self.layers
             .iter()
             .map(Layer::required_reader)
+            .chain(
+                self.pages
+                    .iter()
+                    .flat_map(|p| p.items.iter().map(crate::art::ArtNode::appearance_reader)),
+            )
             .fold(declarations, u32::max)
     }
 
@@ -566,7 +563,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its visibility settings, terrain lineage, effects, representation geometry and page strokes (expected {required})",
+                "project schema version {} does not match its saved declarations, layers and artwork (expected {required})",
                 self.schema_version
             ));
         }
@@ -1782,7 +1779,10 @@ mod tests {
         let verify = |project: &Project, expected| {
             assert_eq!(project.schema_version, expected);
             let mut json = serde_json::to_value(project).unwrap();
-            assert!(validator.is_valid(&json));
+            assert!(
+                validator.is_valid(&json),
+                "generated schema rejected v{expected} artwork"
+            );
             assert_eq!(&Project::from_json(&json.to_string()).unwrap(), project);
             json["schema_version"] = if expected == 11 { 6 } else { 11 }.into();
             assert!(!validator.is_valid(&json));
@@ -1838,6 +1838,24 @@ mod tests {
         verify(&p, 6);
         history.undo(&mut p).unwrap();
         verify(&p, 11);
+
+        let gradient = serde_json::from_value(serde_json::json!({
+            "type":"gradient","shape":"linear","units":"object","start":[0,0],"end":[1,1],
+            "stops":[{"offset":0,"color":"#171717"},{"offset":1,"color":"#eeeeee"}]
+        }))
+        .unwrap();
+        let before = p.art(id).unwrap().appearance.clone();
+        let after = before
+            .clone()
+            .with_fill(Some(crate::art::Paint::from_surface(gradient)));
+        history
+            .execute(&mut p, Box::new(SetArtAppearance::new(id, before, after)))
+            .unwrap();
+        verify(&p, 13);
+        history.undo(&mut p).unwrap();
+        verify(&p, 11);
+        history.redo(&mut p).unwrap();
+        verify(&p, 13);
     }
 
     #[test]

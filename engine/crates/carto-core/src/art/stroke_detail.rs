@@ -529,6 +529,7 @@ pub(super) fn items(
     paths: &[Subpath],
     rule: FillRule,
     slot: &AppearanceSlot,
+    paint: crate::display_list::Paint,
 ) -> Vec<crate::display_list::Item> {
     let Ok(ink) = outline(paths, rule, slot) else {
         return Vec::new();
@@ -539,7 +540,7 @@ pub(super) fn items(
     vec![crate::display_list::Item::Path(
         crate::display_list::PathItem {
             path: super::path::to_ir_path(&ink, FillRule::Evenodd),
-            fill: Some(slot.ir_paint()),
+            fill: Some(paint),
             stroke: None,
             feature: None,
         },

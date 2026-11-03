@@ -49,7 +49,9 @@ pub use frame_grid::{FrameGridRow, FrameGrids};
 
 // Appearance stacks of fill and stroke slots (#866).
 mod appearance;
-pub use appearance::{AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest};
+pub use appearance::{
+    AppearanceEdit, AppearanceRecord, SlotKindName, SlotPatch, SlotSpec, StrokeAlignRequest,
+};
 // Drop shadows and blurs (#885).
 mod effects;
 pub use effects::{
@@ -401,6 +403,7 @@ struct ArtSchemas {
     text_frame: carto_core::art::TextFrame,
     text_layout: TextLayout,
     appearance_record: AppearanceRecord,
+    appearance_edit: AppearanceEdit,
     appearance_slot: carto_core::art::AppearanceSlot,
     slot_spec: SlotSpec,
     slot_patch: SlotPatch,

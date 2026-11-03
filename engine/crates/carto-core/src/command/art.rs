@@ -949,7 +949,12 @@ impl Command for AddPage {
         pages.insert(index, self.page.clone());
         validate_pages(&pages).map_err(CommandError::Other)?;
         project.pages = pages;
-        if self.page.items.iter().any(ArtNode::contains_edge_effect) {
+        if self
+            .page
+            .items
+            .iter()
+            .any(ArtNode::has_versioned_appearance)
+        {
             project.refresh_schema_version();
         }
         self.index = Some(index);
@@ -961,7 +966,12 @@ impl Command for AddPage {
             .page_index(self.page.id)
             .ok_or_else(|| page_not_found(self.page.id))?;
         project.pages.remove(index);
-        if self.page.items.iter().any(ArtNode::contains_edge_effect) {
+        if self
+            .page
+            .items
+            .iter()
+            .any(ArtNode::has_versioned_appearance)
+        {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1063,12 +1073,12 @@ impl Command for RemovePage {
                 dep.name, dep.target_name
             )));
         }
-        let has_edge = project.pages[index]
+        let versioned = project.pages[index]
             .items
             .iter()
-            .any(ArtNode::contains_edge_effect);
+            .any(ArtNode::has_versioned_appearance);
         self.removed = Some((index, project.pages.remove(index)));
-        if has_edge {
+        if versioned {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1079,9 +1089,9 @@ impl Command for RemovePage {
             .removed
             .take()
             .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
-        let has_edge = page.items.iter().any(ArtNode::contains_edge_effect);
+        let versioned = page.items.iter().any(ArtNode::has_versioned_appearance);
         project.pages.insert(index.min(project.pages.len()), page);
-        if has_edge {
+        if versioned {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1128,7 +1138,7 @@ impl Command for AddArt {
         }
         let index = self.index.unwrap_or(page.items.len()).min(page.items.len());
         page.items.insert(index, self.node.clone());
-        if self.node.contains_edge_effect() {
+        if self.node.has_versioned_appearance() {
             project.refresh_schema_version();
         }
         self.index = Some(index);
@@ -1143,7 +1153,7 @@ impl Command for AddArt {
             .item_index(self.node.id)
             .ok_or_else(|| art_not_found(self.node.id))?;
         page.items.remove(index);
-        if self.node.contains_edge_effect() {
+        if self.node.has_versioned_appearance() {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1206,6 +1216,8 @@ impl Command for SetArt {
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
+        let reader_changed =
+            node.appearance.contains_surface_paint() != next.appearance.contains_surface_paint();
         let previous = std::mem::replace(node, next);
         // In a group, or a group: what is in the outermost group stays
         // within the bounds on the page (`art::group::check_nested`).
@@ -1219,6 +1231,9 @@ impl Command for SetArt {
             }
             return Err(other(error));
         }
+        if reader_changed {
+            project.refresh_schema_version();
+        }
         self.previous = Some(previous);
         Ok(())
     }
@@ -1231,7 +1246,12 @@ impl Command for SetArt {
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
+        let reader_changed = node.appearance.contains_surface_paint()
+            != previous.appearance.contains_surface_paint();
         *node = previous;
+        if reader_changed {
+            project.refresh_schema_version();
+        }
         Ok(())
     }
 }
@@ -1336,9 +1356,9 @@ impl Command for RemoveArt {
             .and_then(|p| p.siblings_mut(at.parent()))
             .ok_or_else(|| page_not_found(at.page))?;
         let node = siblings.remove(at.index);
-        let has_edge = node.contains_edge_effect();
+        let versioned = node.has_versioned_appearance();
         self.removed = Some((at.page, at.parent(), at.index, node));
-        if has_edge {
+        if versioned {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1353,9 +1373,9 @@ impl Command for RemoveArt {
             .page_mut(page_id)
             .and_then(|p| p.siblings_mut(parent))
             .ok_or_else(|| page_not_found(page_id))?;
-        let has_edge = node.contains_edge_effect();
+        let versioned = node.has_versioned_appearance();
         siblings.insert(index.min(siblings.len()), node);
-        if has_edge {
+        if versioned {
             project.refresh_schema_version();
         }
         Ok(())

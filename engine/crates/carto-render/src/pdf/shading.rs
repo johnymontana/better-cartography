@@ -102,6 +102,7 @@ impl Writer {
         let last = g.stops.last()?;
         let units = match g.units {
             GradientUnits::Points => IDENTITY_TRANSFORM,
+            GradientUnits::TransformedPoints(t) => t.matrix(),
             GradientUnits::Bounds => {
                 let [x0, y0, x1, y1] = bounds?;
                 [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]

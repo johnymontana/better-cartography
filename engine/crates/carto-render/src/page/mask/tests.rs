@@ -330,7 +330,7 @@ fn faded_terrain(invert: bool) -> DisplayList {
         },
     ];
     let gradient = IrPaint {
-        gradient: Some(Gradient::linear_at_angle(0.0, stops)),
+        gradient: Some(Box::new(Gradient::linear_at_angle(0.0, stops))),
         ..IrPaint::from(Color::WHITE)
     };
     let content = std::mem::take(&mut dl.root);

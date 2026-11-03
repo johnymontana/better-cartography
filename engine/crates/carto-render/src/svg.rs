@@ -1254,10 +1254,14 @@ impl Writer<'_> {
         let (units, precision) = match g.units {
             GradientUnits::Bounds => ("objectBoundingBox", self.opts.precision.max(4)),
             GradientUnits::Points => ("userSpaceOnUse", self.opts.precision),
+            GradientUnits::TransformedPoints(_) => ("userSpaceOnUse", self.opts.precision.max(4)),
         };
         let num = |v: f32| fmt_num(f64::from(v), precision);
         let mut out = String::new();
         attr(&mut out, "gradientUnits", units);
+        if let GradientUnits::TransformedPoints(t) = g.units {
+            attr(&mut out, "gradientTransform", &self.matrix(&t.matrix()));
+        }
         match g.kind {
             GradientKind::Linear { start, end } => {
                 attr(&mut out, "x1", &num(start[0]));
@@ -1322,8 +1326,15 @@ impl Writer<'_> {
             fmt_num(f64::from(width), self.style_precision()),
             fmt_num(f64::from(height), self.style_precision()),
         );
+        let placement = match pattern.origin {
+            carto_core::display_list::PatternOrigin::Page => None,
+            carto_core::display_list::PatternOrigin::Placed(t) => Some(self.matrix(&t.matrix())),
+        };
         let out = &mut self.defs;
         out.push_str("<pattern");
+        if let Some(transform) = placement {
+            attr(out, "patternTransform", &transform);
+        }
         attr(out, "id", &id);
         attr(out, "patternUnits", "userSpaceOnUse");
         attr(out, "x", "0");
@@ -2783,17 +2794,19 @@ mod tests {
             overprint: false,
             pattern: None,
             color: Color::rgb(0x90, 0xca, 0xf9),
-            gradient: Some(Gradient::linear_at_angle(
+            gradient: Some(Box::new(Gradient::linear_at_angle(
                 90.0,
                 stops(Color::rgb(0x1e, 0x88, 0xe5)),
-            )),
+            ))),
         };
         let radial = Paint {
             tagged: None,
             overprint: false,
             pattern: None,
             color: Color::BLACK,
-            gradient: Some(Gradient::radial_in_bounds(stops(Color::rgba(0, 0, 0, 128)))),
+            gradient: Some(Box::new(Gradient::radial_in_bounds(stops(Color::rgba(
+                0, 0, 0, 128,
+            ))))),
         };
         let item = |path: Path, fill: Option<&Paint>, stroke: Option<&Paint>, id: i64| {
             Item::Path(PathItem {
@@ -2870,7 +2883,7 @@ mod tests {
             overprint: false,
             pattern: None,
             color: Color::BLACK,
-            gradient: Some(points),
+            gradient: Some(Box::new(points)),
         };
         root.push(item(
             Path::polyline(&[[0.0, 12.0], [30.0, 12.0]]),

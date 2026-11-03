@@ -332,7 +332,7 @@ pub(super) fn graded(gradient: Gradient) -> Paint {
         tagged: None,
         overprint: false,
         color: Color::BLACK,
-        gradient: Some(gradient),
+        gradient: Some(Box::new(gradient)),
         pattern: None,
     }
 }
@@ -434,7 +434,7 @@ fn gradients_and_patterns_are_shadings_and_tiling_patterns_written_once() {
 /// `dl` on a page of `size` points drawn by poppler at 72 dpi and by the
 /// raster backend on white, a pixel a point: (poppler's, the raster's)
 /// RGBA, or `None` (and a skip notice) without poppler.
-pub(super) fn poppler_and_raster(
+pub(crate) fn poppler_and_raster(
     test: &str,
     dl: &DisplayList,
     size: [u32; 2],

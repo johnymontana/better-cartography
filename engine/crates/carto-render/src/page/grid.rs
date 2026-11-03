@@ -50,7 +50,7 @@
 //! that would draw more than `MAX_GRID_LINES` lines draws nothing and warns.
 
 mod labels;
-pub use labels::frame_grid_label_counts;
+pub use labels::{frame_grid_label_counts, frame_grid_label_counts_with_assets};
 
 use carto_core::Project;
 use carto_core::art::frame_grid::{self, FrameGrid, GridInterval, GridKind, MAX_GRID_LINES};
@@ -971,6 +971,7 @@ fn box_path(w: f64, h: f64) -> Path {
 pub(super) fn grid_items(
     f: &FrameNode<'_>,
     project: &Project,
+    assets: &carto_core::Assets,
     occupied: &mut Vec<carto_labels::Obstacle>,
     warnings: &mut Vec<String>,
 ) -> Vec<Item> {
@@ -999,7 +1000,7 @@ pub(super) fn grid_items(
             ));
         }
     }
-    let placement = labels::layout(project, f.node.id, &lines, occupied);
+    let placement = labels::layout(project, f.node.id, &lines, occupied, assets);
     for (index, (_, suppressed)) in placement.counts.iter().enumerate() {
         if *suppressed > 0 {
             warnings.push(format!(

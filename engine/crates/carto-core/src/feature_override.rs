@@ -617,48 +617,104 @@ mod tests {
                 "{bad_version}"
             );
         }
-        // A detailed stroke nested in the page and a held road edit both survive reopen.
-        use crate::art::{AppearanceSlot, SlotId, SlotKind, StrokeAlign};
-        use crate::{Appearance, ArtKind, ArtNode, Page, Paint};
-        let mut page = Page::new("Inset", [180., 120.]);
-        let mut casing = ArtNode::new(
-            "Casing",
+        // Page paint takes precedence over the separately held representation geometry.
+        use crate::art::{Appearance, ArtKind, ArtNode, Page};
+        let mut page = Page::new("Paint", [100., 100.]);
+        let mut patch = ArtNode::new(
+            "Key",
             ArtKind::Rect {
-                w: 20.,
-                h: 20.,
+                w: 12.,
+                h: 8.,
                 corner: 0.,
             },
         );
-        let mut stroke = SlotKind::stroke(4.);
-        if let SlotKind::Stroke { align, .. } = &mut stroke {
-            *align = StrokeAlign::Inside;
-        }
-        casing.appearance = Appearance::from_slots(vec![AppearanceSlot::new(
-            SlotId::new(),
-            stroke,
-            Paint::solid(Color::BLACK),
-        )]);
-        page.items.push(ArtNode::new(
-            "Inset key",
-            ArtKind::Group {
-                children: vec![casing],
-                clip: None,
-                mask: None,
-            },
-        ));
+        patch.appearance = Appearance::fill(serde_json::from_value(serde_json::json!({
+            "type":"gradient", "shape":"linear", "units":"object", "start":[0.,0.], "end":[1.,0.],
+            "stops":[{"offset":0.,"color":"#000000"},{"offset":1.,"color":"#ffffff"}]
+        })).unwrap());
+        page.items.push(patch);
         p.pages.push(page);
         p.refresh_schema_version();
-        assert_eq!(p.schema_version, 15);
-        let combined = serde_json::to_value(&p).unwrap();
-        assert!(schema.is_valid(&combined));
-        assert_eq!(Project::from_json(&combined.to_string()).unwrap(), p);
-        for wrong in [9, 12, 14] {
-            let mut bad = combined.clone();
-            bad["schema_version"] = wrong.into();
-            assert!(!schema.is_valid(&bad));
-            assert!(Project::from_json(&bad.to_string()).is_err());
+        assert_eq!(p.schema_version, 13);
+        let painted = serde_json::to_value(&p).unwrap();
+        assert!(schema.is_valid(&painted));
+        assert_eq!(
+            serde_json::from_value::<Project>(painted.clone()).unwrap(),
+            p
+        );
+        let mut too_old = painted;
+        too_old["schema_version"] = 12.into();
+        assert!(!schema.is_valid(&too_old));
+        assert!(serde_json::from_value::<Project>(too_old).is_err());
+        {
+            // A detailed stroke nested in the page and a held road edit both survive reopen.
+            use crate::art::{AppearanceSlot, SlotId, SlotKind, StrokeAlign};
+            use crate::{Appearance, ArtKind, ArtNode, Page, Paint};
+            let mut page = Page::new("Inset", [180., 120.]);
+            let mut casing = ArtNode::new(
+                "Casing",
+                ArtKind::Rect {
+                    w: 20.,
+                    h: 20.,
+                    corner: 0.,
+                },
+            );
+            let mut stroke = SlotKind::stroke(4.);
+            if let SlotKind::Stroke { align, .. } = &mut stroke {
+                *align = StrokeAlign::Inside;
+            }
+            casing.appearance = Appearance::from_slots(vec![AppearanceSlot::new(
+                SlotId::new(),
+                stroke,
+                Paint::solid(Color::BLACK),
+            )]);
+            let casing_id = casing.id;
+            page.items.push(ArtNode::new(
+                "Inset key",
+                ArtKind::Group {
+                    children: vec![casing],
+                    clip: None,
+                    mask: None,
+                },
+            ));
+            p.pages.push(page);
+            p.refresh_schema_version();
+            assert_eq!(p.schema_version, 15);
+            let combined = serde_json::to_value(&p).unwrap();
+            assert!(schema.is_valid(&combined));
+            assert_eq!(Project::from_json(&combined.to_string()).unwrap(), p);
+            for wrong in [9, 12, 13, 14] {
+                let mut bad = combined.clone();
+                bad["schema_version"] = wrong.into();
+                assert!(!schema.is_valid(&bad));
+                assert!(Project::from_json(&bad.to_string()).is_err());
+            }
+            // Clear the casing through the real appearance command. The paint,
+            // held road geometry and parent glow remain present on every edit.
+            let appearance = p.art(casing_id).unwrap().appearance.clone();
+            let mut history = crate::command::History::new();
+            history
+                .execute(
+                    &mut p,
+                    Box::new(crate::command::SetArtAppearance::new(
+                        casing_id,
+                        appearance,
+                        Appearance::fill(Paint::solid(Color::BLACK)),
+                    )),
+                )
+                .unwrap();
+            assert_eq!(p.schema_version, 13);
+            assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+            history.undo(&mut p).unwrap();
+            assert_eq!(p.schema_version, 15);
+            assert!(schema.is_valid(&serde_json::to_value(&p).unwrap()));
+            history.redo(&mut p).unwrap();
+            assert_eq!(p.schema_version, 13);
+            p.pages.pop();
+            p.refresh_schema_version();
+            assert_eq!(p.schema_version, 13);
         }
-        p.pages.clear();
+        p.pages.pop();
         p.refresh_schema_version();
         assert_eq!(p.schema_version, 12);
         p.layer_mut(id).unwrap().feature_overrides.conflicts.clear();

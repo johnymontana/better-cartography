@@ -90,7 +90,7 @@ pub(crate) fn even_stops(colors: &[Color]) -> Vec<GradientStop> {
 fn ramp_paint(stops: &[GradientStop]) -> Paint {
     let color = stops.get(stops.len() / 2).map_or(Color::BLACK, |s| s.color);
     Paint {
-        gradient: Some(Gradient::linear_at_angle(0.0, stops.to_vec())),
+        gradient: Some(Box::new(Gradient::linear_at_angle(0.0, stops.to_vec()))),
         ..Paint::from(color)
     }
 }

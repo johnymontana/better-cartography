@@ -1962,7 +1962,7 @@ fn paint_of(color: Color, gradient: Option<&GradientSpec>) -> Paint {
         overprint: false,
         pattern: None,
         color,
-        gradient: gradient.map(|g| gradient_of(g, color)),
+        gradient: gradient.map(|g| Box::new(gradient_of(g, color))),
     }
 }
 
@@ -4171,14 +4171,14 @@ mod tests {
                 }),
             );
             if let ResolvedLayer::Stroke(l) = &mut layer {
-                l.stroke.paint.gradient = Some(gradient.clone());
+                l.stroke.paint.gradient = Some(Box::new(gradient.clone()));
             }
             let mut group = Group::default();
             push_geometry(&mut group, &road, &[layer], &vp, fref());
             let items = paths(&group);
             assert_eq!(items.len(), 3, "the line and two heads: {items:?}");
             let line = items[0].stroke.as_ref().unwrap();
-            assert_eq!(line.paint.gradient.as_ref(), Some(&gradient));
+            assert_eq!(line.paint.gradient.as_deref(), Some(&gradient));
             let paint = |p: &PathItem| match (&p.fill, &p.stroke) {
                 (Some(fill), None) if closed => fill.clone(),
                 (None, Some(stroke)) if !closed => stroke.paint.clone(),

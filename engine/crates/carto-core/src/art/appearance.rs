@@ -53,6 +53,8 @@ pub struct Paint(PaintKind);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum PaintKind {
+    Gradient(super::surface_paint::ArtGradient),
+    Pattern(super::surface_paint::ArtPattern),
     Solid {
         color: ColorValue,
         /// The global swatch this paint follows (#854); absent when none.
@@ -77,7 +79,51 @@ impl schemars::JsonSchema for Paint {
     }
 }
 
+const CLEAR: ColorValue = ColorValue::Rgb {
+    color: Color::TRANSPARENT,
+    profile: None,
+};
+
 impl Paint {
+    pub fn from_surface(surface: super::surface_paint::SurfacePaint) -> Self {
+        use super::surface_paint::SurfacePaint;
+        Self(match surface {
+            SurfacePaint::Gradient(g) => PaintKind::Gradient(g),
+            SurfacePaint::Pattern(p) => PaintKind::Pattern(p),
+        })
+    }
+
+    pub fn gradient(&self) -> Option<&super::surface_paint::ArtGradient> {
+        if let PaintKind::Gradient(g) = &self.0 {
+            Some(g)
+        } else {
+            None
+        }
+    }
+
+    pub fn pattern(&self) -> Option<&super::surface_paint::ArtPattern> {
+        if let PaintKind::Pattern(p) = &self.0 {
+            Some(p)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_surface(&self) -> bool {
+        !matches!(self.0, PaintKind::Solid { .. })
+    }
+
+    pub fn validate(&self) -> Result<(), ArtError> {
+        use super::surface_paint::SurfacePaint;
+        match &self.0 {
+            PaintKind::Solid { color, .. } => color
+                .validate()
+                .map_err(|e| ArtError::new(ArtField::SlotPaint, e.to_string())),
+            PaintKind::Gradient(g) => SurfacePaint::Gradient(g.clone()).validate(),
+            PaintKind::Pattern(p) => SurfacePaint::Pattern(p.clone()).validate(),
+        }
+    }
+
     /// An sRGB colour, as every paint was before #854.
     pub fn solid(color: Color) -> Paint {
         Paint::from_value(ColorValue::rgb(color))
@@ -109,6 +155,8 @@ impl Paint {
     pub fn value(&self) -> &ColorValue {
         match &self.0 {
             PaintKind::Solid { color, .. } => color,
+            PaintKind::Gradient(g) => g.stops.first().map_or(&CLEAR, |s| &s.color),
+            PaintKind::Pattern(_) => &CLEAR,
         }
     }
 
@@ -116,6 +164,7 @@ impl Paint {
     pub fn swatch(&self) -> Option<SwatchId> {
         match &self.0 {
             PaintKind::Solid { swatch, .. } => *swatch,
+            _ => None,
         }
     }
 
@@ -356,6 +405,7 @@ impl AppearanceSlot {
     pub fn ir_paint(&self) -> dl::Paint {
         dl::Paint {
             overprint: self.overprint,
+            gradient: self.paint.gradient().map(|g| Box::new(g.to_ir())),
             ..dl::Paint::tagged(self.paint.color(), self.paint.value())
         }
     }
@@ -373,7 +423,6 @@ impl AppearanceSlot {
     pub fn validate(&self) -> Result<(), ArtError> {
         let what = self.kind.name();
         self.paint
-            .value()
             .validate()
             .map_err(|e| ArtError::new(ArtField::SlotPaint, format!("{what}: {e}")))?;
         if !(self.opacity.is_finite() && (0.0..=1.0).contains(&self.opacity)) {
@@ -423,7 +472,7 @@ impl AppearanceSlot {
     }
 
     /// The display-list stroke of a stroke slot that draws a line.
-    fn ir_stroke(&self) -> Option<dl::Stroke> {
+    fn ir_stroke(&self, paint: &mut dyn FnMut(&AppearanceSlot) -> dl::Paint) -> Option<dl::Stroke> {
         match &self.kind {
             SlotKind::Stroke {
                 width_pt,
@@ -435,7 +484,7 @@ impl AppearanceSlot {
                 markers,
             } if width_profile.is_empty() && markers.is_empty() && *width_pt > 0.0 => {
                 Some(dl::Stroke {
-                    paint: self.ir_paint(),
+                    paint: paint(self),
                     width: *width_pt as f32,
                     cap: *cap,
                     join: *join,
@@ -565,7 +614,23 @@ impl Appearance {
         })
     }
 
-    /// Every slot, bottom first.
+    /// Earliest reader that preserves every saved appearance slot and effect.
+    pub(crate) fn required_reader(&self) -> u32 {
+        if self.slots.iter().any(|slot| slot.kind.uses_stroke_detail()) {
+            crate::project::STROKE_SCHEMA_VERSION
+        } else if self.contains_surface_paint() {
+            crate::project::ART_PAINT_SCHEMA_VERSION
+        } else if self.contains_edge_effect() {
+            crate::project::LAYER_EFFECT_SCHEMA_VERSION
+        } else {
+            crate::project::BASE_SCHEMA_VERSION
+        }
+    }
+
+    pub(crate) fn contains_surface_paint(&self) -> bool {
+        self.slots.iter().any(|slot| slot.paint.is_surface())
+    }
+
     pub fn slots(&self) -> &[AppearanceSlot] {
         &self.slots
     }
@@ -918,42 +983,46 @@ pub(super) fn layer_items(
     appearance: &Appearance,
     make: impl Fn(Option<dl::Paint>, Option<dl::Stroke>) -> Vec<Item>,
 ) -> Vec<Item> {
-    layer_shape_items(appearance, make, |_| Vec::new())
+    layer_items_with(appearance, &mut AppearanceSlot::ir_paint, make, |_, _| {
+        Vec::new()
+    })
 }
 
-/// Preserve the stacking and compositing of a filled stroke outline.
-pub(super) fn layer_shape_items(
+pub(super) fn layer_items_with(
     appearance: &Appearance,
+    paint: &mut dyn FnMut(&AppearanceSlot) -> dl::Paint,
     make: impl Fn(Option<dl::Paint>, Option<dl::Stroke>) -> Vec<Item>,
-    detailed: impl Fn(&AppearanceSlot) -> Vec<Item>,
+    detailed: impl Fn(&AppearanceSlot, dl::Paint) -> Vec<Item>,
 ) -> Vec<Item> {
     let drawn: Vec<&AppearanceSlot> = appearance
         .slots
         .iter()
         .filter(|s| {
             s.enabled
-                && (s.kind.is_fill() || s.ir_stroke().is_some() || s.kind.uses_stroke_detail())
+                && (s.kind.is_fill()
+                    || s.kind.uses_stroke_detail()
+                    || matches!(s.kind, SlotKind::Stroke { width_pt, .. } if width_pt > 0.0))
         })
         .collect();
     let mut items = Vec::new();
     let mut i = 0;
     while i < drawn.len() {
         let slot = drawn[i];
-        let fill = slot.kind.is_fill().then(|| slot.ir_paint());
+        let fill = slot.kind.is_fill().then(|| paint(slot));
         if fill.is_some()
             && slot.is_plain()
             && let Some(next) = drawn.get(i + 1)
             && next.is_plain()
-            && let Some(stroke) = next.ir_stroke()
+            && let Some(stroke) = next.ir_stroke(paint)
         {
             items.extend(make(fill, Some(stroke)));
             i += 2;
             continue;
         }
         let own = if slot.kind.uses_stroke_detail() {
-            detailed(slot)
+            detailed(slot, paint(slot))
         } else {
-            make(fill, slot.ir_stroke())
+            make(fill, slot.ir_stroke(paint))
         };
         if slot.is_plain() {
             items.extend(own);

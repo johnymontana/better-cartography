@@ -72,6 +72,7 @@ mod appearance;
 pub mod attribution;
 pub mod marker;
 pub mod stroke_detail;
+pub mod surface_paint;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
 pub mod effects;
@@ -1015,10 +1016,20 @@ impl Page {
 }
 
 impl ArtNode {
-    /// Whether this subtree requires the reader that introduced edge effects.
-    pub(crate) fn contains_edge_effect(&self) -> bool {
-        self.appearance.contains_edge_effect()
-            || matches!(&self.kind, ArtKind::Group {children, ..} if children.iter().any(Self::contains_edge_effect))
+    pub(crate) fn has_versioned_appearance(&self) -> bool {
+        self.appearance_reader() > crate::project::BASE_SCHEMA_VERSION
+    }
+
+    pub(crate) fn appearance_reader(&self) -> u32 {
+        let own = self.appearance.required_reader();
+        if let ArtKind::Group { children, .. } = &self.kind {
+            children
+                .iter()
+                .map(Self::appearance_reader)
+                .fold(own, u32::max)
+        } else {
+            own
+        }
     }
 
     /// A visible, unlocked node of `kind` with the identity transform and no
@@ -1104,6 +1115,13 @@ impl ArtNode {
     /// text's its box: its glyphs take the shaper (`carto_render::art_text`).
     pub fn page_bounds(&self) -> [f64; 4] {
         self.bounds_through(&self.transform)
+    }
+
+    /// Map object fractions to the geometry's tight bounds in its own space.
+    /// Both editable handles and compiled paint use these same curve extrema.
+    pub fn object_paint_to_local(&self) -> [f64; 6] {
+        let [x0, y0, x1, y1] = self.local_bounds();
+        [x1 - x0, 0., 0., y1 - y0, x0, y0]
     }
 
     /// [`page_bounds`](Self::page_bounds) of the node inside a group whose
@@ -1343,6 +1361,28 @@ impl ArtKind {
             stroke_detail::outline(&paths, rule, slot)
                 .map_err(|e| ArtError { slot: Some(i), ..e })?;
         }
+        if appearance.contains_surface_paint()
+            && !matches!(self, ArtKind::Rect { .. } | ArtKind::Path { .. })
+        {
+            return Err(ArtError::new(
+                ArtField::SlotPaint,
+                "gradient and pattern paints require a rectangle or path",
+            ));
+        }
+        if appearance.slots().iter().any(|s| {
+            s.paint
+                .gradient()
+                .is_some_and(|g| g.units == surface_paint::GradientSpace::Object)
+        }) {
+            let [x0, y0, x1, y1] = self.local_bounds();
+            if x1 <= x0 || y1 <= y0 {
+                return Err(ArtError::new(
+                    ArtField::SlotPaint,
+                    "use page units for a gradient on a shape with zero width or height",
+                ));
+            }
+        }
+
         match self {
             ArtKind::Rect { .. }
             | ArtKind::Path { .. }
@@ -1405,12 +1445,23 @@ impl ArtKind {
     /// its own transform, so a map frame inside one draws as just said
     /// (`carto_render::page` compiles groups itself, maps included).
     pub fn to_items(&self, appearance: &Appearance) -> Vec<crate::display_list::Item> {
+        self.to_items_with_paints(appearance, &mut AppearanceSlot::ir_paint)
+    }
+
+    /// Resolve page-space coordinates and package assets during page compilation.
+    pub fn to_items_with_paints(
+        &self,
+        appearance: &Appearance,
+        paint: &mut dyn FnMut(&AppearanceSlot) -> crate::display_list::Paint,
+    ) -> Vec<crate::display_list::Item> {
         match self {
-            ArtKind::Rect { w, h, corner } => rect::to_items(*w, *h, *corner, appearance),
+            ArtKind::Rect { w, h, corner } => {
+                rect::to_items_with(*w, *h, *corner, appearance, paint)
+            }
             ArtKind::Path {
                 subpaths,
                 fill_rule,
-            } => path::to_items(subpaths, *fill_rule, appearance),
+            } => path::to_items_with(subpaths, *fill_rule, appearance, paint),
             ArtKind::Text {
                 content,
                 font,

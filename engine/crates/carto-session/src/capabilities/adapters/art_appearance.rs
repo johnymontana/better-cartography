@@ -45,6 +45,7 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("art_id")?;
     let slot = a.str("slot_id")?;
     let patch = SlotPatch {
+        surface: None,
         paint: a.opt::<PaintRef>("paint")?,
         width_pt: a.opt_f64("width_pt")?,
         cap: a.opt::<LineCap>("cap")?,
@@ -84,7 +85,18 @@ fn reorder(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+fn edit(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("art_id")?;
+    let revision = a.get("expected_revision")?;
+    let edit = a.get("edit")?;
+    Ok(Reply::value(
+        s.art_appearance_edit(&id, revision, edit)?,
+        "Artwork appearance edited",
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("art.appearance.apply", edit),
     ("art.appearance.get", get),
     ("art.appearance.add", add),
     ("art.appearance.set", set),

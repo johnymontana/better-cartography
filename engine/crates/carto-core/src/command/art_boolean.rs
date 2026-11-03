@@ -148,6 +148,7 @@ impl Command for CombineArt {
             snapshot.restore(project)?;
             return Err(error);
         }
+        project.refresh_schema_version();
         self.before = Some(snapshot);
         Ok(())
     }
@@ -156,7 +157,9 @@ impl Command for CombineArt {
         self.before
             .take()
             .ok_or_else(|| other("nothing to restore"))?
-            .restore(project)
+            .restore(project)?;
+        project.refresh_schema_version();
+        Ok(())
     }
 }
 

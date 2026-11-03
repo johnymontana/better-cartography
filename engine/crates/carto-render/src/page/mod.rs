@@ -462,7 +462,10 @@ fn compile_kind(
         ArtKind::NorthArrow { .. } => {
             north_arrow::north_arrow_group(context.project, node, parent, context.items, warnings)
         }
-        ArtKind::Rect { .. } | ArtKind::Path { .. } => node_group(node),
+        ArtKind::Rect { .. } | ArtKind::Path { .. } => {
+            let placed = compose(parent, &node.transform);
+            shape_group(node, &placed, &context.scene.assets, warnings)
+        }
     })
 }
 
@@ -480,8 +483,66 @@ fn validate(node: &ArtNode) -> Result<(), PageCompileError> {
 
 /// The group of one validated node: its items under its transform; `None`
 /// when it paints nothing.
+fn shape_group(
+    node: &ArtNode,
+    placed: &Affine,
+    assets: &carto_core::Assets,
+    warnings: &mut Vec<String>,
+) -> Option<Group> {
+    use carto_core::art::surface_paint::GradientSpace;
+    use carto_core::display_list::{GradientUnits, PaintTransform, Pattern, PatternOrigin};
+    let inverse = carto_core::art::transform::invert(placed);
+    let items = node
+        .kind
+        .to_items_with_paints(&node.appearance, &mut |slot| {
+            let mut paint = slot.ir_paint();
+            if let (Some(g), Some(gradient)) = (slot.paint.gradient(), &mut paint.gradient) {
+                let local = match g.units {
+                    GradientSpace::Page => inverse,
+                    GradientSpace::Object => Some(node.object_paint_to_local()),
+                };
+                if let Some(m) = local {
+                    gradient.units =
+                        GradientUnits::TransformedPoints(PaintTransform::new(m.map(|v| v as f32)));
+                }
+            }
+            if let Some(pattern) = slot.paint.pattern() {
+                let Some(asset) = assets.get(&pattern.asset) else {
+                    warnings.push(format!("pattern asset {} is missing", pattern.asset));
+                    return paint;
+                };
+                match crate::pattern::artwork_tile(&pattern.asset, asset, pattern.scale) {
+                    Ok((image, [sx, sy])) => {
+                        let (sin, cos) = pattern.rotation_deg.to_radians().sin_cos();
+                        let [x, y] = pattern.origin_pt;
+                        let placement = [sx * cos, sx * sin, -sy * sin, sy * cos, x, y];
+                        if let Some(inv) = inverse {
+                            let local = compose(&inv, &placement);
+                            paint.color = carto_core::Color::WHITE;
+                            paint.pattern = Some(Pattern {
+                                image: std::sync::Arc::new(image),
+                                scale: 1.,
+                                origin: PatternOrigin::Placed(PaintTransform::new(
+                                    local.map(|v| v as f32),
+                                )),
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        warnings.push(format!("pattern asset {}: {error}", pattern.asset))
+                    }
+                }
+            }
+            paint
+        });
+    drawing_group(node, items)
+}
+
 fn node_group(node: &ArtNode) -> Option<Group> {
-    let items = node.kind.to_items(&node.appearance);
+    drawing_group(node, node.kind.to_items(&node.appearance))
+}
+
+fn drawing_group(node: &ArtNode, items: Vec<Item>) -> Option<Group> {
     if items.is_empty() {
         return None;
     }

@@ -361,3 +361,89 @@ fn preflight_does_not_certify_a_credit_clipped_by_a_rounded_corner() {
         .unwrap();
     assert_eq!(note.evidence["ink_box_fully_visible"], false);
 }
+
+#[test]
+fn preflight_checks_every_gradient_stop_and_the_actual_pattern_tile_at_trim() {
+    use carto_core::art::{Appearance, Paint};
+    let (_dir, mut s) = fixture();
+    s.project.pages[0].items.truncate(1);
+    let rect = s.project.pages[0].items[0].id;
+    let clear_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red" opacity="0"/></svg>"#;
+    s.assets.insert("clear.svg", clear_svg.to_vec()).unwrap();
+    let gradient = |last| json!({"type":"gradient","shape":"linear","units":"object","start":[0,0],"end":[0,1],"stops":[{"offset":0,"color":"#00000000"},{"offset":1,"color": last}]});
+    let pattern = |asset| json!({"type":"pattern","asset":asset,"scale":0.5,"origin_pt":[0,0],"rotation_deg":15});
+    for (paint, enabled, opacity, visible) in [
+        (gradient("#991100"), true, 1., true),
+        (gradient("#99110000"), true, 1., false),
+        (gradient("#991100"), false, 1., false),
+        (pattern("gradient.png"), true, 1., true),
+        (pattern("gradient.png"), true, 0., false),
+        (pattern("clear.svg"), true, 1., false),
+    ] {
+        let mut slot = s.project.art(rect).unwrap().appearance.slots()[0].clone();
+        slot.paint = serde_json::from_value::<Paint>(paint.clone()).unwrap();
+        slot.enabled = enabled;
+        slot.opacity = opacity;
+        s.project.art_mut(rect).unwrap().appearance = Appearance::from_slots(vec![slot]);
+        let report = s.preflight_run(&request()).unwrap();
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == FindingCode::Bleed && f.evidence["art_id"] == json!(rect)),
+            visible,
+            "{paint}, enabled {enabled}, opacity {opacity}"
+        );
+    }
+}
+
+#[test]
+fn detailed_stroke_ink_at_the_trim_matches_the_printed_outline_and_endpoints() {
+    let (_dir, mut session) = fixture();
+    let page = &mut session.project.pages[0];
+    page.bleed_pt = 0.;
+    let mut rect = ArtNode::new(
+        "Inside stroke",
+        ArtKind::Rect {
+            w: 20.,
+            h: 20.,
+            corner: 0.,
+        },
+    );
+    rect.transform[4] = 1.;
+    rect.transform[5] = 12.;
+    let ink = |kind| {
+        serde_json::from_value(json!({"slots":[{
+            "id":"00000000-0000-4000-8000-000000000010", "kind":kind,
+            "paint":{"type":"solid","color":"#113399"},
+            "opacity":1.,"blend":"normal","enabled":true
+        }]}))
+        .unwrap()
+    };
+    rect.appearance = ink(json!({"type":"stroke","width_pt":4.,"align":"inside"}));
+    page.items = vec![rect];
+    let request = request();
+    let bleed = |session: &Session| {
+        session
+            .preflight_run(&request)
+            .unwrap()
+            .findings
+            .into_iter()
+            .any(|f| f.code == FindingCode::Bleed)
+    };
+    assert!(!bleed(&session), "all ink is at least 1 pt inside the trim");
+
+    // A zero-width centerline can still draw its explicitly sized arrow tip.
+    let mut ray = ArtNode::new(
+        "Marker at trim",
+        ArtKind::Path {
+            subpaths: carto_core::art::path::parse_svg_d("M4 20 L24 20").unwrap(),
+            fill_rule: carto_core::art::FillRule::Nonzero,
+        },
+    );
+    ray.appearance = ink(json!({"type":"stroke","width_pt":0.,
+        "markers":{"start":{"shape":"triangle","size_pt":12.}}}));
+    assert!(ray.page_bounds()[0] < 0.);
+    session.project.pages[0].items = vec![ray];
+    assert!(bleed(&session), "the visible arrow crosses the trim");
+}

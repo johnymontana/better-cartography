@@ -583,7 +583,7 @@ fn edge_labels_land_on_the_utm_edges_in_svg_and_suppress_collisions() {
         FontSpec,
         frame_grid::{GridLabelFormat, GridLabels, GridSide},
     };
-    use carto_render::page::grid::frame_grid_label_counts;
+    use carto_render::page::grid::frame_grid_label_counts_with_assets;
 
     let mut grid = FrameGrid::projected(None, GridInterval::Value(2000.0));
     grid.labels = Some(GridLabels {
@@ -610,14 +610,35 @@ fn edge_labels_land_on_the_utm_edges_in_svg_and_suppress_collisions() {
     let frame = frame_node("UTM", 400.0, 300.0, view);
     let id = frame.id;
     let (mut project, page_id) = page(Crs::Epsg { code: 32632 }, vec![frame]);
+    let mut scene = carto_render::SceneOptions::default();
+    for (asset, color) in [
+        ("tint.png", Color::BLACK),
+        ("clear.png", Color::TRANSPARENT),
+    ] {
+        let png =
+            carto_render::raster::render_png(&DisplayList::default(), 2, 2, Some(color)).unwrap();
+        scene.assets.insert(asset, png).unwrap();
+    }
     let counts = |p: &Project| {
         let ArtKind::Frame { w, h, view, .. } = &p.art(id).unwrap().kind else {
             unreachable!()
         };
-        frame_grid_label_counts(p, id, &frame_grid_lines(view, *w, *h, &p.crs))[0]
+        frame_grid_label_counts_with_assets(
+            p,
+            id,
+            &frame_grid_lines(view, *w, *h, &p.crs),
+            &scene.assets,
+        )[0]
     };
     let labels = |p: &Project| {
-        let dl = compile_page(p, None, page_id, &PageCompileOptions::default()).unwrap();
+        let dl = carto_render::page::compile_page_with(
+            p,
+            None,
+            page_id,
+            &PageCompileOptions::default(),
+            &scene,
+        )
+        .unwrap();
         let svg = carto_render::svg::write_svg_page(
             &dl,
             [1684.0, 1191.0],
@@ -717,6 +738,16 @@ fn edge_labels_land_on_the_utm_edges_in_svg_and_suppress_collisions() {
             .count(),
         1
     );
+    // The inspector and the emitted labels agree for the actual package paint.
+    for (asset, blocks_labels) in [("tint.png", true), ("clear.png", false)] {
+        let paint = serde_json::from_value(serde_json::json!({"type":"pattern","asset":asset,
+            "scale":0.5,"origin_pt":[0,0],"rotation_deg":15}))
+        .unwrap();
+        project.art_mut(obstruction_id).unwrap().appearance =
+            carto_core::art::Appearance::fill(paint);
+        assert_eq!(counts(&project).0 < placed, blocks_labels);
+        assert_eq!(counts(&project).0, labels(&project).len());
+    }
     project.art_mut(obstruction_id).unwrap().visible = false;
     assert_eq!(counts(&project).0, placed);
 

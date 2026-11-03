@@ -396,7 +396,7 @@ pub struct Paint {
     /// [`tagged`](Self::tagged) paint, the sRGB it is displayed in.
     pub color: Color,
     /// Drawn instead of [`color`](Self::color) when set and applicable.
-    pub gradient: Option<Gradient>,
+    pub gradient: Option<Box<Gradient>>,
     /// A repeating image in page coordinates; takes precedence over a gradient.
     pub pattern: Option<Pattern>,
     /// The CMYK or spot-ink value page artwork is painted in (#868), which
@@ -485,6 +485,30 @@ pub struct Pattern {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PatternOrigin {
     Page,
+    Placed(PaintTransform),
+}
+
+impl PatternOrigin {
+    pub fn matrix(self) -> [f32; 6] {
+        match self {
+            Self::Page => IDENTITY_TRANSFORM,
+            Self::Placed(t) => t.matrix(),
+        }
+    }
+}
+
+/// Affine placement of a paint within its drawing item's coordinate system.
+/// Keyed by canonical float bits so reusable SVG and PDF resources agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PaintTransform([u32; 6]);
+
+impl PaintTransform {
+    pub fn new(m: [f32; 6]) -> Self {
+        Self(m.map(|v| (v + 0.).to_bits()))
+    }
+    pub fn matrix(self) -> [f32; 6] {
+        self.0.map(f32::from_bits)
+    }
 }
 
 impl std::hash::Hash for Pattern {
@@ -527,7 +551,7 @@ impl Paint {
     /// `None` when there is none or it [does not apply](Gradient::applies_to),
     /// and the item is drawn in [`color`](Self::color).
     pub fn gradient_for(&self, bounds: Option<[f32; 4]>) -> Option<&Gradient> {
-        self.gradient.as_ref().filter(|g| g.applies_to(bounds))
+        self.gradient.as_deref().filter(|g| g.applies_to(bounds))
     }
 }
 
@@ -573,6 +597,8 @@ pub enum GradientUnits {
     /// Scene units (points, y down), the same for every item. SVG
     /// `gradientUnits="userSpaceOnUse"`.
     Points,
+    /// Page coordinates mapped into the local space of transformed artwork.
+    TransformedPoints(PaintTransform),
 }
 
 impl Gradient {
@@ -586,7 +612,7 @@ impl Gradient {
             return false;
         }
         match self.units {
-            GradientUnits::Points => true,
+            GradientUnits::Points | GradientUnits::TransformedPoints(_) => true,
             GradientUnits::Bounds => bounds.is_some_and(|[x0, y0, x1, y1]| {
                 let (w, h) = (x1 - x0, y1 - y0);
                 w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0
@@ -1160,7 +1186,7 @@ mod tests {
         assert!(!empty.applies_to(Some([0.0, 0.0, 1.0, 1.0])));
 
         let paint = Paint {
-            gradient: Some(g.clone()),
+            gradient: Some(Box::new(g.clone())),
             ..Paint::from(Color::BLACK)
         };
         assert_eq!(paint.gradient_for(Some([0.0, 0.0, 1.0, 1.0])), Some(&g));
@@ -1177,15 +1203,15 @@ mod tests {
             color: Color::WHITE,
         };
         let a = Paint {
-            gradient: Some(Gradient::radial_in_bounds(vec![stop(0.0)])),
+            gradient: Some(Box::new(Gradient::radial_in_bounds(vec![stop(0.0)]))),
             ..Paint::from(Color::BLACK)
         };
         let negative_zero = Paint {
-            gradient: Some(Gradient::radial_in_bounds(vec![stop(-0.0)])),
+            gradient: Some(Box::new(Gradient::radial_in_bounds(vec![stop(-0.0)]))),
             ..Paint::from(Color::BLACK)
         };
         let other = Paint {
-            gradient: Some(Gradient::radial_in_bounds(vec![stop(0.5)])),
+            gradient: Some(Box::new(Gradient::radial_in_bounds(vec![stop(0.5)]))),
             ..Paint::from(Color::BLACK)
         };
         assert_eq!(a, negative_zero);
@@ -1219,6 +1245,7 @@ mod tests {
     #[test]
     fn a_paint_stays_small() {
         assert_eq!(std::mem::size_of::<Option<Box<ColorValue>>>(), 8);
-        assert!(std::mem::size_of::<Paint>() <= 80);
+        let bytes = std::mem::size_of::<Paint>();
+        assert!(bytes <= 80, "a display-list paint occupies {bytes} bytes");
     }
 }

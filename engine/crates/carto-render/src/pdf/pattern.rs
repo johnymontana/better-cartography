@@ -23,7 +23,7 @@
 //!
 //! [`PatternOrigin::Page`]: carto_core::display_list::PatternOrigin::Page
 
-use carto_core::display_list::{Pattern, PatternOrigin};
+use carto_core::display_list::Pattern;
 use carto_core::style::Color;
 use pdf_writer::types::{PaintType, TilingType};
 use pdf_writer::{Content, Filter, Finish, Name, Rect};
@@ -46,8 +46,8 @@ impl Writer {
             return Some(Ink::Nothing);
         }
         let image = self.tile_image(tile)?;
-        let PatternOrigin::Page = pattern.origin;
-        let matrix = then([s, 0.0, 0.0, s, 0.0, 0.0], self.ctm);
+        let placement = then(pattern.origin.matrix(), self.ctm);
+        let matrix = then([s, 0.0, 0.0, s, 0.0, 0.0], placement);
         let key = PatternKey::Tiling(image.get(), matrix_bits(matrix));
         let pattern_ref = match self.patterns.get(&key) {
             Some(r) => *r,

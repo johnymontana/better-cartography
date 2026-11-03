@@ -40,21 +40,39 @@ fn credit_severity(
     }
 }
 
-fn paints(slot: &AppearanceSlot) -> bool {
-    slot.enabled
-        && slot.opacity > 0.0
-        && slot.paint.color().a > 0
-        && !matches!(slot.kind, SlotKind::Stroke { width_pt, .. } if width_pt == 0.0)
+fn paints(slot: &AppearanceSlot, assets: &carto_core::Assets) -> bool {
+    carto_render::artwork_slot_has_ink(slot, assets)
+        && match &slot.kind {
+            SlotKind::Fill => true,
+            SlotKind::Stroke {
+                width_pt,
+                width_profile,
+                markers,
+                ..
+            } => {
+                !markers.is_empty()
+                    || if width_profile.is_empty() {
+                        *width_pt > 0.0
+                    } else {
+                        width_profile.iter().any(|stop| stop[1] > 0.0)
+                    }
+            }
+        }
 }
 
 /// Expand the page-space geometry bounds by the centered stroke radius
 /// through the affine transform (including scale, rotation and shear).
-fn with_strokes(bounds: Bounds, node: &ArtNode, transform: &[f64; 6]) -> Bounds {
+fn with_strokes(
+    bounds: Bounds,
+    node: &ArtNode,
+    transform: &[f64; 6],
+    assets: &carto_core::Assets,
+) -> Bounds {
     let radius = node
         .appearance
         .slots()
         .iter()
-        .filter(|s| paints(s))
+        .filter(|s| paints(s, assets))
         .filter_map(|s| match s.kind {
             SlotKind::Stroke { width_pt, .. } => Some(width_pt / 2.0),
             SlotKind::Fill => None,
@@ -69,6 +87,46 @@ fn with_strokes(bounds: Bounds, node: &ArtNode, transform: &[f64; 6]) -> Bounds 
         bounds[2] + dx,
         bounds[3] + dy,
     ]
+}
+
+/// Detailed slots draw filled outlines. Use the same cap, dash, width profile,
+/// alignment and endpoint geometry for trim checks, ignoring unpainted slots.
+fn detailed_shape_ink(
+    node: &ArtNode,
+    transform: &[f64; 6],
+    assets: &carto_core::Assets,
+) -> Result<Option<Bounds>, SessionError> {
+    use carto_core::art::{path, stroke_detail};
+    let Some((paths, rule)) = stroke_detail::shape_paths(&node.kind) else {
+        return Ok(None);
+    };
+    let mut combined: Option<Bounds> = None;
+    for slot in node.appearance.slots().iter().filter(|s| paints(s, assets)) {
+        let bounds = if slot.kind.is_fill() {
+            path::bounds(&paths, transform)
+        } else {
+            let ink = stroke_detail::outline(&paths, rule, slot).map_err(|error| {
+                SessionError::Other(format!(
+                    "Cannot inspect the printed stroke on “{}”: {error}",
+                    node.name
+                ))
+            })?;
+            if ink.is_empty() {
+                continue;
+            }
+            path::bounds(&ink, transform)
+        };
+        combined = Some(match combined {
+            None => bounds,
+            Some(b) => [
+                b[0].min(bounds[0]),
+                b[1].min(bounds[1]),
+                b[2].max(bounds[2]),
+                b[3].max(bounds[3]),
+            ],
+        });
+    }
+    Ok(combined)
 }
 
 struct PageCheck<'a> {
@@ -190,9 +248,26 @@ impl PageCheck<'_> {
                 }
                 continue;
             }
-            let geometry =
-                crate::art::shaped_bounds_in(&self.session.project, node, parent, &self.page.items);
-            let bounds = with_strokes(geometry, node, &world);
+            let assets = &self.session.assets;
+            let bounds = if node
+                .appearance
+                .slots()
+                .iter()
+                .any(|s| s.kind.uses_stroke_detail())
+            {
+                let Some(ink) = detailed_shape_ink(node, &world, assets)? else {
+                    continue;
+                };
+                ink
+            } else {
+                let geometry = crate::art::shaped_bounds_in(
+                    &self.session.project,
+                    node,
+                    parent,
+                    &self.page.items,
+                );
+                with_strokes(geometry, node, &world, assets)
+            };
             if clip.is_some_and(|c| intersection(bounds, c).is_none()) {
                 continue;
             }
@@ -201,8 +276,8 @@ impl PageCheck<'_> {
                 art_id: node.id,
             };
             let slots = node.appearance.slots();
-            let painted = slots.iter().any(paints);
-            let filled = slots.iter().any(|s| s.kind.is_fill() && paints(s));
+            let painted = slots.iter().any(|s| paints(s, assets));
+            let filled = slots.iter().any(|s| s.kind.is_fill() && paints(s, assets));
             let mut ink = Some(bounds);
             match &node.kind {
                 ArtKind::Text { .. } if filled => {
@@ -335,7 +410,11 @@ impl PageCheck<'_> {
                 };
                 let slots = slots
                     .iter()
-                    .filter(|s| paints(s) && matches!(s.paint.value(), ColorValue::Spot { .. }))
+                    .filter(|s| {
+                        paints(s, assets)
+                            && !s.paint.is_surface()
+                            && matches!(s.paint.value(), ColorValue::Spot { .. })
+                    })
                     .collect::<Vec<_>>();
                 let remedy = match slots.as_slice() {
                     [slot] if all_slot_inks && !locked => Some((

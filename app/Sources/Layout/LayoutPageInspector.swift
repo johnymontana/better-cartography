@@ -55,6 +55,7 @@ struct LayoutPageInspector: View {
                     }
                     if model.selection.items.count == 1, let item = model.selection.items.first,
                        item.kind == .path || item.kind == .rect {
+                        ArtworkAppearanceInspector(model: model, item: item).id(item.id)
                         LayoutStrokeInspector(model: model, item: item).id(item.id)
                     }
                     if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }

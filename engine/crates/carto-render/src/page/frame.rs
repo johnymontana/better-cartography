@@ -239,6 +239,7 @@ pub(super) fn frame_group(
     items.extend(super::grid::grid_items(
         f,
         project,
+        &scene.assets,
         &mut occupied.borrow_mut(),
         warnings,
     ));

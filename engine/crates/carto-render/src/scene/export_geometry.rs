@@ -600,7 +600,7 @@ mod tests {
                 2 => line.arrows = Some(Arrows::default()),
                 3 => line.stroke.dash = Some(vec![1., 2.]),
                 _ => {
-                    line.stroke.paint.gradient = Some(Gradient {
+                    line.stroke.paint.gradient = Some(Box::new(Gradient {
                         kind: GradientKind::Linear {
                             start: [0., 0.],
                             end: [1., 1.],
@@ -610,7 +610,7 @@ mod tests {
                             color: Color::BLACK,
                         }],
                         units: GradientUnits::Bounds,
-                    });
+                    }));
                 }
             }
             let mut output = Group::default();
