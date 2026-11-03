@@ -139,6 +139,12 @@ pub(crate) enum TextStyleAction {
         package: PathBuf,
         /// The style's id or name.
         style: String,
+        /// Reassign direct users and derived styles to this replacement first.
+        #[arg(long)]
+        replacement: Option<String>,
+        /// Refuse to unlink a style with users.
+        #[arg(long, conflicts_with = "replacement")]
+        only_if_unused: bool,
     },
     /// Apply a style to a text (a paragraph style) or to --range of it (a
     /// character style), as one undo step, and print the text's style
@@ -150,6 +156,9 @@ pub(crate) enum TextStyleAction {
         art_id: String,
         /// The style's id or name; omitted to unlink.
         style: Option<String>,
+        /// Retain local run properties and existing style overrides.
+        #[arg(long)]
+        keep_overrides: bool,
         /// `start,end` in bytes of the content.
         #[arg(long, value_parser = parse_range)]
         range: Option<[usize; 2]>,
@@ -182,7 +191,7 @@ pub(crate) enum TextStyleAction {
     },
 }
 
-fn parse_range(text: &str) -> Result<[usize; 2], String> {
+pub(crate) fn parse_range(text: &str) -> Result<[usize; 2], String> {
     let parts: Vec<&str> = text.split([',', '-']).map(str::trim).collect();
     match parts.as_slice() {
         [a, b] => Ok([
@@ -403,10 +412,19 @@ pub(crate) fn run(action: TextStyleAction, events: bool) -> Result<()> {
                 println!("unchanged");
             }
         }
-        TextStyleAction::Remove { package, style } => {
+        TextStyleAction::Remove {
+            package,
+            style,
+            replacement,
+            only_if_unused,
+        } => {
             let mut s = open_cli_session(&package)?;
-            s.text_style_remove(&style)
-                .context("removing the text style")?;
+            match replacement {
+                Some(to) => s.text_style_replace(&style, &to),
+                None if only_if_unused => s.text_style_delete(&style, None),
+                None => s.text_style_remove(&style),
+            }
+            .context("removing the text style")?;
             save_cli_session(&mut s, &package, events)?;
             println!("removed text style {style}");
         }
@@ -414,10 +432,11 @@ pub(crate) fn run(action: TextStyleAction, events: bool) -> Result<()> {
             package,
             art_id,
             style,
+            keep_overrides,
             range,
         } => {
             let mut s = open_cli_session(&package)?;
-            s.text_apply_style(&art_id, style.as_deref(), range)
+            s.text_apply_style_with_overrides(&art_id, style.as_deref(), range, keep_overrides)
                 .context("applying the text style")?;
             save_cli_session(&mut s, &package, events)?;
             println!("{}", text_line(&s.text_get(&art_id)?));

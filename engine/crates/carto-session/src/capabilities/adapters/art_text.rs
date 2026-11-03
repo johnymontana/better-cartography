@@ -28,7 +28,10 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("art_id")?;
-    let text = s.text_get(&id)?;
+    let text = match a.opt::<[usize; 2]>("range")? {
+        Some(range) => s.text_get_range(&id, Some(range))?,
+        None => s.text_get(&id)?,
+    };
     let layout = &text.layout;
     let face = match (&layout.resolved_family, layout.substituted) {
         (Some(family), false) => format!("set in {family}"),

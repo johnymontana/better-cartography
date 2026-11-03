@@ -10,6 +10,7 @@ use carto_core::art::TextProp;
 use carto_session::{
     SessionError, TextStyleProps, TextStyleSpec, TextStyleUpdate, ValidationProblem,
 };
+use std::sync::Arc;
 
 use crate::{Engine, EngineError};
 
@@ -26,6 +27,42 @@ fn range(range_json: Option<String>) -> Result<Option<[usize; 2]>, EngineError> 
 
 #[uniffi::export]
 impl Engine {
+    /// Read the record and revision under one lock, including the actual
+    /// range used by the inspector and CLI. A missing range covers the object.
+    pub fn typography_inspect(
+        &self,
+        art_id: String,
+        range_json: Option<String>,
+    ) -> Result<String, EngineError> {
+        let requested = range(range_json)?;
+        self.with(|s| {
+            let text = s.text_get_range(&art_id, requested)?;
+            Ok(serde_json::to_string(
+                &serde_json::json!({"revision":s.revision(),"text":text}),
+            )?)
+        })
+    }
+
+    /// Library contents and direct style use counts at one revision.
+    pub fn typography_library(&self) -> Result<String, EngineError> {
+        self.with(|s| {
+            Ok(serde_json::to_string(&serde_json::json!({
+                "revision":s.revision(), "styles":s.text_style_list()
+            }))?)
+        })
+    }
+
+    pub fn typography_edit(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        edit_json: String,
+    ) -> Result<bool, EngineError> {
+        let edit: carto_session::TypographyEdit =
+            serde_json::from_str(&edit_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| s.edit_typography(expected_revision, edit))
+    }
+
     /// The document's text styles as a JSON array of `TextStyleRecord`, in
     /// order.
     pub fn text_style_list(&self) -> String {
@@ -191,5 +228,71 @@ mod tests {
         engine.undo().unwrap();
         let list: Value = serde_json::from_str(&engine.text_style_list()).unwrap();
         assert_eq!(list.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn typography_native_expands_exact_shaped_box_and_refuses_stale_locked_and_closed_edits() {
+        let engine = Engine::new();
+        let library: Value = serde_json::from_str(&engine.typography_library().unwrap()).unwrap();
+        assert!(library["styles"].is_array());
+        assert!(
+            library.get("fonts").is_none(),
+            "The styles library must not inspect fonts across the document."
+        );
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[595,842]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let id = page["id"].as_str().unwrap().to_string();
+        let txt: Value = serde_json::from_str(&engine.art_add_text(id, json!({"at_pt":[72,72],"content":"A boxed caption with three or four long lines in a small frame.","font":{"family":"Helvetica","size_pt":18},"frame":{"type":"area","w":90,"h":21,"inset":2}}).to_string()).unwrap()).unwrap();
+        let id = txt["node"]["id"].as_str().unwrap().to_string();
+        let inspect = || -> Value {
+            serde_json::from_str(&engine.typography_inspect(id.clone(), None).unwrap()).unwrap()
+        };
+        let before = inspect();
+        assert_eq!(before["text"]["layout"]["overset"], true);
+        let expanded = &before["text"]["selection"]["expanded_frame"];
+        assert!(expanded["h"].as_f64().unwrap() > 21.0);
+        assert_eq!(expanded["w"], 90.0);
+        assert_eq!(expanded["inset"], 2.0);
+        let action = json!({"action":"set_frame","art_id":id,"frame":expanded}).to_string();
+        let owner = engine.document_lifecycle_control();
+        let revision = engine.revision();
+        let edit = owner.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .typography_edit(edit.clone(), revision, action.clone())
+                .unwrap()
+        );
+        edit.finish();
+        assert_eq!(inspect()["text"]["layout"]["overset"], false);
+        let stale = owner.begin_native_edit().unwrap();
+        assert!(
+            engine
+                .typography_edit(stale.clone(), revision, action.clone())
+                .is_err()
+        );
+        stale.finish();
+        let locked = owner.begin_native_edit().unwrap();
+        engine.set_terrain_writable(false).unwrap();
+        assert!(
+            engine
+                .typography_edit(locked.clone(), engine.revision(), action.clone())
+                .is_err()
+        );
+        locked.finish();
+        engine.set_terrain_writable(true).unwrap();
+        engine.undo().unwrap();
+        assert_eq!(inspect()["text"], before["text"]);
+        let closed = owner.begin_native_edit().unwrap();
+        owner.invalidate();
+        assert!(
+            engine
+                .typography_edit(closed.clone(), engine.revision(), action)
+                .is_err()
+        );
+        closed.finish();
     }
 }

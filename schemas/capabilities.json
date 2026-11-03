@@ -5755,7 +5755,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Apply a style to a text as one undo step. A paragraph style is the whole text's (no range): it takes every value the style sets and its overrides are cleared. A character style is set on a range (the whole text when omitted), splitting and merging style runs: the runs there drop their own character values and take the style's (the paragraph's where it sets none). Without style_id the text's paragraph style (no range) or the character styles in range are unlinked, keeping their values. Unchanged when nothing changes; refused while the text is locked.",
+      "summary": "Apply a style to a text as one undo step. A paragraph style is the whole text's (no range): it takes every value the style sets and its overrides are cleared. A character style is set on a range (the whole text when omitted), splitting and merging style runs: the runs there drop their own character values and take the style's (the paragraph's where it sets none). Without style_id the text's paragraph style (no range) or the character styles in range are unlinked, keeping their values. Set keep_overrides to retain locally set character properties and existing overrides. Unchanged when nothing changes; refused while the text is locked.",
       "arguments": [
         {
           "name": "art_id",
@@ -5780,6 +5780,13 @@
           "unit": "none",
           "required": false,
           "doc": "[start, end): bytes of the content's UTF-8, non-empty and on character boundaries (a combining mark stays with its base); refused, never rounded, otherwise, with the nearest boundaries named. The whole text when omitted."
+        },
+        {
+          "name": "keep_overrides",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Keep locally set character values and existing overrides when applying a style."
         }
       ],
       "result": {
@@ -5802,15 +5809,20 @@
       ],
       "bindings": {
         "session": [
-          "Session.text_apply_style"
+          "Session.text_apply_style",
+          "Session.text_apply_style_with_overrides"
         ],
         "ffi": [
-          "Engine.art_text_apply_style"
+          "Engine.art_text_apply_style",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art text-style apply"
         ],
-        "native": []
+        "native": [
+          "LayoutTypographyInspector",
+          "LayoutTextStylesLibrary"
+        ]
       }
     },
     {
@@ -5826,6 +5838,16 @@
           "unit": "none",
           "required": true,
           "doc": "The text's id (a UUID), as art.tree.list reports it."
+        },
+        {
+          "name": "range",
+          "type": "array",
+          "of": {
+            "type": "integer"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "UTF-8 grapheme byte range. An empty range inspects the character at the caret, or the preceding one at the end."
         }
       ],
       "result": {
@@ -5848,17 +5870,20 @@
       ],
       "bindings": {
         "session": [
-          "Session.text_get"
+          "Session.text_get",
+          "Session.text_get_range"
         ],
         "ffi": [
-          "Engine.art_text_get"
+          "Engine.art_text_get",
+          "Engine.typography_inspect"
         ],
         "cli": [
           "art get"
         ],
         "native": [
           "LayoutWorkspaceModel.editText",
-          "LayoutTextEditor"
+          "LayoutTextEditor",
+          "LayoutTypographyInspector"
         ]
       }
     },
@@ -5930,12 +5955,15 @@
           "Session.text_reset_override"
         ],
         "ffi": [
-          "Engine.art_text_reset_override"
+          "Engine.art_text_reset_override",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art text-style reset"
         ],
-        "native": []
+        "native": [
+          "LayoutTypographyInspector"
+        ]
       }
     },
     {
@@ -6136,12 +6164,15 @@
           "Session.set_text_frame"
         ],
         "ffi": [
-          "Engine.art_text_set_frame"
+          "Engine.art_text_set_frame",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutTypographyInspector"
+        ]
       }
     },
     {
@@ -6272,15 +6303,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.text_set_range"
+          "Session.text_set_range",
+          "Session.edit_typography"
         ],
         "ffi": [
-          "Engine.art_text_set_range"
+          "Engine.art_text_set_range",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art text-style range"
         ],
-        "native": []
+        "native": [
+          "LayoutTypographyInspector"
+        ]
       }
     },
     {
@@ -6518,12 +6553,15 @@
           "Session.text_style_add"
         ],
         "ffi": [
-          "Engine.text_style_add"
+          "Engine.text_style_add",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art text-style add"
         ],
-        "native": []
+        "native": [
+          "LayoutTextStylesLibrary"
+        ]
       }
     },
     {
@@ -6558,12 +6596,16 @@
           "Session.text_style_list"
         ],
         "ffi": [
-          "Engine.text_style_list"
+          "Engine.text_style_list",
+          "Engine.typography_library"
         ],
         "cli": [
           "art text-style list"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.showTextStyles",
+          "LayoutTextStylesLibrary"
+        ]
       }
     },
     {
@@ -6571,7 +6613,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Remove a text style as one undo step. Texts and style runs set in it keep their values and are unlinked; Undo relinks them. Refused while another style is based on it.",
+      "summary": "Remove a text style as one undo step. Without a replacement, texts keep their values and are unlinked, and derived styles prevent removal. With a compatible replacement, rebind texts, runs and derived styles together.",
       "arguments": [
         {
           "name": "style_id",
@@ -6579,6 +6621,20 @@
           "unit": "none",
           "required": true,
           "doc": "The style's id (a UUID) as art.text_style.list reports it, or its name (ignoring case)."
+        },
+        {
+          "name": "only_if_unused",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Require a replacement for any style with users."
+        },
+        {
+          "name": "replacement",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Compatible style to rebind users to before removing this style."
         }
       ],
       "result": {
@@ -6600,15 +6656,20 @@
       ],
       "bindings": {
         "session": [
-          "Session.text_style_remove"
+          "Session.text_style_remove",
+          "Session.text_style_replace",
+          "Session.text_style_delete"
         ],
         "ffi": [
-          "Engine.text_style_remove"
+          "Engine.text_style_remove",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art text-style remove"
         ],
-        "native": []
+        "native": [
+          "LayoutTextStylesLibrary"
+        ]
       }
     },
     {
@@ -6769,12 +6830,15 @@
           "Session.text_style_set"
         ],
         "ffi": [
-          "Engine.text_style_set"
+          "Engine.text_style_set",
+          "Engine.typography_edit"
         ],
         "cli": [
           "art text-style set"
         ],
-        "native": []
+        "native": [
+          "LayoutTextStylesLibrary"
+        ]
       }
     },
     {

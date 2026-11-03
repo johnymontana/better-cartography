@@ -118,6 +118,9 @@ pub(crate) enum ArtAction {
         /// `overset`, `lines`, `line_count`, `visible_line_count`, …).
         #[arg(long)]
         layout: bool,
+        /// Inspect a text selection in UTF-8 bytes (start,end), including mixed values.
+        #[arg(long, requires = "json", conflicts_with = "layout", value_parser = crate::art_text_style::parse_range)]
+        range: Option<[usize; 2]>,
         /// Print the node's JSON instead: a path's `PathRecord` (its
         /// `ArtRecord` with `svg_d`, `local_bounds_pt`, `node_count` and
         /// `closed`), a text's `TextRecord` (its `ArtRecord` with `layout`),
@@ -894,9 +897,17 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             package,
             art_id,
             layout,
+            range,
             json,
         } => {
             let s = open_cli_session(&package)?;
+            if let Some(range) = range {
+                println!(
+                    "{}",
+                    serde_json::to_string(&s.text_get_range(&art_id, Some(range))?)?
+                );
+                return Ok(());
+            }
             let r = record(&s, &art_id)?;
             if layout {
                 let layout = s

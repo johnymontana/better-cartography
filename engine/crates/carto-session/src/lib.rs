@@ -12059,7 +12059,7 @@ pub use preflight::{
 // Paragraph and character styles (#867).
 pub use art::{
     ResolvedStyle, TextRunRecord, TextStyleLink, TextStyleProps, TextStyleRecord, TextStyleSpec,
-    TextStyleUpdate,
+    TextStyleUpdate, TypographyEdit,
 };
 pub use carto_core::art::TextFrame;
 pub use carto_render::page::north_arrow::{NorthArrowLayout, NorthMeasure};
