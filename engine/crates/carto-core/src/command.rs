@@ -1951,7 +1951,7 @@ impl Command for UngroupLayers {
 macro_rules! layer_field_command {
     (
         $(#[$meta:meta])*
-        $name:ident { $field:ident: $ty:ty }, |$value:ident| $label:expr
+        $name:ident { $field:ident: $ty:ty }, |$value:ident| $label:expr $(, $after_change:ident)? $(; validate = $validate:path)?
     ) => {
         $(#[$meta])*
         #[derive(Debug)]
@@ -1986,7 +1986,9 @@ macro_rules! layer_field_command {
                 let layer = project
                     .layer_mut(self.id)
                     .ok_or(CommandError::LayerNotFound(self.id))?;
+                $($validate(&self.$field).map_err(|err| CommandError::Other(err.to_string()))?;)?
                 self.previous = Some(std::mem::replace(&mut layer.$field, self.$field.clone()));
+                $(project.$after_change();)?
                 Ok(())
             }
 
@@ -1996,6 +1998,7 @@ macro_rules! layer_field_command {
                     .ok_or(CommandError::LayerNotFound(self.id))?;
                 if let Some(previous) = self.previous.take() {
                     layer.$field = previous;
+                    $(project.$after_change();)?
                 }
                 Ok(())
             }
@@ -2006,6 +2009,11 @@ macro_rules! layer_field_command {
 layer_field_command! {
     /// Set a layer's opacity, 0 (transparent) to 1. Callers validate it.
     SetLayerOpacity { opacity: f32 }, |_opacity| "Change opacity".into()
+}
+
+layer_field_command! {
+    /// Change a layer's validated effect stack in drawing order.
+    SetLayerEffects { effects: Vec<crate::art::Effect> }, |_effects| "Change layer effects".into(), refresh_schema_version; validate = crate::art::effects::validate_layer
 }
 
 layer_field_command! {

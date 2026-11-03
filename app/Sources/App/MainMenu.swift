@@ -151,6 +151,7 @@ enum MainMenu {
         m.addItem(withTitle: "Compare Before/After", action: #selector(MapWindowController.toggleAssistantComparison(_:)), keyEquivalent: "'")
         m.addItem(withTitle: "Stop Assistant", action: #selector(MapWindowController.stopAssistant(_:)), keyEquivalent: ".")
         m.addItem(withTitle: "Conversation History…", action: #selector(MapDocument.manageConversationHistory(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Layer Effects…", action: #selector(MapWindowController.editLayerEffects(_:)), keyEquivalent: "")
         return item("Map", m)
     }
 
@@ -168,6 +169,7 @@ enum MainMenu {
         m.addItem(withTitle: "Group", action: #selector(MapWindowController.groupLayoutItems(_:)), keyEquivalent: "g")
         m.addItem(withTitle: "Ungroup", action: #selector(MapWindowController.ungroupLayoutItems(_:)), keyEquivalent: "G")
         m.addItem(.separator()); m.addItem(withTitle: "Export…", action: #selector(MapWindowController.exportPages(_:)), keyEquivalent: "e")
+        m.addItem(withTitle: "Artwork Effects…", action: #selector(MapWindowController.editArtworkEffects(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Snap to Guides and Artwork", action: #selector(MapWindowController.toggleLayoutSnapping(_:)), keyEquivalent: ";")
         return item("Layout", m)

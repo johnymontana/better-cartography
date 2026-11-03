@@ -86,6 +86,16 @@ pub enum Effect {
         sigma: f32,
         color: Color,
     },
+    /// An inward or outward contour of the source alpha. Erode or dilate by
+    /// `spread`, offset and soften, then colour the resulting edge.
+    EdgeLight {
+        inner: bool,
+        spread: f32,
+        offset: [f32; 2],
+        sigma: f32,
+        color: Color,
+        blend: BlendMode,
+    },
     /// The composite blurred by `sigma`, colour and alpha alike.
     Blur { sigma: f32 },
 }
@@ -103,6 +113,11 @@ impl Effect {
         match *self {
             Effect::Blur { sigma } => {
                 let r = sigma.max(0.0) * EFFECT_REACH_SIGMAS;
+                [b[0] - r, b[1] - r, b[2] + r, b[3] + r]
+            }
+            Effect::EdgeLight { inner: true, .. } => b,
+            Effect::EdgeLight { spread, sigma, .. } => {
+                let r = spread + sigma * EFFECT_REACH_SIGMAS;
                 [b[0] - r, b[1] - r, b[2] + r, b[3] + r]
             }
             Effect::DropShadow {

@@ -1,4 +1,4 @@
-//! A node's effects (#885): read its drop shadows and blurs, add one, edit
+//! Artwork and map-layer effects (#885, #891). Read an effect stack, add one, edit
 //! one and remove one. Each edit is one undo step through
 //! `carto_core::command::SetArtAppearance`, labelled `Edit appearance of
 //! “<name>”` like every other change to a node's appearance; the CLI
@@ -12,8 +12,10 @@
 //! another effect at `/effects/<i>/<field>`. Every kind of node takes
 //! effects, a group and a text included. A locked node refuses every edit.
 
+use carto_core::art::effects::EdgeLight;
 use carto_core::art::{ArtError, ArtId, Effect, EffectId, EffectKind, effects};
 use carto_core::color::ColorValue;
+use carto_core::display_list::BlendMode;
 use carto_core::style::Color;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,9 @@ pub const DEFAULT_SHADOW_OPACITY: f64 = 0.5;
 pub enum EffectKindName {
     DropShadow,
     Blur,
+    InnerShadow,
+    InnerGlow,
+    OuterGlow,
 }
 
 /// A new effect: its kind, a drop shadow's offset, blur, colour and
@@ -61,6 +66,12 @@ pub struct EffectSpec {
     /// A blur's radius in points (σ = radius_pt / 2); 4 when absent.
     #[serde(default)]
     pub radius_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choke: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend: Option<BlendMode>,
     /// True when absent.
     #[serde(default)]
     pub enabled: Option<bool>,
@@ -81,6 +92,9 @@ impl EffectSpec {
             color: None,
             opacity: None,
             radius_pt: None,
+            size_pt: None,
+            choke: None,
+            blend: None,
             enabled: None,
             index: None,
         }
@@ -104,6 +118,12 @@ pub struct EffectPatch {
     pub opacity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choke: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend: Option<BlendMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 }
@@ -162,7 +182,260 @@ fn effect_index(effects: &[Effect], effect_id: &str) -> Result<usize, SessionErr
         .ok_or_else(|| missing_effect(effect_id))
 }
 
+impl EffectSpec {
+    fn build(self) -> Result<Effect, SessionError> {
+        let spec = self;
+        if matches!(spec.kind, EffectKindName::Blur | EffectKindName::DropShadow) {
+            no_fields_of(
+                "blur or drop shadow",
+                &[
+                    (spec.size_pt.is_some(), "size_pt"),
+                    (spec.choke.is_some(), "choke"),
+                    (spec.blend.is_some(), "blend"),
+                ],
+            )?;
+        }
+        let kind = match spec.kind {
+            EffectKindName::DropShadow => {
+                no_fields_of("drop shadow", &[(spec.radius_pt.is_some(), "radius_pt")])?;
+                EffectKind::drop_shadow(
+                    spec.dx_pt.unwrap_or(DEFAULT_SHADOW_OFFSET_PT),
+                    spec.dy_pt.unwrap_or(DEFAULT_SHADOW_OFFSET_PT),
+                    spec.blur_pt.unwrap_or(DEFAULT_EFFECT_SOFTNESS_PT),
+                    spec.color.unwrap_or(ColorValue::rgb(Color::BLACK)),
+                    spec.opacity.unwrap_or(DEFAULT_SHADOW_OPACITY),
+                )
+            }
+            EffectKindName::InnerShadow | EffectKindName::InnerGlow | EffectKindName::OuterGlow => {
+                let shadow = spec.kind == EffectKindName::InnerShadow;
+                no_fields_of(
+                    "edge effect",
+                    &[
+                        (spec.blur_pt.is_some(), "blur_pt"),
+                        (spec.radius_pt.is_some(), "radius_pt"),
+                        (!shadow && spec.dx_pt.is_some(), "dx_pt"),
+                        (!shadow && spec.dy_pt.is_some(), "dy_pt"),
+                    ],
+                )?;
+                let light = EdgeLight {
+                    size_pt: spec.size_pt.unwrap_or(DEFAULT_EFFECT_SOFTNESS_PT),
+                    choke: spec.choke.unwrap_or(0.0),
+                    color: spec.color.unwrap_or_else(|| {
+                        ColorValue::rgb(if shadow { Color::BLACK } else { Color::WHITE })
+                    }),
+                    opacity: spec.opacity.unwrap_or(1.0),
+                    blend: spec.blend.unwrap_or_default(),
+                };
+                if shadow {
+                    EffectKind::InnerShadow {
+                        dx_pt: spec.dx_pt.unwrap_or(DEFAULT_SHADOW_OFFSET_PT),
+                        dy_pt: spec.dy_pt.unwrap_or(DEFAULT_SHADOW_OFFSET_PT),
+                        light,
+                    }
+                } else if spec.kind == EffectKindName::InnerGlow {
+                    EffectKind::InnerGlow(light)
+                } else {
+                    EffectKind::OuterGlow(light)
+                }
+            }
+            EffectKindName::Blur => {
+                no_fields_of(
+                    "blur",
+                    &[
+                        (spec.dx_pt.is_some(), "dx_pt"),
+                        (spec.dy_pt.is_some(), "dy_pt"),
+                        (spec.blur_pt.is_some(), "blur_pt"),
+                        (spec.color.is_some(), "color"),
+                        (spec.opacity.is_some(), "opacity"),
+                    ],
+                )?;
+                EffectKind::blur(spec.radius_pt.unwrap_or(DEFAULT_EFFECT_SOFTNESS_PT))
+            }
+        };
+        let effect = Effect::new(kind).with_enabled(spec.enabled.unwrap_or(true));
+        effect.validate().map_err(|e| refused("", e))?;
+        Ok(effect)
+    }
+}
+
+impl EffectPatch {
+    fn edit(self, effect: Effect) -> Result<Effect, SessionError> {
+        let patch = self;
+        if matches!(
+            effect.kind(),
+            EffectKind::Blur { .. } | EffectKind::DropShadow { .. }
+        ) {
+            no_fields_of(
+                "blur or drop shadow",
+                &[
+                    (patch.size_pt.is_some(), "size_pt"),
+                    (patch.choke.is_some(), "choke"),
+                    (patch.blend.is_some(), "blend"),
+                ],
+            )?;
+        }
+        let kind = match effect.kind().clone() {
+            EffectKind::DropShadow {
+                dx_pt,
+                dy_pt,
+                blur_pt,
+                color,
+                opacity,
+            } => {
+                no_fields_of("drop shadow", &[(patch.radius_pt.is_some(), "radius_pt")])?;
+                EffectKind::drop_shadow(
+                    patch.dx_pt.unwrap_or(dx_pt),
+                    patch.dy_pt.unwrap_or(dy_pt),
+                    patch.blur_pt.unwrap_or(blur_pt),
+                    patch.color.clone().unwrap_or(color),
+                    patch.opacity.unwrap_or(opacity),
+                )
+            }
+            EffectKind::InnerGlow(mut light)
+            | EffectKind::OuterGlow(mut light)
+            | EffectKind::InnerShadow { mut light, .. } => {
+                let offset = match effect.kind() {
+                    EffectKind::InnerShadow { dx_pt, dy_pt, .. } => Some((*dx_pt, *dy_pt)),
+                    _ => None,
+                };
+                no_fields_of(
+                    "edge effect",
+                    &[
+                        (patch.blur_pt.is_some(), "blur_pt"),
+                        (patch.radius_pt.is_some(), "radius_pt"),
+                        (offset.is_none() && patch.dx_pt.is_some(), "dx_pt"),
+                        (offset.is_none() && patch.dy_pt.is_some(), "dy_pt"),
+                    ],
+                )?;
+                light.size_pt = patch.size_pt.unwrap_or(light.size_pt);
+                light.choke = patch.choke.unwrap_or(light.choke);
+                light.opacity = patch.opacity.unwrap_or(light.opacity);
+                light.blend = patch.blend.unwrap_or(light.blend);
+                light.color = patch.color.clone().unwrap_or(light.color);
+                if let Some((dx, dy)) = offset {
+                    EffectKind::InnerShadow {
+                        dx_pt: patch.dx_pt.unwrap_or(dx),
+                        dy_pt: patch.dy_pt.unwrap_or(dy),
+                        light,
+                    }
+                } else if matches!(effect.kind(), EffectKind::InnerGlow(_)) {
+                    EffectKind::InnerGlow(light)
+                } else {
+                    EffectKind::OuterGlow(light)
+                }
+            }
+            EffectKind::Blur { radius_pt } => {
+                no_fields_of(
+                    "blur",
+                    &[
+                        (patch.dx_pt.is_some(), "dx_pt"),
+                        (patch.dy_pt.is_some(), "dy_pt"),
+                        (patch.blur_pt.is_some(), "blur_pt"),
+                        (patch.color.is_some(), "color"),
+                        (patch.opacity.is_some(), "opacity"),
+                    ],
+                )?;
+                EffectKind::blur(patch.radius_pt.unwrap_or(radius_pt))
+            }
+        };
+        let enabled = patch.enabled.unwrap_or(effect.enabled());
+        let edited = effect.with_kind(kind).with_enabled(enabled);
+        edited.validate().map_err(|e| refused("", e))?;
+        Ok(edited)
+    }
+}
+
+/// One edit to a layer's effect stack.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EffectEdit {
+    Add {
+        spec: EffectSpec,
+    },
+    Set {
+        effect_id: String,
+        patch: EffectPatch,
+    },
+    Remove {
+        effect_id: String,
+    },
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct LayerEffectRecord {
+    pub layer_id: carto_core::LayerId,
+    pub revision: u64,
+    pub name: String,
+    pub effects: Vec<Effect>,
+    pub outset_pt: [f64; 4],
+}
+
 impl Session {
+    pub fn art_effect_edit(
+        &mut self,
+        id: &str,
+        revision: u64,
+        edit: EffectEdit,
+    ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        self.check_revision(Some(revision))?;
+        match edit {
+            EffectEdit::Add { spec } => self.art_effect_add(id, spec).map(|_| true),
+            EffectEdit::Set { effect_id, patch } => self.art_effect_set(id, &effect_id, patch),
+            EffectEdit::Remove { effect_id } => self.art_effect_remove(id, &effect_id),
+        }
+    }
+
+    pub fn layer_effect_get(&self, layer_id: &str) -> Result<LayerEffectRecord, SessionError> {
+        let id = self.existing_layer(layer_id)?;
+        let layer = self
+            .project
+            .layer(id)
+            .ok_or_else(|| SessionError::LayerNotFound(layer_id.into()))?;
+        Ok(LayerEffectRecord {
+            layer_id: id,
+            revision: self.revision(),
+            name: layer.name.clone(),
+            outset_pt: effects::outset_pt(&layer.effects),
+            effects: layer.effects.clone(),
+        })
+    }
+
+    pub fn layer_effect_edit(
+        &mut self,
+        layer_id: &str,
+        revision: u64,
+        edit: EffectEdit,
+    ) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        self.check_revision(Some(revision))?;
+        let id = self.existing_layer(layer_id)?;
+        self.check_unlocked(id)?;
+        let mut list = self.layer_effect_get(layer_id)?.effects;
+        match edit {
+            EffectEdit::Add { spec } => {
+                let index = spec.index.unwrap_or(list.len()).min(list.len());
+                list.insert(index, spec.build()?);
+            }
+            EffectEdit::Set { effect_id, patch } => {
+                let index = effect_index(&list, &effect_id)?;
+                let updated = patch.edit(list[index].clone())?;
+                if list[index] == updated {
+                    return Ok(false);
+                }
+                list[index] = updated;
+            }
+            EffectEdit::Remove { effect_id } => {
+                let index = effect_index(&list, &effect_id)?;
+                list.remove(index);
+            }
+        }
+        effects::validate_layer(&list).map_err(|e| refused("", e))?;
+        self.execute_prepared(Some(Box::new(carto_core::command::SetLayerEffects::new(
+            id, list,
+        ))))
+    }
+
     /// The effects of artwork `art_id`, in the order they apply.
     pub fn art_effect_get(&self, art_id: &str) -> Result<EffectRecord, SessionError> {
         let id = self.existing_art(art_id)?;
@@ -185,36 +458,11 @@ impl Session {
     ) -> Result<Effect, SessionError> {
         let id = self.existing_art(art_id)?;
         self.check_art_unlocked(id)?;
-        let kind = match spec.kind {
-            EffectKindName::DropShadow => {
-                no_fields_of("drop shadow", &[(spec.radius_pt.is_some(), "radius_pt")])?;
-                EffectKind::drop_shadow(
-                    spec.dx_pt.unwrap_or(DEFAULT_SHADOW_OFFSET_PT),
-                    spec.dy_pt.unwrap_or(DEFAULT_SHADOW_OFFSET_PT),
-                    spec.blur_pt.unwrap_or(DEFAULT_EFFECT_SOFTNESS_PT),
-                    spec.color.unwrap_or(ColorValue::rgb(Color::BLACK)),
-                    spec.opacity.unwrap_or(DEFAULT_SHADOW_OPACITY),
-                )
-            }
-            EffectKindName::Blur => {
-                no_fields_of(
-                    "blur",
-                    &[
-                        (spec.dx_pt.is_some(), "dx_pt"),
-                        (spec.dy_pt.is_some(), "dy_pt"),
-                        (spec.blur_pt.is_some(), "blur_pt"),
-                        (spec.color.is_some(), "color"),
-                        (spec.opacity.is_some(), "opacity"),
-                    ],
-                )?;
-                EffectKind::blur(spec.radius_pt.unwrap_or(DEFAULT_EFFECT_SOFTNESS_PT))
-            }
-        };
-        let effect = Effect::new(kind).with_enabled(spec.enabled.unwrap_or(true));
-        effect.validate().map_err(|e| refused("", e))?;
+        let index = spec.index;
+        let effect = spec.build()?;
         // More than `carto_core::art::MAX_EFFECTS` is refused at `/effects` on commit.
         let mut list = self.appearance_of(id).effects().to_vec();
-        let index = spec.index.map_or(list.len(), |i| i.min(list.len()));
+        let index = index.map_or(list.len(), |i| i.min(list.len()));
         list.insert(index, effect.clone());
         self.commit_effects(id, list, Some(index))?;
         Ok(effect)
@@ -234,40 +482,7 @@ impl Session {
         let before = self.appearance_of(id);
         let index = effect_index(before.effects(), effect_id)?;
         let effect = before.effects()[index].clone();
-        let kind = match effect.kind().clone() {
-            EffectKind::DropShadow {
-                dx_pt,
-                dy_pt,
-                blur_pt,
-                color,
-                opacity,
-            } => {
-                no_fields_of("drop shadow", &[(patch.radius_pt.is_some(), "radius_pt")])?;
-                EffectKind::drop_shadow(
-                    patch.dx_pt.unwrap_or(dx_pt),
-                    patch.dy_pt.unwrap_or(dy_pt),
-                    patch.blur_pt.unwrap_or(blur_pt),
-                    patch.color.clone().unwrap_or(color),
-                    patch.opacity.unwrap_or(opacity),
-                )
-            }
-            EffectKind::Blur { radius_pt } => {
-                no_fields_of(
-                    "blur",
-                    &[
-                        (patch.dx_pt.is_some(), "dx_pt"),
-                        (patch.dy_pt.is_some(), "dy_pt"),
-                        (patch.blur_pt.is_some(), "blur_pt"),
-                        (patch.color.is_some(), "color"),
-                        (patch.opacity.is_some(), "opacity"),
-                    ],
-                )?;
-                EffectKind::blur(patch.radius_pt.unwrap_or(radius_pt))
-            }
-        };
-        let enabled = patch.enabled.unwrap_or(effect.enabled());
-        let edited = effect.with_kind(kind).with_enabled(enabled);
-        edited.validate().map_err(|e| refused("", e))?;
+        let edited = patch.edit(effect)?;
         let mut list = before.effects().to_vec();
         list[index] = edited;
         self.commit_effects(id, list, Some(index))

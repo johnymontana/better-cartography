@@ -45,7 +45,10 @@ def fake_sandbox_exec(root, pid="$$", extra=""):
     script.write_text(
         "#!/bin/sh\n"
         'out=$(dirname "$6")\n'
-        f'printf \'{{"connected": false, "errno": 1, "pid": %s}}\' {pid} > "$out/confined-probe.json"\n'
+        # The mocked process path becomes visible when the final receipt exists.
+        # The real child closes its receipt before replacing itself with the app.
+        f'printf \'{{"connected": false, "errno": 1, "pid": %s}}\' {pid} > "$out/confined-probe.json.part"\n'
+        'mv "$out/confined-probe.json.part" "$out/confined-probe.json"\n'
         f"{extra}"
         "sleep 0.5\n"
         "exit 0\n")

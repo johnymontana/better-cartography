@@ -2538,7 +2538,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Add a drop shadow or a Gaussian blur to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
+      "summary": "Add a drop shadow, Gaussian blur, inner shadow, inner glow or outer glow to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
       "arguments": [
         {
           "name": "art_id",
@@ -2552,25 +2552,28 @@
           "type": "enum",
           "values": [
             "drop_shadow",
-            "blur"
+            "blur",
+            "inner_shadow",
+            "inner_glow",
+            "outer_glow"
           ],
           "unit": "none",
           "required": true,
-          "doc": "A drop shadow under the node's drawing, or a blur of it."
+          "doc": "Gaussian blur, drop or inner shadow, or an inner or outer glow."
         },
         {
           "name": "dx_pt",
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset to the right, -144 to 144; 2 pt when omitted. Not for a blur."
+          "doc": "A shadow's offset to the right, -144 to 144. Defaults to 2 pt."
         },
         {
           "name": "dy_pt",
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset down, -144 to 144; 2 pt when omitted. Not for a blur."
+          "doc": "A shadow's offset down, -144 to 144. Defaults to 2 pt."
         },
         {
           "name": "blur_pt",
@@ -2585,14 +2588,35 @@
           "schema": "art.schema.json#/$defs/ColorValue",
           "unit": "none",
           "required": false,
-          "doc": "A drop shadow's colour: a #rrggbb(aa) hex, or a CMYK or spot colour object; black when omitted. Not for a blur."
+          "doc": "A shadow or glow's colour: a #rrggbb(aa) hex, or a CMYK or spot colour object; black for shadows and white for glows when omitted."
         },
         {
           "name": "opacity",
           "type": "number",
           "unit": "fraction",
           "required": false,
-          "doc": "A drop shadow's opacity, 0 to 1; 0.5 when omitted. Not for a blur."
+          "doc": "A shadow or glow's opacity, 0 to 1. Defaults to 0.5 for a drop shadow and 1 for an inner shadow or glow."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Width of an inner shadow or glow, in points."
+        },
+        {
+          "name": "choke",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Hard fraction of an edge effect, from 0 to 1."
+        },
+        {
+          "name": "blend",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Blend mode of an edge effect."
         },
         {
           "name": "radius_pt",
@@ -2637,16 +2661,23 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_effect_add"
+          "Session.art_effect_add",
+          "Session.art_effect_edit"
         ],
         "ffi": [
-          "Engine.art_effect_add"
+          "Engine.art_effect_add",
+          "Engine.art_effect_set_native"
         ],
         "cli": [
           "art effect add shadow",
-          "art effect add blur"
+          "art effect add blur",
+          "art effect add inner-shadow",
+          "art effect add inner-glow",
+          "art effect add outer-glow"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector"
+        ]
       }
     },
     {
@@ -2654,7 +2685,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "One artwork node's effects, in the order they apply: each drop shadow (dx_pt, dy_pt, blur_pt, color, opacity) or Gaussian blur (radius_pt) with its id and whether it is enabled, and outset_pt, how far the enabled ones draw past the node.",
+      "summary": "One artwork node's effects, in the order they apply: each shadow, blur or glow with its id and whether it is enabled, and outset_pt, how far the enabled ones draw past the node.",
       "arguments": [
         {
           "name": "art_id",
@@ -2691,7 +2722,10 @@
         "cli": [
           "art effect get"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector",
+          "MapWindowController.editArtworkEffects"
+        ]
       }
     },
     {
@@ -2736,15 +2770,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_effect_remove"
+          "Session.art_effect_remove",
+          "Session.art_effect_edit"
         ],
         "ffi": [
-          "Engine.art_effect_remove"
+          "Engine.art_effect_remove",
+          "Engine.art_effect_set_native"
         ],
         "cli": [
           "art effect remove"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector"
+        ]
       }
     },
     {
@@ -2773,14 +2811,14 @@
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset to the right, -144 to 144."
+          "doc": "A shadow's offset to the right, -144 to 144."
         },
         {
           "name": "dy_pt",
           "type": "number",
           "unit": "points",
           "required": false,
-          "doc": "A drop shadow's offset down, -144 to 144."
+          "doc": "A shadow's offset down, -144 to 144."
         },
         {
           "name": "blur_pt",
@@ -2795,14 +2833,35 @@
           "schema": "art.schema.json#/$defs/ColorValue",
           "unit": "none",
           "required": false,
-          "doc": "A drop shadow's colour."
+          "doc": "A shadow or glow's colour."
         },
         {
           "name": "opacity",
           "type": "number",
           "unit": "fraction",
           "required": false,
-          "doc": "A drop shadow's opacity, 0 to 1."
+          "doc": "A shadow or glow's opacity, 0 to 1."
+        },
+        {
+          "name": "size_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Width of an inner shadow or glow, in points."
+        },
+        {
+          "name": "choke",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Hard fraction of an edge effect, from 0 to 1."
+        },
+        {
+          "name": "blend",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Blend mode of an edge effect."
         },
         {
           "name": "radius_pt",
@@ -2839,15 +2898,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.art_effect_set"
+          "Session.art_effect_set",
+          "Session.art_effect_edit"
         ],
         "ffi": [
-          "Engine.art_effect_set"
+          "Engine.art_effect_set",
+          "Engine.art_effect_set_native"
         ],
         "cli": [
           "art effect set"
         ],
-        "native": []
+        "native": [
+          "EffectsInspector"
+        ]
       }
     },
     {
@@ -15327,6 +15390,116 @@
         "native": [
           "LayerInspectorView",
           "LayerListView"
+        ]
+      }
+    },
+    {
+      "id": "layer.effect.get",
+      "version": 1,
+      "domain": "layer",
+      "kind": "inspect",
+      "summary": "Inspect the ordered effects on a map layer’s features and imagery, their physical outset and the revision. Placed map labels draw above these effects.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/LayerEffectRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#891",
+      "tests": [
+        "layer_edge_effects_preserve_original_style_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.layer_effect_get"
+        ],
+        "ffi": [
+          "Engine.layer_effect_get"
+        ],
+        "cli": [
+          "layer effects"
+        ],
+        "native": [
+          "EffectsInspector",
+          "MapWindowController.editLayerEffects"
+        ]
+      }
+    },
+    {
+      "id": "layer.effect.set",
+      "version": 1,
+      "domain": "layer",
+      "kind": "action",
+      "summary": "Edit a map layer’s ordered effect stack, including blur, shadow, inner glow and outer glow, at the inspected revision. Store sRGB colours or spot inks with sRGB alternates in one undo step.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Inspected document revision."
+        },
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/EffectEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Typed effect edit."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#891",
+      "tests": [
+        "layer_edge_effects_preserve_original_style_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.layer_effect_edit"
+        ],
+        "ffi": [
+          "Engine.layer_effect_set_native"
+        ],
+        "cli": [
+          "layer effects"
+        ],
+        "native": [
+          "EffectsInspector"
         ]
       }
     },

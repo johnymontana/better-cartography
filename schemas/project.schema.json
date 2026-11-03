@@ -118,32 +118,57 @@
         "schema_version": {
           "const": 6
         },
-        "measurement_policy": false,
-        "pages": {
-          "not": {
-            "contains": {
-              "$ref": "#strokeDetailPage"
-            }
-          }
-        },
-        "layers": {
-          "not": {
-            "contains": {
-              "anyOf": [
-                {
-                  "$ref": "#surfaceLayer"
-                },
-                {
-                  "$ref": "#representationLayer"
-                }
-              ]
-            }
-          }
-        }
+        "measurement_policy": false
       },
       "not": {
-        "required": [
-          "visibility"
+        "anyOf": [
+          {
+            "required": [
+              "visibility"
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "layers": {
+                    "contains": {
+                      "$ref": "#surfaceLayer"
+                    }
+                  }
+                },
+                "required": [
+                  "layers"
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "$ref": "#edgeEffects"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "layers": {
+                            "contains": {
+                              "$ref": "#representationLayer"
+                            }
+                          }
+                        },
+                        "required": [
+                          "layers"
+                        ]
+                      },
+                      {
+                        "$ref": "#detailedStrokes"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         ]
       }
     },
@@ -155,32 +180,53 @@
         "measurement_policy": false,
         "visibility": {
           "type": "object"
-        },
-        "pages": {
-          "not": {
-            "contains": {
-              "$ref": "#strokeDetailPage"
-            }
-          }
-        },
-        "layers": {
-          "not": {
-            "contains": {
-              "anyOf": [
-                {
-                  "$ref": "#surfaceLayer"
-                },
-                {
-                  "$ref": "#representationLayer"
-                }
-              ]
-            }
-          }
         }
       },
       "required": [
         "visibility"
-      ]
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "properties": {
+              "layers": {
+                "contains": {
+                  "$ref": "#surfaceLayer"
+                }
+              }
+            },
+            "required": [
+              "layers"
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "$ref": "#edgeEffects"
+              },
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "layers": {
+                        "contains": {
+                          "$ref": "#representationLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "layers"
+                    ]
+                  },
+                  {
+                    "$ref": "#detailedStrokes"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "properties": {
@@ -190,57 +236,79 @@
         "measurement_policy": false,
         "visibility": {
           "type": "object"
-        },
-        "pages": {
-          "not": {
-            "contains": {
-              "$ref": "#strokeDetailPage"
-            }
-          }
-        },
-        "layers": {
-          "contains": {
-            "$anchor": "surfaceLayer",
-            "anyOf": [
-              {
-                "properties": {
-                  "provenance": {
-                    "type": "object",
+        }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "layers": {
+              "contains": {
+                "$anchor": "surfaceLayer",
+                "anyOf": [
+                  {
                     "properties": {
-                      "kind": {
-                        "const": "terrain_surface_v1"
+                      "provenance": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "terrain_surface_v1"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
                       }
                     },
                     "required": [
-                      "kind"
+                      "provenance"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "children": {
+                        "contains": {
+                          "$ref": "#surfaceLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "children"
                     ]
                   }
-                },
-                "required": [
-                  "provenance"
                 ]
-              },
+              }
+            }
+          },
+          "required": [
+            "layers"
+          ]
+        }
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "$ref": "#edgeEffects"
+          },
+          {
+            "anyOf": [
               {
                 "properties": {
-                  "children": {
-                    "type": "array",
+                  "layers": {
                     "contains": {
-                      "$ref": "#surfaceLayer"
+                      "$ref": "#representationLayer"
                     }
                   }
                 },
                 "required": [
-                  "children"
+                  "layers"
                 ]
+              },
+              {
+                "$ref": "#detailedStrokes"
               }
             ]
-          },
-          "not": {
-            "contains": {
-              "$ref": "#representationLayer"
-            }
           }
-        }
+        ]
       }
     },
     {
@@ -248,287 +316,474 @@
         "schema_version": {
           "const": 9
         },
-        "pages": {
-          "not": {
-            "contains": {
-              "$ref": "#strokeDetailPage"
-            }
-          }
-        },
-        "visibility": {
-          "type": "object"
-        },
         "measurement_policy": {
           "type": "object"
         },
-        "layers": {
-          "not": {
-            "contains": {
-              "$ref": "#representationLayer"
-            }
-          }
+        "visibility": {
+          "type": "object"
         }
       },
       "required": [
         "measurement_policy"
-      ]
-    },
-    {
-      "properties": {
-        "schema_version": {
-          "const": 12
-        },
-        "pages": {
-          "not": {
-            "contains": {
-              "$ref": "#strokeDetailPage"
-            }
-          }
-        },
-        "visibility": {
-          "type": "object"
-        },
-        "layers": {
-          "contains": {
-            "$anchor": "representationLayer",
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "$ref": "#edgeEffects"
+          },
+          {
             "anyOf": [
               {
                 "properties": {
-                  "children": {
+                  "layers": {
                     "contains": {
                       "$ref": "#representationLayer"
                     }
                   }
                 },
                 "required": [
-                  "children"
+                  "layers"
                 ]
               },
               {
-                "properties": {
-                  "feature_overrides": {
+                "$ref": "#detailedStrokes"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 11
+        },
+        "measurement_policy": {
+          "type": "object"
+        },
+        "visibility": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "$anchor": "edgeEffects",
+          "anyOf": [
+            {
+              "properties": {
+                "layers": {
+                  "contains": {
+                    "$anchor": "effectLayer",
                     "anyOf": [
                       {
                         "properties": {
-                          "layer": {
-                            "$anchor": "representationMap",
-                            "not": {
-                              "additionalProperties": {
-                                "not": {
-                                  "properties": {
-                                    "geometry": {
-                                      "type": "object"
-                                    }
-                                  },
-                                  "required": [
-                                    "geometry"
-                                  ]
-                                }
-                              }
-                            }
+                          "effects": {
+                            "type": "array",
+                            "minItems": 1
                           }
                         },
                         "required": [
-                          "layer"
+                          "effects"
                         ]
                       },
                       {
                         "properties": {
-                          "frames": {
-                            "not": {
-                              "additionalProperties": {
-                                "not": {
-                                  "$ref": "#representationMap"
-                                }
-                              }
-                            }
-                          }
-                        },
-                        "required": [
-                          "frames"
-                        ]
-                      },
-                      {
-                        "properties": {
-                          "conflicts": {
+                          "children": {
                             "contains": {
-                              "properties": {
-                                "override": {
-                                  "properties": {
-                                    "geometry": {
-                                      "type": "object"
-                                    }
-                                  },
-                                  "required": [
-                                    "geometry"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "override"
-                              ]
+                              "$ref": "#effectLayer"
                             }
                           }
                         },
                         "required": [
-                          "conflicts"
+                          "children"
                         ]
                       }
                     ]
                   }
-                },
-                "required": [
-                  "feature_overrides"
-                ]
+                }
+              },
+              "required": [
+                "layers"
+              ]
+            },
+            {
+              "properties": {
+                "pages": {
+                  "contains": {
+                    "properties": {
+                      "items": {
+                        "contains": {
+                          "$anchor": "edgeArtwork",
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "appearance": {
+                                  "properties": {
+                                    "effects": {
+                                      "contains": {
+                                        "properties": {
+                                          "kind": {
+                                            "properties": {
+                                              "type": {
+                                                "enum": [
+                                                  "inner_shadow",
+                                                  "inner_glow",
+                                                  "outer_glow"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "type"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "kind"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "effects"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "appearance"
+                              ]
+                            },
+                            {
+                              "properties": {
+                                "kind": {
+                                  "properties": {
+                                    "children": {
+                                      "contains": {
+                                        "$ref": "#edgeArtwork"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "children"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pages"
+              ]
+            }
+          ]
+        }
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "properties": {
+              "layers": {
+                "contains": {
+                  "$ref": "#representationLayer"
+                }
               }
+            },
+            "required": [
+              "layers"
             ]
+          },
+          {
+            "$ref": "#detailedStrokes"
           }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 12
+        },
+        "measurement_policy": {
+          "type": "object"
+        },
+        "visibility": {
+          "type": "object"
         }
       },
-      "required": [
-        "layers"
-      ]
+      "allOf": [
+        {
+          "properties": {
+            "layers": {
+              "contains": {
+                "$anchor": "representationLayer",
+                "anyOf": [
+                  {
+                    "properties": {
+                      "children": {
+                        "contains": {
+                          "$ref": "#representationLayer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "children"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "feature_overrides": {
+                        "anyOf": [
+                          {
+                            "properties": {
+                              "layer": {
+                                "$anchor": "representationMap",
+                                "not": {
+                                  "additionalProperties": {
+                                    "not": {
+                                      "properties": {
+                                        "geometry": {
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "geometry"
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "required": [
+                              "layer"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "frames": {
+                                "not": {
+                                  "additionalProperties": {
+                                    "not": {
+                                      "$ref": "#representationMap"
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "required": [
+                              "frames"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "conflicts": {
+                                "contains": {
+                                  "properties": {
+                                    "override": {
+                                      "properties": {
+                                        "geometry": {
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "geometry"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "override"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "conflicts"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "feature_overrides"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "layers"
+          ]
+        }
+      ],
+      "not": {
+        "$ref": "#detailedStrokes"
+      }
     },
     {
       "properties": {
         "schema_version": {
           "const": 15
         },
-        "visibility": {
+        "measurement_policy": {
           "type": "object"
         },
-        "pages": {
-          "contains": {
-            "properties": {
-              "items": {
-                "contains": {
-                  "$anchor": "strokeDetailNode",
-                  "anyOf": [
-                    {
-                      "properties": {
-                        "appearance": {
-                          "properties": {
-                            "slots": {
-                              "contains": {
-                                "properties": {
-                                  "kind": {
-                                    "properties": {
-                                      "type": {
-                                        "const": "stroke"
-                                      }
-                                    },
-                                    "required": [
-                                      "type"
-                                    ],
-                                    "anyOf": [
-                                      {
+        "visibility": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "$anchor": "detailedStrokes",
+          "allOf": [
+            {
+              "properties": {
+                "pages": {
+                  "contains": {
+                    "properties": {
+                      "items": {
+                        "contains": {
+                          "$anchor": "strokeDetailNode",
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "appearance": {
+                                  "properties": {
+                                    "slots": {
+                                      "contains": {
                                         "properties": {
-                                          "align": {
-                                            "enum": [
-                                              "inside",
-                                              "outside"
-                                            ]
-                                          }
-                                        },
-                                        "required": [
-                                          "align"
-                                        ]
-                                      },
-                                      {
-                                        "properties": {
-                                          "width_profile": {
-                                            "minItems": 1
-                                          }
-                                        },
-                                        "required": [
-                                          "width_profile"
-                                        ]
-                                      },
-                                      {
-                                        "properties": {
-                                          "markers": {
-                                            "anyOf": [
+                                          "kind": {
+                                            "allOf": [
                                               {
                                                 "properties": {
-                                                  "start": {
-                                                    "type": "object"
+                                                  "type": {
+                                                    "const": "stroke"
                                                   }
                                                 },
                                                 "required": [
-                                                  "start"
+                                                  "type"
                                                 ]
                                               },
                                               {
-                                                "properties": {
-                                                  "end": {
-                                                    "type": "object"
+                                                "anyOf": [
+                                                  {
+                                                    "properties": {
+                                                      "align": {
+                                                        "enum": [
+                                                          "inside",
+                                                          "outside"
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "align"
+                                                    ]
+                                                  },
+                                                  {
+                                                    "properties": {
+                                                      "width_profile": {
+                                                        "minItems": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "width_profile"
+                                                    ]
+                                                  },
+                                                  {
+                                                    "properties": {
+                                                      "markers": {
+                                                        "anyOf": [
+                                                          {
+                                                            "properties": {
+                                                              "start": {
+                                                                "type": "object"
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "start"
+                                                            ]
+                                                          },
+                                                          {
+                                                            "properties": {
+                                                              "end": {
+                                                                "type": "object"
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "end"
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "markers"
+                                                    ]
                                                   }
-                                                },
-                                                "required": [
-                                                  "end"
                                                 ]
                                               }
                                             ]
                                           }
                                         },
                                         "required": [
-                                          "markers"
+                                          "kind"
                                         ]
                                       }
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "kind"
-                                ]
-                              }
-                            }
-                          },
-                          "required": [
-                            "slots"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "appearance"
-                      ]
-                    },
-                    {
-                      "properties": {
-                        "kind": {
-                          "properties": {
-                            "type": {
-                              "const": "group"
+                                    }
+                                  },
+                                  "required": [
+                                    "slots"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "appearance"
+                              ]
                             },
-                            "children": {
-                              "contains": {
-                                "$ref": "#strokeDetailNode"
-                              }
+                            {
+                              "properties": {
+                                "kind": {
+                                  "properties": {
+                                    "children": {
+                                      "contains": {
+                                        "$ref": "#strokeDetailNode"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "children"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
                             }
-                          },
-                          "required": [
-                            "type",
-                            "children"
                           ]
                         }
-                      },
-                      "required": [
-                        "kind"
-                      ]
-                    }
-                  ]
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ]
+                  }
                 }
-              }
-            },
-            "$anchor": "strokeDetailPage",
-            "required": [
-              "items"
-            ]
-          }
+              },
+              "required": [
+                "pages"
+              ]
+            }
+          ]
         }
-      },
-      "required": [
-        "pages"
       ]
     }
   ],
@@ -683,6 +938,13 @@
         "feature_overrides": {
           "description": "Fill, stroke, hidden and offset overrides of single features (#876),\nlayer-wide or for one map frame, keyed by the source's feature key;\nsee [`FeatureOverrides`]. Vector layers only. Omitted when empty.",
           "$ref": "#/$defs/FeatureOverrides"
+        },
+        "effects": {
+          "description": "Composited on the layer’s drawn features and imagery. Placed map labels draw above these effects.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
         }
       },
       "required": [
@@ -1221,6 +1483,417 @@
           "description": "The key still matches but its source path differs from the accepted base.",
           "type": "string",
           "const": "geometry_changed"
+        }
+      ]
+    },
+    "Effect": {
+      "description": "One effect of an appearance: its stable id, whether it draws, and what\nit does. Build it with [`Effect::new`].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within its appearance.",
+          "$ref": "#/$defs/EffectId"
+        },
+        "enabled": {
+          "description": "A disabled effect is kept but draws nothing; enabled when absent.",
+          "type": "boolean",
+          "default": true
+        },
+        "kind": {
+          "$ref": "#/$defs/EffectKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "EffectId": {
+      "description": "An effect's stable identity, unique within its appearance (#885).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "EffectKind": {
+      "description": "What an effect does.",
+      "oneOf": [
+        {
+          "description": "A shadow of the drawing's shape, moved by `dx_pt`, `dy_pt` (y down)\nand softened by `blur_pt` (σ = `blur_pt` / 2), painted `color` at\n`opacity` under the drawing.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "blur_pt": {
+              "description": "0 (a hard shadow) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "description": "0 to 1; 1 when absent.",
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "type": {
+              "type": "string",
+              "const": "drop_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "blur_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "dx_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "dy_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "inner_shadow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "dx_pt",
+            "dy_pt",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "inner_glow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "Physical size sets the full-strength edge and its soft tail. A choke of\nzero uses the entire size for blur. At one the edge is entirely hard.",
+          "type": "object",
+          "properties": {
+            "size_pt": {
+              "type": "number",
+              "format": "double"
+            },
+            "choke": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "color": {
+              "$ref": "#/$defs/ColorValue"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double",
+              "default": 1.0
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode",
+              "default": "normal"
+            },
+            "type": {
+              "type": "string",
+              "const": "outer_glow"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size_pt",
+            "color"
+          ]
+        },
+        {
+          "description": "The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.",
+          "type": "object",
+          "properties": {
+            "radius_pt": {
+              "description": "0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blur"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "radius_pt"
+          ]
+        }
+      ]
+    },
+    "ColorValue": {
+      "description": "A tagged colour: a bare #rrggbb(aa) hex is sRGB; otherwise an object whose \"model\" is rgb (with a profile), cmyk or spot.",
+      "anyOf": [
+        {
+          "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        {
+          "description": "sRGB with a profile reference.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "rgb"
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "color"
+          ]
+        },
+        {
+          "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "cmyk"
+            },
+            "c": {
+              "description": "Cyan, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "m": {
+              "description": "Magenta, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "y": {
+              "description": "Yellow, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "k": {
+              "description": "Black, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "profile": {
+              "description": "An ICC profile reference, resolved by #860.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "c",
+            "m",
+            "y",
+            "k"
+          ]
+        },
+        {
+          "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "const": "spot"
+            },
+            "name": {
+              "description": "The ink's name, unique per document among swatches (\"Reflex Blue\").",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "tint": {
+              "description": "The tint, in percent.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "alternate": {
+              "description": "The sRGB or CMYK colour the ink is shown as.",
+              "anyOf": [
+                {
+                  "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                },
+                {
+                  "description": "sRGB with a profile reference.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "rgb"
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "color"
+                  ]
+                },
+                {
+                  "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "const": "cmyk"
+                    },
+                    "c": {
+                      "description": "Cyan, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "m": {
+                      "description": "Magenta, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "description": "Yellow, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "k": {
+                      "description": "Black, in percent.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "profile": {
+                      "description": "An ICC profile reference, resolved by #860.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "c",
+                    "m",
+                    "y",
+                    "k"
+                  ]
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "name",
+            "tint",
+            "alternate"
+          ]
         }
       ]
     },
@@ -5421,201 +6094,6 @@
         }
       ]
     },
-    "ColorValue": {
-      "description": "A tagged colour: a bare #rrggbb(aa) hex is sRGB; otherwise an object whose \"model\" is rgb (with a profile), cmyk or spot.",
-      "anyOf": [
-        {
-          "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-        },
-        {
-          "description": "sRGB with a profile reference.",
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string",
-              "const": "rgb"
-            },
-            "color": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-            },
-            "profile": {
-              "description": "An ICC profile reference, resolved by #860.",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "model",
-            "color"
-          ]
-        },
-        {
-          "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string",
-              "const": "cmyk"
-            },
-            "c": {
-              "description": "Cyan, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "m": {
-              "description": "Magenta, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "y": {
-              "description": "Yellow, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "k": {
-              "description": "Black, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "profile": {
-              "description": "An ICC profile reference, resolved by #860.",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "model",
-            "c",
-            "m",
-            "y",
-            "k"
-          ]
-        },
-        {
-          "description": "A named spot ink at a tint, shown as its alternate on screen and printed as a PDF Separation (#868).",
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string",
-              "const": "spot"
-            },
-            "name": {
-              "description": "The ink's name, unique per document among swatches (\"Reflex Blue\").",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            },
-            "tint": {
-              "description": "The tint, in percent.",
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            "alternate": {
-              "description": "The sRGB or CMYK colour the ink is shown as.",
-              "anyOf": [
-                {
-                  "description": "sRGB without a profile: #rrggbb or #rrggbbaa.",
-                  "type": "string",
-                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-                },
-                {
-                  "description": "sRGB with a profile reference.",
-                  "type": "object",
-                  "properties": {
-                    "model": {
-                      "type": "string",
-                      "const": "rgb"
-                    },
-                    "color": {
-                      "type": "string",
-                      "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-                    },
-                    "profile": {
-                      "description": "An ICC profile reference, resolved by #860.",
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "model",
-                    "color"
-                  ]
-                },
-                {
-                  "description": "CMYK, each ink 0 to 100 percent, kept exactly.",
-                  "type": "object",
-                  "properties": {
-                    "model": {
-                      "type": "string",
-                      "const": "cmyk"
-                    },
-                    "c": {
-                      "description": "Cyan, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "m": {
-                      "description": "Magenta, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "y": {
-                      "description": "Yellow, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "k": {
-                      "description": "Black, in percent.",
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 100
-                    },
-                    "profile": {
-                      "description": "An ICC profile reference, resolved by #860.",
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "model",
-                    "c",
-                    "m",
-                    "y",
-                    "k"
-                  ]
-                }
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "model",
-            "name",
-            "tint",
-            "alternate"
-          ]
-        }
-      ]
-    },
     "SwatchId": {
       "description": "A document swatch's stable identity.",
       "type": "string",
@@ -5811,101 +6289,6 @@
       "required": [
         "shape",
         "size_pt"
-      ]
-    },
-    "Effect": {
-      "description": "One effect of an appearance: its stable id, whether it draws, and what\nit does. Build it with [`Effect::new`].",
-      "type": "object",
-      "properties": {
-        "id": {
-          "description": "Stable within its appearance.",
-          "$ref": "#/$defs/EffectId"
-        },
-        "enabled": {
-          "description": "A disabled effect is kept but draws nothing; enabled when absent.",
-          "type": "boolean",
-          "default": true
-        },
-        "kind": {
-          "$ref": "#/$defs/EffectKind"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "kind"
-      ]
-    },
-    "EffectId": {
-      "description": "An effect's stable identity, unique within its appearance (#885).",
-      "type": "string",
-      "format": "uuid"
-    },
-    "EffectKind": {
-      "description": "What an effect does.",
-      "oneOf": [
-        {
-          "description": "A shadow of the drawing's shape, moved by `dx_pt`, `dy_pt` (y down)\nand softened by `blur_pt` (σ = `blur_pt` / 2), painted `color` at\n`opacity` under the drawing.",
-          "type": "object",
-          "properties": {
-            "dx_pt": {
-              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
-              "type": "number",
-              "format": "double"
-            },
-            "dy_pt": {
-              "description": "−[`MAX_EFFECT_EXTENT_PT`] to [`MAX_EFFECT_EXTENT_PT`].",
-              "type": "number",
-              "format": "double"
-            },
-            "blur_pt": {
-              "description": "0 (a hard shadow) to [`MAX_EFFECT_EXTENT_PT`].",
-              "type": "number",
-              "format": "double"
-            },
-            "color": {
-              "$ref": "#/$defs/ColorValue"
-            },
-            "opacity": {
-              "description": "0 to 1; 1 when absent.",
-              "type": "number",
-              "format": "double",
-              "default": 1.0
-            },
-            "type": {
-              "type": "string",
-              "const": "drop_shadow"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "dx_pt",
-            "dy_pt",
-            "blur_pt",
-            "color"
-          ]
-        },
-        {
-          "description": "The drawing softened by a Gaussian blur, σ = `radius_pt` / 2.",
-          "type": "object",
-          "properties": {
-            "radius_pt": {
-              "description": "0 (no blur) to [`MAX_EFFECT_EXTENT_PT`].",
-              "type": "number",
-              "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "blur"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "radius_pt"
-          ]
-        }
       ]
     },
     "ArtKind": {

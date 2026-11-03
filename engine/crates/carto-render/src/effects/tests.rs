@@ -408,7 +408,7 @@ fn pdf_refuses_effects_naming_900_and_writes_disabled_ones() {
     );
     assert_eq!(
         refusal.to_string(),
-        "drop shadows and blurs in PDF arrive with #900"
+        "shadows, glows and blurs in PDF arrive with #900"
     );
     let off = compiled(vec![shadow().with_enabled(false)]);
     assert!(crate::pdf::check(&off).is_ok());
@@ -536,3 +536,5 @@ fn a_recorded_picture_replays_the_shadow_at_the_replay_scale() {
     let direct = render(&dl, dpi, DEFAULT_TILE);
     tolerance::raster(&direct, &replayed).assert("a replayed picture against direct drawing");
 }
+
+mod edge_lights;

@@ -177,6 +177,9 @@ fn art_effect_adapters_match_session_and_one_history_step() {
     // Every declared argument is read, even when the kind refuses one.
     let mut every = args;
     every["radius_pt"] = json!(3.0);
+    every["size_pt"] = json!(6.0);
+    every["choke"] = json!(0.5);
+    every["blend"] = json!("multiply");
     assert_reads_every_argument(&mut s, "art.effect.add", every);
     // Add a blur, with its arguments.
     let args = json!({"art_id": art, "kind": "blur", "radius_pt": 3.0});
@@ -203,6 +206,9 @@ fn art_effect_adapters_match_session_and_one_history_step() {
     });
     let mut every = args.clone();
     every["radius_pt"] = json!(3.0);
+    every["size_pt"] = json!(6.0);
+    every["choke"] = json!(0.5);
+    every["blend"] = json!("multiply");
     assert_reads_every_argument(&mut s, "art.effect.set", every);
     // Made, the same edit again changes nothing.
     successful(s.invoke(InvokeRequest::new("art.effect.set", args.clone())));
@@ -345,4 +351,48 @@ fn art_effect_rows_report_missing_targets_locks_and_bad_values() {
     }
     assert_eq!(s.revision(), revision);
     successful(s.invoke(InvokeRequest::new("art.effect.get", json!({"art_id": art}))));
+}
+
+#[test]
+fn layer_edge_effects_preserve_original_style_and_undo() {
+    use carto_core::{Crs, Layer, Project, VectorSource, VectorStyle};
+    let mut project = Project::new("Atlas");
+    let coast = Layer::vector(
+        "Coast",
+        VectorSource::Table {
+            table: "coast".into(),
+            geometry_column: "geom".into(),
+            crs: Crs::WGS84,
+            derived: None,
+        },
+        VectorStyle::default(),
+    );
+    let id = coast.id.to_string();
+    let mut session = Session::new("Atlas");
+    project.replace_layers(vec![coast]);
+    session
+        .load_project_json(&project.to_json().unwrap())
+        .unwrap();
+    let content = |s: &Session| crate::revision::content_json(&s.project_json().unwrap());
+    let before = content(&session);
+    let inspect = json!({"layer_id":id});
+    let record = result_json(&session.layer_effect_get(&id).unwrap()).unwrap();
+    assert_inspect_matches(&mut session, "layer.effect.get", inspect.clone(), record);
+    assert_reads_every_argument(&mut session, "layer.effect.get", inspect);
+    let args = json!({"layer_id":id, "expected_revision": session.revision(),
+        "edit":{"op":"add", "spec":{"kind":"inner_glow","choke":0.5,"size_pt":9,"blend":"screen"}}});
+    assert_eq!(
+        successful(session.invoke(InvokeRequest::new("layer.effect.set", args.clone()))),
+        true
+    );
+    let after = content(&session);
+    assert_eq!(after["layers"][0]["style"], before["layers"][0]["style"]);
+    assert_eq!(after["layers"][0]["effects"][0]["kind"]["size_pt"], 9.0);
+    assert_eq!(after["schema_version"], 11);
+    session.undo().unwrap();
+    assert_eq!(content(&session), before);
+    session.redo().unwrap();
+    assert_eq!(content(&session), after);
+    // The registry checks every argument, including a revision that is now stale.
+    assert_reads_every_argument(&mut session, "layer.effect.set", args);
 }

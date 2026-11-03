@@ -886,6 +886,7 @@ fn assemble_layer(
         name: Some(layer.name.clone()),
         opacity: layer.opacity,
         blend: layer.blend,
+        effects: carto_core::art::effects::ir_effects(&layer.effects),
         ..Default::default()
     };
     match &layer.kind {
@@ -4444,7 +4445,7 @@ mod tests {
     }
 
     #[test]
-    fn an_offset_does_not_move_labels() {
+    fn a_geometry_offset_and_layer_effect_leave_placed_labels_unchanged() {
         let Some(db) = test_db() else {
             return;
         };
@@ -4467,13 +4468,25 @@ mod tests {
         let mut project = Project::new("labels");
         project.crs = carto_core::Crs::WGS84;
         project.layers.push(table_layer("rivers", style(0.0)));
-        let mut draw = |offset: f64| {
+        let mut draw = |offset: f64, effects| {
+            project.layers[0].effects = effects;
             if let LayerKind::Vector { style: s, .. } = &mut project.layers[0].kind {
                 *s = style(offset);
             }
             build_scene(&db, &project, &vp).unwrap()
         };
-        let (plain, offset) = (draw(0.0), draw(8.0));
+        let plain = draw(0.0, vec![]);
+        let offset = draw(8.0, vec![]);
+        let glow = carto_core::art::Effect::new(carto_core::art::EffectKind::InnerGlow(
+            carto_core::art::effects::EdgeLight {
+                size_pt: 5.0,
+                choke: 0.5,
+                opacity: 0.75,
+                color: carto_core::color::ColorValue::rgb(Color::WHITE),
+                blend: Default::default(),
+            },
+        ));
+        let lit = draw(0.0, vec![glow]);
         let line = |dl: &DisplayList| {
             let Item::Group(g) = &dl.root.items[0] else {
                 panic!("the layer's group");
@@ -4489,6 +4502,15 @@ mod tests {
         };
         assert!(labels(&plain).contains("Long River"), "{}", labels(&plain));
         assert_eq!(labels(&plain), labels(&offset));
+        let Item::Group(features) = &lit.root.items[0] else {
+            panic!("the feature group")
+        };
+        assert_eq!(features.effects.len(), 1);
+        assert_eq!(
+            plain.root.items.last(),
+            lit.root.items.last(),
+            "placed lettering keeps its original colour, shape and position"
+        );
     }
 
     #[test]

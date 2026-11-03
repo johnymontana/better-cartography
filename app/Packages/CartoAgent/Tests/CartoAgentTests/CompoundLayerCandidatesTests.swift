@@ -6,6 +6,15 @@ import Testing
 @testable import CartoAgent
 
 struct CompoundLayerCandidatesTests {
+    @Test func aRequestedCoastlineGlowOffersTheLayerEffectEditAndLayerRead() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Add an inner glow to the coastline layer.")
+        let tools = bridge.generationTools(phase: bridge.router.initialPhase(for: request), request: request)
+        let names = Set(tools.map(\.name))
+        #expect(names.isSuperset(of: ["layer_effect_set", "layer_tree_list"]))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+    }
+
     @Test func compoundStrokeAndOpacityKeepBothActionsAndActualReadsWithinTenTools() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Set Countries stroke color to '#E11D48', stroke width to 3 points, and layer opacity to 70 percent. Keep its fill unchanged. Then report all three resulting values.")
