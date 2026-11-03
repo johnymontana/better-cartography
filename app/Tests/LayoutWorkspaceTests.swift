@@ -399,6 +399,53 @@ struct LayoutWorkspaceTests {
         #expect(controller.isCatalogVisible && sidebar.segments == [.map, .catalog, .layout, .processing])
     }
 
+    @Test func pageLifecycleRejectsOldDragsAndConfirmationWithoutTakingUndo() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("page-lifecycle"))
+        func step(_ edit: () -> Void) { manager.beginUndoGrouping(); edit(); manager.endUndoGrouping() }
+        step { model.addPage(.a2, landscape: true) }
+        let original = try #require(model.selectedPage)
+        step { _ = model.addMapFrame() }
+        let originalFrameID = try #require(model.pageItems.first { $0.kind == .frame }?.id)
+        let originalFrame = try #require(model.frameRecord(originalFrameID))
+        let report = try #require(model.pageDependencies(original.id))
+        let drag = model.pageDrag(original.id)
+        step { model.duplicatePage(original.id) }
+        let copy = try #require(model.selectedPage)
+        #expect(copy.id != original.id && copy.sizePt == original.sizePt)
+        let revision = document.engine.revision()
+        // An explicitly opened, empty AppKit undo group is itself undoable.
+        // These rejected edits must not register or displace the duplicate.
+        #expect(manager.undoActionName == "Duplicate Page")
+        #expect(!model.movePage(drag, to: 1))
+        #expect(!model.removePage(report, disposition: nil))
+        #expect(manager.undoActionName == "Duplicate Page")
+        #expect(document.engine.revision() == revision && model.pages.count == 2)
+        let copyFrameID = try #require(model.pageItems.first { $0.kind == .frame }?.id)
+        let copyFrame = try #require(model.frameRecord(copyFrameID))
+        #expect(copyFrameID != originalFrameID && copyFrame.transform == originalFrame.transform)
+        step {
+            #expect(model.setFrameBox(copyFrameID, .x(copyFrame.x + 36, of: copyFrame), actionName: "Move Map Frame"))
+        }
+        #expect(model.frameRecord(copyFrameID)?.x == copyFrame.x + 36)
+        #expect(model.frameRecord(originalFrameID) == originalFrame)
+        manager.undo()
+        #expect(model.frameRecord(copyFrameID) == copyFrame)
+        step { #expect(model.movePage(model.pageDrag(copy.id), to: 0)) }
+        #expect(model.pages.map(\.id) == [copy.id, original.id])
+        step { #expect(model.removePage(original.id)) }
+        #expect(model.pages.map(\.id) == [copy.id])
+        manager.undo()
+        #expect(model.pages.map(\.id) == [copy.id, original.id])
+        manager.undo()
+        #expect(model.pages.map(\.id) == [original.id, copy.id])
+        manager.undo()
+        #expect(model.pages.map(\.id) == [original.id])
+    }
+
     @Test func viewLayoutOwnsShiftCommandL() {
         _ = NSApplication.shared
         func entries(_ menu: NSMenu) -> [NSMenuItem] {

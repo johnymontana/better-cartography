@@ -16,6 +16,12 @@
     "page_summary": {
       "$ref": "#/$defs/PageSummary"
     },
+    "page_dependencies": {
+      "$ref": "#/$defs/PageDependencies"
+    },
+    "page_disposition": {
+      "$ref": "#/$defs/PageDisposition"
+    },
     "page_patch": {
       "$ref": "#/$defs/PagePatch"
     },
@@ -268,6 +274,8 @@
     "preflight_report",
     "page_spec",
     "page_summary",
+    "page_dependencies",
+    "page_disposition",
     "page_patch",
     "rect_spec",
     "art_patch",
@@ -803,6 +811,233 @@
           "description": "A vertical line at `x = position_pt`.",
           "type": "string",
           "const": "vertical"
+        }
+      ]
+    },
+    "PageDependencies": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "incarnation": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "page": {
+          "$ref": "#/$defs/PageId"
+        },
+        "dependants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageDependent"
+          }
+        },
+        "missing_targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissingPageTarget"
+          }
+        },
+        "replacements": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PageAssignment"
+          }
+        },
+        "catalogs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageTarget"
+            }
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "incarnation",
+        "revision",
+        "page",
+        "dependants",
+        "missing_targets",
+        "replacements",
+        "catalogs"
+      ]
+    },
+    "PageDependent": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "assignment": {
+          "type": "string"
+        },
+        "target_name": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "artwork": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "active": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "held": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "target",
+        "assignment",
+        "target_name",
+        "name",
+        "active",
+        "held"
+      ]
+    },
+    "MissingPageTarget": {
+      "description": "Old files can contain a frame reference whose target was removed. Path text\nexplicitly outlives its path (#851). Both remain inspectable and repairable.",
+      "type": "object",
+      "properties": {
+        "page": {
+          "$ref": "#/$defs/PageId"
+        },
+        "item": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "on_another_page": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "page",
+        "item",
+        "name",
+        "target",
+        "on_another_page"
+      ]
+    },
+    "PageAssignment": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "owner_page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalog": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "catalog"
+      ]
+    },
+    "PageTarget": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "page": {
+          "$ref": "#/$defs/PageId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "page",
+        "name"
+      ]
+    },
+    "PageDisposition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "targets": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/ArtId"
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "retarget"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "targets"
+          ]
         }
       ]
     },

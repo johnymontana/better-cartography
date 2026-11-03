@@ -931,6 +931,16 @@ impl Command for AddPage {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if let Some(issue) =
+            crate::art::page_links::validate_references(std::slice::from_ref(&self.page))
+                .map_err(CommandError::Other)?
+                .first()
+        {
+            return Err(CommandError::Other(format!(
+                "“{}” needs target {} on its page",
+                issue.name, issue.target
+            )));
+        }
         let index = self
             .index
             .unwrap_or(project.pages.len())
@@ -1057,6 +1067,12 @@ impl Command for RemovePage {
         if let Some(node) = super::art_group::locked_in(&project.pages[index].items) {
             return Err(locked(node));
         }
+        if let Some(dep) = project.page_dependants(&project.pages[index]).first() {
+            return Err(CommandError::Other(format!(
+                "“{}” still uses “{}” on this page. Resolve its dependency before removal.",
+                dep.name, dep.target_name
+            )));
+        }
         let versioned = project.pages[index]
             .items
             .iter()
@@ -1112,6 +1128,8 @@ impl Command for AddArt {
         let page = project
             .page_mut(self.page)
             .ok_or_else(|| page_not_found(self.page))?;
+        page.check_new_links(&self.node)
+            .map_err(CommandError::Other)?;
         if page.items.len() >= MAX_ITEMS_PER_PAGE {
             return Err(CommandError::Other(format!(
                 "page “{}” already has {MAX_ITEMS_PER_PAGE} items",
@@ -1185,6 +1203,16 @@ impl Command for SetArt {
             .apply_to(node, &project.swatches)
             .map_err(other)?;
         text_style::check_tree_links(&next, &project.text_styles).map_err(other)?;
+        if next.kind.page_link() != node.kind.page_link() {
+            let (page_id, _) = project
+                .locate_art(self.id)
+                .ok_or_else(|| art_not_found(self.id))?;
+            project
+                .page(page_id)
+                .ok_or_else(|| page_not_found(page_id))?
+                .check_new_links(&next)
+                .map_err(CommandError::Other)?;
+        }
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
@@ -1395,6 +1423,25 @@ mod tests {
         let (one, two) = (first.id, second.id);
         p.pages = vec![first, second];
         (p, one, two, a_id, b_id)
+    }
+
+    /// Both links used by a furniture retarget must refer to map frames.
+    fn linked_frames(project: &mut Project, page: PageId) -> [ArtId; 2] {
+        let items = &mut project.page_mut(page).unwrap().items;
+        ["Overview", "Detail"].map(|name| {
+            let frame = ArtNode::new(
+                name,
+                ArtKind::Frame {
+                    w: 288.0,
+                    h: 216.0,
+                    view: crate::art::FrameView::fixed([10.0, 20.0], 25_000.0),
+                    clip: true,
+                },
+            );
+            let id = frame.id;
+            items.push(frame);
+            id
+        })
     }
 
     /// Execute `cmd`, then check that undo restores `before` exactly, that
@@ -2116,11 +2163,12 @@ mod tests {
     #[test]
     fn scale_bar_patches_apply_revert_and_refuse_other_kinds_fields() {
         use crate::art::{FontSpec, ScaleLabelFormat};
-        let (mut p, one, _, rect_id, other) = sample();
+        let (mut p, one, _, rect_id, _) = sample();
+        let [original, replacement] = linked_frames(&mut p, one);
         let mut bar = ArtNode::new(
             "Scale",
             ArtKind::ScaleBar {
-                frame: other,
+                frame: original,
                 units: ScaleUnits::Metric,
                 segments: 4,
                 length_hint_pt: 113.0,
@@ -2141,7 +2189,7 @@ mod tests {
         assert_eq!(add.label(), "Add scale bar “Scale”");
         round_trip(&mut p, Box::new(add));
         let patch = ArtPatch {
-            linked_frame: Some(rect_id),
+            linked_frame: Some(replacement),
             units: Some(ScaleUnits::Imperial),
             segments: Some(2),
             length_hint_pt: Some(200.0),
@@ -2157,7 +2205,7 @@ mod tests {
         assert_eq!(
             after.art(id).unwrap().kind,
             ArtKind::ScaleBar {
-                frame: rect_id,
+                frame: replacement,
                 units: ScaleUnits::Imperial,
                 segments: 2,
                 length_hint_pt: 200.0,
@@ -2246,11 +2294,12 @@ mod tests {
     #[test]
     fn north_arrow_patches_apply_revert_and_refuse_other_kinds_fields() {
         use crate::art::{FontSpec, GeoPoint};
-        let (mut p, one, _, rect_id, other) = sample();
+        let (mut p, one, _, rect_id, _) = sample();
+        let [original, replacement] = linked_frames(&mut p, one);
         let mut arrow = ArtNode::new(
             "North",
             ArtKind::NorthArrow {
-                frame: other,
+                frame: original,
                 mode: NorthMode::True,
                 reference: NorthReference::FrameCentre,
                 style: NorthArrowStyle::Arrow,
@@ -2273,7 +2322,7 @@ mod tests {
             y: 47.0,
         });
         let patch = ArtPatch {
-            linked_frame: Some(rect_id),
+            linked_frame: Some(replacement),
             north_mode: Some(NorthMode::Grid),
             north_reference: Some(point.clone()),
             arrow_style: Some(NorthArrowStyle::Split),
@@ -2288,7 +2337,7 @@ mod tests {
         assert_eq!(
             after.art(id).unwrap().kind,
             ArtKind::NorthArrow {
-                frame: rect_id,
+                frame: replacement,
                 mode: NorthMode::Grid,
                 reference: point,
                 style: NorthArrowStyle::Split,

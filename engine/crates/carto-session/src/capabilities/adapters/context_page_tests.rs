@@ -341,6 +341,12 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"page_id":i.page,"edit":{"type":"add","guide":{"axis":"horizontal","position_pt":85.0}}}),
     ),
     ("page.tree.list", |_| json!({})),
+    ("page.tree.add_copy", |i| json!({"page_id": i.page})),
+    ("page.tree.move", |i| json!({"page_id": i.page, "index":0})),
+    (
+        "page.tree.list_dependencies",
+        |i| json!({"page_id": i.page}),
+    ),
     (
         "page.preflight.run",
         |i| json!({"profile":"proof","scope":{"type":"page","page_id":i.page}}),

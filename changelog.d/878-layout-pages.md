@@ -1,0 +1,1 @@
+Duplicate a layout page with its artwork, guides, linked furniture and frame-specific feature edits. Drag pages to reorder them. Removing a page lists the references it would affect and lets you retarget or remove them in one undoable change.

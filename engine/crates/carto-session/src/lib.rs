@@ -12051,7 +12051,7 @@ pub use art::{
 pub use art::{
     EffectEdit, EffectKindName, EffectPatch, EffectRecord, EffectSpec, LayerEffectRecord,
 };
-pub use art::{LayoutFrame, VAlign};
+pub use art::{LayoutFrame, PageDependencies, PageDisposition, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
 pub use preflight::{
