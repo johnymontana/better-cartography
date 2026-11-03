@@ -3681,6 +3681,19 @@
           ]
         },
         {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hatch"
+            }
+          },
+          "$ref": "#/$defs/HatchSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
           "description": "Erase earlier marks in the current compositing group.",
           "type": "object",
           "properties": {
@@ -3703,19 +3716,6 @@
           "required": [
             "type",
             "width_pt"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "hatch"
-            }
-          },
-          "$ref": "#/$defs/HatchSymbol",
-          "required": [
-            "type"
           ]
         },
         {
