@@ -59,7 +59,7 @@ struct SimpleStyleCandidatesTests {
         #expect(!names.contains("layer_style_set"))
         #expect(tools.count == PhaseRouter.maximumTools && names.count == tools.count)
 
-        // Lock is selected by the existing row-word ranking, not a special hint.
+        // The user also requested a layer lock in this compound style change.
         let lock = RoutingRequest(text: "Change the stroke width, then lock the layer.")
         let lockNames = Set(bridge.generationTools(phase: .documentData, request: lock).map(\.name))
         #expect(lockNames.contains("layer_lock_set"))
