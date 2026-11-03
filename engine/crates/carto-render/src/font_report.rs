@@ -227,6 +227,19 @@ pub fn node_fonts(node: &ArtNode, items: &[ArtNode]) -> Option<TextFonts> {
     Some(fonts)
 }
 
+/// The requests that produced a text's drawn glyphs. Styled text can use
+/// several different requested faces, including substitutions on a single run.
+pub fn node_font_uses(node: &ArtNode, items: &[ArtNode]) -> Vec<TextFonts> {
+    if matches!(&node.kind, ArtKind::Text { runs, .. } if !runs.is_empty()) {
+        crate::art_text::text_items_on_page(node, items)
+            .iter()
+            .map(item_fonts)
+            .collect()
+    } else {
+        node_fonts(node, items).into_iter().collect()
+    }
+}
+
 /// What a PDF exported with [`crate::pdf::FontPolicy::Refuse`] refuses
 /// (#862): text not set as asked, and where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]

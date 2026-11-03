@@ -106,6 +106,11 @@ final class LayoutWorkspaceModel {
     var penReview: LayoutPenReview?
     var textPress: LayoutTextPress?
     var textDraft: LayoutTextDraft?
+    var textSelectionBytes: [Int]?
+    var typographyDraftPending = false
+    var showTypeLibrary = false
+    @ObservationIgnored var cachedTypography: (key: String, target: TypographyTarget)?
+    @ObservationIgnored var cachedTypeLibrary: (key: String, record: TypographyLibrary)?
     @ObservationIgnored var focusPageCanvas: (() -> Void)?
     /// The anchor tool's selected nodes and running drag (#861, `NodeTool`):
     /// presentation only, a drag sent to the engine only when it ends.

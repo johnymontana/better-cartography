@@ -134,6 +134,12 @@ struct LayoutPageCanvas: View {
                     }
                     .overlay(alignment: .topLeading) {
                         if let geometry = pasteboard.geometry(page, in: proxy.size) {
+                            if let item = model.selectedText, model.typographyTarget()?.record.text.layout.overset == true {
+                                let bounds = geometry.viewRect(item.bounds)
+                                Image(systemName: "plus.square.fill").foregroundStyle(.red)
+                                    .background(.white).position(x: bounds.maxX, y: bounds.maxY)
+                                    .accessibilityLabel("Overset text").allowsHitTesting(false)
+                            }
                             LayoutTextOverlay(model: model, page: page, geometry: geometry, canvas: proxy.size)
                         }
                     }

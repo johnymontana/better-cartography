@@ -15,51 +15,64 @@ struct LayoutPageInspector: View {
     var body: some View {
         Form {
             if let page = model.selectedPage {
-                pageSection(page)
-                marginsSection(page)
-                Section {
-                    LayoutLengthField(title: "Bleed", points: page.bleedPt, unit: model.unit,
-                                      commit: { model.apply(.bleed($0), to: page.id, actionName: "Change Bleed") },
-                                      session: model.session, invalid: { invalid($0, "Bleed") })
-                } footer: {
-                    Text("How far artwork may extend past the trim on every side.")
-                }
-                Section {
-                    Picker("Units", selection: $model.unit) {
-                        ForEach(LayoutLengthUnit.allCases) { Text($0.title).tag($0) }
+                if model.selectedText != nil || model.typographyDraftPending {
+                    if let target = model.typographyTarget(), let library = model.typeLibrary(),
+                       library.revision == target.record.revision {
+                        LayoutTypographyInspector(model: model, target: target, library: library)
+                    } else {
+                        Section("Typography") {
+                            if model.textDraft?.composing == true {
+                                Text("Finish input composition to format this range.").foregroundStyle(.secondary)
+                            } else if model.typographyDraftPending {
+                                Button("Commit Text and Format Selection") { model.commitForTypography() }
+                            } else { Text("Reselect the current text to format it.").foregroundStyle(.secondary) }
+                        }
                     }
-                    LabeledContent("Stored as", value: "physical points")
                 }
-                if model.selection.items.count == 1, let item = model.selection.items.first,
-                   item.kind == .rect || item.kind == .path {
-                    ArtworkAppearanceInspector(model: model, item: item).id(item.id)
+                if model.selectedText == nil && !model.typographyDraftPending {
+                    pageSection(page)
+                    marginsSection(page)
+                    Section {
+                        LayoutLengthField(title: "Bleed", points: page.bleedPt, unit: model.unit,
+                                          commit: { model.apply(.bleed($0), to: page.id, actionName: "Change Bleed") },
+                                          session: model.session, invalid: { invalid($0, "Bleed") })
+                    } footer: {
+                        Text("How far artwork may extend past the trim on every side.")
+                    }
+                    Section {
+                        Picker("Units", selection: $model.unit) {
+                            ForEach(LayoutLengthUnit.allCases) { Text($0.title).tag($0) }
+                        }
+                        LabeledContent("Stored as", value: "physical points")
+                    }
+                    // #847: one selected map frame shows its box and contents.
+                    if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
+                        LayoutFrameInspector(model: model, frame: frame)
+                    }
+                    // #874: one selected image shows its box, crop and resolution.
+                    if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
+                        LayoutImageInspector(model: model, image: image)
+                    }
+                    if model.selection.items.count == 1, let item = model.selection.items.first,
+                       item.kind == .path || item.kind == .rect {
+                        ArtworkAppearanceInspector(model: model, item: item).id(item.id)
+                        LayoutStrokeInspector(model: model, item: item).id(item.id)
+                    }
+                    if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }
+                    if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil {
+                        Section {
+                            Text(model.selection.isEmpty
+                                 ? "Select a map frame on the page or in Items on This Page to set its centre and scale."
+                                 : "Move and resize the selection on the page; a map frame's centre and scale are set here when it is selected alone.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                // #847: one selected map frame shows its box and contents.
-                if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
-                    LayoutFrameInspector(model: model, frame: frame)
-                }
-                // #874: one selected image shows its box, crop and resolution.
-                if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
-                    LayoutImageInspector(model: model, image: image)
-                }
-                if model.selection.items.count == 1, let item = model.selection.items.first,
-                   item.kind == .path || item.kind == .rect {
-                    LayoutStrokeInspector(model: model, item: item).id(item.id)
-                }
-                if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }
                 if let message = model.errorMessage {
                     Section {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
                             .accessibilityLabel("Refused: \(message)")
-                    }
-                }
-                if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil {
-                    Section {
-                        Text(model.selection.isEmpty
-                             ? "Select a map frame on the page or in Items on This Page to set its centre and scale."
-                             : "Move and resize the selection on the page; a map frame's centre and scale are set here when it is selected alone.")
-                            .font(.callout).foregroundStyle(.secondary)
                     }
                 }
             } else if let message = model.pageListError {
@@ -76,6 +89,7 @@ struct LayoutPageInspector: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $model.showTypeLibrary) { LayoutTextStylesLibrary(model: model) }
         // Another page gets new fields: a draft typed for one page is never
         // handed to the next one's patch. Focus leaving a field (Return,
         // Tab, a click in the page list) commits it first; a field torn

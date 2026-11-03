@@ -203,3 +203,92 @@ fn editing_a_style_reflows_its_titles_and_keeps_a_local_override() {
     ]);
     assert!(wrote[0].starts_with("wrote "), "{wrote:?}");
 }
+
+#[test]
+fn typography_range_json_matches_reopened_effective_style_and_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Typography.bcarto");
+    let p = path(&package);
+    carto(&["new", p]);
+    carto(&["page", "add", p, "--size", "A4"]);
+    let created = json(&[
+        "art",
+        "add",
+        p,
+        "text",
+        "--page",
+        "1",
+        "--at",
+        "20mm,30mm",
+        "--text",
+        "Northern Peaks",
+        "--font",
+        "Helvetica",
+        "--size",
+        "32pt",
+        "--json",
+    ]);
+    let art = created["node"]["id"].as_str().unwrap();
+    carto(&[
+        "art",
+        "text-style",
+        "add",
+        p,
+        "--name",
+        "Heading",
+        "--character",
+        "--size",
+        "52pt",
+    ]);
+    carto(&[
+        "art",
+        "text-style",
+        "range",
+        p,
+        art,
+        "--range",
+        "9,14",
+        "--size",
+        "60pt",
+    ]);
+    carto(&[
+        "art",
+        "text-style",
+        "apply",
+        p,
+        art,
+        "Heading",
+        "--range",
+        "9,14",
+        "--keep-overrides",
+    ]);
+    let read =
+        |range| json(&["art", "get", p, art, "--range", range, "--json"])["selection"].clone();
+    assert_eq!(read("9,14")["common"]["size_pt"], 60.0);
+    assert_eq!(read("0,14")["mixed"], serde_json::json!(["size_pt"]));
+    assert_eq!(read("9,9")["range"], serde_json::json!([9, 10]));
+    assert!(
+        !run(&[
+            "art",
+            "text-style",
+            "remove",
+            p,
+            "Heading",
+            "--only-if-unused"
+        ])
+        .status
+        .success()
+    );
+    carto(&[
+        "art",
+        "text-style",
+        "reset",
+        p,
+        art,
+        "size_pt",
+        "--range",
+        "9,14",
+    ]);
+    assert_eq!(read("9,14")["common"]["size_pt"], 52.0);
+    assert_eq!(read("0,9")["common"]["size_pt"], 32.0);
+}

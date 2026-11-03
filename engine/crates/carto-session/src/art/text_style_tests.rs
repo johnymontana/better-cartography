@@ -439,3 +439,193 @@ fn a_styled_title_exports_to_pdf_whose_text_copies_out() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(text.trim(), "Larkspur Range", "{text}");
 }
+
+#[test]
+fn typography_selection_keeps_local_overrides_and_legacy_apply_replaces_them() {
+    let (mut s, page) = session();
+    let art = title(&mut s, &page, "Nord Pe\u{301}aks", 72.0);
+    let end = "Nord Pe\u{301}aks".len();
+    let peaks = [5, end];
+    let props = TextStyleProps {
+        size_pt: Some(60.0),
+        italic: Some(true),
+        ..Default::default()
+    };
+    s.text_set_range(&art, Some(peaks), props).unwrap();
+    let inspect = |s: &Session, range| s.text_get_range(&art, range).unwrap().selection.unwrap();
+    assert_eq!(
+        inspect(&s, None).mixed,
+        [TextProp::SizePt, TextProp::Italic]
+    );
+    assert_eq!(inspect(&s, Some([6, 6])).range, [6, 9]);
+    assert_eq!(inspect(&s, Some([end, end])).range, [end - 1, end]);
+    assert!(s.text_get_range(&art, Some([7, 7])).is_err());
+    assert!(s.text_get_range(&art, Some([1, 7])).is_err());
+    s.text_style_add(TextStyleSpec {
+        kind: Some(TextStyleKind::Character),
+        weight: Some(600),
+        ..heading(52.0)
+    })
+    .unwrap();
+    s.text_apply_style_with_overrides(&art, Some("Heading"), Some(peaks), true)
+        .unwrap();
+    let selected = inspect(&s, Some(peaks));
+    assert_eq!(selected.common.size_pt, Some(60.0));
+    assert_eq!(selected.common.weight, Some(600));
+    assert_eq!(selected.overrides, [TextProp::SizePt, TextProp::Italic]);
+    assert!(
+        s.text_reset_override(&art, TextProp::SizePt, Some(peaks))
+            .unwrap()
+    );
+    let selected = inspect(&s, Some(peaks));
+    assert_eq!(selected.common.size_pt, Some(52.0));
+    assert_eq!(selected.common.italic, Some(true));
+    assert_eq!(inspect(&s, Some([0, 4])).common.size_pt, Some(24.0));
+    s.undo().unwrap();
+    s.text_apply_style(&art, Some("Heading"), Some(peaks))
+        .unwrap();
+    assert!(inspect(&s, Some(peaks)).overrides.is_empty());
+    assert_eq!(inspect(&s, Some(peaks)).common.italic, Some(false));
+}
+
+#[test]
+fn typography_paragraph_style_preserves_then_resets_a_local_character_range() {
+    let (mut s, page) = session();
+    let id = title(&mut s, &page, "Northern Peaks", 72.0);
+    let range = Some([9, 14]);
+    s.text_set_range(
+        &id,
+        range,
+        TextStyleProps {
+            size_pt: Some(60.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s.text_style_add(heading(52.0)).unwrap();
+    s.text_apply_style_with_overrides(&id, Some("Heading"), None, true)
+        .unwrap();
+    let size = |s: &Session, at| {
+        s.text_get_range(&id, Some(at))
+            .unwrap()
+            .selection
+            .unwrap()
+            .common
+            .size_pt
+    };
+    assert_eq!(size(&s, [0, 9]), Some(52.0));
+    assert_eq!(size(&s, [9, 14]), Some(60.0));
+    assert!(s.text_reset_override(&id, TextProp::SizePt, range).unwrap());
+    assert_eq!(size(&s, [9, 14]), Some(52.0));
+}
+
+#[test]
+fn typography_replace_rebinds_derived_styles_and_runs_together_and_undoes() {
+    let (mut s, page) = session();
+    let art = title(&mut s, &page, "Peak heights", 96.0);
+    for (name, based_on, size) in [
+        ("Original", None, Some(21.0)),
+        ("Child", Some("Original"), None),
+        ("New", None, Some(30.0)),
+    ] {
+        s.text_style_add(TextStyleSpec {
+            name: name.into(),
+            kind: Some(TextStyleKind::Character),
+            based_on: based_on.map(str::to_string),
+            size_pt: size,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    s.text_apply_style(&art, Some("Original"), Some([0, 4]))
+        .unwrap();
+    s.text_apply_style(&art, Some("Child"), Some([5, 12]))
+        .unwrap();
+    let before = state(&s);
+    assert!(s.text_style_delete("Original", None).is_err());
+    assert!(s.text_style_delete("Original", Some("Child")).is_err());
+    assert_eq!(state(&s), before);
+    let rev = s.revision();
+    s.text_style_delete("Original", Some("New")).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    let text = s.text_get(&art).unwrap();
+    assert_eq!(text.runs[0].char_style_name.as_deref(), Some("New"));
+    assert_eq!(text.runs[1].char_style_name.as_deref(), Some("Child"));
+    assert_eq!(text.runs[1].run.props.size_pt, Some(30.0));
+    let after = state(&s);
+    s.undo().unwrap();
+    assert_eq!(state(&s), before);
+    s.redo().unwrap();
+    assert_eq!(state(&s), after);
+}
+
+#[test]
+fn typography_reports_the_drawn_substitute_only_for_intersecting_character_runs() {
+    let (mut s, page) = session();
+    let art = title(&mut s, &page, "Northern Peaks", 72.0);
+    let base_family = s
+        .text_layout(&art)
+        .unwrap()
+        .resolved_family
+        .expect("installed system font");
+    s.text_set_range(
+        &art,
+        None,
+        TextStyleProps {
+            font: Some(base_family.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let missing = "CartoDefinitelyMissingFamily";
+    for range in [[0, 3], [5, 7]] {
+        s.text_set_range(
+            &art,
+            Some(range),
+            TextStyleProps {
+                font: Some(missing.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let report = s.font_report();
+    assert_eq!(report.text_count, 1);
+    let missing_use = report
+        .fonts
+        .iter()
+        .find(|f| f.requested.family == missing)
+        .unwrap();
+    assert!(missing_use.substituted);
+    assert_eq!(missing_use.objects.len(), 1);
+    let base = report
+        .fonts
+        .iter()
+        .find(|f| f.requested.family == base_family)
+        .unwrap();
+    assert!(!base.substituted);
+    let selected = |range| s.text_get_range(&art, range).unwrap().selection.unwrap();
+    for range in [Some([0, 3]), Some([5, 5]), Some([2, 10]), None] {
+        let selection = selected(range);
+        assert_eq!(selection.substitutions.len(), 1);
+        let warning = &selection.substitutions[0];
+        assert_eq!(warning.requested, missing_use.requested);
+        assert_eq!(warning.resolved_family, missing_use.resolved_family);
+        assert!(warning.resolved_family.is_some());
+    }
+    for range in [[3, 5], [7, 14], [14, 14]] {
+        assert!(selected(Some(range)).substitutions.is_empty());
+    }
+}
+
+#[test]
+fn typography_ranges_refuse_generated_attribution_text() {
+    let (mut s, page) = session();
+    let spec = serde_json::from_value(serde_json::json!({
+        "at_pt":[24,24], "font":{"family":"Helvetica","size_pt":10}, "prefix":"Source: "
+    }))
+    .unwrap();
+    let block = s.add_attribution(&page, spec).unwrap().node.id.to_string();
+    assert!(s.text_get(&block).unwrap().layout.line_count > 0);
+    assert_eq!(path_of(s.text_get_range(&block, None)), "/art_id");
+}

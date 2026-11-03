@@ -123,12 +123,22 @@ pub(super) const ROWS: &[Capability] = &[
         domain: Domain::Art,
         kind: Kind::Inspect,
         summary: "One text node: its record (content, font, alignment, tracking, anchor, transform, fill, page and index) and its layout by the label shaper: the lines with their baselines, the glyphs' box in its own space and on the page, the family requested and the one it is set in, and whether that is a substitution.",
-        arguments: &[arg(
-            "art_id",
-            ValueType::String,
-            Unit::None,
-            "The text's id (a UUID), as art.tree.list reports it.",
-        )],
+        arguments: &[
+            arg(
+                "art_id",
+                ValueType::String,
+                Unit::None,
+                "The text's id (a UUID), as art.tree.list reports it.",
+            ),
+            opt(
+                "range",
+                ValueType::Array {
+                    of: &ValueType::Integer,
+                },
+                Unit::None,
+                "UTF-8 grapheme byte range. An empty range inspects the character at the caret, or the preceding one at the end.",
+            ),
+        ],
         result: ValueType::Json {
             schema: "art.schema.json#/$defs/TextRecord",
         },
@@ -140,10 +150,14 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#845",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.text_get"],
-            ffi: &["Engine.art_text_get"],
+            session: &["Session.text_get", "Session.text_get_range"],
+            ffi: &["Engine.art_text_get", "Engine.typography_inspect"],
             cli: &["art get"],
-            native: &["LayoutWorkspaceModel.editText", "LayoutTextEditor"],
+            native: &[
+                "LayoutWorkspaceModel.editText",
+                "LayoutTextEditor",
+                "LayoutTypographyInspector",
+            ],
         },
     },
     Capability {
@@ -223,9 +237,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: FRAME_TESTS,
         bindings: Bindings {
             session: &["Session.set_text_frame"],
-            ffi: &["Engine.art_text_set_frame"],
+            ffi: &["Engine.art_text_set_frame", "Engine.typography_edit"],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutTypographyInspector"],
         },
     },
     Capability {

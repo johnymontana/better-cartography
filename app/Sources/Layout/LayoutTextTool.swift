@@ -27,15 +27,19 @@ final class LayoutTextDraft: Identifiable {
     let original: String
     let family: String
     let sizePt: Double
+    let localSizePt: Double
     let pending = PendingTerrainEdit()
     var content: String
+    var selectedUTF16: NSRange
     var composing = false
 
     init(pageID: String, artID: String? = nil, owner: DocumentLifecycleControl, anchor: CGPoint, box: CGRect?,
-         content: String = "", family: String = "Helvetica", sizePt: Double = 18, inset: Double = 0) {
+         content: String = "", family: String = "Helvetica", sizePt: Double = 18, inset: Double = 0, localSizePt: Double? = nil) {
         self.pageID = pageID; self.artID = artID; self.owner = owner
         self.anchor = anchor; self.box = box; self.original = content; self.content = content
+        self.selectedUTF16 = NSRange(location: (content as NSString).length, length: 0)
         self.family = family; self.sizePt = sizePt; self.inset = inset
+        self.localSizePt = localSizePt ?? sizePt
     }
 
     var changed: Bool { !content.utf8.elementsEqual(original.utf8) }
@@ -119,6 +123,11 @@ extension LayoutWorkspaceModel {
         guard let page = selectedPage, let geometry = pageGeometry,
               let id = hitItem(at: geometry.pagePoint(point), tolerancePt: Self.hitToleranceView / geometry.scale),
               let item = pageItems.first(where: { $0.id == id }), item.kind == .text else { return false }
+        return beginEditingText(item, on: page, owner: owner)
+    }
+
+    private func beginEditingText(_ item: LayoutArtItem, on page: LayoutPageSummary, owner: DocumentLifecycleControl) -> Bool {
+        let id = item.id
         if textDraft?.artID == id { return true }
         guard finishTextEditing() else { return true }
         guard !document.isLocked, item.isSelectable else { refuse("Unlock the text and its document to edit it."); return true }
@@ -146,15 +155,18 @@ extension LayoutWorkspaceModel {
             textDraft = LayoutTextDraft(pageID: page.id, artID: id, owner: owner,
                                         anchor: anchor, box: box, content: kind.content,
                                         family: kind.font.family, sizePt: kind.font.size_pt * scaleY,
-                                        inset: (kind.frame?.inset ?? 0) * scaleX)
+                                        inset: (kind.frame?.inset ?? 0) * scaleX, localSizePt: kind.font.size_pt)
         } catch { fail(error) }
         return true
     }
 
     func updateText(_ draft: LayoutTextDraft, content: String, composing: Bool, selected: NSRange) {
         guard textDraft === draft else { return }
+        draft.selectedUTF16 = selected
         draft.content = content
         draft.composing = composing
+        textSelectionBytes = draft.typographyBytes(selected)
+        typographyDraftPending = draft.changed || composing
         document.state.selectedTextRange = draft.selection(selected)
         guard draft.changed || composing else { draft.pending.clear(); return }
         // This throwing registry also owns native inspector fields. Save,
@@ -171,6 +183,20 @@ extension LayoutWorkspaceModel {
         })
     }
 
+    /// Preserve the user's exact selection when committing privately typed
+    /// characters before formatting. Reopen geometry and contents by the id
+    /// actually committed, within the original document incarnation.
+    func commitForTypography() {
+        guard let draft = textDraft, !draft.composing, ownsTextGesture(draft.owner),
+              let page = selectedPage, page.id == draft.pageID else { return }
+        let selected = draft.selectedUTF16
+        guard finishTextEditing(), ownsTextGesture(draft.owner), let item = selectedText,
+              draft.artID == nil || draft.artID == item.id else { return }
+        _ = beginEditingText(item, on: page, owner: draft.owner)
+        guard let next = textDraft, next.original.utf8.elementsEqual(draft.content.utf8) else { return }
+        updateText(next, content: next.original, composing: false, selected: selected)
+    }
+
     @discardableResult func finishTextEditing() -> Bool {
         guard let draft = textDraft else { return true }
         do {
@@ -182,6 +208,8 @@ extension LayoutWorkspaceModel {
     func dismissText() {
         textDraft?.pending.clear()
         textDraft = nil
+        textSelectionBytes = nil
+        typographyDraftPending = false
         document.state.selectedTextRange = nil
         clearError()
     }

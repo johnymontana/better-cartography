@@ -311,7 +311,11 @@ pub struct RemoveTextStyle {
     removed: Option<(usize, TextStyle)>,
     unlinked: Displaced,
     name: String,
+    replacement: Option<TextStyleId>,
+    former_styles: Option<Vec<TextStyle>>,
 }
+
+type ReplacementState = (Vec<TextStyle>, Vec<(ArtId, ArtNode)>);
 
 impl RemoveTextStyle {
     pub fn new(id: TextStyleId) -> Self {
@@ -320,7 +324,78 @@ impl RemoveTextStyle {
             removed: None,
             unlinked: Vec::new(),
             name: String::new(),
+            replacement: None,
+            former_styles: None,
         }
+    }
+
+    pub fn replacing(id: TextStyleId, replacement: TextStyleId) -> Self {
+        Self {
+            replacement: Some(replacement),
+            ..Self::new(id)
+        }
+    }
+
+    /// The named style, its derived styles and all affected text would be
+    /// rebound together. The session checks these nodes' shaped reach before committing.
+    pub fn replacement_state(
+        project: &Project,
+        id: TextStyleId,
+        replacement: TextStyleId,
+    ) -> Result<ReplacementState, CommandError> {
+        let find = |key| {
+            project
+                .text_styles
+                .iter()
+                .find(|s| s.id == key)
+                .ok_or_else(|| style_not_found(key))
+        };
+        let from = find(id)?;
+        let to = find(replacement)?;
+        if id == replacement
+            || from.kind != to.kind
+            || crate::art::text_style::uses(&project.text_styles, replacement, id)
+        {
+            return Err(CommandError::Other(
+                "choose another style of the same kind that is not derived from the removed style"
+                    .into(),
+            ));
+        }
+        let mut styles = project.text_styles.clone();
+        styles.retain(|style| style.id != id);
+        for style in &mut styles {
+            if style.based_on == Some(id) {
+                style.based_on = Some(replacement);
+            }
+        }
+        validate_text_styles(&styles).map_err(|e| CommandError::Other(e.message))?;
+        let nodes = changed_nodes(&project.pages, |node| {
+            if !node_uses(node, &project.text_styles, id) {
+                return Ok(None);
+            }
+            let mut next = node.clone();
+            if let ArtKind::Text {
+                paragraph_style,
+                runs,
+                ..
+            } = &mut next.kind
+            {
+                if *paragraph_style == Some(id) {
+                    *paragraph_style = Some(replacement);
+                }
+                for run in runs {
+                    if run.char_style == Some(id) {
+                        run.char_style = Some(replacement);
+                    }
+                }
+            }
+            let next = restyle_node(&next, &styles)
+                .map_err(|e| e.message)?
+                .unwrap_or(next);
+            Ok((next != *node).then_some(next))
+        })
+        .map_err(CommandError::Other)?;
+        Ok((styles, nodes))
     }
 }
 
@@ -340,6 +415,13 @@ impl Command for RemoveTextStyle {
             .position(|s| s.id == self.id)
             .ok_or_else(|| style_not_found(self.id))?;
         let style = &project.text_styles[index];
+        if let Some(to) = self.replacement {
+            let (styles, nodes) = Self::replacement_state(project, self.id, to)?;
+            self.name.clone_from(&style.name);
+            self.unlinked = replace_nodes(project, nodes)?;
+            self.former_styles = Some(std::mem::replace(&mut project.text_styles, styles));
+            return Ok(());
+        }
         let children: Vec<String> = (project.text_styles.iter())
             .filter(|s| s.based_on == Some(self.id))
             .map(|s| format!("“{}”", s.name))
@@ -365,6 +447,10 @@ impl Command for RemoveTextStyle {
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if self.replacement.is_some() {
+            project.text_styles = self.former_styles.take().ok_or_else(nothing_to_restore)?;
+            return restore_nodes(project, std::mem::take(&mut self.unlinked));
+        }
         let (index, style) = self.removed.take().ok_or_else(nothing_to_restore)?;
         project
             .text_styles

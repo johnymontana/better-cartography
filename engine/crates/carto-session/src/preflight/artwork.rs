@@ -447,16 +447,7 @@ impl PageCheck<'_> {
         let items = &self.page.items;
         let layout = carto_render::art_text::layout(placed, items)?;
         let styled = matches!(&placed.kind,ArtKind::Text{runs,..} if !runs.is_empty());
-        let uses = if styled {
-            carto_render::art_text::text_items_on_page(placed, items)
-                .iter()
-                .map(carto_render::font_report::item_fonts)
-                .collect()
-        } else {
-            carto_render::font_report::node_fonts(placed, items)
-                .into_iter()
-                .collect::<Vec<_>>()
-        };
+        let uses = carto_render::font_report::node_font_uses(placed, items);
         let mut severity = FindingSeverity::Warning;
         let mut problems = vec![];
         let mut remedy = None;

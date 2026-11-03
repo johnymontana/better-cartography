@@ -95,7 +95,13 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("style_id")?;
-    s.text_style_remove(&id)?;
+    let replacement = a.opt_str("replacement")?;
+    let only_unused = a.opt_bool("only_if_unused")?.unwrap_or(false);
+    if only_unused || replacement.is_some() {
+        s.text_style_delete(&id, replacement.as_deref())?;
+    } else {
+        s.text_style_remove(&id)?;
+    }
     Ok(Reply::value(true, "Text style removed"))
 }
 
@@ -103,12 +109,13 @@ fn apply_style(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
     let id = a.str("art_id")?;
     let style = a.opt_str("style_id")?;
     let range = a.opt::<[usize; 2]>("range")?;
+    let keep = a.opt::<bool>("keep_overrides")?.unwrap_or(false);
     let summary = match &style {
         Some(style) => format!("Text style {style} applied"),
         None => "Text style unlinked".to_string(),
     };
     Ok(Reply::value(
-        s.text_apply_style(&id, style.as_deref(), range)?,
+        s.text_apply_style_with_overrides(&id, style.as_deref(), range, keep)?,
         summary,
     ))
 }
