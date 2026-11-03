@@ -38,7 +38,7 @@ struct StyleEditor: View {
     /// The style as the engine last reported it; `nil` before the first
     /// read, or when it failed.
     @Environment(\.inspectorPresentationContext) private var presentation
-    @State private var ownerIncarnation: String?
+    @State private var owner: DocumentLifecycleControl?
     @State private var committed: StyleRules?
     /// Indexes into `rules.rules` and the selected rule's `layers`.
     @State private var selectedRule: Int?
@@ -195,12 +195,12 @@ struct StyleEditor: View {
     /// back to the engine's.
     private func flush() {
         pendingSave.cancel()
-        guard ownsCurrentDocument else { return }
-        guard let committed, rules != committed else { return }
+        guard let owner, ownsCurrentDocument, let committed, rules != committed else { return }
         let edit = rules
-        document.performEngineEdit("Change Style") { engine in
-            try engine.setStyleRules(layerId: layerID, rules: edit)
+        document.performScopedEngineEdit("Change Style", expectedHistory: owner) { engine, admission in
+            try engine.setStyleRulesNative(admission: admission, layerId: layerID, expected: committed, rules: edit)
         }
+        guard ownsCurrentDocument else { return }
         let current = try? document.engine.styleRules(layerId: layerID)
         self.committed = current
         if let current, current != rules { show(current) }
@@ -210,7 +210,7 @@ struct StyleEditor: View {
     /// committed, so a settled edit does not reset a picker the user is still
     /// dragging; an outside change (undo) drops any edit not yet committed.
     private func load() {
-        if ownerIncarnation == nil { ownerIncarnation = presentation?.incarnation }
+        if owner == nil { owner = document.engine.documentLifecycleControl() }
         guard ownsCurrentDocument else { return }
         let current = try? document.engine.styleRules(layerId: layerID)
         if committed != nil && current == committed { return }
@@ -227,10 +227,10 @@ struct StyleEditor: View {
     /// A retained lifecycle callback still owns the prior local rules after
     /// Revert. It cannot turn them into a command in the replacement document.
     private var ownsCurrentDocument: Bool {
-        guard let presentation else { return true }
-        let lifecycle = document.engine.documentLifecycleControl()
-        return ownerIncarnation == presentation.incarnation && !lifecycle.isClosed()
-            && ownerIncarnation == lifecycle.incarnationId()
+        guard let owner, !owner.isClosed() else { return false }
+        let incarnation = owner.incarnationId()
+        if let presentation, presentation.incarnation != incarnation { return false }
+        return incarnation == document.engine.documentLifecycleControl().incarnationId()
     }
 
     /// Show `style`, keeping the selection where it still exists; at first

@@ -24,6 +24,55 @@ const OUTPUT_INTENT: Parameter = opt(
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "export.frame_raster.run",
+        version: 1,
+        domain: Domain::Export,
+        kind: Kind::Job,
+        summary: "Export a rotated map frame or a single-frame page as PNG or GeoTIFF with its frame CRS and affine transform.",
+        arguments: &[
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Absolute image destination. Optional world and projection sidecars share the stem.",
+            ),
+            arg(
+                "options",
+                ValueType::Json {
+                    schema: "art.schema.json#/$defs/FrameRasterOptions",
+                },
+                Unit::None,
+                "Choose a frame alone (excluding parent placement, other artwork and page bleed), or a complete page containing exactly one visible frame and no other frames. Set format, DPI and whether to write pixel-centre world and projection sidecars. Georeferenced PNG includes GDAL .png.aux.xml metadata. The result reports all four outer pixel corners.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "art.schema.json#/$defs/FrameRasterExport",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::FileOverwrite,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileWrite],
+        cancellable: true,
+        undoable: false,
+        owner: "#898",
+        tests: &[
+            "rotated_frame_samples_and_scoped_page_georeferencing",
+            "frame_raster_registry_reads_every_argument",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.prepare_frame_raster",
+                "Session.frame_raster_targets",
+            ],
+            ffi: &[
+                "Engine.prepare_frame_raster",
+                "Engine.frame_raster_targets",
+                "FrameRasterJob.run",
+            ],
+            cli: &["page export"],
+            native: &["PageExportSheet", "PageExportRunner"],
+        },
+    },
+    Capability {
         id: "export.page.run",
         version: 1,
         domain: Domain::Export,

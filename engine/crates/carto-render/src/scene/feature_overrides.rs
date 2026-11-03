@@ -174,7 +174,7 @@ pub(super) fn recolour<'a>(
                     m.stroke = o.stroke;
                 }
             }
-            ResolvedLayer::Pattern(_) | ResolvedLayer::Label => {}
+            ResolvedLayer::Pattern(_) | ResolvedLayer::Knockout { .. } | ResolvedLayer::Label => {}
         }
     }
     Cow::Owned(symbol)
@@ -331,7 +331,9 @@ pub fn rule_symbol_with_geometry(
                     (Some(m.fill.color), m.stroke.as_ref().map(|s| s.paint.color))
                 }
                 ResolvedLayer::SvgMarker(m) => (m.fill, m.stroke),
-                ResolvedLayer::Pattern(_) | ResolvedLayer::Label => (None, None),
+                ResolvedLayer::Pattern(_)
+                | ResolvedLayer::Knockout { .. }
+                | ResolvedLayer::Label => (None, None),
             };
             fill = fill.or(f);
             stroke = stroke.or(s);

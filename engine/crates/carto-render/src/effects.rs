@@ -1,5 +1,5 @@
-//! Drop shadows and Gaussian blurs of page artwork (#885): how a node's
-//! effects ([`carto_core::art::effects`]) reach the display list, and how
+//! Shadows, glows and Gaussian blurs of artwork and map layers (#885, #891).
+//! This module translates [`carto_core::art::effects`] to the display list and defines how
 //! each backend draws a group's [`Effect`]s.
 //!
 //! The page compiler (`crate::page`) wraps the group of a node that has
@@ -14,6 +14,7 @@
 //! |---|---|---|---|---|
 //! | Drop shadow | `image_filters::drop_shadow` on the group's layer | the same, recorded through `raster::draw_group_with` | `<filter>`: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite in`, `feMerge` with the source | refused, naming #900 |
 //! | Gaussian blur | `image_filters::blur` (decal edges) on the group's layer | the same | `<filter>`: `feGaussianBlur` | refused, naming #900 |
+//! | Inner shadow, inner/outer glow | Erode/dilate alpha, blur and optionally offset; subtract the original and modified alpha, tint the positive edge, then blend within the isolated stack | the same | `feMorphology`, `feGaussianBlur`, optional `feOffset`, arithmetic `feComposite`, flood, blend and inner alpha clip | refused, naming #900 |
 //!
 //! Effects chain in order: each filter's input is the one before, the first
 //! one's the group's items. The Skia layer is saved without bounds, so
@@ -200,6 +201,59 @@ pub(crate) fn image_filter(effects: &[Effect], cpu_scale: Option<[f32; 2]>) -> O
                 );
                 // Merged with no input, the source is the layer itself.
                 image_filters::merge([shadow, filter.clone()], None)
+            }
+            Effect::EdgeLight {
+                inner,
+                offset,
+                spread,
+                sigma,
+                color,
+                blend,
+            } => {
+                // Build the effect from this stage's alpha. Erosion gives the
+                // full-strength interior edge and dilation its exterior counterpart.
+                let mut edge = filter.clone();
+                if spread > 0.0 {
+                    edge = if inner {
+                        image_filters::erode((spread, spread), edge, None)
+                    } else {
+                        image_filters::dilate((spread, spread), edge, None)
+                    };
+                }
+                edge = blurred(skia_sigmas(sigma, cpu_scale), edge);
+                if offset != [0.0; 2] {
+                    edge = image_filters::offset((offset[0], offset[1]), edge, None);
+                }
+                // The positive alpha difference isolates either side of the
+                // boundary. In particular, a uniformly translucent interior has
+                // no edge; source-out would tint it by alpha × (1 − alpha).
+                let (larger, smaller) = if inner {
+                    (filter.clone(), edge)
+                } else {
+                    (edge, filter.clone())
+                };
+                let mask =
+                    image_filters::arithmetic(0.0, 1.0, -1.0, 0.0, true, smaller, larger, None);
+                let tint =
+                    skia_safe::color_filters::blend(sk_color(color), skia_safe::BlendMode::SrcIn)
+                        .and_then(|cf| image_filters::color_filter(cf, mask, None));
+                if inner {
+                    let painted = image_filters::blend(
+                        crate::raster::sk_blend(blend),
+                        filter.clone(),
+                        tint,
+                        None,
+                    );
+                    // Keep the input's silhouette, including translucent edges.
+                    image_filters::blend(
+                        skia_safe::BlendMode::SrcATop,
+                        filter.clone(),
+                        painted,
+                        None,
+                    )
+                } else {
+                    image_filters::blend(crate::raster::sk_blend(blend), tint, filter.clone(), None)
+                }
             }
             Effect::Blur { sigma } => blurred(skia_sigmas(sigma, cpu_scale), filter.clone()),
         };

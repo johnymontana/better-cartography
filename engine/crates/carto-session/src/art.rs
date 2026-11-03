@@ -52,7 +52,9 @@ pub use appearance::{
 };
 // Drop shadows and blurs (#885).
 mod effects;
-pub use effects::{EffectKindName, EffectPatch, EffectRecord, EffectSpec};
+pub use effects::{
+    EffectEdit, EffectKindName, EffectPatch, EffectRecord, EffectSpec, LayerEffectRecord,
+};
 
 // Attribution blocks (#884).
 mod attribution;
@@ -375,6 +377,8 @@ struct ArtSchemas {
     path_nodes: PathNodes,
     path_record: PathRecord,
     page_export: crate::PageExport,
+    frame_raster_options: crate::FrameRasterOptions,
+    frame_raster_export: crate::FrameRasterExport,
     page_scene: crate::PageScene,
     text_spec: TextSpec,
     text_patch: TextPatch,
@@ -423,6 +427,8 @@ struct ArtSchemas {
     effect_record: EffectRecord,
     effect_spec: EffectSpec,
     effect_patch: EffectPatch,
+    effect_edit: EffectEdit,
+    layer_effect_record: LayerEffectRecord,
     // A map frame's grids (#872).
     frame_grid: carto_core::art::FrameGrid,
     frame_grids: FrameGrids,

@@ -233,3 +233,65 @@ fn a_shadow_and_a_blur_draw_at_their_size_and_pdf_waits_for_900() {
         serde_json::json!({"fill": {"type": "solid", "color": "#000000"}, "stroke": null})
     );
 }
+
+#[test]
+fn layer_glow_round_trips_through_cli_and_refuses_a_stale_edit() {
+    use carto_core::{Layer, Project};
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("Coast.bcarto");
+    let mut project = Project::new("Coast");
+    let coast = Layer::group("Land", vec![]);
+    let id = coast.id.to_string();
+    project.replace_layers(vec![coast]);
+    carto_core::package::save(&project, &package).unwrap();
+    let p = path(&package);
+    let inspect =
+        || -> Value { serde_json::from_str(&carto(&["layer", "effects", p, &id])[0]).unwrap() };
+    let old_revision = inspect()["revision"].to_string();
+    let add = r##"{"op":"add","spec":{"kind":"outer_glow","size_pt":6,"choke":0.5,"color":"#6789ab","blend":"screen"}}"##;
+    carto(&[
+        "layer",
+        "effects",
+        p,
+        &id,
+        "--revision",
+        &old_revision,
+        "--edit",
+        add,
+    ]);
+    let reopened = inspect();
+    let effect = &reopened["effects"][0];
+    assert_eq!(effect["kind"]["type"], "outer_glow");
+    assert_eq!(effect["kind"]["choke"], 0.5);
+    assert_eq!(effect["kind"]["blend"], "screen");
+    let read = || carto_core::package::load(&package).unwrap().schema_version;
+    assert_eq!(read(), 11);
+    let remove = serde_json::json!({"op":"remove", "effect_id":effect["id"]}).to_string();
+    assert!(
+        !run(&[
+            "layer",
+            "effects",
+            p,
+            &id,
+            "--revision",
+            &old_revision,
+            "--edit",
+            &remove
+        ])
+        .status
+        .success()
+    );
+    assert_eq!(inspect(), reopened);
+    carto(&[
+        "layer",
+        "effects",
+        p,
+        &id,
+        "--revision",
+        &reopened["revision"].to_string(),
+        "--edit",
+        &remove,
+    ]);
+    assert_eq!(read(), 6);
+    assert!(inspect()["effects"].as_array().unwrap().is_empty());
+}

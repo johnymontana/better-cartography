@@ -17,20 +17,21 @@ use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 use crate::visibility::VisibilitySettings;
 
-/// Minimum readers for pages, visibility settings, terrain lineage and editable geometry.
+/// Minimum readers for pages, visibility settings, terrain lineage, layer and artwork effects, and editable geometry.
 pub const BASE_SCHEMA_VERSION: u32 = 6;
 const VISIBILITY_SCHEMA_VERSION: u32 = 7;
 const TERRAIN_SURFACE_SCHEMA_VERSION: u32 = 8;
 const MEASUREMENT_SCHEMA_VERSION: u32 = 9;
+pub(crate) const LAYER_EFFECT_SCHEMA_VERSION: u32 = 11;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
-const ART_PAINT_SCHEMA_VERSION: u32 = 13;
-const STROKE_SCHEMA_VERSION: u32 = 15;
+pub(crate) const ART_PAINT_SCHEMA_VERSION: u32 = 13;
+pub(crate) const STROKE_SCHEMA_VERSION: u32 = 15;
 pub const SCHEMA_VERSION: u32 = STROKE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 12–13 and 15";
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–9, 11–13 and 15";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(MEASUREMENT_SCHEMA_VERSION)).contains(&version)
-        || (u64::from(REPRESENTATION_SCHEMA_VERSION)..=u64::from(ART_PAINT_SCHEMA_VERSION))
+        || (u64::from(LAYER_EFFECT_SCHEMA_VERSION)..=u64::from(ART_PAINT_SCHEMA_VERSION))
             .contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
 }
@@ -142,21 +143,33 @@ impl FromStr for DocumentId {
     }
 }
 
+/// A recursive reader gate applies to both group trees, including disabled effects.
 fn project_reader_schema(schema: &mut schemars::Schema) {
     use serde_json::{Value, json};
-    let field = |name: &str, value: Value| json!({"type":"object","required":[name],"properties":{(name):value}});
-    let contains = |name: &str, item: Value| field(name, json!({"type":"array","contains":item}));
-    let paint = field("type", json!({"enum":["gradient","pattern"]}));
-    let appearance = json!({"anyOf":[field("fill", paint.clone()), field("stroke", field("paint", paint.clone())), contains("slots", field("paint", paint))]});
-    let node = json!({"$anchor":"paintedArt","anyOf":[field("appearance", appearance), field("kind", contains("children", json!({"$ref":"#paintedArt"})))]});
-    let art = contains("pages", contains("items", node));
-    let terrain = contains(
-        "layers",
-        json!({"$anchor":"surfaceLayer","anyOf":[
-            field("provenance", field("kind", json!({"const":"terrain_surface_v1"}))),
-            contains("children", json!({"$ref":"#surfaceLayer"}))
-        ]}),
+    // Requiring the property also matters for empty layers and absent pages.
+    let field = |name: &str, condition: Value| json!({"type": "object", "required": [name], "properties": {(name): condition}});
+    let contains =
+        |name: &str, item: Value| field(name, json!({"type": "array", "contains": item}));
+    let layer = json!({"$anchor": "effectLayer", "anyOf": [
+        field("effects", json!({"type": "array", "minItems": 1})),
+        contains("children", json!({"$ref": "#effectLayer"}))
+    ]});
+    let edge_type = field(
+        "type",
+        json!({"enum": ["inner_shadow", "inner_glow", "outer_glow"]}),
     );
+    let artwork = json!({"$anchor": "edgeArtwork", "anyOf": [
+        field("appearance", contains("effects", field("kind", edge_type))),
+        field("kind", contains("children", json!({"$ref": "#edgeArtwork"})))
+    ]});
+    let edges = json!({"$anchor": "edgeEffects", "anyOf": [
+        contains("layers", layer),
+        contains("pages", contains("items", artwork))
+    ]});
+    let surface_layer = json!({"$anchor": "surfaceLayer", "anyOf": [
+        field("provenance", json!({"type": "object", "required": ["kind"], "properties": {"kind": {"const": "terrain_surface_v1"}}})),
+        contains("children", json!({"$ref": "#surfaceLayer"}))
+    ]});
     // A geometry override can be active for a layer/frame, or held after a refresh.
     let geometry_override = field("geometry", json!({"type": "object"}));
     let representation_map = json!({"$anchor": "representationMap",
@@ -181,18 +194,39 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
         field("kind",contains("children",json!({"$ref":"#strokeDetailNode"})))
     ]});
     let detailed = contains("pages", contains("items", detailed_node));
-    let modern_art = json!({"anyOf":[{"$ref":"#complexArtwork"},{"$ref":"#detailedStrokes"}]});
-    let modern = json!({"anyOf":[has_representation, modern_art]});
-    let higher = json!({"anyOf":[contains("layers", json!({"$ref":"#surfaceLayer"})), modern]});
-    schema.insert("oneOf".into(), json!([
-        {"properties":{"schema_version":{"const":6},"measurement_policy":false},"not":{"anyOf":[{"required":["visibility"]},higher]}},
-        {"properties":{"schema_version":{"const":7},"measurement_policy":false,"visibility":{"type":"object"}},"required":["visibility"],"not":higher},
-        {"properties":{"schema_version":{"const":8},"measurement_policy":false,"visibility":{"type":"object"}},"allOf":[terrain],"not":modern},
-        {"properties":{"schema_version":{"const":9},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"required":["measurement_policy"],"not":modern},
-        {"properties":{"schema_version":{"const":12},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[representation],"not":modern_art},
-        {"properties":{"schema_version":{"const":13},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[{"$anchor":"complexArtwork","allOf":[art]}],"not":{"$ref":"#detailedStrokes"}},
-        {"properties":{"schema_version":{"const":15},"measurement_policy":{"type":"object"},"visibility":{"type":"object"}},"allOf":[{"$anchor":"detailedStrokes","allOf":[detailed]}]}
-    ]));
+    let paint = field("type", json!({"enum":["gradient","pattern"]}));
+    let appearance = json!({"anyOf":[field("fill", paint.clone()), field("stroke", field("paint", paint.clone())), contains("slots", field("paint", paint))]});
+    let node = json!({"$anchor":"paintedArt","anyOf":[field("appearance", appearance), field("kind", contains("children", json!({"$ref":"#paintedArt"})))]});
+    let art = contains("pages", contains("items", node));
+    let has_detail = json!({"$ref":"#detailedStrokes"});
+    let has_art = json!({"anyOf":[{"$ref":"#complexArtwork"}, has_detail]});
+    let after_effects = json!({"anyOf":[has_art,has_representation]});
+    let modern = json!({"anyOf":[{"$ref":"#edgeEffects"},after_effects]});
+    let surface = contains("layers", surface_layer);
+    let higher_than_visibility = json!({"anyOf": [
+        contains("layers", json!({"$ref": "#surfaceLayer"})), modern
+    ]});
+    schema.insert(
+        "oneOf".into(),
+        json!([
+            {"properties": {"schema_version": {"const": 6}, "measurement_policy": false},
+             "not": {"anyOf": [{"required": ["visibility"]}, higher_than_visibility]}},
+            {"properties": {"schema_version": {"const": 7}, "measurement_policy": false, "visibility": {"type": "object"}},
+             "required": ["visibility"], "not": higher_than_visibility},
+            {"properties": {"schema_version": {"const": 8}, "measurement_policy": false, "visibility": {"type": "object"}},
+             "allOf": [surface], "not": modern},
+            {"properties": {"schema_version": {"const": 9}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "required": ["measurement_policy"], "not": modern},
+            {"properties": {"schema_version": {"const": 11}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "allOf": [edges], "not": after_effects},
+            {"properties": {"schema_version": {"const": 12}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "allOf": [representation], "not": has_art},
+            {"properties": {"schema_version": {"const": 13}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "allOf": [{"$anchor":"complexArtwork","allOf":[art]}], "not": has_detail},
+            {"properties": {"schema_version": {"const": 15}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+             "allOf": [{"$anchor":"detailedStrokes","allOf":[detailed]}]}
+        ]),
+    );
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
@@ -496,48 +530,29 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
-        fn detailed(node: &crate::art::ArtNode) -> bool {
-            node.appearance
-                .slots()
-                .iter()
-                .any(|s| s.kind.uses_stroke_detail())
-                || matches!(&node.kind, crate::art::ArtKind::Group { children, .. } if children.iter().any(detailed))
-        }
-        let layer_minimum = self
-            .layers
+        let declarations = if self.measurement_policy.is_some() {
+            MEASUREMENT_SCHEMA_VERSION
+        } else if self.visibility.is_some() {
+            VISIBILITY_SCHEMA_VERSION
+        } else {
+            BASE_SCHEMA_VERSION
+        };
+        self.layers
             .iter()
-            .map(Layer::minimum_schema_version)
-            .max()
-            .unwrap_or(BASE_SCHEMA_VERSION);
-        layer_minimum.max(
-            if self
-                .pages
-                .iter()
-                .any(|page| page.items.iter().any(detailed))
-            {
-                STROKE_SCHEMA_VERSION
-            } else if self.pages.iter().any(|page| {
-                page.items
+            .map(Layer::required_reader)
+            .chain(
+                self.pages
                     .iter()
-                    .any(crate::art::ArtNode::contains_surface_paint)
-            }) {
-                ART_PAINT_SCHEMA_VERSION
-            } else if self.measurement_policy.is_some() {
-                MEASUREMENT_SCHEMA_VERSION
-            } else if self.visibility.is_some() {
-                VISIBILITY_SCHEMA_VERSION
-            } else {
-                BASE_SCHEMA_VERSION
-            },
-        )
+                    .flat_map(|p| p.items.iter().map(crate::art::ArtNode::appearance_reader)),
+            )
+            .fold(declarations, u32::max)
     }
 
     pub fn refresh_schema_version(&mut self) {
         self.schema_version = self.required_schema_version();
     }
 
-    /// Replace a detached capture's working layer tree while keeping its
-    /// reader requirements consistent with the included provenance.
+    /// Replace a detached capture's layer tree and retain its reader requirements.
     pub fn replace_layers(&mut self, layers: Vec<Layer>) {
         self.layers = layers;
         self.refresh_schema_version();
@@ -548,7 +563,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its visibility settings, terrain lineage and representation geometry (expected {required})",
+                "project schema version {} does not match its saved declarations, layers and artwork (expected {required})",
                 self.schema_version
             ));
         }
@@ -708,8 +723,8 @@ impl Project {
     pub fn detach(&mut self, id: LayerId) -> Option<Layer> {
         let (parent, index) = self.locate(id)?;
         let removed = self.children_of_mut(parent)?.remove(index);
-        if self.schema_version > VISIBILITY_SCHEMA_VERSION
-            && removed.minimum_schema_version() >= self.schema_version
+        if self.schema_version > BASE_SCHEMA_VERSION
+            && removed.required_reader() == self.schema_version
         {
             self.refresh_schema_version();
         }
@@ -725,11 +740,11 @@ impl Project {
         index: usize,
         layer: Layer,
     ) -> Result<(), Box<Layer>> {
-        let minimum = layer.minimum_schema_version();
+        let reader = layer.required_reader();
         match self.children_of_mut(parent) {
             Some(children) => {
                 children.insert(index.min(children.len()), layer);
-                self.schema_version = self.schema_version.max(minimum);
+                self.schema_version = self.schema_version.max(reader);
                 Ok(())
             }
             None => Err(Box::new(layer)),
@@ -832,6 +847,9 @@ pub struct Layer {
     /// see [`FeatureOverrides`]. Vector layers only. Omitted when empty.
     #[serde(default, skip_serializing_if = "FeatureOverrides::is_empty")]
     pub feature_overrides: FeatureOverrides,
+    /// Composited on the layer’s drawn features and imagery. Placed map labels draw above these effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<crate::art::Effect>,
     #[serde(flatten)]
     pub kind: LayerKind,
 }
@@ -858,6 +876,7 @@ impl Layer {
             max_scale: None,
             source: None,
             feature_overrides: FeatureOverrides::default(),
+            effects: Vec::new(),
             kind,
         }
     }
@@ -907,11 +926,14 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
-    fn minimum_schema_version(&self) -> u32 {
+    /// Highest-feature reader needed to preserve this subtree on attach or detach.
+    fn required_reader(&self) -> u32 {
         if self.feature_overrides.geometries().next().is_some() {
             return REPRESENTATION_SCHEMA_VERSION;
         }
-        let own = if matches!(
+        let own = if !self.effects.is_empty() {
+            LAYER_EFFECT_SCHEMA_VERSION
+        } else if matches!(
             self.source,
             Some(crate::LayerSource::TerrainSurfaceV1 { .. })
         ) {
@@ -922,7 +944,7 @@ impl Layer {
         self.children()
             .into_iter()
             .flatten()
-            .map(Layer::minimum_schema_version)
+            .map(Self::required_reader)
             .fold(own, u32::max)
     }
 
@@ -933,9 +955,22 @@ impl Layer {
             }
             recipe.validate()?;
         }
+        crate::art::effects::validate_layer(&self.effects)
+            .map_err(|e| format!("layer {}: {e}", self.id))?;
         self.feature_overrides
             .validate_for(&self.kind)
             .map_err(|e| format!("layer {}: {e}", self.id))?;
+        if let LayerKind::Vector { style, .. } = &self.kind {
+            for rule in &style.rules {
+                for symbol in &rule.symbol.layers {
+                    if let crate::style::SymbolLayer::Knockout(eraser) = symbol {
+                        eraser
+                            .validate(&rule.name)
+                            .map_err(|e| format!("layer {}: {e}", self.id))?;
+                    }
+                }
+            }
+        }
         match &self.kind {
             LayerKind::Terrain { document } => {
                 document
@@ -1730,5 +1765,189 @@ mod tests {
         let mut v = serde_json::to_value(&back).unwrap();
         v["pages"][0]["items"][0]["kind"] = serde_json::json!({"type": "hexagon", "r": 2});
         assert!(Project::from_json(&v.to_string()).is_err());
+    }
+    #[test]
+    fn nested_artwork_edge_effects_choose_a_reader_without_upgrading_legacy_blur() {
+        use crate::art::{
+            Appearance, ArtKind, ArtNode, Effect, EffectKind, Page, effects::EdgeLight,
+        };
+        use crate::color::ColorValue;
+        use crate::command::{AddPage, History, RemoveArt, SetArtAppearance};
+        use crate::style::Color;
+
+        let validator = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+        let verify = |project: &Project, expected| {
+            assert_eq!(project.schema_version, expected);
+            let mut json = serde_json::to_value(project).unwrap();
+            assert!(
+                validator.is_valid(&json),
+                "generated schema rejected v{expected} artwork"
+            );
+            assert_eq!(&Project::from_json(&json.to_string()).unwrap(), project);
+            json["schema_version"] = if expected == 11 { 6 } else { 11 }.into();
+            assert!(!validator.is_valid(&json));
+            assert!(Project::from_json(&json.to_string()).is_err());
+        };
+        let mut p = Project::new("Artwork");
+        let mut history = History::new();
+        let mut shore = ArtNode::new(
+            "Shore",
+            ArtKind::Rect {
+                w: 100.,
+                h: 50.,
+                corner: 0.,
+            },
+        );
+        let id = shore.id;
+        let blur = Appearance::none().with_effects(vec![Effect::new(EffectKind::blur(3.))]);
+        shore.appearance = blur.clone();
+        let group = ArtNode::new(
+            "Atlas",
+            ArtKind::Group {
+                children: vec![shore],
+                clip: None,
+                mask: None,
+            },
+        );
+        let mut page = Page::new("Coast", [200., 200.]);
+        page.items.push(group);
+        history
+            .execute(&mut p, Box::new(AddPage { page, index: None }))
+            .unwrap();
+        verify(&p, 6);
+        let glow = Effect::new(EffectKind::InnerGlow(EdgeLight {
+            size_pt: 4.,
+            choke: 0.5,
+            opacity: 0.7,
+            color: ColorValue::rgb(Color::BLACK),
+            blend: Default::default(),
+        }))
+        .with_enabled(false);
+        let next = blur.clone().with_effects(vec![glow]);
+        history
+            .execute(&mut p, Box::new(SetArtAppearance::new(id, blur, next)))
+            .unwrap();
+        verify(&p, 11);
+        history.undo(&mut p).unwrap();
+        verify(&p, 6);
+        history.redo(&mut p).unwrap();
+        verify(&p, 11);
+        history
+            .execute(&mut p, Box::new(RemoveArt::new(id)))
+            .unwrap();
+        verify(&p, 6);
+        history.undo(&mut p).unwrap();
+        verify(&p, 11);
+
+        let gradient = serde_json::from_value(serde_json::json!({
+            "type":"gradient","shape":"linear","units":"object","start":[0,0],"end":[1,1],
+            "stops":[{"offset":0,"color":"#171717"},{"offset":1,"color":"#eeeeee"}]
+        }))
+        .unwrap();
+        let before = p.art(id).unwrap().appearance.clone();
+        let after = before
+            .clone()
+            .with_fill(Some(crate::art::Paint::from_surface(gradient)));
+        history
+            .execute(&mut p, Box::new(SetArtAppearance::new(id, before, after)))
+            .unwrap();
+        verify(&p, 13);
+        history.undo(&mut p).unwrap();
+        verify(&p, 11);
+        history.redo(&mut p).unwrap();
+        verify(&p, 13);
+    }
+
+    #[test]
+    fn nested_layer_effects_choose_the_minimum_reader_through_undo_and_capture() {
+        use crate::art::{Effect, EffectKind};
+        use crate::command::{History, SetLayerEffects};
+        let validator = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+        let mut project = Project::new("Atlas");
+        let coast = Layer::group("Coast", vec![]);
+        let id = coast.id;
+        let atlas = Layer::group("Atlas", vec![coast]);
+        let atlas_id = atlas.id;
+        project.replace_layers(vec![atlas]);
+        let check = |p: &Project, expected: u32| {
+            let mut json = serde_json::to_value(p).unwrap();
+            assert_eq!(p.schema_version, expected);
+            assert!(validator.is_valid(&json));
+            assert_eq!(&Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+            for wrong in [6, 7, 8, 9, 10, 11].into_iter().filter(|v| *v != expected) {
+                json["schema_version"] = wrong.into();
+                assert!(
+                    !validator.is_valid(&json),
+                    "schema accepted version {wrong}"
+                );
+                assert!(
+                    Project::from_json(&json.to_string()).is_err(),
+                    "reader accepted {wrong}"
+                );
+            }
+        };
+        check(&project, 6);
+        let settings = VisibilitySettings::montana_atlas(project.document_id);
+        project.set_visibility(Some(settings.clone()));
+        check(&project, 7);
+        let mut history = History::new();
+        let off = Effect::new(EffectKind::blur(3.0)).with_enabled(false);
+        history
+            .execute(&mut project, Box::new(SetLayerEffects::new(id, vec![off])))
+            .unwrap();
+        check(&project, 11);
+        history.undo(&mut project).unwrap();
+        check(&project, 7);
+        history.redo(&mut project).unwrap();
+        project.set_visibility(None);
+        check(&project, 11);
+        let group = project.detach(atlas_id).unwrap();
+        check(&project, 6);
+        project.attach(None, 0, group).unwrap();
+        check(&project, 11);
+        project.set_visibility(Some(settings.clone()));
+        project.replace_layers(vec![]);
+        check(&project, 7);
+
+        let mut terrain = Layer::group("Surface", vec![]);
+        let surface_id = terrain.id;
+        terrain.source = Some(crate::LayerSource::TerrainSurfaceV1 {
+            recipe: crate::layer_source::TerrainSurfaceRecipe {
+                source_layer: LayerId::new(),
+                azimuth_deg: 315.,
+                altitude_deg: 45.,
+                z_factor: 1.,
+                fill_small_voids: false,
+                contour_interval_m: 100.,
+            },
+        });
+        let atlas = Layer::group("Relief", vec![terrain]);
+        project.attach(None, 0, atlas).unwrap();
+        check(&project, 8);
+        project.set_visibility(None);
+        check(&project, 8);
+        project.set_visibility(Some(settings));
+        let off = Effect::new(EffectKind::blur(2.)).with_enabled(false);
+        history
+            .execute(
+                &mut project,
+                Box::new(SetLayerEffects::new(surface_id, vec![off])),
+            )
+            .unwrap();
+        check(&project, 11);
+        history.undo(&mut project).unwrap();
+        check(&project, 8);
+        history.redo(&mut project).unwrap();
+        check(&project, 11);
+        let surface = project.detach(surface_id).unwrap();
+        check(&project, 7);
+        project.attach(None, 0, surface).unwrap();
+        check(&project, 11);
+        project.set_measurement_policy(Some(crate::measurement::MeasurementPolicy::default()));
+        check(&project, 11);
+        let surface = project.detach(surface_id).unwrap();
+        check(&project, 9);
+        project.attach(None, 0, surface).unwrap();
+        check(&project, 11);
     }
 }

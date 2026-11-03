@@ -666,6 +666,8 @@ pub enum ArtField {
     EffectColor,
     EffectOpacity,
     EffectRadiusPt,
+    EffectSizePt,
+    EffectChoke,
     /// A group's mask (#882): a child that is not directly in it, a map
     /// frame, the clip child, or masked groups nested too deep.
     Mask,
@@ -802,6 +804,8 @@ impl ArtField {
             ArtField::EffectColor => "color",
             ArtField::EffectOpacity => "opacity",
             ArtField::EffectRadiusPt => "radius_pt",
+            ArtField::EffectSizePt => "size_pt",
+            ArtField::EffectChoke => "choke",
             ArtField::Mask => "mask",
             ArtField::Grids => "grids",
             ArtField::ParagraphStyle => "paragraph_style",
@@ -1011,10 +1015,20 @@ impl Page {
 }
 
 impl ArtNode {
-    pub(crate) fn contains_surface_paint(&self) -> bool {
-        self.appearance.contains_surface_paint()
-            || matches!(&self.kind,
-            ArtKind::Group { children, .. } if children.iter().any(Self::contains_surface_paint))
+    pub(crate) fn has_versioned_appearance(&self) -> bool {
+        self.appearance_reader() > crate::project::BASE_SCHEMA_VERSION
+    }
+
+    pub(crate) fn appearance_reader(&self) -> u32 {
+        let own = self.appearance.required_reader();
+        if let ArtKind::Group { children, .. } = &self.kind {
+            children
+                .iter()
+                .map(Self::appearance_reader)
+                .fold(own, u32::max)
+        } else {
+            own
+        }
     }
 
     /// A visible, unlocked node of `kind` with the identity transform and no

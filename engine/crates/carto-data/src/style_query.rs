@@ -64,6 +64,7 @@ pub enum Property {
     HatchBackground,
     StrokeColor,
     StrokeWidth,
+    KnockoutWidth,
     /// Signed: points to the left of the line.
     StrokeOffset,
     MarkerSize,
@@ -128,6 +129,7 @@ impl Property {
             Property::HatchBackground => "hatch background",
             Property::StrokeColor => "stroke color",
             Property::StrokeWidth => "stroke width",
+            Property::KnockoutWidth => "knockout width",
             Property::StrokeOffset => "stroke offset",
             Property::MarkerSize => "marker size",
             Property::MarkerOffset => "marker offset",
@@ -452,6 +454,7 @@ pub fn compile_representation(
                 );
             }
             SymbolLayer::Pattern(_) => {}
+            SymbolLayer::Knockout(k) => add(i, Property::KnockoutWidth, k.width_pt.sql()),
             SymbolLayer::Stroke(s) => {
                 add(i, Property::StrokeColor, s.color.sql());
                 add(i, Property::StrokeWidth, s.width.sql());
@@ -878,6 +881,12 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                 }
                 Property::StrokeColor => SymbolLayer::Stroke(stroke(sql(text), one())),
                 Property::StrokeWidth => SymbolLayer::Stroke(stroke(black(), sql(text))),
+                Property::KnockoutWidth => {
+                    SymbolLayer::Knockout(carto_core::style::KnockoutSymbol {
+                        width_pt: sql(text),
+                        feather_pt: 0.0,
+                    })
+                }
                 Property::StrokeOffset => SymbolLayer::Stroke(StrokeSymbol {
                     offset: sql(text),
                     ..Default::default()

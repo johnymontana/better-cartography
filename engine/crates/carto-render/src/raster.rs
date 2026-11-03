@@ -678,7 +678,25 @@ fn new_surface(width: u32, height: u32) -> Result<Surface, RenderError> {
 /// raster here, Metal in [`crate::metal`]), so they produce the same picture.
 pub(crate) fn draw(canvas: &Canvas, dl: &DisplayList, background: Option<Color>) {
     canvas.clear(background.map(sk_color).unwrap_or(SkColor::TRANSPARENT));
-    draw_group(canvas, &dl.root);
+    with_matte(canvas, &dl.root, background, || {
+        draw_group(canvas, &dl.root)
+    });
+}
+
+/// The root matte sits behind erased map pixels, like a page behind a frame.
+pub(crate) fn with_matte(
+    canvas: &Canvas,
+    root: &Group,
+    background: Option<Color>,
+    draw: impl FnOnce(),
+) {
+    if background.is_some_and(|color| color.a > 0) && root.erases_backdrop() {
+        let count = canvas.save_layer(&SaveLayerRec::default());
+        draw();
+        canvas.restore_to_count(count);
+    } else {
+        draw();
+    }
 }
 
 fn draw_group(canvas: &Canvas, g: &Group) {
@@ -709,17 +727,17 @@ pub(crate) fn draw_group_with(
     // image filter (#885, `crate::effects`). The layer has no bounds: Skia
     // grows it by the filter's reach, so a tile draws the halo of what lies
     // outside it. A mask (#882) isolates its group too.
-    let isolated = g.opacity < 1.0
-        || g.blend != BlendMode::Normal
-        || g.clip.is_some()
-        || !g.effects.is_empty()
-        || g.mask.is_some();
+    let isolated = g.isolates() || g.knockout;
     // Whether the effects have a layer inside the group's, under its mask.
     let mut effects_layer = false;
     if isolated {
         let mut paint = SkPaint::default();
         paint.set_alpha_f(g.opacity.clamp(0.0, 1.0));
-        paint.set_blend_mode(sk_blend(g.blend));
+        paint.set_blend_mode(if g.knockout {
+            skia_safe::BlendMode::DstOut
+        } else {
+            sk_blend(g.blend)
+        });
         if !g.effects.is_empty() {
             // The CPU blur is sized to the device pixels it draws in; a GPU
             // canvas, or a picture being recorded (no pixels, replayed at a
@@ -1124,7 +1142,7 @@ pub(crate) fn sk_color(c: Color) -> SkColor {
     SkColor::from_argb(c.a, c.r, c.g, c.b)
 }
 
-fn sk_blend(b: BlendMode) -> SkBlend {
+pub(crate) fn sk_blend(b: BlendMode) -> SkBlend {
     match b {
         BlendMode::Normal => SkBlend::SrcOver,
         BlendMode::Multiply => SkBlend::Multiply,

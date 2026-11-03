@@ -563,6 +563,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible && !isProcessingVisible }
         if item.action == #selector(addLocatorFrame(_:)) { return canAddLocatorFrame }
         if item.action == #selector(editMapContents(_:)) { return canEditMapContents }
+        if item.action == #selector(editArtworkEffects(_:)) { return isLayoutVisible && layoutWorkspace?.model.selection.items.count == 1 }
+        if item.action == #selector(editLayerEffects(_:)) { return !isLayoutVisible && (document as? MapDocument)?.state.selectedLayerIDs.count == 1 }
         if item.action == #selector(placeImage(_:)) { return canPlaceImage }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]

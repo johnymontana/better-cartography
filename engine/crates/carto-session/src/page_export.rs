@@ -312,11 +312,24 @@ impl Session {
         id: PageId,
         include_bleed: bool,
     ) -> Result<DisplayList, SessionError> {
+        let page = self
+            .project
+            .page(id)
+            .ok_or_else(|| SessionError::PageNotFound(id.to_string()))?;
+        self.compile_export_composition(&self.project, page, include_bleed)
+    }
+
+    fn compile_export_composition(
+        &self,
+        project: &carto_core::Project,
+        page: &carto_core::art::Page,
+        include_bleed: bool,
+    ) -> Result<DisplayList, SessionError> {
         let compile = PageCompileOptions { include_bleed };
         // Map frames (#844) build their scenes as a map export does: every
         // feature, labels, the package's assets.
         let scene = self.export_scene_options();
-        let mut dl = compile_page_with(&self.project, self.db.as_ref(), id, &compile, &scene)
+        let mut dl = compile_page_with(project, self.db.as_ref(), page.id, &compile, &scene)
             .map_err(|e| match e {
                 PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
                 PageCompileError::Art {
@@ -333,7 +346,6 @@ impl Session {
                 ),
                 e @ PageCompileError::Map { .. } => SessionError::Other(e.to_string()),
             })?;
-        let page = self.project.page(id).expect("compiled above");
         self.hydrate_page_terrain(page, &mut dl)?;
         Ok(dl)
     }
@@ -426,7 +438,11 @@ impl PageExportJob {
             listener,
             cancelled,
             &mut |file, step| match (self.options.format, self.pixels) {
-                (PageExportFormat::Png, Some(size)) => self.write_png(file, size, step),
+                (PageExportFormat::Png, Some(size)) => {
+                    ensure_plain_png_destination(path)?;
+                    self.write_png(file, size, step)?;
+                    ensure_plain_png_destination(path)
+                }
                 (PageExportFormat::Png, None) => unreachable!("every PNG job has its pixel size"),
                 (PageExportFormat::Svg, _) => self.write_svg(file, step),
                 (PageExportFormat::Pdf, _) => self.write_pdf(file, step),
@@ -603,6 +619,50 @@ fn run_export_job<T>(
     publication::finish_legacy_export(handle, result, published).map(Started::New)
 }
 
+/// GDAL can prioritize an existing PAM over georeferencing embedded in the
+/// new TIFF or infer a transform and CRS for a plain PNG. Keep that metadata
+/// untouched unless the export explicitly includes its replacement.
+pub(super) fn ensure_no_pam_destination(path: &Path) -> Result<(), SessionError> {
+    let sidecar = path.with_added_extension("aux.xml");
+    if sidecar.try_exists().map_err(|error| SessionError::Write {
+        path: sidecar.clone(),
+        error,
+    })? {
+        return Err(refuse(
+            "/path",
+            format!(
+                "An existing GDAL auxiliary metadata file could change how GIS reads this image: {}. Choose another filename or move that metadata file first.",
+                sidecar.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Replacing just the pixels of a previously georeferenced PNG could silently
+/// assign a different page the old affine. Keep the files intact. A same-stem
+/// PRJ, which may be another dataset's SRS, is insufficient evidence of this.
+pub(super) fn ensure_plain_png_destination(path: &Path) -> Result<(), SessionError> {
+    ensure_no_pam_destination(path)?;
+    for extension in ["pgw", "pngw", "wld", "PGW", "PNGW", "WLD"] {
+        let sidecar = path.with_extension(extension);
+        if sidecar.try_exists().map_err(|error| SessionError::Write {
+            path: sidecar.clone(),
+            error,
+        })? {
+            return Err(refuse(
+                "/path",
+                format!(
+                    "Plain PNG would retain the existing world file {}. Choose another filename or move that world file first.",
+                    sidecar.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub mod frame_raster;
 mod pages;
 #[cfg(test)]
 mod pages_tests;

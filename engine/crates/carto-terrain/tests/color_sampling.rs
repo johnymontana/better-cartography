@@ -559,3 +559,44 @@ fn area_preserves_half_alpha_dc_without_erasing_missing_or_clipped_coverage() {
         close(value, [1. / 6., 1. / 6., 1. / 6., 1. / 3.]);
     }
 }
+
+#[test]
+fn rotated_flathead_edge_uses_exact_donor_support_without_renormalizing_missing_color() {
+    use carto_core::terrain::GridWindow;
+    // An EPSG:32100 export pixel grazes the north edge of the acquired DEM.
+    // The oracle clips the exact binary input coordinates as rational numbers,
+    // then divides each donor intersection by the original quadrilateral area.
+    let footprint = [
+        [645.7732525726276, -1.4040194285102188],
+        [647.187_425_846_754, -1.5414166604789594],
+        [647.324_823_123_278_7, -0.12724307049065828],
+        [645.9106494887809, 0.010153890183816353],
+    ];
+    let source = GridWindow {
+        x: 0,
+        y: 0,
+        width: 1000,
+        height: 100,
+    };
+    let mut sampler = make_sampler(&control());
+    for (keep, expected) in [
+        (None, 0.0002653109457653059_f64),
+        (Some(645), 0.0002597808718137413),
+        (Some(646), 0.000005530073951564626),
+        (Some(647), 0.0),
+    ] {
+        let rgba = sampler
+            .sample_area_in_bounds(footprint, source, |x, y| {
+                assert_eq!(y, 0);
+                assert!((645..647).contains(&x), "zero-area donor read at {x}");
+                Ok(keep.is_none_or(|column| column == x).then_some([1.; 4]))
+            })
+            .unwrap();
+        for component in rgba {
+            assert!(
+                (component - expected).abs() <= 2e-13 * expected,
+                "donor {keep:?} yielded {component} instead of {expected}"
+            );
+        }
+    }
+}
