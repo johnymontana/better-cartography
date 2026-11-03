@@ -55,6 +55,60 @@ impl Engine {
         self.with(|s| s.remove_page(&page_id))
     }
 
+    /// Frames and other page targets used by surviving artwork or map layers.
+    pub fn page_dependencies(&self, page_id: String) -> Result<String, EngineError> {
+        to_json!(self.with(|s| s.page_dependencies(&page_id))?)
+    }
+
+    /// Duplicate the selected page and all frame-specific drawings in one step.
+    pub fn page_duplicate_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        incarnation: String,
+        revision: u64,
+        page_id: String,
+    ) -> Result<String, EngineError> {
+        to_json!(self.with_native_edit(&admission, |s| {
+            s.check_page_snapshot(&incarnation, revision)?;
+            s.duplicate_page(&page_id, None)
+        })?)
+    }
+
+    /// Move to a zero-based final position. A stale drag cannot reorder a replacement document.
+    pub fn page_move_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        incarnation: String,
+        revision: u64,
+        page_id: String,
+        index: u32,
+    ) -> Result<bool, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            s.check_page_snapshot(&incarnation, revision)?;
+            s.move_page(&page_id, index as usize)
+        })
+    }
+
+    /// Resolve the dependencies listed when the user opened the confirmation.
+    pub fn page_remove_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        incarnation: String,
+        revision: u64,
+        page_id: String,
+        disposition_json: Option<String>,
+    ) -> Result<(), EngineError> {
+        let disposition = disposition_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_page_snapshot(&incarnation, revision)?;
+            s.remove_page_with(&page_id, disposition)
+        })
+    }
+
     /// The artwork of one page, or of every page when `page_id` is `None`,
     /// as a JSON array of `ArtRecord`.
     pub fn art_list(&self, page_id: Option<String>) -> Result<String, EngineError> {

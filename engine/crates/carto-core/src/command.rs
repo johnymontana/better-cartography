@@ -301,6 +301,16 @@ impl Transaction {
         }
     }
 
+    /// Validate the resulting page graph before publication. Transactions that
+    /// only alter unrelated facets cannot change page links.
+    fn validate_page_links(&self, project: &Project) -> Result<(), CommandError> {
+        if self.changes.document.contains(&ChangeFacet::Page) {
+            crate::art::page_links::validate_references(&project.pages)
+                .map_err(CommandError::Other)?;
+        }
+        Ok(())
+    }
+
     fn push(&mut self, cmd: Box<dyn Command>) {
         self.changes.merge(cmd.changes());
         self.writes.extend(cmd.write_targets());
@@ -398,6 +408,9 @@ impl History {
         job: Option<&CommitControl>,
         publish: impl FnOnce() -> R,
     ) -> Result<R, CommandError> {
+        if let Some(t) = &self.open {
+            t.validate_page_links(project)?;
+        }
         let record = self
             .open
             .as_ref()
@@ -775,6 +788,7 @@ impl History {
             let control = self.commit_control.clone();
             let native_control = self.native_history.clone();
             let admission = (|| {
+                t.validate_page_links(project)?;
                 let native = native_control.admit(self.native_ordering_origin())?;
                 let admission = control.as_ref().map(CommitControl::admit).transpose()?;
                 Ok((native, admission))
@@ -880,6 +894,7 @@ impl History {
             Err(CommandError::Cancelled)
         } else {
             (|| {
+                t.validate_page_links(project)?;
                 let native = native_control.admit(self.native_ordering_origin())?;
                 let admission = control.as_ref().map(CommitControl::admit).transpose()?;
                 Ok((native, admission))
@@ -3640,6 +3655,9 @@ pub use art::{
     AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, FontPatch, PagePatch, RemoveArt,
     RemovePage, SetArt, SetArtLock, SetPage,
 };
+
+mod page_lifecycle;
+pub use page_lifecycle::{MovePage, SetFrameScopes};
 
 // Stacking order of a page's artwork (#846).
 mod art_order;

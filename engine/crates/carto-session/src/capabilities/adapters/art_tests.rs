@@ -210,7 +210,7 @@ fn page_adapters_match_session_and_one_history_step() {
     assert_reads_every_argument(&mut s, "page.setup.set", args);
     // Removal: staged, then one step that takes the artwork with it.
     let (mut s, page, _) = session();
-    let args = json!({"page_id": page});
+    let args = json!({"page_id": page, "disposition":{"action":"remove"}});
     assert!(matches!(
         rule_for(find("page.tree.remove").unwrap()),
         Rule::Approve { .. }
@@ -480,4 +480,33 @@ fn page_and_art_rows_report_missing_targets_and_locks() {
         "art.node.set",
         json!({"art_id": art, "visible": false}),
     )));
+}
+
+#[test]
+fn page_lifecycle_dispatch_remaps_and_reorders() {
+    let (mut s, page, original) = session();
+    let before = state(&s);
+    let revision = s.revision();
+    let args = json!({"page_id": page, "name":"Copy"});
+    let copy = successful(s.invoke(InvokeRequest::new("page.tree.add_copy", args)));
+    let id = copy["id"].as_str().unwrap();
+    let new_art = s.art_list(Some(id)).unwrap()[0].node.id.to_string();
+    assert_ne!(original, new_art);
+    assert_eq!(s.revision(), revision + 1);
+    let report = successful(s.invoke(InvokeRequest::new(
+        "page.tree.list_dependencies",
+        json!({"page_id": page}),
+    )));
+    assert_eq!(report["dependants"], json!([]));
+    assert_eq!(report["revision"], revision + 1);
+    let moved = successful(s.invoke(InvokeRequest::new(
+        "page.tree.move",
+        json!({"page_id":id,"index":0}),
+    )));
+    assert_eq!(moved, true);
+    assert_eq!(s.page_list()[0].id.to_string(), id);
+    s.undo().unwrap();
+    assert_eq!(s.page_list()[1].id.to_string(), id);
+    s.undo().unwrap();
+    assert_eq!(state(&s), before);
 }

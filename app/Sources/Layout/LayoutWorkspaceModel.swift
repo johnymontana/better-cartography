@@ -218,18 +218,8 @@ final class LayoutWorkspaceModel {
     /// (or before, for the last) is selected.
     @discardableResult
     func removePage(_ pageID: String) -> Bool {
-        if textDraft?.pageID == pageID, !finishTextEditing() { return false }
-        let before = pages
-        guard let index = before.firstIndex(where: { $0.id == pageID }) else { return false }
-        let changed = document.performEngineEdit("Remove Page", onError: { [weak self] in self?.fail($0) }) { engine in
-            try engine.pageRemove(pageId: pageID)
-            return true
-        }
-        guard changed else { return false }
-        errorMessage = nil
-        let remaining = before.filter { $0.id != pageID }
-        select(remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id)
-        return true
+        guard let report = pageDependencies(pageID) else { return false }
+        return removePage(report, disposition: nil)
     }
 
     /// The document session now (`DocumentLifecycleControl`'s incarnation);

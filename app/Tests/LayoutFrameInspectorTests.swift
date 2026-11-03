@@ -58,6 +58,7 @@ struct LayoutFrameInspectorTests {
     /// Layout ▸ Add Map Frame is in the main menu and goes with the
     /// workspace when Settings hides it.
     @Test func theLayoutMenuOffersAddMapFrameAndHidesWithTheWorkspace() throws {
+        _ = NSApplication.shared
         let menu = MainMenu.build()
         let layout = try #require(menu.items.first { $0.submenu?.title == "Layout" })
         let add = try #require(layout.submenu?.items.first)

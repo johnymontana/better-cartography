@@ -1,0 +1,281 @@
+//! References between page items. A path label or piece of furniture targets a
+//! path or map frame; a group owns its clip and mask children directly.
+use crate::feature_override::FeatureScope;
+use crate::{Layer, LayerId, Project};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+
+use super::{ArtId, ArtKind, ArtNode, AttributionScope, Page, PageId, TextFrame, group};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageLinkKind {
+    Frame,
+    Path,
+}
+
+impl PageLinkKind {
+    pub fn accepts(self, kind: &ArtKind) -> bool {
+        matches!(
+            (self, kind),
+            (Self::Frame, ArtKind::Frame { .. }) | (Self::Path, ArtKind::Path { .. })
+        )
+    }
+}
+
+impl ArtKind {
+    pub fn page_link(&self) -> Option<(PageLinkKind, ArtId)> {
+        match self {
+            Self::Text {
+                frame: TextFrame::OnPath { path, .. },
+                ..
+            } => Some((PageLinkKind::Path, *path)),
+            Self::Attribution {
+                scope: AttributionScope::Frame { id },
+                ..
+            } => Some((PageLinkKind::Frame, *id)),
+            _ => self.linked_frame().map(|id| (PageLinkKind::Frame, id)),
+        }
+    }
+
+    /// Change only the reference, preserving the typography, ink and geometry.
+    pub fn page_link_mut(&mut self) -> Option<&mut ArtId> {
+        match self {
+            Self::ScaleBar { frame, .. }
+            | Self::Legend { frame, .. }
+            | Self::NorthArrow { frame, .. } => Some(frame),
+            Self::Attribution {
+                scope: AttributionScope::Frame { id },
+                ..
+            } => Some(id),
+            Self::Text {
+                frame: TextFrame::OnPath { path, .. },
+                ..
+            } => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Old files can contain a frame reference whose target was removed. Path text
+/// explicitly outlives its path (#851). Both remain inspectable and repairable.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct MissingPageTarget {
+    pub page: PageId,
+    pub item: ArtId,
+    pub name: String,
+    pub target: ArtId,
+    pub on_another_page: bool,
+}
+
+/// Frame and path links must terminate at a leaf of the right kind on the same
+/// page. Thus they cannot form a cycle. Mask/clip targets are direct children
+/// and are checked separately by the group validator.
+pub fn validate_references(pages: &[Page]) -> Result<Vec<MissingPageTarget>, String> {
+    let mut nodes = HashMap::new();
+    let mut links = Vec::new();
+    for page in pages {
+        for node in group::all_nodes(&page.items) {
+            nodes.insert(node.id, (page.id, node));
+            if let Some((kind, target)) = node.kind.page_link() {
+                links.push((page, node, kind, target));
+            }
+        }
+    }
+    let mut missing = Vec::new();
+    for (page, node, kind, target) in links {
+        let found = nodes.get(&target);
+        if let Some((owner, other)) = found {
+            if !kind.accepts(&other.kind) {
+                return Err(format!(
+                    "“{}” needs a {:?} on page “{}” (target {target})",
+                    node.name, kind, page.name
+                ));
+            }
+            if *owner == page.id {
+                continue;
+            }
+        }
+        // An unresolved legacy link can be inspected, retargeted or removed.
+        missing.push(MissingPageTarget {
+            page: page.id,
+            item: node.id,
+            name: node.name.clone(),
+            target,
+            on_another_page: found.is_some(),
+        });
+    }
+    Ok(missing)
+}
+
+impl Page {
+    /// Validate new links before they become part of the published graph.
+    /// A group may point to another item in the same incoming subtree.
+    pub(crate) fn check_new_links(&self, incoming: &ArtNode) -> Result<(), String> {
+        let nodes = group::all_nodes(std::slice::from_ref(incoming));
+        if nodes.iter().all(|n| n.kind.page_link().is_none()) {
+            return Ok(());
+        }
+        let targets: HashMap<_, _> = group::all_nodes(&self.items)
+            .into_iter()
+            .chain(nodes.iter().copied())
+            .map(|n| (n.id, &n.kind))
+            .collect();
+        for node in &nodes {
+            if let Some((kind, target)) = node.kind.page_link()
+                && !targets
+                    .get(&target)
+                    .is_some_and(|other| kind.accepts(other))
+            {
+                return Err(format!(
+                    "“{}” needs a {:?} on page “{}” (target {target})",
+                    node.name, kind, self.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The returned map also keys frame-scoped representation edits stored on layers.
+    pub fn duplicate_with_links(
+        &self,
+        name: String,
+    ) -> Result<(Page, BTreeMap<ArtId, ArtId>), String> {
+        let original: BTreeMap<_, _> = group::all_nodes(&self.items)
+            .into_iter()
+            .map(|n| (n.id, n))
+            .collect();
+        for n in original.values() {
+            if let Some((kind, target)) = n.kind.page_link()
+                && !original
+                    .get(&target)
+                    .is_some_and(|node| kind.accepts(&node.kind))
+            {
+                return Err(format!(
+                    "“{}” needs a {:?} on page “{}” before duplication (target {target})",
+                    n.name, kind, self.name
+                ));
+            }
+        }
+        let ids = original.keys().map(|id| (*id, ArtId::new())).collect();
+        fn rewrite(node: &mut ArtNode, ids: &BTreeMap<ArtId, ArtId>) {
+            node.id = ids[&node.id];
+            if let Some(link) = node.kind.page_link_mut() {
+                *link = ids[link];
+            }
+            if let ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } = &mut node.kind
+            {
+                if let Some(clip) = clip {
+                    *clip = ids[clip];
+                }
+                if let Some(mask) = mask {
+                    mask.by = ids[&mask.by];
+                }
+                for child in children {
+                    rewrite(child, ids);
+                }
+            }
+        }
+        // Group child references have already been checked by validate(), including
+        // their type and depth. Never index into a map supplied by the caller.
+        self.validate()?;
+        let mut copy = self.clone();
+        copy.id = PageId::new();
+        copy.name = name;
+        for item in &mut copy.items {
+            rewrite(item, &ids);
+        }
+        copy.validate()?;
+        Ok((copy, ids))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct PageDependent {
+    pub target: ArtId,
+    pub assignment: String,
+    pub target_name: String,
+    pub name: String,
+    pub artwork: Option<ArtId>,
+    pub page: Option<PageId>,
+    pub layer: Option<LayerId>,
+    pub active: usize,
+    pub held: usize,
+}
+
+pub fn all_layers(layers: &[Layer]) -> Vec<&Layer> {
+    fn visit<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
+        for layer in layers {
+            out.push(layer);
+            if let Some(children) = layer.children() {
+                visit(children, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(layers, &mut out);
+    out
+}
+
+impl Project {
+    /// Surviving artwork and layer-owned feature edits that use an item on this page.
+    pub fn page_dependants(&self, source: &Page) -> Vec<PageDependent> {
+        let removed: BTreeMap<_, _> = group::all_nodes(&source.items)
+            .into_iter()
+            .map(|n| (n.id, n))
+            .collect();
+        let mut dependants = Vec::new();
+        for other in self.pages.iter().filter(|p| p.id != source.id) {
+            for node in group::all_nodes(&other.items) {
+                if let Some((_, target)) = node.kind.page_link()
+                    && removed.contains_key(&target)
+                {
+                    dependants.push(PageDependent {
+                        target,
+                        assignment: format!("{target}@{}", other.id),
+                        target_name: removed[&target].name.clone(),
+                        name: node.name.clone(),
+                        artwork: Some(node.id),
+                        page: Some(other.id),
+                        layer: None,
+                        active: 0,
+                        held: 0,
+                    });
+                }
+            }
+        }
+        for layer in all_layers(&self.layers) {
+            let o = &layer.feature_overrides;
+            let mut counts = BTreeMap::<ArtId, (usize, usize)>::new();
+            for (id, values) in &o.frames {
+                if removed.contains_key(id) && !values.is_empty() {
+                    counts.entry(*id).or_default().0 = values.len();
+                }
+            }
+            for c in &o.conflicts {
+                if let FeatureScope::Frame(id) = c.scope
+                    && removed.contains_key(&id)
+                {
+                    counts.entry(id).or_default().1 += 1;
+                }
+            }
+            for (target, (active, held)) in counts {
+                dependants.push(PageDependent {
+                    target,
+                    target_name: removed[&target].name.clone(),
+                    name: layer.name.clone(),
+                    artwork: None,
+                    page: None,
+                    assignment: target.to_string(),
+                    layer: Some(layer.id),
+                    active,
+                    held,
+                });
+            }
+        }
+        dependants
+    }
+}
