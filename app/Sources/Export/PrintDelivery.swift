@@ -57,6 +57,7 @@ struct PagePrintKey: Equatable {
     let preset: String?
     let choices: PageExportChoices
     let documentRevision: UInt64
+    let pageGeneration: Int
 }
 
 @MainActor @Observable
@@ -87,10 +88,10 @@ final class PagePrintReview {
         } catch { self.error = ExportRunner.message(of: error) }
     }
     func current(_ choices: PageExportChoices) -> PagePrintKey {
-        // Repainting at the same revision cannot change the printed content.
-        // Reading the observed revision still schedules the sheet after an edit.
+        // Linked artwork observations can change preflight at the same revision.
         let revision = document.map { UInt64(clamping: $0.state.revision) } ?? engine.revision()
-        return PagePrintKey(preset: selected, choices: choices, documentRevision: revision)
+        return PagePrintKey(preset: selected, choices: choices, documentRevision: revision,
+                            pageGeneration: document?.state.pageGeneration ?? 0)
     }
     var chosen: PageNamedPrintSettings? { names.first { $0.name == selected } }
 
@@ -135,14 +136,15 @@ final class PagePrintReview {
     }
 
     func accept(_ row: Int, at wanted: PagePrintKey) {
-        guard wanted == key, let raw else { return }
+        guard wanted == key, wanted == current(wanted.choices), let raw else { return }
         do {
             let next = try engine.acceptPrintWarning(owner: owner, reviewJson: raw, row: UInt32(row))
             report = try JSONDecoder().decode(PagePrintReport.self, from: Data(next.utf8)); self.raw = next; error = nil
         } catch { self.error = ExportRunner.message(of: error) }
     }
     func apply(_ row: Int, _ choice: Int, at wanted: PagePrintKey) async {
-        guard wanted == key, let document, let raw, let report, !document.hasRegisteredDrafts,
+        guard wanted == key, wanted == current(wanted.choices),
+              let document, let raw, let report, !document.hasRegisteredDrafts,
               report.preflight.findings.indices.contains(row), report.preflight.findings[row].remedies.indices.contains(choice)
         else { return }
         let engine = self.engine
@@ -153,7 +155,8 @@ final class PagePrintReview {
             let remedy = try await Task.detached(priority: .userInitiated) {
                 try engine.preflightPrepareRemedy(reportJson: json, row: UInt32(row), choice: UInt32(choice))
             }.value
-            guard self.raw == raw, wanted == key, !document.hasRegisteredDrafts else { return }
+            guard self.raw == raw, wanted == key, wanted == current(wanted.choices),
+                  !document.hasRegisteredDrafts else { return }
             let label = report.preflight.findings[row].remedies[choice].title
             document.performScopedEngineEdit(label, expectedHistory: owner, onError: { self.error = ExportRunner.message(of: $0) }) { engine, admission in
                 try engine.preflightApplyRemedy(admission: admission, remedy: remedy)

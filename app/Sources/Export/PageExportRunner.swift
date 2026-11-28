@@ -135,6 +135,11 @@ final class PageExportRunner {
         case finished(files: [URL], warnings: [String])
     }
 
+    enum DestinationAdmission: Equatable {
+        case geographic(PagePrintKey)
+        case reviewed(PagePrintKey, String)
+    }
+
     /// The highest PNG resolution, as the engine's `MAX_PAGE_EXPORT_DPI`.
     static let maximumDPI = 2400.0
     /// The resolution of a PDF's terrain and raster images, as the engine's
@@ -148,7 +153,13 @@ final class PageExportRunner {
     let review: PagePrintReview
     var activeFormat: PageExportFormat { review.chosen.flatMap { PageExportFormat(rawValue: $0.preset.format) } ?? choices.format }
     var usesGeographicExport: Bool { review.selected == nil && choices.isGeographic }
-    var canExport: Bool { usesGeographicExport ? problem == nil : readyForReviewedExport }
+    var canExport: Bool { !checkingDestination && destinationAdmission != nil }
+    var destinationAdmission: DestinationAdmission? {
+        let key = review.current(choices)
+        if usesGeographicExport { return problem == nil ? .geographic(key) : nil }
+        guard readyForReviewedExport, let raw = review.raw else { return nil }
+        return .reviewed(key, raw)
+    }
     var readyForReviewedExport: Bool {
         guard let shown = review.report, review.key == review.current(choices), !review.loading,
               !review.owner.isClosed(), shown.preflight.revision == engine.revision() else { return false }
@@ -180,6 +191,7 @@ final class PageExportRunner {
     /// Whether the current operation's prepare returned: a failure after it
     /// with Cancel requested is the cancel; one before it is a refusal.
     @ObservationIgnored private var operationPrepared = false
+    private var checkingDestination = false
     @ObservationIgnored private var isDismissed = false
     /// The sheet, which hosts the save panel and is dismissed by Done.
     @ObservationIgnored weak var host: NSViewController?
@@ -222,8 +234,7 @@ final class PageExportRunner {
 
     /// Check the pages, ask where to save, then run the export.
     func chooseDestinationAndExport() {
-        guard !isDismissed, !isRunning else { return }
-        guard canExport else { return }
+        guard !isDismissed, !isRunning, !checkingDestination, let admission = destinationAdmission else { return }
         let format = activeFormat
         let panel = NSSavePanel()
         panel.title = "Export \(format.title)"
@@ -232,7 +243,8 @@ final class PageExportRunner {
         panel.canCreateDirectories = true
         if let directory { panel.directoryURL = directory }
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            self?.destinationChosen(response == .OK ? panel.url : nil)
+            let url = response == .OK ? panel.url : nil
+            Task { await self?.destinationChosen(url, admission: admission) }
         }
         if let window = host?.view.window {
             panel.beginSheetModal(for: window, completionHandler: completion)
@@ -243,9 +255,19 @@ final class PageExportRunner {
 
     /// A cancelled save panel leaves the sheet usable; a late completion
     /// from a dismissed sheet starts nothing.
-    func destinationChosen(_ url: URL?) {
-        guard !isDismissed, let url else { return }
-        run(to: url)
+    func destinationChosen(_ url: URL?, admission: DestinationAdmission) async {
+        guard !isDismissed, !isRunning, !checkingDestination, let url else { return }
+        checkingDestination = true
+        defer { checkingDestination = false }
+        do {
+            if case .reviewed = admission, let document = review.document {
+                try await document.linkedImages.refresh(force: true)
+            }
+            run(to: url, confirming: admission)
+        } catch {
+            guard !isDismissed else { return }
+            phase = .editing(message: ExportRunner.message(of: error))
+        }
     }
 
     /// The pages' ids after the preflight, or `nil` with the reason shown.
@@ -277,7 +299,7 @@ final class PageExportRunner {
         return ids
     }
 
-    func run(to url: URL) {
+    func run(to url: URL, confirming admission: DestinationAdmission? = nil) {
         guard !isDismissed, !isRunning else { return }
         let choices = self.choices
         let name = review.selected ?? ""
@@ -285,6 +307,12 @@ final class PageExportRunner {
         let geographic: FrameRasterRequest?
         do {
             try preflight()
+            // A delayed save panel must use the review that opened it, even
+            // when the currently displayed report was cleared or replaced.
+            if let admission, admission != destinationAdmission {
+                phase = .editing(message: "The export review changed. Review it again before exporting.")
+                return
+            }
             if usesGeographicExport {
                 guard let ids = validatedPages() else { return }
                 guard let basis = frameBasis else {

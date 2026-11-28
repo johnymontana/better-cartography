@@ -576,8 +576,11 @@ fn run_export_job<T>(
         JobTicket::Existing(record) => return Ok(Started::Existing(record)),
     };
     handle.start_unless_cancelled(cancelled)?;
-    let stopped =
-        || handle.cancel_requested() || agent.is_some_and(publication::AgentExportBinding::stopped);
+    let stopped = || {
+        handle.cancel_requested()
+            || agent.is_some_and(publication::AgentExportBinding::stopped)
+            || cancelled()
+    };
     let mut published = None;
     let result = (|| {
         if stopped() {
@@ -589,6 +592,20 @@ fn run_export_job<T>(
                 path: path.to_path_buf(),
                 error,
             })?;
+        // Observe both destinations before doing any work. A concurrent
+        // create or replacement must be refused at publication.
+        let manifest = review
+            .map(|review| -> Result<_, SessionError> {
+                let companion =
+                    staging
+                        .companion(crate::manifest_path(path)?)
+                        .map_err(|error| SessionError::Write {
+                            path: path.to_path_buf(),
+                            error,
+                        })?;
+                Ok((review, companion))
+            })
+            .transpose()?;
         let mut step = |p: ExportProgress| {
             handle.progress(
                 "page",
@@ -598,13 +615,7 @@ fn run_export_job<T>(
             listener(p) && !stopped()
         };
         write(staging.main(), &mut step)?;
-        if let Some(review) = review {
-            let companion = staging
-                .companion(crate::manifest_path(path)?)
-                .map_err(|error| SessionError::Write {
-                    path: path.to_path_buf(),
-                    error,
-                })?;
+        if let Some((review, companion)) = manifest {
             crate::print_delivery::write_manifest(
                 review,
                 path,

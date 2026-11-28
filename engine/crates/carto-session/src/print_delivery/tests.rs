@@ -153,6 +153,80 @@ fn print_preset_stale_reviews_resources_and_cancel_preserve_both_files() {
 }
 
 #[test]
+fn print_preset_caller_cancel_during_manifest_keeps_the_previous_pair() {
+    use std::cell::Cell;
+
+    let s = pages();
+    let job = s.prepare_reviewed_export("Multipage PDF", None).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("print.pdf");
+    let manifest = manifest_path(&out).unwrap();
+    fs::write(&out, b"existing PDF").unwrap();
+    fs::write(&manifest, b"existing manifest").unwrap();
+    let last_write = Cell::new(false);
+    let final_polls = Cell::new(0);
+    let stopped = || {
+        if !last_write.get() {
+            return false;
+        }
+        // The first poll allows the final file-write progress step to
+        // complete. Cancel at the first poll while hashing the artifact.
+        final_polls.set(final_polls.get() + 1);
+        final_polls.get() == 2
+    };
+    let result = job.run(
+        &s.jobs(),
+        JobRequest::default(),
+        &out,
+        &mut |progress| {
+            last_write.set(progress.done_rows == progress.total_rows);
+            true
+        },
+        &stopped,
+    );
+    assert!(matches!(result, Err(SessionError::Cancelled)));
+    assert_eq!(final_polls.get(), 2);
+    assert_eq!(fs::read(&out).unwrap(), b"existing PDF");
+    assert_eq!(fs::read(&manifest).unwrap(), b"existing manifest");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn print_preset_refuses_a_concurrent_manifest_create_or_replacement() {
+    let s = pages();
+    let job = s.prepare_reviewed_export("Multipage PDF", None).unwrap();
+    for had_manifest in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path().join("print.pdf");
+        let manifest = manifest_path(&out).unwrap();
+        let concurrent = temp.path().join("new-manifest");
+        fs::write(&out, b"existing PDF").unwrap();
+        if had_manifest {
+            fs::write(&manifest, b"existing manifest").unwrap();
+        }
+        fs::write(&concurrent, b"another writer's manifest").unwrap();
+        let mut raced = false;
+        let result = job.run(
+            &s.jobs(),
+            JobRequest::default(),
+            &out,
+            &mut |_| {
+                if !raced {
+                    fs::rename(&concurrent, &manifest).unwrap();
+                    raced = true;
+                }
+                true
+            },
+            &|| false,
+        );
+        assert!(raced && result.is_err());
+        assert_eq!(fs::read(&out).unwrap(), b"existing PDF");
+        assert_eq!(fs::read(&manifest).unwrap(), b"another writer's manifest");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+}
+
+#[test]
 fn print_preset_requires_actual_press_condition_even_when_asset_named_fogra39() {
     let mut s = pages();
     // A display ICC renamed "FOGRA39" still describes a display, not a press.

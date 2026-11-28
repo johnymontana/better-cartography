@@ -125,7 +125,8 @@ struct PageExportRunnerTests {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("reviewed.pdf")
-        form.run(to: file)
+        let admission = try #require(form.destinationAdmission)
+        await form.destinationChosen(file, admission: admission)
         try await settle(form)
         let companion = folder.appendingPathComponent("reviewed.pdf.manifest.json")
         let manifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: companion)) as? [String: Any])
@@ -138,6 +139,35 @@ struct PageExportRunnerTests {
             _ = try engine.prepareReviewedPrint(owner: form.review.owner, name: "Multipage PDF",
                                                 reviewJson: form.review.raw, draftJson: nil)
         }
+    }
+
+    @Test func aLateSavePanelCannotExportAnUnreviewedRevision() async throws {
+        let engine = try engineWithTwoPages()
+        let form = runner(engine)
+        form.review.selected = "Multipage PDF"
+        await form.review.read(form.review.current(form.choices))
+        let admission = try #require(form.destinationAdmission)
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("reviewed.pdf")
+
+        _ = try engine.pageAdd(specJson: #"{"size_pt":[300,300],"name":"New revision"}"#)
+        let updated = form.review.current(form.choices)
+        let refresh = Task { await form.review.read(updated) }
+        defer { refresh.cancel() }
+        for _ in 0..<50 where !form.review.loading { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(form.review.loading && form.review.raw == nil)
+        await form.destinationChosen(file, admission: admission)
+        #expect(!form.isRunning)
+        #expect(message(form)?.contains("export review changed") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+
+        await refresh.value
+        try #require(form.readyForReviewedExport)
+        await form.destinationChosen(file, admission: admission)
+        #expect(!form.isRunning)
+        #expect(message(form)?.contains("export review changed") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test func georeferencedExportDistinguishesAFrameFromItsCompletePage() async throws {
