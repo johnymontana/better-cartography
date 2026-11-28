@@ -167,15 +167,15 @@ enum MainMenu {
     private static func layoutMenu() -> NSMenuItem {
         let m = NSMenu(title: "Layout")
         m.addItem(withTitle: "Add Map Frame", action: #selector(MapWindowController.addMapFrame(_:)), keyEquivalent: "")
-        m.addItem(withTitle: "Insert Osborne Fire Finder…", action: #selector(MapWindowController.insertFireFinder(_:)), keyEquivalent: "")
-        m.addItem(withTitle: "Transform and Align Selection…", action: #selector(MapWindowController.transformAndAlignArtwork(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Locator Frame", action: #selector(MapWindowController.addLocatorFrame(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Legend", action: #selector(MapWindowController.addLegend(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Edit Map Contents", action: #selector(MapWindowController.editMapContents(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Insert Osborne Fire Finder…", action: #selector(MapWindowController.insertFireFinder(_:)), keyEquivalent: "")
         // #855: ⇧⌘G is Go to Place… on the map, which Layout disables.
         m.addItem(.separator())
         m.addItem(withTitle: "Group", action: #selector(MapWindowController.groupLayoutItems(_:)), keyEquivalent: "g")
         m.addItem(withTitle: "Ungroup", action: #selector(MapWindowController.ungroupLayoutItems(_:)), keyEquivalent: "G")
+        m.addItem(withTitle: "Transform and Align Selection…", action: #selector(MapWindowController.transformAndAlignArtwork(_:)), keyEquivalent: "")
         m.addItem(.separator()); m.addItem(withTitle: "Export…", action: #selector(MapWindowController.exportPages(_:)), keyEquivalent: "e")
         m.addItem(withTitle: "Artwork Effects…", action: #selector(MapWindowController.editArtworkEffects(_:)), keyEquivalent: "")
         m.addItem(.separator())
