@@ -31,13 +31,7 @@ use serde::Serialize;
 
 use crate::{Session, SessionError, ValidationProblem};
 
-/// The PDF/X standard a PDF is written to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PdfxStandard {
-    /// ISO 15930-7:2010 PDF/X-4, the output profile embedded.
-    X4,
-}
+pub use carto_core::print_preset::PdfxStandard;
 
 /// A request for a PDF/X export: the standard, and the output intent's
 /// profile reference (`asset:<name>.icc`); the document's working CMYK

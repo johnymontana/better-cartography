@@ -126,40 +126,7 @@ pub use pdfx::{
 pub(crate) use text::embeddability;
 pub use text::{FontRefusal, FontRefusalReason};
 
-/// What a PDF does with text's fonts (#862; see the module documentation).
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum FontPolicy {
-    /// Embed subsets of the fonts, the text searchable and copyable.
-    #[default]
-    Embed,
-    /// Fill the glyphs' outlines as paths: no font in the file.
-    OutlineAll,
-    /// Refuse text that is not set as asked: a substituted family, a
-    /// character no installed font has, or a font that cannot be embedded.
-    Refuse,
-}
-
-impl FontPolicy {
-    /// `embed`, `outline_all` or `refuse`.
-    pub fn name(self) -> &'static str {
-        match self {
-            FontPolicy::Embed => "embed",
-            FontPolicy::OutlineAll => "outline_all",
-            FontPolicy::Refuse => "refuse",
-        }
-    }
-}
+pub use carto_core::print_preset::FontPolicy;
 
 /// The page a display list is written on, all in the list's y-down page
 /// space whose origin is the exported box's top-left corner.

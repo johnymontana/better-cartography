@@ -230,7 +230,7 @@ pub struct AttributionRegeneration {
 #[derive(Debug, Default)]
 pub(crate) struct Collected {
     pub(crate) credits: Vec<String>,
-    sources: Vec<AttributionSource>,
+    pub(crate) sources: Vec<AttributionSource>,
     pub(crate) diagnostics: Vec<AttributionDiagnostic>,
 }
 

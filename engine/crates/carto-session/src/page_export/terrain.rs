@@ -59,7 +59,7 @@ use crate::{Session, SessionError};
 
 /// The resolution, in dots per inch of the page, at which a map frame's
 /// terrain is rendered for export.
-pub const PAGE_TERRAIN_DPI: f64 = 300.0;
+pub use carto_core::print_preset::PAGE_TERRAIN_DPI;
 /// The most pixels one frame's terrain image has: the terrain renderer's
 /// limit for one output grid.
 pub const MAX_FRAME_TERRAIN_PIXELS: u64 = 16_777_216;

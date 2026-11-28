@@ -3618,6 +3618,7 @@ mod art_frame_override;
 // Placed images on pages, as JSON text (#874).
 mod art_image;
 mod page_export;
+mod print_delivery;
 
 // The Layout canvas draws a page through the Metal renderer (#843).
 mod page_canvas;

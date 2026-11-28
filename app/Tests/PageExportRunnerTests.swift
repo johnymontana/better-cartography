@@ -77,9 +77,12 @@ struct PageExportRunnerTests {
         guard case let .finished(files, _) = first.phase else {
             Issue.record("expected a result, got \(first.phase)"); return
         }
-        #expect(files.map(\.lastPathComponent) == ["out.pdf"])
+        #expect(files.map(\.lastPathComponent) == ["out.pdf", "out.pdf.manifest.json"])
         #expect(try Data(contentsOf: url).starts(with: Data("%PDF-".utf8)))
 
+        let manifestURL = folder.appendingPathComponent("out.pdf.manifest.json")
+        let manifest = try Data(contentsOf: manifestURL)
+        #expect(String(decoding: manifest, as: UTF8.self).contains("sha256"))
         try Data("prior".utf8).write(to: url)
         let second = runner(engine)
         second.run(to: url)
@@ -88,7 +91,53 @@ struct PageExportRunnerTests {
         #expect(message(second) == "The export was cancelled; nothing was written and an existing file was preserved.")
         #expect(try Data(contentsOf: url) == Data("prior".utf8))
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        #expect(left == ["out.pdf"])
+        #expect(left.sorted() == ["out.pdf", "out.pdf.manifest.json"])
+        #expect(try Data(contentsOf: manifestURL) == manifest)
+    }
+
+    @Test func aSavedPrintPresetAcceptsOneWarningAndRechecksDocumentIdentity() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let layout = LayoutWorkspaceModel(document: document)
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        let page = try #require(layout.addPage(.a4, landscape: false))
+        let added = document.performEngineEdit("Add overset note") { engine in
+            _ = try engine.artAddText(pageId: page.id, specJson: #"{"at_pt":[36,45],"content":"First line\nMore text\nMore text","font":{"family":"Helvetica","size_pt":12},"frame":{"type":"area","w":180,"h":16}}"#)
+            return true
+        }
+        manager.endUndoGrouping()
+        #expect(added)
+        let form = runner(engine)
+        form.review.document = document
+        form.review.selected = "Multipage PDF"
+        let shown = form.review.current(form.choices)
+        document.changed()
+        #expect(form.review.current(form.choices) == shown)
+        await form.review.read(shown)
+        let report = try #require(form.review.report, "Review unavailable: \(form.review.error ?? "the displayed document changed")")
+        let row = try #require(report.preflight.findings.firstIndex { $0.code == "TXT-01" }, "Actual findings: \(report.preflight.findings.map(\.code))")
+        #expect(!form.readyForReviewedExport)
+        form.review.accept(row, at: shown)
+        #expect(form.readyForReviewedExport)
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("reviewed.pdf")
+        form.run(to: file)
+        try await settle(form)
+        let companion = folder.appendingPathComponent("reviewed.pdf.manifest.json")
+        let manifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: companion)) as? [String: Any])
+        let receipts = try #require(manifest["accepted_warnings"] as? [[String: Any]])
+        #expect(receipts.map { $0["code"] as? String } == ["TXT-01"])
+        let original = try engine.projectJson()
+        try engine.loadProjectJson(json: original)
+        #expect(!form.readyForReviewedExport)
+        #expect(throws: (any Error).self) {
+            _ = try engine.prepareReviewedPrint(owner: form.review.owner, name: "Multipage PDF",
+                                                reviewJson: form.review.raw, draftJson: nil)
+        }
     }
 
     @Test func georeferencedExportDistinguishesAFrameFromItsCompletePage() async throws {

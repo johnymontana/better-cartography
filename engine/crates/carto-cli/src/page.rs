@@ -124,7 +124,7 @@ pub(crate) enum PageAction {
     Export {
         package: PathBuf,
         /// A 1-based page number or a page id.
-        #[arg(long, conflicts_with = "pages", required_unless_present_any = ["pages", "frame"])]
+        #[arg(long, conflicts_with = "pages", required_unless_present_any = ["pages", "frame", "preset"])]
         page: Option<String>,
         /// Export this frame alone, in its box axes, excluding the page and its other artwork.
         #[arg(long, conflicts_with = "pages")]
@@ -137,6 +137,12 @@ pub(crate) enum PageAction {
         /// file's order. `--out` must be a `.pdf`.
         #[arg(long)]
         pages: Option<String>,
+        /// Use the reviewed settings and pages in this named preset.
+        #[arg(long, conflicts_with_all = ["pages", "page", "dpi", "bleed", "fonts", "pdfx", "output_intent", "svg_unit", "frame", "world_file"])]
+        preset: Option<String>,
+        /// A review returned by page preset review, with individually accepted warnings.
+        #[arg(long, requires = "preset")]
+        review: Option<PathBuf>,
         /// The file to write: `.png`, `.svg` or `.pdf`.
         #[arg(long, short)]
         out: PathBuf,
@@ -177,6 +183,9 @@ pub(crate) enum PageAction {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect, review, and store document export presets.
+    #[command(subcommand)]
+    Preset(crate::print_delivery::PresetAction),
     /// Attribution blocks (#884): the credits of the sources on the page.
     #[command(subcommand)]
     Attribution(crate::page_attribution::AttributionAction),
@@ -376,6 +385,7 @@ fn page_line(p: &PageSummary) -> String {
 
 pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
     match action {
+        PageAction::Preset(action) => return crate::print_delivery::run(action, events),
         PageAction::Attribution(action) => return crate::page_attribution::run(action, events),
         PageAction::Add {
             package,
@@ -518,6 +528,8 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             pages,
             frame,
             world_file,
+            preset,
+            review,
             out,
             dpi,
             bleed,
@@ -528,6 +540,16 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             idempotency_key,
             json,
         } => {
+            if let Some(name) = preset {
+                return crate::print_delivery::export(
+                    &package,
+                    &name,
+                    review.as_deref(),
+                    &out,
+                    idempotency_key,
+                    json,
+                );
+            }
             let extension = out
                 .extension()
                 .and_then(|ext| ext.to_str())

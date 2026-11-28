@@ -12545,6 +12545,234 @@
       }
     },
     {
+      "id": "export.preset.check",
+      "version": 1,
+      "domain": "export",
+      "kind": "inspect",
+      "summary": "Prepare a print review of the exact preset, page order, revision, resources, attribution and preflight findings. Review decisions are returned to the caller.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact name of the document preset or built-in template."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/PrintReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#903",
+      "tests": [
+        "export_preset_adapters_store_review_and_publish_one_manifest"
+      ],
+      "bindings": {
+        "session": [
+          "Session.review_export_preset",
+          "Session.review_draft_export"
+        ],
+        "ffi": [
+          "Engine.inspect_print_preset",
+          "Engine.accept_print_warning"
+        ],
+        "cli": [
+          "page preset review",
+          "page preset accept"
+        ],
+        "native": [
+          "PrintDeliveryPanel"
+        ]
+      }
+    },
+    {
+      "id": "export.preset.list",
+      "version": 1,
+      "domain": "export",
+      "kind": "inspect",
+      "summary": "List document export presets and built-in templates, with resolved settings and whether each is saved.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "art.schema.json#/$defs/NamedExportPreset"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#903",
+      "tests": [
+        "export_preset_adapters_store_review_and_publish_one_manifest"
+      ],
+      "bindings": {
+        "session": [
+          "Session.export_preset_list"
+        ],
+        "ffi": [
+          "Engine.export_preset_list"
+        ],
+        "cli": [
+          "page preset list"
+        ],
+        "native": [
+          "PrintDeliveryPanel"
+        ]
+      }
+    },
+    {
+      "id": "export.preset.run",
+      "version": 1,
+      "domain": "export",
+      "kind": "job",
+      "summary": "Revalidate a reviewed export, reject open errors, stale resources or unaccepted warnings, then publish the selected pages and a companion manifest with their source, resource and artifact hashes. Both absolute destinations must be explicit.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact name of the document preset or built-in template."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute destination with the preset's extension."
+        },
+        {
+          "name": "manifest_path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The exact destination with .manifest.json appended."
+        },
+        {
+          "name": "review",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/PrintReview",
+          "unit": "none",
+          "required": false,
+          "doc": "The review carrying the operator's accepted warnings. Absent only for a clean report."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ReviewedPrintResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#903",
+      "tests": [
+        "export_preset_adapters_store_review_and_publish_one_manifest"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_reviewed_export",
+          "Session.prepare_reviewed_draft",
+          "manifest_path"
+        ],
+        "ffi": [
+          "Engine.prepare_reviewed_print",
+          "ReviewedPrintJob.run"
+        ],
+        "cli": [
+          "page export"
+        ],
+        "native": [
+          "PageExportRunner"
+        ]
+      }
+    },
+    {
+      "id": "export.preset.set",
+      "version": 1,
+      "domain": "export",
+      "kind": "action",
+      "summary": "Store a complete reusable print preset as one revision-checked undoable edit. Omit the settings to remove a saved preset and restore any built-in default.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact name of the document preset or built-in template."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Document revision observed before editing."
+        },
+        {
+          "name": "preset",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ExportPreset",
+          "unit": "none",
+          "required": false,
+          "doc": "A complete ExportPreset. Omit to remove the stored settings."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#903",
+      "tests": [
+        "export_preset_adapters_store_review_and_publish_one_manifest"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_export_preset"
+        ],
+        "ffi": [
+          "Engine.set_export_preset"
+        ],
+        "cli": [
+          "page preset set",
+          "page preset remove"
+        ],
+        "native": [
+          "PrintDeliveryPanel"
+        ]
+      }
+    },
+    {
       "id": "export.raster.run",
       "version": 1,
       "domain": "export",

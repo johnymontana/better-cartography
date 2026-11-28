@@ -13,7 +13,7 @@ struct PageExportSheet: View {
             header
             switch runner.phase {
             case let .editing(message):
-                PageExportForm(runner: runner)
+                PrintDeliveryPanel(runner: runner)
                 if let message {
                     TerrainDiagnosticsView(messages: [message], maximumHeight: 140)
                 }
@@ -56,7 +56,7 @@ struct PageExportSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button("Export…") { runner.chooseDestinationAndExport() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(runner.problem != nil)
+                .disabled(!runner.canExport)
         }
     }
 
@@ -83,7 +83,7 @@ struct PageExportSheet: View {
 
 /// The choices of the current format; rows that do not apply to it are
 /// left out.
-private struct PageExportForm: View {
+struct PageExportForm: View {
     @Bindable var runner: PageExportRunner
 
     private var format: PageExportFormat { runner.choices.format }
@@ -118,6 +118,20 @@ private struct PageExportForm: View {
                         Text("\(PageExportRunner.pdfImageDPI) ppi").monospacedDigit().foregroundStyle(.secondary)
                     }
                     .help("Terrain and raster images in the PDF are drawn at \(PageExportRunner.pdfImageDPI) ppi; text and vectors stay vector")
+                }
+                if format == .pdf {
+                    Toggle("PDF/X-4", isOn: $runner.choices.pdfx)
+                    if runner.choices.pdfx {
+                        Picker("Press profile", selection: $runner.choices.profile) {
+                            Text("Document CMYK").tag("document_cmyk")
+                            Text("Require FOGRA39").tag("fogra39")
+                            Text("Named ICC").tag("named")
+                        }
+                        if runner.choices.profile == "named" { TextField("Profile reference", text: $runner.choices.icc) }
+                    }
+                    Picker("Fonts", selection: $runner.choices.fonts) {
+                        Text("Embed").tag("embed"); Text("Outline").tag("outline_all"); Text("Refuse substitutions").tag("refuse")
+                    }
                 }
                 if !runner.choices.isRaster || runner.choices.frameID == nil {
                     Toggle("Include bleed", isOn: $runner.choices.includeBleed)

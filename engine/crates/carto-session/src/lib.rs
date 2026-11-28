@@ -12088,6 +12088,11 @@ pub use page_export::{
     ExportedPage, PAGE_TERRAIN_DPI, PagesExport, PagesExportJob, PagesExportOptions,
 };
 // PDF/X-4 export options (#899).
+mod print_delivery;
+pub use print_delivery::{
+    NamedExportPreset, PageCredits, PreparedPrintExport, PrintResource, PrintReview,
+    ReviewedPrintResult, manifest_path,
+};
 mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
