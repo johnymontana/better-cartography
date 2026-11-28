@@ -6,7 +6,7 @@
 //! tolerances (M5-03); `--no-clip` keeps what the mask does not cover;
 //! `carto art mask release` restores the unmasked pages exactly; cyclic and
 //! other refused edits leave `project.json` byte-identical; and PDF export
-//! of the masked page is refused naming #900.
+//! of the masked page carries its soft mask.
 use std::path::Path;
 use std::process::Command;
 
@@ -233,17 +233,10 @@ fn mask_make_exports_faded_png_and_svg_and_release_restores() {
     assert!(!body.contains("fill=\"#aaaaaa\""), "{text}");
     svg_matches_png(&svg, &png);
 
-    // PDF export is refused until #900, writing nothing.
     let pdf = dir.path().join("p.pdf");
-    let error = refused(
-        p,
-        &["page", "export", p, "--page", "1", "--out", path(&pdf)],
-    );
-    assert!(
-        error.contains("opacity and luminance masks in PDF arrive with #900"),
-        "{error}"
-    );
-    assert!(!pdf.exists());
+    carto(&["page", "export", p, "--page", "1", "--out", path(&pdf)]);
+    let bytes = std::fs::read(&pdf).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("/SMask"));
 
     // Inverted: the black band keeps red, the white one hides it.
     let set = carto(&["art", "mask", "set", p, &g, "--invert"]);

@@ -36,6 +36,7 @@ fn written(dl: &DisplayList, size: [f64; 2]) -> String {
             title: None,
             compress: false,
             fonts: FontPolicy::Embed,
+            effect_dpi: 300.,
         },
     )
     .unwrap();

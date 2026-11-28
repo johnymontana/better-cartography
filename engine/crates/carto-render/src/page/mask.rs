@@ -29,7 +29,7 @@ pub fn group_clip(children: &[ArtNode], clip: Option<ArtId>) -> Option<Path> {
 /// Raster and Metal draw the group's content into a layer, then the mask
 /// into a second layer composited onto it with `DstIn` through a colour
 /// filter (luminance, inverted on request); SVG writes a `<mask>`; the PDF
-/// writer refuses a mask until #900.
+/// writer emits a transparency-group soft mask.
 pub fn group_mask<E>(
     children: &[ArtNode],
     mask: Option<&GroupMask>,

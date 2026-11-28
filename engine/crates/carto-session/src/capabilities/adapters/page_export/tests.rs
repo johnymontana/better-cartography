@@ -352,6 +352,7 @@ fn export_pages_run_matches_session_and_reads_every_argument() {
         "path": path.to_str().unwrap(),
         "page_ids": [a5, a4],
         "include_bleed": false,
+        "dpi": 600,
         "pdfx": "x4",
         "output_intent": "asset:rgb-press.icc",
         "fonts": "outline_all",

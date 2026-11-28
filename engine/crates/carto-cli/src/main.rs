@@ -93,6 +93,12 @@ enum Command {
         /// PDF/X output profile. Defaults to the document's working CMYK profile.
         #[arg(long)]
         output_intent: Option<String>,
+        /// Physical sampling resolution for PDF effect regions.
+        #[arg(long)]
+        effect_dpi: Option<f64>,
+        /// Analyze PDF effect regions in the media box including bleed.
+        #[arg(long)]
+        include_bleed: bool,
         #[arg(long)]
         json: bool,
     },
@@ -2445,6 +2451,8 @@ fn main() -> Result<()> {
             profile,
             page,
             output_intent,
+            effect_dpi,
+            include_bleed,
             json,
         } => {
             use carto_session::{PreflightProfile, PreflightRequest, PreflightScope};
@@ -2464,6 +2472,8 @@ fn main() -> Result<()> {
                 profile,
                 scope,
                 output_intent,
+                effect_dpi,
+                include_bleed,
             })?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);

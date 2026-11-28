@@ -67,6 +67,7 @@ fn plain() -> PdfOptions {
         title: None,
         compress: false,
         fonts: crate::pdf::FontPolicy::Embed,
+        effect_dpi: 300.,
     }
 }
 
@@ -208,6 +209,7 @@ fn an_rgb_only_page_writes_the_bytes_it_did_before_868() {
             title: Some("RGB".into()),
             compress: false,
             fonts: crate::pdf::FontPolicy::Embed,
+            effect_dpi: 300.,
         },
         &IccProfiles::default(),
     )
@@ -1133,4 +1135,45 @@ fn outlined_text_is_filled_in_its_cmyk_or_spot_ink_and_overprints() {
     assert!(pdf.contains("cs\n0.4 scn"), "{pdf}");
     assert!(pdf.contains("/OP false\n  /op true\n  /OPM 1"), "{pdf}");
     assert!(pdf.contains("\nf\n"), "{pdf}");
+}
+
+#[test]
+fn pdf_compositor_refuses_to_flatten_spot_ink_and_keeps_neighboring_separations() {
+    use carto_core::display_list::Effect;
+    let spot = square(Some(tagged(&reflex_blue(1.))), None);
+    let filtered = |item, x| {
+        Item::Group(Group {
+            name: Some("Lookout ink".into()),
+            transform: [1., 0., 0., 1., x, 0.],
+            items: vec![item],
+            effects: vec![Effect::Blur { sigma: 2. }],
+            ..Default::default()
+        })
+    };
+    let page = PdfPage::trimmed([72., 72.]);
+    for x in [0., 70.] {
+        let dl = super::tests::list(vec![filtered(spot.clone(), x)]);
+        assert!(matches!(
+            crate::pdf::effect_regions(&dl, page.size_pt, 300.),
+            Err(crate::pdf::PdfError::EffectSpot { ref ink, .. }) if ink == "Reflex Blue"
+        ));
+        assert!(crate::pdf::write_pdf_page(&dl, &page, &plain()).is_err());
+    }
+    let dl = super::tests::list(vec![filtered(spot.clone(), 100.)]);
+    assert!(
+        crate::pdf::effect_regions(&dl, page.size_pt, 300.)
+            .unwrap()
+            .is_empty()
+    );
+    let pdf = crate::pdf::write_pdf_page(&dl, &page, &plain()).unwrap();
+    assert!(!String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+    let dl = super::tests::list(vec![
+        spot,
+        filtered(
+            square(Some(Paint::from(Color::rgb(250, 124, 40))), None),
+            0.,
+        ),
+    ]);
+    let pdf = write(&dl, &IccProfiles::default());
+    assert!(pdf.contains("/Separation") && pdf.contains("/Subtype /Image"));
 }

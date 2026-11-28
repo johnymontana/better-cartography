@@ -21,6 +21,8 @@ fn fixture() -> (tempfile::TempDir, Session) {
 fn request() -> PreflightRequest {
     PreflightRequest {
         profile: PreflightProfile::Pdfx4,
+        effect_dpi: None,
+        include_bleed: false,
         scope: PreflightScope::Document,
         output_intent: Some("asset:test-rgb-press.icc".into()),
     }

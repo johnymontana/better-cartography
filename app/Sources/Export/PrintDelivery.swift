@@ -104,7 +104,7 @@ final class PagePrintReview {
         let x4 = pdf && choices.pdfx
         return PagePrintSettings(format: choices.format.rawValue, pdfx: x4 ? "x4" : nil,
                                  profile: x4 ? .init(type: choices.profile, reference: choices.profile == "named" ? choices.icc : nil) : nil,
-                                 dpi: pdf ? Double(PageExportRunner.pdfImageDPI) : choices.format == .png ? choices.dpi : nil,
+                                 dpi: (pdf || choices.format == .png) ? choices.dpi : nil,
                                  fonts: pdf ? choices.fonts : nil, bleed: choices.includeBleed,
                                  pages: .init(type: all ? "all" : "selected", page_ids: all ? nil : ids),
                                  svg_unit: choices.format == .svg ? choices.svgUnit.rawValue : nil)

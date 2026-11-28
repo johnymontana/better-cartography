@@ -22,7 +22,19 @@ pub(super) const ROWS: &[Capability] = &[Capability {
                 schema: "art.schema.json#/$defs/PreflightScope",
             },
             Unit::None,
-            "The document by default, or one page identified by its UUID.",
+            "The document by default, or one or more pages identified by UUID.",
+        ),
+        opt(
+            "effect_dpi",
+            ValueType::Number,
+            Unit::Dpi,
+            "Resolution of localized PDF effects in dots per inch. Default 300.",
+        ),
+        opt(
+            "include_bleed",
+            ValueType::Boolean,
+            Unit::None,
+            "Analyze PDF effect regions in the media box including bleed. Default is the trim box.",
         ),
         opt(
             "output_intent",

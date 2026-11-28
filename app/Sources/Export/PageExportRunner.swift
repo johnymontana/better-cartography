@@ -52,7 +52,7 @@ struct PageExportChoices: Equatable, Sendable {
     var fonts = "embed"
     var format: PageExportFormat = .pdf
     var pages = "all"
-    /// PNG only.
+    /// PNG output or localized PDF effects.
     var dpi = 300.0
     var includeBleed = false
     var worldFile = false
@@ -63,10 +63,35 @@ struct PageExportChoices: Equatable, Sendable {
     var svgUnit: PageSvgUnit = .mm
 }
 
-/// `PageExport` JSON, for a PNG or an SVG page.
-private struct PageExportResult: Decodable {
-    let file: String
-    let warnings: [String]
+/// The reviewed PDF or proof export and its companion manifest.
+private struct ReviewedPageExportResult: Decodable {
+    struct Export: Decodable {
+        struct Page: Decodable {
+            struct Region: Decodable {
+                let name: String?
+                let path: String
+                let dpi: Double
+                let bounds_pt: [Double]
+                let pixels: [UInt32]
+            }
+            let name: String
+            let rasterized_regions: [Region]?
+        }
+        let file: String
+        let warnings: [String]
+        let pages: [Page]?
+    }
+    let export: Export
+    let manifest: String
+
+    var warnings: [String] {
+        export.warnings + (export.pages ?? []).flatMap { page in
+            (page.rasterized_regions ?? []).map { region in
+                let box = region.bounds_pt.map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: ", ")
+                return "\(page.name) · \(region.name ?? region.path) · \(region.dpi.formatted()) dpi · \(region.pixels.map(String.init).joined(separator: " × ")) pixels. Page region [\(box)] pt."
+            }
+        }
+    }
 }
 
 struct LayoutRasterTarget: Decodable, Identifiable {
@@ -140,10 +165,9 @@ final class PageExportRunner {
         case reviewed(PagePrintKey, String)
     }
 
-    /// The highest PNG resolution, as the engine's `MAX_PAGE_EXPORT_DPI`.
+    /// The engine's maximum resolution for PNG pages and PDF effects.
     static let maximumDPI = 2400.0
-    /// The resolution of a PDF's terrain and raster images, as the engine's
-    /// `PAGE_TERRAIN_DPI` (fixed; presets will choose it).
+    /// The engine's nominal sampling resolution of terrain in a PDF.
     static let pdfImageDPI = 300
     static let dpiPresets: [Double] = [150, 300, 600]
     static let onePagePerFile = "PNG, GeoTIFF and SVG write one page per file. Choose PDF for several pages."
@@ -218,7 +242,7 @@ final class PageExportRunner {
         if !(choices.isGeographic && choices.frameID != nil), choices.pages.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Name the pages to export: e.g. 1-2, 3,1 or all."
         }
-        if choices.isRaster,
+        if choices.isRaster || choices.format == .pdf,
            !(choices.dpi.isFinite && choices.dpi > 0 && choices.dpi <= Self.maximumDPI) {
             return "The resolution must be more than 0 and at most \(Int(Self.maximumDPI)) dpi."
         }
@@ -355,9 +379,8 @@ final class PageExportRunner {
                     let job = try engine.prepareReviewedPrint(owner: owner, name: name, reviewJson: reviewed, draftJson: draft)
                     await self?.prepared(id: id)
                     let json = try job.run(path: url.path, listener: relay)
-                    struct ResultFiles: Decodable { let export: PageExportResult; let manifest: String }
-                    let result = try JSONDecoder().decode(ResultFiles.self, from: Data(json.utf8))
-                    outcome = .success(([result.export.file, result.manifest].map { URL(fileURLWithPath: $0) }, result.export.warnings))
+                    let result = try JSONDecoder().decode(ReviewedPageExportResult.self, from: Data(json.utf8))
+                    outcome = .success(([result.export.file, result.manifest].map { URL(fileURLWithPath: $0) }, result.warnings))
                 }
             } catch {
                 outcome = .failure(error)
@@ -366,8 +389,7 @@ final class PageExportRunner {
         }
     }
 
-    /// Cancel at the engine's next step: the PDF document is built in one
-    /// step that cannot be interrupted. Nothing is published after it.
+    /// The writer checks the relay between PDF effect tiles and before publication.
     func cancel() {
         relay?.cancel()
     }

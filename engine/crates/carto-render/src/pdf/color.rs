@@ -405,7 +405,7 @@ fn prints_over(p: &Paint) -> bool {
     p.overprint && p.tagged.is_some()
 }
 
-impl Writer {
+impl Writer<'_> {
     /// Set the fill (`fill`) or stroke colour of `p`: its tagged value's
     /// colour space and components, or its sRGB.
     pub(super) fn set_color(
@@ -415,6 +415,10 @@ impl Writer {
         content: &mut Content,
         res: &mut Res,
     ) {
+        if self.mask_colors != super::composite::MaskColor::Rgb {
+            self.set_srgb(p.color, fill, content, res);
+            return;
+        }
         match p.tagged.as_deref() {
             None | Some(ColorValue::Rgb { .. }) => self.set_srgb(p.color, fill, content, res),
             Some(ColorValue::Cmyk {
@@ -465,6 +469,9 @@ impl Writer {
         content: &mut Content,
         res: &mut Res,
     ) {
+        if self.mask_colors != super::composite::MaskColor::Rgb {
+            return;
+        }
         let flags = (
             fill.is_some_and(prints_over),
             stroke.is_some_and(prints_over),

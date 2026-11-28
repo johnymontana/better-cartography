@@ -646,39 +646,91 @@ fn a_semi_transparent_mask_keeps_luminance_times_alpha() {
 }
 
 #[test]
-fn the_pdf_refuses_a_masked_page_naming_900() {
-    let by = box_node("Half", [0.0, 0.0, 100.0, 120.0], Color::WHITE);
-    let (project, id) = masked_page(by, MaskKind::Luminance, false);
-    let dl = compiled(&project, id);
-    let error = crate::pdf::check(&dl).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "opacity and luminance masks in PDF arrive with #900"
-    );
-    assert!(matches!(error, crate::pdf::PdfError::Mask), "{error:?}");
-    // Writing refuses it too, and so a mask nested in a plain group.
-    let page = crate::pdf::PdfPage::trimmed([f64::from(W), f64::from(H)]);
-    let nested = DisplayList {
-        root: Group {
-            items: vec![Item::Group(dl.root.clone())],
-            ..Group::default()
-        },
-        ..dl.clone()
-    };
-    for dl in [&dl, &nested] {
-        let written = crate::pdf::write_pdf_page(dl, &page, &Default::default());
-        assert!(matches!(written, Err(crate::pdf::PdfError::Mask)));
+fn pdf_compositor_masks_follow_clip_invert_and_alpha_without_rasterizing() {
+    for kind in [MaskKind::Luminance, MaskKind::Alpha] {
+        for invert in [false, true] {
+            let by = box_node("Half", [0., 0., 100., 120.], Color::WHITE);
+            let (project, id) = masked_page(by, kind, invert);
+            let dl = compiled(&project, id);
+            let page = crate::pdf::PdfPage::trimmed([f64::from(W), f64::from(H)]);
+            let pdf = crate::pdf::write_pdf_page(&dl, &page, &Default::default()).unwrap();
+            let bytes = String::from_utf8_lossy(&pdf);
+            assert!(bytes.contains("/SMask") && !bytes.contains("/Subtype /Image"));
+            crate::pdf::tests::assert_poppler_matches_raster("soft-mask", &dl, [W, H]);
+        }
     }
-    // Released, the page writes.
-    let (mut plain, id) = masked_page(
-        box_node("Half", [0.0, 0.0, 100.0, 120.0], Color::WHITE),
-        MaskKind::Luminance,
-        false,
-    );
-    if let ArtKind::Group { mask, .. } = &mut plain.pages[0].items[0].kind {
-        *mask = None;
+}
+
+#[test]
+fn pdf_compositor_uses_png_luminance_for_colored_vector_masks() {
+    use carto_core::display_list::BlendMode;
+    let color = |rgb| IrPaint::from(rgb);
+    let mut dl = DisplayList::default();
+    for blend in [BlendMode::Normal, BlendMode::Multiply] {
+        let red = filled(rect_path(0., 0., 75., 120.), color(Color::rgb(255, 0, 0)));
+        let green = filled(
+            rect_path(50., 0., 100., 120.),
+            color(Color::rgba(0, 255, 0, 192)),
+        );
+        let gradient = IrPaint {
+            gradient: Some(Box::new(Gradient::linear_at_angle(
+                0.,
+                vec![
+                    GradientStop {
+                        offset: 0.,
+                        color: Color::rgb(0, 0, 255),
+                    },
+                    GradientStop {
+                        offset: 1.,
+                        color: Color::rgb(255, 0, 255),
+                    },
+                ],
+            ))),
+            ..color(Color::WHITE)
+        };
+        dl.root.items = vec![Item::Group(Group {
+            items: vec![filled(rect_path(0., 0., 200., 120.), color(Color::BLACK))],
+            mask: Some(Mask {
+                kind: carto_core::display_list::MaskKind::Luminance,
+                items: vec![
+                    red,
+                    Item::Group(Group {
+                        items: vec![green],
+                        blend,
+                        mask: Some(Mask {
+                            kind: carto_core::display_list::MaskKind::Alpha,
+                            items: vec![filled(
+                                rect_path(0., 0., 200., 120.),
+                                color(Color::rgba(255, 255, 255, 224)),
+                            )],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    filled(rect_path(100., 0., 150., 120.), gradient),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })];
+        let page = crate::pdf::PdfPage::trimmed([f64::from(W), f64::from(H)]);
+        let pdf = crate::pdf::write_pdf_page(&dl, &page, &Default::default()).unwrap();
+        let bytes = String::from_utf8_lossy(&pdf);
+        assert!(bytes.contains("/SMask") && !bytes.contains("/Subtype /Image"));
+        assert_eq!(bytes.matches("/S /Alpha").count(), 1, "{blend:?}");
+        if let Some((pdf, raster)) =
+            crate::pdf::tests::poppler_and_raster("colored soft mask", &dl, [W, H])
+        {
+            for x in [20, 60, 80, 110, 130, 180] {
+                let a = at(&pdf, W, x, 60);
+                let b = at(&raster, W, x, 60);
+                assert!(
+                    a.into_iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4),
+                    "{blend:?} x={x}: Poppler {a:?} vs Skia {b:?}"
+                );
+            }
+        }
     }
-    crate::pdf::check(&compiled(&plain, id)).unwrap();
 }
 
 #[test]

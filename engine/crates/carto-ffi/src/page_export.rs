@@ -149,12 +149,11 @@ pub struct PagesExportJob {
 
 #[uniffi::export]
 impl PagesExportJob {
-    /// Write the PDF to `path` as an `export.pages.run` job, reporting two
-    /// steps to `listener` (1: the document is built, 2: the staged file
-    /// is written), either of which can cancel: nothing is then written
-    /// and an existing file is untouched. Building the document is not
-    /// interrupted; Cancel takes effect at the next step. While #325's
-    /// admission holds the job, `cancel_requested` cancels it at once.
+    /// Write the PDF as an `export.pages.run` job. The listener receives
+    /// 0 of 2 during effect tile rendering, 1 after document assembly and
+    /// 2 after staging. Returning false at any checkpoint cancels before
+    /// publication. While admission holds the job, `cancel_requested` polls
+    /// the caller's cancellation state.
     /// Blocks until done; call it off the main thread. Returns
     /// `PagesExport` as JSON (`schemas/art.schema.json`).
     pub fn run(
@@ -213,11 +212,25 @@ impl Engine {
         pages: String,
         include_bleed: bool,
     ) -> Result<Arc<PagesExportJob>, EngineError> {
+        self.prepare_pages_export_at_dpi(
+            pages,
+            include_bleed,
+            carto_session::PagesExportOptions::default().effect_dpi,
+        )
+    }
+
+    /// Compile the selected pages with the requested localized PDF effect resolution.
+    pub fn prepare_pages_export_at_dpi(
+        &self,
+        pages: String,
+        include_bleed: bool,
+        effect_dpi: f64,
+    ) -> Result<Arc<PagesExportJob>, EngineError> {
         // `..Default` keeps every other option (the font policy of #862)
         // at the engine's default.
-        #[allow(clippy::needless_update)]
         let options = carto_session::PagesExportOptions {
             include_bleed,
+            effect_dpi,
             ..Default::default()
         };
         let job = self.with(|s| {

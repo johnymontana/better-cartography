@@ -294,6 +294,90 @@ fn a_trim_contact_checks_delivered_press_bleed_and_allows_a_trimmed_screen_proof
 }
 
 #[test]
+fn reviewed_pdf_effects_match_the_preset_and_published_manifest() {
+    let mut s = pages();
+    let page = s.project.pages[0].id.to_string();
+    s.set_page(
+        &page,
+        serde_json::from_value(json!({"bleed_pt":12})).unwrap(),
+    )
+    .unwrap();
+    let rect = s
+        .add_rect(
+            &page,
+            serde_json::from_value(json!({"at_pt":[16,18],"size_pt":[24,20],"fill":"#221144"}))
+                .unwrap(),
+        )
+        .unwrap();
+    s.art_effect_add(
+        &rect.node.id.to_string(),
+        crate::EffectSpec::new(crate::EffectKindName::DropShadow),
+    )
+    .unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    for (dpi, bleed) in [(150., false), (300., true), (600., true)] {
+        let mut preset = ExportPreset::templates()["Multipage PDF"].clone();
+        preset.dpi = Some(dpi);
+        preset.bleed = bleed;
+        let name = format!("{dpi} DPI PDF");
+        s.set_export_preset(s.revision(), name.clone(), Some(preset))
+            .unwrap();
+
+        let review = s.review_export_preset(&name).unwrap();
+        let finding = review
+            .preflight
+            .findings
+            .iter()
+            .find(|f| f.code == FindingCode::RasterEffect)
+            .unwrap();
+        assert_eq!(finding.severity, FindingSeverity::Note);
+        assert_eq!(finding.evidence["dpi"], json!(dpi));
+        assert_eq!(finding.evidence["include_bleed"], json!(bleed));
+
+        let job = s.prepare_reviewed_export(&name, Some(&review)).unwrap();
+        let path = folder.path().join(format!("{dpi}.pdf"));
+        let result = job
+            .run(
+                &s.jobs(),
+                JobRequest::default(),
+                &path,
+                &mut |_| true,
+                &|| false,
+            )
+            .unwrap();
+        let Started::New(done) = result else {
+            panic!("expected a new print job");
+        };
+        let PrintArtifact::Pdf(done_pdf) = done.export else {
+            panic!("expected a PDF");
+        };
+        assert_eq!(done_pdf.include_bleed, bleed);
+        assert_eq!(
+            done_pdf.pages[0].size_pt,
+            if bleed { [168., 240.] } else { [144., 216.] }
+        );
+        assert_eq!(
+            finding.evidence["rasterized_regions"],
+            json!(done_pdf.pages[0].rasterized_regions),
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&done.manifest).unwrap()).unwrap();
+        assert_eq!(manifest["preset"]["preset"]["dpi"], json!(dpi));
+        assert_eq!(manifest["findings"], json!(review.preflight.findings));
+        assert!(fs::read(path).unwrap().starts_with(b"%PDF"));
+    }
+    let proof = s.review_export_preset("PNG proof").unwrap();
+    assert!(
+        proof
+            .preflight
+            .findings
+            .iter()
+            .all(|f| f.code != FindingCode::RasterEffect)
+    );
+}
+
+#[test]
 fn two_saved_branches_at_one_revision_require_the_actual_compiled_page_ink() {
     let mut initial = pages();
     let id = initial.project.pages[0].id.to_string();

@@ -29,6 +29,7 @@ fn plain() -> PdfOptions {
         title: Some("Atlas".into()),
         compress: false,
         fonts: FontPolicy::Embed,
+        effect_dpi: 300.,
     }
 }
 

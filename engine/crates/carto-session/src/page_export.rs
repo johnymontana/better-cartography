@@ -55,7 +55,7 @@ use crate::{
     Started, ValidationProblem, map_export, publication,
 };
 
-/// The highest resolution of a PNG page export, in dots per inch.
+/// The highest resolution of a PNG page export or a PDF effect, in dots per inch.
 pub use carto_core::print_preset::MAX_PAGE_EXPORT_DPI;
 /// The longest side of a PNG page export, in pixels: an A0 sheet at 1200
 /// dpi fits, and so does a 200-inch side at 300 dpi.
@@ -73,9 +73,9 @@ pub use carto_core::print_preset::PageExportFormat;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageExportOptions {
     pub format: PageExportFormat,
-    /// PNG pixels per inch, more than 0 and at most [`MAX_PAGE_EXPORT_DPI`];
-    /// recorded in the PNG's pHYs chunk. An SVG or a PDF has no
-    /// resolution and ignores it.
+    /// PNG output or localized PDF effect pixels per inch, more than 0 and at
+    /// most [`MAX_PAGE_EXPORT_DPI`]. PNG records this in its pHYs chunk. SVG
+    /// uses physical units and ignores it.
     pub dpi: f64,
     /// Export the media box (trim plus bleed on every side) instead of the
     /// trim box.
@@ -121,6 +121,8 @@ pub struct PageExport {
     /// whose font is not installed, set in the fallback face (#845). Empty
     /// when everything was drawn as asked.
     pub warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rasterized_regions: Vec<carto_render::pdf::PdfEffectRegion>,
     /// A PDF/X export only (#899): the standard and output intent it was
     /// written to.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,6 +149,7 @@ pub struct PageExportJob {
     /// PDF only: the page's map frames, whose layers become optional
     /// content (#863).
     pdf_layers: carto_render::pdf::PdfPageLayers,
+    rasterized_regions: Vec<carto_render::pdf::PdfEffectRegion>,
     /// PDF only: the ICC profiles the page's CMYK is read in (#868).
     pdf_profiles: carto_render::pdf::IccProfiles,
     /// PDF/X only (#899): the resolved output intent.
@@ -249,8 +252,10 @@ impl Session {
         let mut pdf_layers = carto_render::pdf::PdfPageLayers::default();
         let mut pdf_profiles = carto_render::pdf::IccProfiles::default();
         let mut warnings = dl.warnings.clone();
+        let mut rasterized_regions = Vec::new();
         if options.format == PageExportFormat::Pdf {
             pdf::refuse_unsupported(&dl, options.fonts)?;
+            rasterized_regions = pdf::regions(&dl, size_pt, options.dpi)?;
             pdf_layers = pdf::page_layers(page);
             pdf_profiles = carto_render::pdf::IccProfiles::of_lists([&dl], &self.assets);
             if let Some(pdfx) = &pdfx {
@@ -273,6 +278,7 @@ impl Session {
             options: *options,
             pixels,
             pdf_layers,
+            rasterized_regions,
             pdf_profiles,
             pdfx,
         })
@@ -454,6 +460,7 @@ impl PageExportJob {
             width_px: self.pixels.map(|p| p.0),
             height_px: self.pixels.map(|p| p.1),
             warnings: self.dl.warnings.clone(),
+            rasterized_regions: self.rasterized_regions.clone(),
             pdfx: self.pdfx.as_ref().map(|p| p.report.clone()),
         }
     }

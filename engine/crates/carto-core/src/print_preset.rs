@@ -79,10 +79,12 @@ pub enum PdfxStandard {
     /// ISO 15930-7:2010 PDF/X-4, the output profile embedded.
     X4,
 }
-/// Raster resolution accepted by the page exporter. PDF terrain is compiled at
-/// this nominal resolution and may be reduced to the existing frame pixel bound.
+/// Highest resolution accepted for a PNG page or a localized PDF effect.
 pub const MAX_PAGE_EXPORT_DPI: f64 = 2400.;
+/// Nominal sampling resolution of terrain in a PDF, subject to a frame pixel bound.
 pub const PAGE_TERRAIN_DPI: f64 = 300.;
+/// Default sampling resolution of localized PDF effects.
+pub const DEFAULT_EFFECT_DPI: f64 = 300.;
 
 /// A concrete package ICC, the document press profile, or the document press
 /// profile with an explicit FOGRA39 output-condition requirement.
@@ -147,23 +149,20 @@ impl ExportPreset {
         if self.pdfx.is_some() != self.profile.is_some() {
             return Err("A PDF/X preset requires an output intent profile.".into());
         }
+        let valid_dpi = self
+            .dpi
+            .is_some_and(|v| v.is_finite() && v > 0. && v <= MAX_PAGE_EXPORT_DPI);
         match self.format {
-            PageExportFormat::Pdf if self.dpi != Some(PAGE_TERRAIN_DPI) || self.fonts.is_none() => {
-                Err(
-                    "Choose a PDF font policy and the renderer's nominal 300 dpi raster setting."
-                        .into(),
-                )
-            }
+            PageExportFormat::Pdf if !valid_dpi || self.fonts.is_none() => Err(
+                "Choose a PDF font policy and an effect resolution above zero and at most 2400 dpi."
+                    .into(),
+            ),
             PageExportFormat::Png | PageExportFormat::Svg
                 if self.fonts.is_some() || self.pdfx.is_some() =>
             {
                 Err("PDF/X and PDF font policies apply only to PDF presets.".into())
             }
-            PageExportFormat::Png
-                if !self
-                    .dpi
-                    .is_some_and(|v| v.is_finite() && v > 0. && v <= MAX_PAGE_EXPORT_DPI) =>
-            {
+            PageExportFormat::Png if !valid_dpi => {
                 Err("Choose a PNG resolution above zero and at most 2400 dpi.".into())
             }
             PageExportFormat::Svg if self.dpi.is_some() => {
@@ -178,7 +177,7 @@ impl ExportPreset {
             format: PageExportFormat::Pdf,
             pdfx: None,
             profile: None,
-            dpi: Some(PAGE_TERRAIN_DPI),
+            dpi: Some(DEFAULT_EFFECT_DPI),
             fonts: Some(FontPolicy::Embed),
             bleed: false,
             pages: PresetPages::All,

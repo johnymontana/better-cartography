@@ -464,7 +464,7 @@ fn xmp(title: &str, date: PdfxDate, uuid: &str) -> String {
     )
 }
 
-impl Writer {
+impl Writer<'_> {
     /// Start a PDF/X document: allocate its output intent and metadata.
     pub(super) fn begin_pdfx(&mut self, profile: &PdfxProfile) {
         self.pdf.set_version(1, 6);
@@ -495,7 +495,7 @@ pub(super) fn write_catalog(c: &mut Catalog<'_>, state: Option<&State>) {
     }
 }
 
-impl Writer {
+impl Writer<'_> {
     /// The name of the default optional content configuration: PDF/X-4
     /// needs one; a plain PDF has none.
     pub(super) fn oc_config_name(&self) -> Option<&'static str> {
@@ -561,6 +561,11 @@ impl Writer {
     /// under PDF/X DeviceCMYK for a CMYK output intent, ICCBased sRGB for
     /// an RGB one.
     pub(super) fn blend_space(&mut self) -> BlendSpace {
+        if self.mask_colors != super::composite::MaskColor::Rgb {
+            return self
+                .srgb_stream()
+                .map_or(BlendSpace::DeviceRgb, BlendSpace::Srgb);
+        }
         match self.pdfx.as_ref().map(State::cmyk) {
             None if self.colors.cmyk_groups => BlendSpace::DeviceCmyk,
             None => BlendSpace::DeviceRgb,

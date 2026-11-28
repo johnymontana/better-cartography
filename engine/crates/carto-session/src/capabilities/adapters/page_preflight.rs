@@ -5,6 +5,8 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let report = s.preflight_run(&PreflightRequest {
         profile: a.get("profile")?,
         scope: a.opt("scope")?.unwrap_or_default(),
+        effect_dpi: a.opt_f64("effect_dpi")?,
+        include_bleed: a.opt_bool("include_bleed")?.unwrap_or(false),
         output_intent: a.opt_str("output_intent")?,
     })?;
     Ok(Reply::value(

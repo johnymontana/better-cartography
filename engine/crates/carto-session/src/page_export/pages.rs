@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use carto_core::art::{PT_PER_MM, PageId};
 use carto_core::display_list::DisplayList;
 use carto_render::page::output_size;
-use carto_render::pdf::{PdfPage, PdfPageLayers, optional_content_names};
+use carto_render::pdf::{PdfOptions, PdfPage, PdfPageLayers, optional_content_names};
 use serde::Serialize;
 
 use super::{PageExportFormat, pdf, refuse, run_export_job};
@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// How [`Session::prepare_pages_export`] writes its PDF.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PagesExportOptions {
     /// Export each page's media box (its trim box grown by its bleed on
     /// every side) instead of its trim box.
@@ -38,6 +38,17 @@ pub struct PagesExportOptions {
     /// Embed the text's fonts, outline every glyph, or refuse text not set
     /// as asked (#862), on every page.
     pub fonts: carto_render::pdf::FontPolicy,
+    pub effect_dpi: f64,
+}
+
+impl Default for PagesExportOptions {
+    fn default() -> Self {
+        Self {
+            include_bleed: false,
+            fonts: Default::default(),
+            effect_dpi: carto_render::pdf::DEFAULT_EFFECT_DPI,
+        }
+    }
 }
 
 /// A page of a [`PagesExport`].
@@ -53,6 +64,8 @@ pub struct ExportedPage {
     /// The page's optional content groups, `"<frame> / <layer>"`, in
     /// order: what a PDF reader's Layers panel lists for it.
     pub layers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rasterized_regions: Vec<carto_render::pdf::PdfEffectRegion>,
 }
 
 /// What an `export.pages.run` job wrote.
@@ -94,6 +107,7 @@ pub struct PagesExportJob {
     include_bleed: bool,
     /// What the text's fonts become (#862).
     fonts: carto_render::pdf::FontPolicy,
+    effect_dpi: f64,
     warnings: Vec<String>,
     /// The ICC profiles the pages' CMYK is read in (#868).
     profiles: carto_render::pdf::IccProfiles,
@@ -208,6 +222,8 @@ impl Session {
                     size_pt,
                     size_mm: size_pt.map(|v| v / PT_PER_MM),
                     layers: optional_content_names(&dl, &layers),
+                    rasterized_regions: pdf::regions(&dl, size_pt, options.effect_dpi)
+                        .map_err(|e| on_page(n, &page.name, e))?,
                 },
                 layers,
                 dl,
@@ -234,6 +250,7 @@ impl Session {
             title: (!self.project.name.is_empty()).then(|| self.project.name.clone()),
             include_bleed: options.include_bleed,
             fonts: options.fonts,
+            effect_dpi: options.effect_dpi,
             warnings,
             pdfx,
         })
@@ -284,6 +301,10 @@ impl PagesExportJob {
         self.pages.iter().map(|p| &p.dl)
     }
 
+    pub(crate) fn summaries(&self) -> impl Iterator<Item = &ExportedPage> {
+        self.pages.iter().map(|page| &page.summary)
+    }
+
     pub(crate) fn print_scenes(&self) -> impl Iterator<Item = (&DisplayList, serde_json::Value)> {
         self.pages.iter().map(|p|(&p.dl,serde_json::json!({
             "page":p.summary.page_id,"name":p.summary.name,"title":self.title,
@@ -307,9 +328,8 @@ impl PagesExportJob {
     /// [`run_registered`](Self::run_registered) whose caller's own cancel
     /// (`cancelled`, polled while #325's admission holds the job) cancels
     /// the held job through the registry. Once the job runs, `listener`
-    /// returning `false` cancels it between steps: after the document is
-    /// built and before the staged file is published; the PDF writer
-    /// itself is not interrupted.
+    /// returning `false` cancels it between rasterized effect tiles, after
+    /// document assembly or before the staged file is published.
     pub fn run_registered_unless_cancelled(
         &self,
         jobs: &JobRegistry,
@@ -341,8 +361,12 @@ impl PagesExportJob {
                 pdf::write_pdf_file(
                     file,
                     &pages,
-                    self.title.clone(),
-                    self.fonts,
+                    &PdfOptions {
+                        title: self.title.clone(),
+                        fonts: self.fonts,
+                        effect_dpi: self.effect_dpi,
+                        ..PdfOptions::default()
+                    },
                     &self.profiles,
                     self.pdfx.as_ref().map(|p| &p.profile),
                     step,
@@ -353,7 +377,7 @@ impl PagesExportJob {
                 format: PageExportFormat::Pdf,
                 file: path.to_path_buf(),
                 include_bleed: self.include_bleed,
-                pages: self.pages.iter().map(|p| p.summary.clone()).collect(),
+                pages: self.summaries().cloned().collect(),
                 warnings: self.warnings.clone(),
                 pdfx: self.pdfx.as_ref().map(|p| p.report.clone()),
             },

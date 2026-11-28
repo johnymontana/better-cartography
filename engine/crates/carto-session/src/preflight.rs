@@ -33,7 +33,7 @@ pub enum PreflightScope {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreflightRequest {
     pub profile: PreflightProfile,
@@ -41,6 +41,11 @@ pub struct PreflightRequest {
     pub scope: PreflightScope,
     /// A PDF/X profile reference. When absent PDF/X uses the document press profile.
     pub output_intent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_dpi: Option<f64>,
+    /// Analyze PDF effect regions in the media box including bleed.
+    #[serde(default)]
+    pub include_bleed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -51,6 +56,8 @@ pub enum FindingCode {
     Font,
     #[serde(rename = "TXT-01")]
     Text,
+    #[serde(rename = "FX-01")]
+    RasterEffect,
     #[serde(rename = "IMG-02")]
     Image,
     #[serde(rename = "CLR-01")]
@@ -89,7 +96,7 @@ pub struct PreflightFinding {
 
 /// Receipt returned to the caller when a person accepts a report warning.
 /// A later report checks all fields before treating that warning as accepted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WarningAcceptance {
     pub document_id: DocumentId,
     pub revision: u64,
@@ -144,6 +151,24 @@ impl PreflightReport {
             self.accepted_warnings.push(receipt);
         }
         Ok(())
+    }
+
+    pub(crate) fn note_effect_regions(
+        &mut self,
+        page_id: PageId,
+        dpi: f64,
+        include_bleed: bool,
+        regions: &[carto_render::pdf::PdfEffectRegion],
+    ) {
+        if !regions.is_empty() {
+            self.push(
+                FindingCode::RasterEffect,
+                FindingSeverity::Note,
+                FindingTarget::Page { page_id },
+                json!({"dpi":dpi,"include_bleed":include_bleed,"rasterized_regions":regions}),
+                None,
+            );
+        }
     }
 
     pub(crate) fn warning_receipt(
@@ -251,6 +276,7 @@ impl PreflightReport {
 }
 
 pub struct PreflightSnapshot {
+    database: Result<Option<carto_data::DatabaseReadCapture>, String>,
     project: Project,
     assets: Assets,
     instance: u64,
@@ -288,6 +314,26 @@ impl PreflightBasis {
 impl Session {
     pub fn preflight_snapshot(&self) -> PreflightSnapshot {
         PreflightSnapshot {
+            // Only a frame-backed effect needs a database. Clone its
+            // connection under the lock and prepare the read on the worker.
+            database: if self.project.pages.iter().any(|page| {
+                let nodes = carto_core::art::group::visible_nodes(&page.items);
+                nodes
+                    .iter()
+                    .any(|n| matches!(n.kind, ArtKind::Frame { .. }))
+                    && (self.project.layers.iter().any(layer_has_effect)
+                        || nodes
+                            .iter()
+                            .any(|n| n.appearance.effects().iter().any(|e| e.enabled())))
+            }) {
+                self.db
+                    .as_ref()
+                    .map(carto_data::Database::capture_read_snapshot)
+                    .transpose()
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(None)
+            },
             project: self.project.clone(),
             assets: self.assets.clone(),
             instance: self.terrain_instance(),
@@ -330,7 +376,7 @@ impl Session {
         &self,
         request: &PreflightRequest,
     ) -> Result<PreflightReport, SessionError> {
-        self.preflight_delivery(request, Some(true))
+        self.preflight_with_database(request, self.db.as_ref(), Some(true), true)
     }
 
     /// None is a screen proof with no press-bleed requirement. A false
@@ -340,6 +386,21 @@ impl Session {
         &self,
         request: &PreflightRequest,
         bleed: Option<bool>,
+    ) -> Result<PreflightReport, SessionError> {
+        self.preflight_with_database(
+            request,
+            self.db.as_ref(),
+            bleed,
+            request.effect_dpi.is_some(),
+        )
+    }
+
+    fn preflight_with_database(
+        &self,
+        request: &PreflightRequest,
+        database: Option<&carto_data::Database>,
+        bleed: Option<bool>,
+        pdf_effects: bool,
     ) -> Result<PreflightReport, SessionError> {
         let scoped = match &request.scope {
             PreflightScope::Document => None,
@@ -399,8 +460,91 @@ impl Session {
                 &mut seen_assets,
                 &mut report,
             )?;
+            if pdf_effects {
+                self.inspect_effect_regions(database, page, request, &mut report)?;
+            }
         }
         Ok(report)
+    }
+}
+
+fn layer_has_effect(layer: &carto_core::project::Layer) -> bool {
+    layer.visible
+        && (layer.effects.iter().any(|effect| effect.enabled())
+            || layer
+                .children()
+                .is_some_and(|layers| layers.iter().any(layer_has_effect)))
+}
+
+fn artwork_has_effect(node: &ArtNode) -> bool {
+    node.appearance
+        .effects()
+        .iter()
+        .any(|effect| effect.enabled())
+        || match &node.kind {
+            ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } => children.iter().any(|child| {
+                (mask.as_ref().is_some_and(|m| m.by == child.id)
+                    || (child.visible && Some(child.id) != *clip))
+                    && artwork_has_effect(child)
+            }),
+            _ => false,
+        }
+}
+
+impl Session {
+    fn inspect_effect_regions(
+        &self,
+        database: Option<&carto_data::Database>,
+        page: &Page,
+        request: &PreflightRequest,
+        report: &mut PreflightReport,
+    ) -> Result<(), SessionError> {
+        if !(page
+            .items
+            .iter()
+            .any(|node| node.visible && artwork_has_effect(node))
+            || (self.project.layers.iter().any(layer_has_effect)
+                && carto_core::art::group::visible_nodes(&page.items)
+                    .iter()
+                    .any(|node| matches!(node.kind, ArtKind::Frame { .. }))))
+        {
+            return Ok(());
+        }
+        let mut scene = self.export_scene_options();
+        scene.offline = true;
+        let include_bleed = request.include_bleed;
+        let compile = carto_render::page::PageCompileOptions { include_bleed };
+        let dl = carto_render::page::compile_page_with(
+            &self.project,
+            database,
+            page.id,
+            &compile,
+            &scene,
+        )
+        .map_err(|e| SessionError::Other(e.to_string()))?;
+        let dpi = request
+            .effect_dpi
+            .unwrap_or(carto_render::pdf::DEFAULT_EFFECT_DPI);
+        let target = FindingTarget::Page { page_id: page.id };
+        match carto_render::pdf::effect_regions(
+            &dl,
+            carto_render::page::output_size(page, include_bleed),
+            dpi,
+        ) {
+            Ok(regions) => report.note_effect_regions(page.id, dpi, include_bleed, &regions),
+            Err(e) => report.push(
+                FindingCode::RasterEffect,
+                FindingSeverity::Error,
+                target,
+                json!({"dpi":dpi,"include_bleed":include_bleed,"reason":"effect_refused","detail":e.to_string()}),
+                None,
+            ),
+        }
+        Ok(())
     }
 }
 
@@ -415,7 +559,7 @@ impl PreflightSnapshot {
     }
 
     pub fn run(self, request: &PreflightRequest) -> Result<PreflightReport, SessionError> {
-        self.run_delivery(request, Some(true))
+        self.run_with_database(request, Some(true), true)
     }
 
     pub(crate) fn run_delivery(
@@ -423,11 +567,36 @@ impl PreflightSnapshot {
         request: &PreflightRequest,
         bleed: Option<bool>,
     ) -> Result<PreflightReport, SessionError> {
-        // Artwork reads use only project state and managed source bytes. This
-        // detached session shares the domain readers without holding a live lock.
+        self.run_with_database(request, bleed, request.effect_dpi.is_some())
+    }
+
+    fn run_with_database(
+        self,
+        request: &PreflightRequest,
+        bleed: Option<bool>,
+        pdf_effects: bool,
+    ) -> Result<PreflightReport, SessionError> {
+        // The detached session shares the domain readers without holding a live lock.
         let mut reader = Session::new("Preflight snapshot");
+        let database = if pdf_effects {
+            self.database
+                .map_err(SessionError::Other)?
+                .map(carto_data::DatabaseReadCapture::prepare)
+                .transpose()?
+        } else {
+            None
+        };
         reader.project = self.project;
         reader.assets = self.assets;
-        reader.preflight_delivery(request, bleed)
+        let report = reader.preflight_with_database(
+            request,
+            database.as_ref().map(|db| db.database()),
+            bleed,
+            pdf_effects,
+        )?;
+        if let Some(snapshot) = database {
+            snapshot.validate()?;
+        }
+        Ok(report)
     }
 }

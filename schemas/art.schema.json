@@ -401,6 +401,18 @@
             "string",
             "null"
           ]
+        },
+        "effect_dpi": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "include_bleed": {
+          "description": "Analyze PDF effect regions in the media box including bleed.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,
@@ -549,6 +561,7 @@
         "BLEED-01",
         "FONT-01",
         "TXT-01",
+        "FX-01",
         "IMG-02",
         "CLR-01",
         "ASSET-01",
@@ -1302,6 +1315,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "rasterized_regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PdfEffectRegion"
+          }
         }
       },
       "required": [
@@ -1309,7 +1328,59 @@
         "name",
         "size_pt",
         "size_mm",
-        "layers"
+        "layers",
+        "rasterized_regions"
+      ]
+    },
+    "PdfEffectRegion": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Stable within this display list, even for unnamed or repeated groups.",
+          "type": "string"
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bounds_pt": {
+          "description": "Bounds of the sampled rectangle in top-left exported page points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "dpi": {
+          "type": "number",
+          "format": "double"
+        },
+        "pixels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "path",
+        "bounds_pt",
+        "dpi",
+        "pixels"
       ]
     },
     "PdfxReport": {
@@ -1417,6 +1488,12 @@
             "type": "string"
           }
         },
+        "rasterized_regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PdfEffectRegion"
+          }
+        },
         "pdfx": {
           "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
           "anyOf": [
@@ -1437,7 +1514,8 @@
         "size_pt",
         "size_mm",
         "include_bleed",
-        "warnings"
+        "warnings",
+        "rasterized_regions"
       ]
     },
     "PageSpec": {

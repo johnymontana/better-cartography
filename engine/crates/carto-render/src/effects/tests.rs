@@ -1,7 +1,7 @@
 //! #885's acceptance in the renderer: a drop shadow and a blur keep their
 //! physical size at 150, 300 and 600 dpi (measured against the #839
 //! effect-extent tolerance), tiled renderings match one surface, the SVG
-//! filter region holds the halo, and PDF refuses effects naming #900.
+//! filter region holds the halo, and PDF samples only the effect region.
 use carto_core::Project;
 use carto_core::art::{
     Appearance, ArtKind, ArtNode, Effect as ArtEffect, EffectKind, Page, PageId, Paint,
@@ -399,19 +399,40 @@ fn the_svg_filter_region_holds_the_halo() {
 }
 
 #[test]
-fn pdf_refuses_effects_naming_900_and_writes_disabled_ones() {
+fn pdf_compositor_reports_only_the_shadow_region_at_the_output_dpi() {
     let dl = compiled(vec![shadow()]);
-    let refusal = crate::pdf::check(&dl).unwrap_err();
-    assert!(
-        matches!(refusal, crate::pdf::PdfError::Effects),
-        "{refusal:?}"
-    );
-    assert_eq!(
-        refusal.to_string(),
-        "shadows, glows and blurs in PDF arrive with #900"
-    );
+    for dpi in [150, 300, 600] {
+        let resolution = f64::from(dpi);
+        let regions = crate::pdf::effect_regions(&dl, [PAGE; 2], resolution).unwrap();
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].dpi, resolution);
+        assert!(regions[0].bounds_pt[0] > 40. && regions[0].bounds_pt[2] < 160.);
+        let pdf = crate::pdf::write_pdf_page(
+            &dl,
+            &crate::pdf::PdfPage::trimmed([PAGE; 2]),
+            &crate::pdf::PdfOptions {
+                effect_dpi: resolution,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Cairo preserves the effect tile's fractional page position at
+        // the selected resolution. Splash resamples at a rounded offset.
+        if let Some(actual) = crate::pdf::tests::cairo("localized-shadow", &pdf, dpi) {
+            let png = render(&dl, resolution, DEFAULT_TILE);
+            assert_eq!((actual.width, actual.height), (png.width, png.width));
+            let dssim =
+                carto_testkit::golden::dssim(&png.rgba, &actual.rgba, actual.width, actual.height);
+            eprintln!("localized-shadow at {dpi} dpi: DSSIM {dssim:e}");
+            assert!(dssim < carto_testkit::golden::THRESHOLD);
+        }
+    }
     let off = compiled(vec![shadow().with_enabled(false)]);
-    assert!(crate::pdf::check(&off).is_ok());
+    assert!(
+        crate::pdf::effect_regions(&off, [200., 200.], 300.)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

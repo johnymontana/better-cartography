@@ -256,6 +256,8 @@ impl Session {
             Some(PresetProfile::Named { reference }) => Some(reference.to_string()),
             _ => None,
         };
+        let effect_dpi = (preset.format == PageExportFormat::Pdf)
+            .then(|| preset.dpi.unwrap_or(carto_render::pdf::DEFAULT_EFFECT_DPI));
         let request = PreflightRequest {
             profile: if preset.pdfx.is_some() {
                 PreflightProfile::Pdfx4
@@ -264,6 +266,8 @@ impl Session {
             },
             scope,
             output_intent: output_intent.clone(),
+            effect_dpi,
+            include_bleed: preset.bleed,
         };
         let mut preflight = self.preflight_delivery(&request, preset.pdfx.map(|_| preset.bleed))?;
         let pdfx = preset.pdfx.map(|standard| PdfxRequest {
@@ -360,15 +364,30 @@ impl Session {
             .any(|f| f.severity == FindingSeverity::Error)
         {
             let names: Vec<_> = ids.iter().map(ToString::to_string).collect();
-            let prepared = if preset.format == PageExportFormat::Pdf {
+            let prepared = if let Some(effect_dpi) = effect_dpi {
                 let opts = PagesExportOptions {
                     include_bleed: preset.bleed,
                     fonts: preset.fonts.unwrap_or_default(),
+                    effect_dpi,
                 };
-                PreparedPrintExport::Pdf(Box::new(match &pdfx {
+                let pdf = match &pdfx {
                     Some(p) => self.prepare_pages_export_pdfx(Some(&names), &opts, p)?,
                     None => self.prepare_pages_export(Some(&names), &opts)?,
-                }))
+                };
+                // Keep the clear report's effects in step with the compiled pages
+                // being approved for this export.
+                preflight
+                    .findings
+                    .retain(|f| f.code != FindingCode::RasterEffect);
+                for page in pdf.summaries() {
+                    preflight.note_effect_regions(
+                        page.page_id,
+                        effect_dpi,
+                        preset.bleed,
+                        &page.rasterized_regions,
+                    );
+                }
+                PreparedPrintExport::Pdf(Box::new(pdf))
             } else {
                 let opts = PageExportOptions {
                     format: preset.format,

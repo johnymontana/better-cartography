@@ -103,7 +103,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "dpi",
                 ValueType::Number,
                 Unit::Dpi,
-                "PNG resolution, more than 0 and at most 2400; 150 by default. An SVG or a PDF has none and ignores it.",
+                "PNG output resolution (default 150) or localized PDF effect resolution (default 300), above 0 and at most 2400 dots per inch. SVG uses its physical size.",
             ),
             opt(
                 "include_bleed",
@@ -175,13 +175,19 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Export,
         kind: Kind::Job,
-        summary: "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids. With pdfx x4 the file is PDF/X-4 (#899) as export.page.run writes it, a page whose paint the output intent cannot carry refused naming the page.",
+        summary: "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. Each page lists its size, layers and rasterized effect regions with physical bounds and DPI. Vector soft masks preserve ordered knockouts. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids. With pdfx x4 the file is PDF/X-4 (#899) as export.page.run writes it, a page whose paint the output intent cannot carry refused naming the page.",
         arguments: &[
             arg(
                 "path",
                 ValueType::Path,
                 Unit::None,
                 "The output PDF, an absolute path ending in .pdf.",
+            ),
+            opt(
+                "dpi",
+                ValueType::Number,
+                Unit::Dpi,
+                "Resolution in dots per inch for localized effect regions. Default 300.",
             ),
             opt(
                 "page_ids",
@@ -241,6 +247,7 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             ffi: &[
                 "Engine.prepare_pages_export",
+                "Engine.prepare_pages_export_at_dpi",
                 "PagesExportJob.run",
                 "Engine.resolve_page_range",
             ],
