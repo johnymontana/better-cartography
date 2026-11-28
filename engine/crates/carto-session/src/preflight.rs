@@ -20,13 +20,16 @@ pub enum PreflightProfile {
     Proof,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreflightScope {
     #[default]
     Document,
     Page {
         page_id: PageId,
+    },
+    Pages {
+        page_ids: Vec<PageId>,
     },
 }
 
@@ -40,7 +43,7 @@ pub struct PreflightRequest {
     pub output_intent: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum FindingCode {
     #[serde(rename = "BLEED-01")]
     Bleed,
@@ -66,7 +69,7 @@ pub enum FindingSeverity {
     Note,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FindingTarget {
     Document { document_id: DocumentId },
@@ -136,21 +139,33 @@ impl PreflightReport {
                 f.target == target && f.code == code && f.severity == FindingSeverity::Warning
             })
             .ok_or_else(|| SessionError::Other("No matching warning on this report".into()))?;
-        let receipt = WarningAcceptance {
-            document_id,
-            revision,
-            request: self.request.clone(),
-            code,
-            target,
-            evidence_sha256: format!(
-                "{:x}",
-                Sha256::digest(serde_json::to_vec(&finding.evidence)?)
-            ),
-        };
+        let receipt = self.warning_receipt(finding)?;
         if !self.accepted_warnings.contains(&receipt) {
             self.accepted_warnings.push(receipt);
         }
         Ok(())
+    }
+
+    pub(crate) fn warning_receipt(
+        &self,
+        finding: &PreflightFinding,
+    ) -> Result<WarningAcceptance, SessionError> {
+        if finding.severity != FindingSeverity::Warning {
+            return Err(SessionError::Other(
+                "Only a warning can be acknowledged.".into(),
+            ));
+        }
+        Ok(WarningAcceptance {
+            document_id: self.document_id,
+            revision: self.revision,
+            request: self.request.clone(),
+            code: finding.code,
+            target: finding.target,
+            evidence_sha256: format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&finding.evidence)?)
+            ),
+        })
     }
 
     /// Carry reviewed decisions onto a freshly computed report only when their
@@ -160,24 +175,27 @@ impl PreflightReport {
         &mut self,
         previous: &[WarningAcceptance],
     ) -> Result<(), SessionError> {
-        for old in previous {
-            if old.document_id != self.document_id
-                || old.revision != self.revision
-                || old.request != self.request
-            {
+        let matching: std::collections::HashSet<_> = previous
+            .iter()
+            .filter(|old| {
+                old.document_id == self.document_id
+                    && old.revision == self.revision
+                    && old.request == self.request
+            })
+            .map(|r| (r.code, r.target, r.evidence_sha256.as_str()))
+            .collect();
+        for finding in &self.findings {
+            if finding.severity != FindingSeverity::Warning {
                 continue;
             }
-            if let Some(finding) = self.findings.iter().find(|f| {
-                f.code == old.code
-                    && f.target == old.target
-                    && f.severity == FindingSeverity::Warning
-            }) && format!(
-                "{:x}",
-                Sha256::digest(serde_json::to_vec(&finding.evidence)?)
-            ) == old.evidence_sha256
-                && !self.accepted_warnings.contains(old)
+            let receipt = self.warning_receipt(finding)?;
+            if matching.contains(&(
+                receipt.code,
+                receipt.target,
+                receipt.evidence_sha256.as_str(),
+            )) && !self.accepted_warnings.contains(&receipt)
             {
-                self.accepted_warnings.push(old.clone());
+                self.accepted_warnings.push(receipt);
             }
         }
         Ok(())
@@ -206,7 +224,7 @@ impl PreflightReport {
             .ok_or_else(stale)
     }
 
-    fn push(
+    pub(crate) fn push(
         &mut self,
         code: FindingCode,
         severity: FindingSeverity,
@@ -312,10 +330,36 @@ impl Session {
         &self,
         request: &PreflightRequest,
     ) -> Result<PreflightReport, SessionError> {
-        if let PreflightScope::Page { page_id } = request.scope
-            && self.project.page(page_id).is_none()
-        {
-            return Err(SessionError::PageNotFound(page_id.to_string()));
+        self.preflight_delivery(request, Some(true))
+    }
+
+    /// None is a screen proof with no press-bleed requirement. A false
+    /// delivery flag means the exporter uses the trim box even if the
+    /// document itself has a correctly configured bleed margin.
+    pub(crate) fn preflight_delivery(
+        &self,
+        request: &PreflightRequest,
+        bleed: Option<bool>,
+    ) -> Result<PreflightReport, SessionError> {
+        let scoped = match &request.scope {
+            PreflightScope::Document => None,
+            PreflightScope::Page { page_id } => Some(std::slice::from_ref(page_id)),
+            PreflightScope::Pages { page_ids } => Some(page_ids.as_slice()),
+        };
+        if let Some(ids) = scoped {
+            if ids.is_empty()
+                || ids.len() > 4096
+                || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+            {
+                return Err(SessionError::Other(
+                    "Choose 1 to 4096 distinct pages for preflight.".into(),
+                ));
+            }
+            for id in ids {
+                if self.project.page(*id).is_none() {
+                    return Err(SessionError::PageNotFound(id.to_string()));
+                }
+            }
         }
         let mut report = PreflightReport {
             document_id: self.document_id(),
@@ -344,10 +388,17 @@ impl Session {
         };
         let mut seen_assets = std::collections::HashMap::new();
         for page in &self.project.pages {
-            if matches!(request.scope, PreflightScope::Page {page_id} if page.id!=page_id) {
+            if scoped.is_some_and(|ids| !ids.contains(&page.id)) {
                 continue;
             }
-            artwork::inspect_page(self, page, intent.as_ref(), &mut seen_assets, &mut report)?;
+            artwork::inspect_page(
+                self,
+                page,
+                bleed,
+                intent.as_ref(),
+                &mut seen_assets,
+                &mut report,
+            )?;
         }
         Ok(report)
     }
@@ -364,11 +415,19 @@ impl PreflightSnapshot {
     }
 
     pub fn run(self, request: &PreflightRequest) -> Result<PreflightReport, SessionError> {
+        self.run_delivery(request, Some(true))
+    }
+
+    pub(crate) fn run_delivery(
+        self,
+        request: &PreflightRequest,
+        bleed: Option<bool>,
+    ) -> Result<PreflightReport, SessionError> {
         // Artwork reads use only project state and managed source bytes. This
         // detached session shares the domain readers without holding a live lock.
         let mut reader = Session::new("Preflight snapshot");
         reader.project = self.project;
         reader.assets = self.assets;
-        reader.preflight_run(request)
+        reader.preflight_delivery(request, bleed)
     }
 }

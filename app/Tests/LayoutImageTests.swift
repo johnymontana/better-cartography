@@ -94,16 +94,39 @@ struct LayoutImageTests {
             }
         }
         #expect(added)
-        let coordinator = LinkedImageCoordinator(document: doc, store: store)
-        _ = try await coordinator.refresh(force: true)
+        doc.linkedImages = LinkedImageCoordinator(document: doc, store: store)
+        try await doc.linkedImages.refresh(force: true)
         let review = doc.printReview
         review.request.profile = "proof"
         let before = review.key(doc)
         await review.refresh(doc, for: before)
         let initial = try #require(review.result)
         #expect(!initial.report.findings.contains { $0.code == "ASSET-01" })
+        let export = PageExportRunner(engine: doc.engine, documentName: "Lookout", directory: f.directory,
+                                      preflight: { try doc.flushPendingDocumentEdits() })
+        export.review.document = doc
+        export.review.selected = "Multipage PDF"
+        let reviewed = export.review.current(export.choices)
+        await export.review.read(reviewed)
+        let report = try #require(export.review.report)
+        for (index, finding) in report.preflight.findings.enumerated() where finding.severity == "warning" {
+            export.review.accept(index, at: reviewed)
+        }
+        let admission = try #require(export.destinationAdmission)
+        let pdf = f.directory.appendingPathComponent("out.pdf")
         try FileManager.default.moveItem(at: url, to: f.directory.appendingPathComponent("Moved.png"))
-        _ = try await coordinator.refresh(force: true)
+        #expect(export.readyForReviewedExport)
+        await export.destinationChosen(pdf, admission: admission)
+        #expect(!export.readyForReviewedExport)
+        #expect(!export.isRunning)
+        #expect(!FileManager.default.fileExists(atPath: pdf.path))
+        #expect(!FileManager.default.fileExists(atPath: pdf.path + ".manifest.json"))
+        let refreshed = export.review.current(export.choices)
+        #expect(reviewed.documentRevision == refreshed.documentRevision)
+        #expect(reviewed.pageGeneration != refreshed.pageGeneration)
+        await export.review.read(refreshed)
+        #expect(export.review.report?.preflight.findings.contains { $0.code == "ASSET-01" } == true)
+
         let changed = review.key(doc)
         #expect(before.revision == changed.revision && before.pageGeneration != changed.pageGeneration)
         await review.refresh(doc, for: changed)

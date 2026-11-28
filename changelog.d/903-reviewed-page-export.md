@@ -1,0 +1,1 @@
+Layout exports can use a saved print preset. The export sheet checks the selected pages and press profile, records separately accepted warnings, and delivers a JSON manifest beside the PDF or proof with the document revision, source credits and resource and output hashes.

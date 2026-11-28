@@ -28,12 +28,14 @@ pub(crate) const LAYER_EFFECT_SCHEMA_VERSION: u32 = 11;
 const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 pub(crate) const ART_PAINT_SCHEMA_VERSION: u32 = 13;
 pub(crate) const STROKE_SCHEMA_VERSION: u32 = 15;
-pub const SCHEMA_VERSION: u32 = STROKE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15";
+const PRINT_PRESET_SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = PRINT_PRESET_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–16";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
+        || version == u64::from(PRINT_PRESET_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -212,35 +214,46 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     let higher_than_visibility = json!({"anyOf": [
         contains("layers", json!({"$ref": "#surfaceLayer"})), links_or_newer
     ]});
-    schema.insert(
-        "oneOf".into(),
-        json!([
-            {"properties": {"schema_version": {"const": 6}, "measurement_policy": false},
-             "not": {"anyOf": [{"required": ["visibility"]}, higher_than_visibility]}},
-            {"properties": {"schema_version": {"const": 7}, "measurement_policy": false, "visibility": {"type": "object"}},
-             "required": ["visibility"], "not": higher_than_visibility},
-            {"properties": {"schema_version": {"const": 8}, "measurement_policy": false, "visibility": {"type": "object"}},
-             "allOf": [surface], "not": links_or_newer},
-            {"properties": {"schema_version": {"const": 9}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "required": ["measurement_policy"], "not": links_or_newer},
-            {"properties": {"schema_version": {"const": 10}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [{"$anchor":"linkedArtwork","allOf":[linked]}], "not": modern},
-            {"properties": {"schema_version": {"const": 11}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [edges], "not": after_effects},
-            {"properties": {"schema_version": {"const": 12}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [representation], "not": has_art},
-            {"properties": {"schema_version": {"const": 13}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [{"$anchor":"complexArtwork","allOf":[art]}], "not": has_detail},
-            {"properties": {"schema_version": {"const": 15}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
-             "allOf": [{"$anchor":"detailedStrokes","allOf":[detailed]}]}
-        ]),
-    );
+    let mut readers = json!([
+        {"properties": {"schema_version": {"const": 6}, "measurement_policy": false},
+         "not": {"anyOf": [{"required": ["visibility"]}, higher_than_visibility]}},
+        {"properties": {"schema_version": {"const": 7}, "measurement_policy": false, "visibility": {"type": "object"}},
+         "required": ["visibility"], "not": higher_than_visibility},
+        {"properties": {"schema_version": {"const": 8}, "measurement_policy": false, "visibility": {"type": "object"}},
+         "allOf": [surface], "not": links_or_newer},
+        {"properties": {"schema_version": {"const": 9}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+         "required": ["measurement_policy"], "not": links_or_newer},
+        {"properties": {"schema_version": {"const": 10}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+         "allOf": [{"$anchor":"linkedArtwork","allOf":[linked]}], "not": modern},
+        {"properties": {"schema_version": {"const": 11}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+         "allOf": [edges], "not": after_effects},
+        {"properties": {"schema_version": {"const": 12}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+         "allOf": [representation], "not": has_art},
+        {"properties": {"schema_version": {"const": 13}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+         "allOf": [{"$anchor":"complexArtwork","allOf":[art]}], "not": has_detail},
+        {"properties": {"schema_version": {"const": 15}, "measurement_policy": {"type": "object"}, "visibility": {"type": "object"}},
+         "allOf": [{"$anchor":"detailedStrokes","allOf":[detailed]}]}
+    ]);
+    let variants = readers
+        .as_array_mut()
+        .expect("reader alternatives are an array");
+    for variant in &mut *variants {
+        variant["properties"]["export_presets"] = json!(false);
+    }
+    variants.push(json!({
+        "properties": {
+            "schema_version": {"const": PRINT_PRESET_SCHEMA_VERSION},
+            "export_presets": {"type": "object", "minProperties": 1, "maxProperties": 128}
+        },
+        "required": ["export_presets"]
+    }));
+    schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 15))]
+    #[schemars(range(min = 6, max = 16))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -282,6 +295,9 @@ pub struct Project {
     /// The declared horizontal measurement method and ground-unit settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measurement_policy: Option<crate::measurement::MeasurementPolicy>,
+    /// Named, reusable delivery contracts saved by the document author.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -314,6 +330,8 @@ struct ProjectWire {
     visibility: Option<VisibilitySettings>,
     #[serde(default)]
     measurement_policy: Option<crate::measurement::MeasurementPolicy>,
+    #[serde(default)]
+    export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -413,6 +431,12 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if value.get("export_presets").is_some() && version < u64::from(PRINT_PRESET_SCHEMA_VERSION)
+        {
+            return Err(serde::de::Error::custom(
+                "stored export presets require schema 16",
+            ));
+        }
         if let Some(policy) = value.get("measurement_policy") {
             if version < u64::from(MEASUREMENT_SCHEMA_VERSION) {
                 return Err(serde::de::Error::custom(
@@ -480,6 +504,7 @@ impl<'de> Deserialize<'de> for Project {
             text_styles: wire.text_styles,
             visibility: wire.visibility,
             measurement_policy: wire.measurement_policy,
+            export_presets: wire.export_presets,
         };
         project
             .validate_terrain_storage()
@@ -514,6 +539,8 @@ impl Serialize for Project {
             visibility: Option<&'a VisibilitySettings>,
             #[serde(skip_serializing_if = "Option::is_none")]
             measurement_policy: Option<&'a crate::measurement::MeasurementPolicy>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            export_presets: &'a BTreeMap<String, crate::print_preset::ExportPreset>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -531,6 +558,7 @@ impl Serialize for Project {
             text_styles: &self.text_styles,
             visibility: self.visibility.as_ref(),
             measurement_policy: self.measurement_policy.as_ref(),
+            export_presets: &self.export_presets,
         }
         .serialize(serializer)
     }
@@ -554,6 +582,11 @@ impl Project {
                     .flat_map(|p| p.items.iter().map(crate::art::ArtNode::required_reader)),
             )
             .fold(declarations, u32::max)
+            .max(if self.export_presets.is_empty() {
+                BASE_SCHEMA_VERSION
+            } else {
+                PRINT_PRESET_SCHEMA_VERSION
+            })
     }
 
     pub fn refresh_schema_version(&mut self) {
@@ -571,7 +604,7 @@ impl Project {
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its saved declarations, layers and artwork (expected {required})",
+                "project schema version {} does not match its saved declarations, layers, artwork and export presets (expected {required})",
                 self.schema_version
             ));
         }
@@ -602,6 +635,7 @@ impl Project {
                     .join("; ")
             })?;
         }
+        crate::print_preset::validate_presets(&self.export_presets)?;
         if let Some(policy) = &self.measurement_policy {
             policy.validate()?;
         }
@@ -649,6 +683,7 @@ impl Project {
             text_styles: Vec::new(),
             visibility: None,
             measurement_policy: None,
+            export_presets: BTreeMap::new(),
         }
     }
 

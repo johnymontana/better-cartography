@@ -131,6 +131,7 @@ fn detailed_shape_ink(
 }
 
 struct PageCheck<'a> {
+    delivered_bleed: Option<f64>,
     session: &'a Session,
     page: &'a Page,
     intent: Option<&'a crate::PdfxReport>,
@@ -145,6 +146,7 @@ struct PageCheck<'a> {
 pub(super) fn inspect_page(
     session: &Session,
     page: &Page,
+    include_bleed: Option<bool>,
     intent: Option<&crate::PdfxReport>,
     assets: &mut AssetDigests,
     report: &mut PreflightReport,
@@ -162,6 +164,7 @@ pub(super) fn inspect_page(
         intent,
         assets,
         report,
+        delivered_bleed: include_bleed.map(|include| if include { page.bleed_pt } else { 0.0 }),
         first_trim: None,
         credit_scopes: vec![],
         frames: vec![],
@@ -170,8 +173,9 @@ pub(super) fn inspect_page(
     let page_target = FindingTarget::Page { page_id: page.id };
     if let Some((art_id, bounds)) = check.first_trim {
         let evidence = json!({
-            "reason":"artwork_at_trim", "art_id":art_id, "bounds_pt":bounds,
-            "trim_size_pt":page.size_pt, "bleed_pt":page.bleed_pt, "required_bleed_pt":PRINT_BLEED_PT
+            "reason":if include_bleed==Some(false){"preset_excludes_bleed"}else{"artwork_at_trim"},
+            "art_id":art_id, "bounds_pt":bounds,
+            "trim_size_pt":page.size_pt, "bleed_pt":check.delivered_bleed,"page_bleed_pt":page.bleed_pt, "required_bleed_pt":PRINT_BLEED_PT
         });
         let args = json!({"page_id":page.id, "patch":{"bleed_pt":PRINT_BLEED_PT}});
         check.report.push(
@@ -179,7 +183,7 @@ pub(super) fn inspect_page(
             FindingSeverity::Error,
             page_target,
             evidence,
-            Some(("page.setup.set", args)),
+            (page.bleed_pt < PRINT_BLEED_PT).then_some(("page.setup.set", args)),
         );
     }
     if !check.credit_scopes.contains(&AttributionScope::Page) {
@@ -427,7 +431,7 @@ impl PageCheck<'_> {
                 _ => {}
             }
             if self.first_trim.is_none()
-                && self.page.bleed_pt < PRINT_BLEED_PT
+                && self.delivered_bleed.is_some_and(|b| b < PRINT_BLEED_PT)
                 && let Some(b) = ink
             {
                 let [w, h] = self.page.size_pt;

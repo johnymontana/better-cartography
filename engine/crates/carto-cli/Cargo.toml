@@ -10,6 +10,7 @@ name = "carto"
 path = "src/main.rs"
 
 [dependencies]
+serde = { workspace = true }
 anyhow = { workspace = true }
 carto-core = { workspace = true }
 carto-data = { workspace = true }

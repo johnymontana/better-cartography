@@ -45,7 +45,11 @@ enum PageSvgUnit: String, CaseIterable, Sendable {
 
 /// The page export sheet's choices. The page range is text the engine
 /// resolves (`Engine.resolvePageRange`); the app never parses it.
-struct PageExportChoices: Sendable {
+struct PageExportChoices: Equatable, Sendable {
+    var pdfx = false
+    var profile = "document_cmyk"
+    var icc = ""
+    var fonts = "embed"
     var format: PageExportFormat = .pdf
     var pages = "all"
     /// PNG only.
@@ -57,17 +61,6 @@ struct PageExportChoices: Sendable {
     var isGeographic: Bool { isRaster && (format == .tiff || worldFile || frameID != nil) }
     /// SVG only.
     var svgUnit: PageSvgUnit = .mm
-}
-
-/// `PagesExport` JSON (`schemas/art.schema.json`), what the sheet shows.
-private struct PagesExportResult: Decodable {
-    struct Page: Decodable {
-        let page_id: String
-        let name: String
-    }
-    let file: String
-    let warnings: [String]
-    let pages: [Page]
 }
 
 /// `PageExport` JSON, for a PNG or an SVG page.
@@ -142,6 +135,11 @@ final class PageExportRunner {
         case finished(files: [URL], warnings: [String])
     }
 
+    enum DestinationAdmission: Equatable {
+        case geographic(PagePrintKey)
+        case reviewed(PagePrintKey, String)
+    }
+
     /// The highest PNG resolution, as the engine's `MAX_PAGE_EXPORT_DPI`.
     static let maximumDPI = 2400.0
     /// The resolution of a PDF's terrain and raster images, as the engine's
@@ -152,6 +150,31 @@ final class PageExportRunner {
     static let cancelledMessage = "The export was cancelled; nothing was written and an existing file was preserved."
 
     var choices = PageExportChoices()
+    let review: PagePrintReview
+    var activeFormat: PageExportFormat { review.chosen.flatMap { PageExportFormat(rawValue: $0.preset.format) } ?? choices.format }
+    var usesGeographicExport: Bool { review.selected == nil && choices.isGeographic }
+    var canExport: Bool { !checkingDestination && destinationAdmission != nil }
+    var destinationAdmission: DestinationAdmission? {
+        let key = review.current(choices)
+        if usesGeographicExport { return problem == nil ? .geographic(key) : nil }
+        guard readyForReviewedExport, let raw = review.raw else { return nil }
+        return .reviewed(key, raw)
+    }
+    var readyForReviewedExport: Bool {
+        guard let shown = review.report, review.key == review.current(choices), !review.loading,
+              !review.owner.isClosed(), shown.preflight.revision == engine.revision() else { return false }
+        return shown.gate == nil
+    }
+    func editCopy(_ p: PagePrintSettings) {
+        choices.format = PageExportFormat(rawValue: p.format) ?? .pdf
+        choices.pages = p.pages.type == "all" ? "all" : p.pages.type == "first" ? "1" : (p.pages.page_ids ?? []).joined(separator: ",")
+        choices.pdfx = p.pdfx == "x4"; choices.profile = p.profile?.type ?? "document_cmyk"; choices.icc = p.profile?.reference ?? ""
+        choices.fonts = p.fonts ?? "embed"; choices.dpi = p.dpi ?? choices.dpi; choices.includeBleed = p.bleed
+        choices.svgUnit = p.svg_unit.flatMap(PageSvgUnit.init(rawValue:)) ?? .mm
+        choices.frameID = nil
+        choices.worldFile = false
+        review.selected = nil
+    }
     private(set) var phase: Phase = .editing(message: nil)
     /// The document's page count when the sheet opened, for its subtitle.
     let frameTargets: [LayoutRasterTarget]
@@ -168,6 +191,7 @@ final class PageExportRunner {
     /// Whether the current operation's prepare returned: a failure after it
     /// with Cancel requested is the cancel; one before it is a refusal.
     @ObservationIgnored private var operationPrepared = false
+    private var checkingDestination = false
     @ObservationIgnored private var isDismissed = false
     /// The sheet, which hosts the save panel and is dismissed by Done.
     @ObservationIgnored weak var host: NSViewController?
@@ -175,6 +199,7 @@ final class PageExportRunner {
     init(engine: Engine, documentName: String, directory: URL?,
          preflight: @escaping @MainActor () throws -> Void) {
         self.engine = engine
+        review = PagePrintReview(engine: engine)
         self.documentName = documentName
         self.directory = directory
         self.preflight = preflight
@@ -209,9 +234,8 @@ final class PageExportRunner {
 
     /// Check the pages, ask where to save, then run the export.
     func chooseDestinationAndExport() {
-        guard !isDismissed, !isRunning else { return }
-        guard validatedPages() != nil else { return }
-        let format = choices.format
+        guard !isDismissed, !isRunning, !checkingDestination, let admission = destinationAdmission else { return }
+        let format = activeFormat
         let panel = NSSavePanel()
         panel.title = "Export \(format.title)"
         panel.allowedContentTypes = [format.contentType]
@@ -219,7 +243,8 @@ final class PageExportRunner {
         panel.canCreateDirectories = true
         if let directory { panel.directoryURL = directory }
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            self?.destinationChosen(response == .OK ? panel.url : nil)
+            let url = response == .OK ? panel.url : nil
+            Task { await self?.destinationChosen(url, admission: admission) }
         }
         if let window = host?.view.window {
             panel.beginSheetModal(for: window, completionHandler: completion)
@@ -230,9 +255,19 @@ final class PageExportRunner {
 
     /// A cancelled save panel leaves the sheet usable; a late completion
     /// from a dismissed sheet starts nothing.
-    func destinationChosen(_ url: URL?) {
-        guard !isDismissed, let url else { return }
-        run(to: url)
+    func destinationChosen(_ url: URL?, admission: DestinationAdmission) async {
+        guard !isDismissed, !isRunning, !checkingDestination, let url else { return }
+        checkingDestination = true
+        defer { checkingDestination = false }
+        do {
+            if case .reviewed = admission, let document = review.document {
+                try await document.linkedImages.refresh(force: true)
+            }
+            run(to: url, confirming: admission)
+        } catch {
+            guard !isDismissed else { return }
+            phase = .editing(message: ExportRunner.message(of: error))
+        }
     }
 
     /// The pages' ids after the preflight, or `nil` with the reason shown.
@@ -240,7 +275,6 @@ final class PageExportRunner {
         if let problem { phase = .editing(message: problem); return nil }
         let ids: [String]
         do {
-            try preflight()
             if choices.isGeographic, let id = choices.frameID {
                 guard let frame = frameTargets.first(where: { $0.frame_id == id && $0.visible }) else {
                     phase = .editing(message: "Choose a visible map frame.")
@@ -265,48 +299,65 @@ final class PageExportRunner {
         return ids
     }
 
-    func run(to url: URL) {
-        guard !isDismissed, !isRunning, let ids = validatedPages() else { return }
+    func run(to url: URL, confirming admission: DestinationAdmission? = nil) {
+        guard !isDismissed, !isRunning else { return }
         let choices = self.choices
-        let basis = frameBasis
+        let name = review.selected ?? ""
+        let draft: String?
+        let geographic: FrameRasterRequest?
+        do {
+            try preflight()
+            // A delayed save panel must use the review that opened it, even
+            // when the currently displayed report was cleared or replaced.
+            if let admission, admission != destinationAdmission {
+                phase = .editing(message: "The export review changed. Review it again before exporting.")
+                return
+            }
+            if usesGeographicExport {
+                guard let ids = validatedPages() else { return }
+                guard let basis = frameBasis else {
+                    throw EngineError.Failed(message: "The frame list is unavailable. Reopen Export.")
+                }
+                geographic = FrameRasterRequest(basis: basis, page_id: ids[0], frame_id: choices.frameID,
+                    format: choices.format.rawValue, dpi: choices.dpi, world_file: choices.worldFile,
+                    include_bleed: choices.frameID == nil && choices.includeBleed)
+                draft = nil
+            } else {
+                geographic = nil
+                if review.selected == nil, validatedPages() == nil { return }
+                let wanted = review.current(choices)
+                if let shown = review.report, let problem = shown.gate {
+                    phase = .editing(message: problem); return
+                }
+                if review.raw != nil && review.key != wanted {
+                    phase = .editing(message: "The export settings changed. Refresh preflight."); return
+                }
+                draft = try review.draftJSON(choices)
+            }
+        } catch { phase = .editing(message: ExportRunner.message(of: error)); return }
+        let reviewed = review.raw, owner = review.owner
         rasterFootprint = nil
-        guard let (id, relay) = beginOperation(format: choices.format) else { return }
+        guard let (id, relay) = beginOperation(format: activeFormat) else { return }
         let engine = self.engine
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<([URL], [String]), Error>
             var footprint: String?
             do {
-                switch choices.format {
-                case .pdf:
-                    // Every page's frames and terrain are compiled under the
-                    // engine's lock; the PDF is written without it.
-                    let job = try engine.preparePagesExport(pages: choices.pages, includeBleed: choices.includeBleed)
-                    await self?.prepared(id: id)
-                    let json = try job.run(path: url.path, listener: relay)
-                    let result = try JSONDecoder().decode(PagesExportResult.self, from: Data(json.utf8))
-                    outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings))
-                case .tiff,
-                     .png where choices.isGeographic:
-                    guard let basis else { throw EngineError.Failed(message: "The frame list is unavailable. Reopen Export.") }
-                    let request = FrameRasterRequest(basis: basis, page_id: ids[0], frame_id: choices.frameID,
-                        format: choices.format.rawValue, dpi: choices.dpi, world_file: choices.worldFile,
-                        include_bleed: choices.frameID == nil && choices.includeBleed)
-                    let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+                if let geographic {
+                    let json = String(decoding: try JSONEncoder().encode(geographic), as: UTF8.self)
                     let job = try engine.prepareFrameRaster(optionsJson: json)
                     await self?.prepared(id: id)
                     let result = try JSONDecoder().decode(FrameRasterResult.self,
                         from: Data(job.run(path: url.path, listener: relay).utf8))
                     footprint = result.description
                     outcome = .success((result.files.map { URL(fileURLWithPath: $0) },result.warnings))
-                case .png, .svg:
-                    let job = try engine.preparePageExport(
-                        pageId: ids[0], svg: choices.format == .svg,
-                        dpi: choices.format == .png ? choices.dpi : 72,
-                        includeBleed: choices.includeBleed, svgUnit: choices.svgUnit.engine)
+                } else {
+                    let job = try engine.prepareReviewedPrint(owner: owner, name: name, reviewJson: reviewed, draftJson: draft)
                     await self?.prepared(id: id)
                     let json = try job.run(path: url.path, listener: relay)
-                    let result = try JSONDecoder().decode(PageExportResult.self, from: Data(json.utf8))
-                    outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings))
+                    struct ResultFiles: Decodable { let export: PageExportResult; let manifest: String }
+                    let result = try JSONDecoder().decode(ResultFiles.self, from: Data(json.utf8))
+                    outcome = .success(([result.export.file, result.manifest].map { URL(fileURLWithPath: $0) }, result.export.warnings))
                 }
             } catch {
                 outcome = .failure(error)
