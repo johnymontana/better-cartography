@@ -74,7 +74,10 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.path_node_move"],
-            ffi: &["Engine.art_path_node_move"],
+            ffi: &[
+                "Engine.art_path_node_move",
+                "Engine.art_path_node_move_native",
+            ],
             cli: &["art node move"],
             native: &["LayoutWorkspaceModel.commitNodeDrag", "LayoutPathBar"],
         },

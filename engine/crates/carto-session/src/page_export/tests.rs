@@ -1012,6 +1012,175 @@ fn a_page_with_text_exports_to_pdf_with_selectable_text_in_embedded_subset_fonts
     assert!(rows.iter().any(|r| r[0].ends_with("+Helvetica")), "{fonts}");
 }
 
+/// The authored plate traverses the normal page compiler and export backends.
+#[test]
+fn fire_finder_canvas_and_exports_share_bearings_and_live_captions() {
+    let mut s = Session::new("Fire Finder");
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: [512., 640.],
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    s.add_fire_finder(
+        &page,
+        crate::FireFinderPlacement {
+            at_pt: Some([8., 8.]),
+            width_pt: Some(175. * PT_PER_MM),
+        },
+    )
+    .unwrap();
+
+    let (_, canvas) = s.compile_canvas_page(&page).unwrap();
+    for format in [
+        PageExportFormat::Svg,
+        PageExportFormat::Png,
+        PageExportFormat::Pdf,
+    ] {
+        let job = s.prepare_page_export(&page, &png(format, 150.)).unwrap();
+        assert_eq!(canvas.as_ref(), job.display_list(), "{format:?}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let dpi = 150.;
+    let png_path = dir.path().join("fire-finder-canvas.png");
+    export(&s, &page, &png_path, &png(PageExportFormat::Png, dpi));
+    if let Some(gpu) = carto_render::metal::offscreen::Offscreen::for_test(
+        "fire_finder_canvas_and_exports_share_bearings_and_live_captions",
+    ) {
+        let image = decode(&png_path);
+        let scale = dpi / 72.;
+        let texture = gpu.texture(image.width, image.height);
+        unsafe { s.render_page_into_texture(&page, &gpu.target(&texture), scale, [0., 0.]) }
+            .unwrap();
+        let shown = gpu.read_rgba(&texture);
+        // Compare a caption and a section of the red sight line in opaque
+        // parts of the plate. One device pixel is the M5 canvas allowance.
+        for (name, region) in [
+            ("title", [8., 35., 380., 67.]),
+            ("bearing A", [105., 452., 120., 475.]),
+        ] {
+            let [left, top, right, bottom] = region.map(|v| ((v + 8.) * scale) as u32);
+            let ink = |rgba: &[u8]| {
+                let mut bounds = [u32::MAX, u32::MAX, 0, 0];
+                for y in top..bottom {
+                    for x in left..right {
+                        let i = ((y * image.width + x) * 4 + 1) as usize;
+                        if rgba[i] < 150 {
+                            bounds[0] = bounds[0].min(x);
+                            bounds[1] = bounds[1].min(y);
+                            bounds[2] = bounds[2].max(x);
+                            bounds[3] = bounds[3].max(y);
+                        }
+                    }
+                }
+                assert!(
+                    bounds[0] < bounds[2] && bounds[1] < bounds[3],
+                    "no ink for {name}"
+                );
+                bounds
+            };
+            let (canvas_bounds, png_bounds) = (ink(&shown), ink(&image.rgba));
+            assert!(
+                canvas_bounds
+                    .iter()
+                    .zip(png_bounds)
+                    .all(|(a, b)| a.abs_diff(b) <= 1),
+                "{name}: canvas {canvas_bounds:?}, PNG {png_bounds:?}"
+            );
+        }
+    }
+
+    let svg_path = dir.path().join("fire-finder.svg");
+    export(&s, &page, &svg_path, &png(PageExportFormat::Svg, 150.));
+    let svg = std::fs::read_to_string(svg_path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let named = |name: &str| {
+        doc.descendants()
+            .find(|node| node.attribute("data-name") == Some(name))
+            .unwrap_or_else(|| panic!("missing SVG group {name}"))
+    };
+    assert_eq!(
+        named("Osborne Fire Finder · editable schematic").attribute("transform"),
+        Some("matrix(1 0 0 1 8 8)")
+    );
+    // The stations sit 23 mm and 81 mm from the panel's left edge, on
+    // its 177 mm line. The line drawings start at the centers of the towers.
+    for (name, x_mm) in [
+        ("Station A · bearing 045", 23.),
+        ("Station B · bearing 315", 81.),
+    ] {
+        // Export outlines the semantic stroke and its arrowhead together.
+        // The midpoint of the two butt-cap vertices is the editable start.
+        let path = named(name)
+            .descendants()
+            .find(|n| n.has_tag_name("path"))
+            .unwrap();
+        let cap: Vec<[f64; 2]> = path
+            .attribute("d")
+            .unwrap()
+            .split(['M', 'L', 'Z'])
+            .filter(|segment| !segment.is_empty())
+            .map(|segment| {
+                let mut xy = segment
+                    .split_whitespace()
+                    .map(|v| v.parse::<f64>().unwrap());
+                [xy.next().unwrap(), xy.next().unwrap()]
+            })
+            .filter(|p| (p[1] - 177. * PT_PER_MM).abs() < 1.)
+            .collect();
+        let [a, b] = cap.as_slice() else {
+            panic!("missing butt cap in {name}: {cap:?}")
+        };
+        let center = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+        tolerance::points(
+            &[[x_mm * PT_PER_MM, 177. * PT_PER_MM]],
+            &[center],
+            Geometry::Analytic,
+        )
+        .assert(name);
+    }
+    let text = named("Title")
+        .descendants()
+        .find(|node| node.has_tag_name("text"))
+        .unwrap();
+    assert_eq!(text.text(), Some("The Osborne Fire Finder"));
+
+    if pdf_text_tools("fire_finder_canvas_and_exports_share_bearings_and_live_captions") {
+        assert_pdf_matches_png_with("pdftocairo", &s, &page, dir.path(), "fire-finder");
+        let pdf = dir.path().join("fire-finder.pdf");
+        let text = tool_stdout("pdftotext", &[pdf.as_os_str(), "-".as_ref()]);
+        for caption in [
+            "The Osborne Fire Finder",
+            "True north follows a meridian.",
+            "Grid north follows the projected grid.",
+            "Magnetic north follows a compass.",
+        ] {
+            assert!(text.contains(caption), "missing PDF caption {caption}");
+        }
+        let outlines = dir.path().join("outlines.pdf");
+        export(
+            &s,
+            &page,
+            &outlines,
+            &PageExportOptions {
+                fonts: crate::FontPolicy::OutlineAll,
+                ..png(PageExportFormat::Pdf, 150.)
+            },
+        );
+        let text = tool_stdout("pdftotext", &[outlines.as_os_str(), "-".as_ref()]);
+        assert!(
+            text.trim().is_empty(),
+            "outlined captions were extractable: {text}"
+        );
+    }
+}
+
 /// A page with an image (a raster layer in a map frame) exports to PDF
 /// (#863): the raster an image XObject, the frame's layer an optional
 /// content group named after the frame; through poppler as the PNG export

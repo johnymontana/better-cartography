@@ -15,6 +15,7 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored var appearanceDrafts: [String: ArtworkAppearanceDraftState] = [:]
     var gradientHandles: ArtworkGradientOverlayState?
     var appearanceGestureGeneration = 0
+    var artworkDialog: LayoutArtworkDialog?
     let document: MapDocument
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).
@@ -123,6 +124,10 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored private var cachedPages: [LayoutPageSummary] = []
     @ObservationIgnored private var cachedListError: String?
     @ObservationIgnored private var cachedGeneration: Int?
+    /// The document that supplied the page geometry displayed for this refresh.
+    /// Replacement can complete on a worker before the next main-actor refresh.
+    @ObservationIgnored private(set) var pageSnapshotOwner: DocumentLifecycleControl?
+    @ObservationIgnored private(set) var pageSnapshotRevision: UInt64 = 0
     static let unitKey = "LayoutWorkspace.displayUnit"
 
     init(document: MapDocument, defaults: UserDefaults = .standard) {
@@ -137,7 +142,13 @@ final class LayoutWorkspaceModel {
     var pages: [LayoutPageSummary] {
         let generation = document.state.refreshGeneration
         if generation != cachedGeneration {
-            (cachedPages, cachedListError) = LayoutPageSummary.decodeList(document.engine.pageList())
+            let engine = document.engine
+            let owner = engine.documentLifecycleControl()
+            let revision = engine.revision()
+            (cachedPages, cachedListError) = LayoutPageSummary.decodeList(engine.pageList())
+            pageSnapshotOwner = !owner.isClosed() && owner.incarnationId() == engine.documentLifecycleControl().incarnationId()
+                && revision == engine.revision() ? owner : nil
+            pageSnapshotRevision = revision
             cachedGeneration = generation
         }
         return cachedPages

@@ -466,6 +466,7 @@ const TABLE: &[(&str, Template)] = &[
         "art.transform.apply",
         |i| json!({"art_ids": [i.card], "op": {"type": "move", "dx_pt": 5.0, "dy_pt": 5.0}}),
     ),
+    ("art.fire_finder.add", |i| json!({"page_id": i.page})),
     (
         "art.rect.add",
         |i| json!({"page_id": i.page, "at_pt": [10.0, 10.0], "size_pt": [20.0, 20.0]}),

@@ -167,6 +167,8 @@ enum MainMenu {
     private static func layoutMenu() -> NSMenuItem {
         let m = NSMenu(title: "Layout")
         m.addItem(withTitle: "Add Map Frame", action: #selector(MapWindowController.addMapFrame(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Insert Osborne Fire Finder…", action: #selector(MapWindowController.insertFireFinder(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Transform and Align Selection…", action: #selector(MapWindowController.transformAndAlignArtwork(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Locator Frame", action: #selector(MapWindowController.addLocatorFrame(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Legend", action: #selector(MapWindowController.addLegend(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Edit Map Contents", action: #selector(MapWindowController.editMapContents(_:)), keyEquivalent: "")

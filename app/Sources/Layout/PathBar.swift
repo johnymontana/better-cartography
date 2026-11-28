@@ -118,12 +118,20 @@ struct LayoutAnchorReadout: View {
     }
 
     private func coordinate(_ axis: String, _ points: Double, vertical: Bool) -> some View {
-        HStack(spacing: 4) {
+        let observation = model.gestureOrigin()
+        let nodeID = model.selectedNode?.id
+        let sessionKey = observation.map {
+            "\($0.history.incarnationId())/\($0.revision)/\($0.pageID)/\(path.artID)/\(String(describing: nodeID))/\(model.unit.symbol)"
+        }
+        return HStack(spacing: 4) {
             Text(axis.uppercased()).foregroundStyle(.secondary).accessibilityHidden(true)
             LayoutCommitField(text: model.unit.format(points),
                               accessibilityName: "Anchor \(axis) in \(model.unit.spokenName)",
-                              commit: { model.commitNodeCoordinate($0, vertical: vertical) },
-                              session: { model.session() })
+                              commit: { draft in
+                                  guard let observation, let nodeID, model.anchorPath?.artID == path.artID,
+                                        model.selectedNode?.id == nodeID else { return false }
+                                  return model.commitNodeCoordinate(draft, vertical: vertical, observed: observation)
+                              }, session: { sessionKey })
                 .frame(width: 72)
             Text(model.unit.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
         }

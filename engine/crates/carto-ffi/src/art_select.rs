@@ -73,6 +73,21 @@ impl Engine {
         serde_json::to_string(&records).map_err(failed)
     }
 
+    /// Apply only to the inspected selection in its originating document.
+    pub fn art_align_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        request_json: String,
+    ) -> Result<bool, EngineError> {
+        let request: AlignRequest = serde_json::from_str(&request_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.art_align(request)?;
+            Ok(s.revision() != expected_revision)
+        })
+    }
+
     /// Align or distribute nodes from an `AlignRequest` JSON object, as one
     /// undo step; their `ArtRecord`s as a JSON array.
     pub fn art_align(&self, request_json: String) -> Result<String, EngineError> {

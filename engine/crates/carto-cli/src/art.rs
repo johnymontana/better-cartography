@@ -316,6 +316,20 @@ pub(crate) enum ArtAction {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ArtAddKind {
+    /// Place an editable Osborne Fire Finder schematic on a page.
+    FireFinder {
+        /// One-based page number or page id.
+        #[arg(long)]
+        page: String,
+        /// Top-left x,y in page units, for example 407mm,46mm.
+        #[arg(long, value_parser = parse_length_pair, allow_hyphen_values = true)]
+        at: Option<[f64; 2]>,
+        /// Panel width, for example 175mm. Height scales proportionally.
+        #[arg(long, value_parser = parse_length)]
+        width: Option<f64>,
+        #[arg(long)]
+        json: bool,
+    },
     /// A rectangle, and print its `art list` line.
     Rect {
         /// A 1-based page number or a page id.
@@ -667,6 +681,32 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
         ArtAction::Grid(o) => return crate::art_frame_grid::run(o, events),
         ArtAction::PathEdit(action) => return crate::art_path_edit::run(action, events),
         ArtAction::Offset(action) => return crate::art_offset::run(action, events),
+        ArtAction::Add {
+            package,
+            kind:
+                ArtAddKind::FireFinder {
+                    page,
+                    at,
+                    width,
+                    json,
+                },
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let page_id = resolve_page(&s, &page)?;
+            let added = s.add_fire_finder(
+                &page_id,
+                carto_session::FireFinderPlacement {
+                    at_pt: at,
+                    width_pt: width,
+                },
+            )?;
+            save_cli_session(&mut s, &package, events)?;
+            if json {
+                println!("{}", serde_json::to_string(&added)?);
+            } else {
+                println!("added {}", art_line(&added));
+            }
+        }
         ArtAction::Add {
             package,
             kind:

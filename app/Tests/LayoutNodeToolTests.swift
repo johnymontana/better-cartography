@@ -149,6 +149,74 @@ struct LayoutNodeToolTests {
         #expect(try pageNodes(f)[1]?.p == CGPoint(x: 100, y: 100))
     }
 
+    @Test func interveningEditRefusesTheObservedAnchorDrag() throws {
+        let f = try fixture("stale-observed-ray")
+        press(f, CGPoint(x: 100, y: 100), dragTo: CGPoint(x: 180, y: 150), release: false)
+        let before = try f.document.engine.artPathGet(artId: f.pathID)
+        #expect(step(f) { f.model.addRectangle() })
+        let revision = f.document.engine.revision()
+        #expect(!step(f) { f.model.commitNodeDrag() })
+        #expect(f.document.engine.revision() == revision)
+        #expect(try f.document.engine.artPathGet(artId: f.pathID) == before)
+        #expect(f.model.errorMessage != nil)
+    }
+
+    @Test func staleDisplayedPageCannotStartAnAnchorDragOrOpenThePanelSheet() throws {
+        let f = try fixture("old-paper")
+        defer { f.document.close() }
+        let original = try f.document.engine.projectJson()
+        let displayed = try #require(f.model.gestureOrigin())
+        var data = try #require(JSONSerialization.jsonObject(with: Data(original.utf8)) as? [String: Any])
+        var pages = try #require(data["pages"] as? [[String: Any]])
+        pages[0]["size_pt"] = [950, 325]
+        data["pages"] = pages
+        let updated = try JSONSerialization.data(withJSONObject: data)
+        try f.document.engine.loadProjectJson(json: String(decoding: updated, as: UTF8.self))
+        let replacement = try f.document.engine.projectJson()
+        #expect(displayed.history.isClosed())
+        #expect(f.model.gestureOrigin() == nil)
+        press(f, CGPoint(x: 100, y: 100), dragTo: CGPoint(x: 155, y: 145), release: false)
+        #expect(f.model.nodeDrag == nil)
+        step(f) { f.model.canvasMouseUp() }
+        f.model.presentArtworkDialog(forSelection: false)
+        #expect(f.model.artworkDialog == nil)
+        #expect(try f.document.engine.projectJson() == replacement)
+        f.document.changed()
+        let fresh = try #require(f.model.gestureOrigin())
+        #expect(fresh.pageID == displayed.pageID && fresh.history.incarnationId() != displayed.history.incarnationId())
+        f.model.presentArtworkDialog(forSelection: false)
+        #expect(f.model.artworkDialog != nil)
+    }
+
+    @Test func insertPanelAndRotateThroughNativeHistory() throws {
+        let f = try fixture("osborne-plate")
+        f.model.presentArtworkDialog(forSelection: false)
+        let insertion = try #require(f.model.artworkDialog)
+        f.model.artworkDialog = nil   // Cancel.
+        let before = try f.document.engine.artList(pageId: f.page.id)
+        #expect(step(f) { f.model.addFireFinder(["width_pt": 300.0], observation: insertion.observation) })
+        let made = try f.document.engine.artList(pageId: f.page.id)
+        #expect(made.contains("Station A · bearing 045"))
+        f.model.presentArtworkDialog(forSelection: true)
+        let edit = try #require(f.model.artworkDialog)
+        #expect(edit.items.count == 1 && edit.items.first?.kind == .group)
+        f.model.artworkDialog = nil
+        #expect(step(f) { f.model.applyPrecisionEdit(["op": ["type": "rotate", "angle_deg": 12.0]],
+                                                      dialog: edit, align: false, name: "Rotate Artwork") })
+        #expect(try f.document.engine.artList(pageId: f.page.id) != made)
+        let revision = f.document.engine.revision()
+        let undoTitle = f.manager.undoActionName
+        // The stale sheet returns before opening native History. An explicit
+        // empty UndoManager group would itself occupy the next test Undo.
+        #expect(!f.model.applyPrecisionEdit(["edge": "top", "to": "page"], dialog: edit,
+                                            align: true, name: "Align Artwork"))
+        #expect(f.document.engine.revision() == revision && f.manager.undoActionName == undoTitle)
+        undo(f)
+        #expect(try f.document.engine.artList(pageId: f.page.id) == made)
+        undo(f)
+        #expect(try f.document.engine.artList(pageId: f.page.id) == before)
+    }
+
     @Test func escapeAnotherToolOrPageMidDragSendsNothing() throws {
         let f = try fixture("escape")
         defer { f.document.close() }

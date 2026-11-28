@@ -52,6 +52,7 @@ impl Session {
         art_id: &str,
         edit: impl FnOnce(&mut Vec<Subpath>) -> Result<T, PathEditError>,
     ) -> Result<(T, bool), SessionError> {
+        self.terrain_writable()?;
         let record = self.path_get(art_id)?;
         let node = record.record.node;
         self.check_art_unlocked(node.id)?;

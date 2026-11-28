@@ -23,8 +23,37 @@ fn parsed<T: std::str::FromStr<Err = String>>(name: &str, value: &str) -> Result
     })
 }
 
+/// One observed anchor or control handle, moved in trim-relative page coordinates.
+#[derive(uniffi::Record)]
+pub struct NativePathNodeMove {
+    pub art_id: String,
+    pub node_id: u32,
+    pub part: String,
+    pub x_pt: Option<f64>,
+    pub y_pt: Option<f64>,
+}
+
 #[uniffi::export]
 impl Engine {
+    pub fn art_path_node_move_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        movement: NativePathNodeMove,
+    ) -> Result<bool, EngineError> {
+        let part = parsed("part", &movement.part)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.path_node_move(
+                &movement.art_id,
+                movement.node_id,
+                part,
+                movement.x_pt,
+                movement.y_pt,
+            )
+        })
+    }
+
     /// Move `part` (`anchor`, `in` or `out`) of node `node_id` of path
     /// `art_id` to `x_pt`, `y_pt` on the page (either kept when `None`), as
     /// one undo step; an anchor carries its handles and a handle keeps the

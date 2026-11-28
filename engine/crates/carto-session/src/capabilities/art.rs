@@ -80,6 +80,55 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "art.fire_finder.add",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Insert the editable Osborne Fire Finder illustration on a page, including a bearing dial, two schematic station bearings, captions and source notes.",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "Page id from page.tree.list.",
+            ),
+            opt(
+                "at_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "Panel's top-left [x,y] in trim-relative page points. Defaults to the upper right.",
+            ),
+            opt(
+                "width_pt",
+                ValueType::Number,
+                Unit::Points,
+                "Panel width. Height scales proportionally. Defaults to the designed width or smaller to fit the page.",
+            ),
+        ],
+        result: RECORD,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: true,
+        owner: "#1008",
+        tests: &[
+            "fire_finder_is_editable_and_independent_after_reopen",
+            "fire_finder_controlled_result_is_the_editable_group_and_checks_placement",
+        ],
+        bindings: Bindings {
+            session: &["Session.add_fire_finder"],
+            ffi: &["Engine.art_add_fire_finder"],
+            cli: &["art add fire-finder"],
+            native: &[
+                "LayoutWorkspaceModel.addFireFinder",
+                "MapWindowController.insertFireFinder",
+            ],
+        },
+    },
+    Capability {
         id: "art.rect.add",
         version: 1,
         domain: Domain::Art,

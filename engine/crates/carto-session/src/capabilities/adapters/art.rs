@@ -21,6 +21,19 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&record)?, summary))
 }
 
+fn fire_finder(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = a.str("page_id")?;
+    let placement = crate::FireFinderPlacement {
+        at_pt: a.opt("at_pt")?,
+        width_pt: a.opt_f64("width_pt")?,
+    };
+    let record = s.add_fire_finder(&page, placement)?;
+    Ok(Reply::value(
+        result_json(&record)?,
+        "Added editable Osborne Fire Finder",
+    ))
+}
+
 fn rect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let page = a.str("page_id")?;
     let spec = RectSpec {
@@ -133,6 +146,7 @@ fn remove(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.tree.list", list),
     ("art.node.get", get),
+    ("art.fire_finder.add", fire_finder),
     ("art.rect.add", rect),
     ("art.node.set", set),
     ("art.lock.set", lock),
