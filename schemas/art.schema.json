@@ -10,6 +10,18 @@
     "preflight_report": {
       "$ref": "#/$defs/PreflightReport"
     },
+    "print_review": {
+      "$ref": "#/$defs/PrintReview"
+    },
+    "reviewed_print_result": {
+      "$ref": "#/$defs/ReviewedPrintResult"
+    },
+    "print_preset_list": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NamedExportPreset"
+      }
+    },
     "page_spec": {
       "$ref": "#/$defs/PageSpec"
     },
@@ -278,6 +290,9 @@
   "required": [
     "preflight_request",
     "preflight_report",
+    "print_review",
+    "reviewed_print_result",
+    "print_preset_list",
     "page_spec",
     "page_summary",
     "page_dependencies",
@@ -442,6 +457,26 @@
           "required": [
             "type",
             "page_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageId"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "pages"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_ids"
           ]
         }
       ]
@@ -678,6 +713,809 @@
         "code",
         "target",
         "evidence_sha256"
+      ]
+    },
+    "PrintReview": {
+      "type": "object",
+      "properties": {
+        "settings": {
+          "$ref": "#/$defs/NamedExportPreset"
+        },
+        "page_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageId"
+          }
+        },
+        "preflight": {
+          "$ref": "#/$defs/PreflightReport"
+        },
+        "warning_evidence_sha256": {
+          "description": "Exact finding identity for native row acknowledgements, in display order.",
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PrintResource"
+          }
+        },
+        "attribution": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageCredits"
+          }
+        }
+      },
+      "required": [
+        "settings",
+        "page_ids",
+        "preflight",
+        "warning_evidence_sha256",
+        "resources",
+        "attribution"
+      ]
+    },
+    "NamedExportPreset": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "preset": {
+          "$ref": "#/$defs/ExportPreset"
+        },
+        "stored": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "preset",
+        "stored"
+      ]
+    },
+    "ExportPreset": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/PageExportFormat"
+        },
+        "pdfx": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxStandard"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresetProfile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dpi": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fonts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bleed": {
+          "type": "boolean"
+        },
+        "pages": {
+          "$ref": "#/$defs/PresetPages"
+        },
+        "svg_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresetSvgUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "bleed",
+        "pages"
+      ]
+    },
+    "PageExportFormat": {
+      "description": "What a page is exported as.",
+      "type": "string",
+      "enum": [
+        "png",
+        "svg",
+        "pdf"
+      ]
+    },
+    "PdfxStandard": {
+      "description": "The PDF/X standard a PDF is written to.",
+      "oneOf": [
+        {
+          "description": "ISO 15930-7:2010 PDF/X-4, the output profile embedded.",
+          "type": "string",
+          "const": "x4"
+        }
+      ]
+    },
+    "PresetProfile": {
+      "description": "A concrete package ICC, the document press profile, or the document press\nprofile with an explicit FOGRA39 output-condition requirement.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "document_cmyk"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fogra39"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/ProfileRef"
+            },
+            "type": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "reference"
+          ]
+        }
+      ]
+    },
+    "ProfileRef": {
+      "description": "A colour profile: builtin:srgb, or asset:<name>.icc for an ICC profile in the package's assets.",
+      "type": "string",
+      "pattern": "^(builtin:srgb|asset:[^/\\\\.][^/\\\\]*\\.([iI][cC][cCmM]))$"
+    },
+    "FontPolicy": {
+      "description": "What a PDF does with text's fonts.",
+      "oneOf": [
+        {
+          "description": "Embed subsets of the fonts, the text searchable and copyable.",
+          "type": "string",
+          "const": "embed"
+        },
+        {
+          "description": "Fill the glyphs' outlines as paths: no font in the file.",
+          "type": "string",
+          "const": "outline_all"
+        },
+        {
+          "description": "Refuse text that is not set as asked: a substituted family, a\ncharacter no installed font has, or a font that cannot be embedded.",
+          "type": "string",
+          "const": "refuse"
+        }
+      ]
+    },
+    "PresetPages": {
+      "description": "Page numbers are resolved to persistent ids when a custom range is saved.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "all"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "first"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageId"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "selected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_ids"
+          ]
+        }
+      ]
+    },
+    "PresetSvgUnit": {
+      "type": "string",
+      "enum": [
+        "mm",
+        "pt"
+      ]
+    },
+    "PrintResource": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "name",
+        "sha256"
+      ]
+    },
+    "PageCredits": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "declared_blocks": {
+          "description": "Stored visible block content, including authored prefix and suffix.\nPreflight separately checks whether the printed block is clipped.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeclaredCreditBlock"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributionSource"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributionDiagnostic"
+          }
+        }
+      },
+      "required": [
+        "page_id",
+        "declared_blocks",
+        "sources",
+        "diagnostics"
+      ]
+    },
+    "DeclaredCreditBlock": {
+      "type": "object",
+      "properties": {
+        "art_id": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "art_id",
+        "text"
+      ]
+    },
+    "AttributionSource": {
+      "description": "One layer's credit that the block's scope counts, before deduplication.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "layer_name": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "description": "The catalog dataset, when the credit is a catalog source record's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/CreditOrigin"
+        },
+        "credit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "layer_name",
+        "origin",
+        "credit"
+      ]
+    },
+    "CreditOrigin": {
+      "description": "Where a credit came from.",
+      "oneOf": [
+        {
+          "description": "The layer's catalog source record (#57).",
+          "type": "string",
+          "const": "catalog"
+        },
+        {
+          "description": "A terrain layer's source provenance.",
+          "type": "string",
+          "const": "terrain"
+        },
+        {
+          "description": "A terrain-derived vector's input source provenance.",
+          "type": "string",
+          "const": "derived_terrain"
+        },
+        {
+          "description": "A raster or vector tile source's own attribution.",
+          "type": "string",
+          "const": "tile_source"
+        }
+      ]
+    },
+    "AttributionDiagnostic": {
+      "description": "Something about the credits a person has to look at: for preflight\n(#893) and the CLI, never dropped.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/AttributionCode"
+        },
+        "layer_id": {
+          "description": "The layer it is about; `None` for `frame_missing` and\n`frame_hidden`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dataset_id": {
+          "description": "The catalog dataset, when the layer has a readable source record.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "AttributionCode": {
+      "description": "What an [`AttributionDiagnostic`] reports.",
+      "oneOf": [
+        {
+          "description": "The source's licence has not been reviewed (`check`).",
+          "type": "string",
+          "const": "licence_check"
+        },
+        {
+          "description": "The source's licence differs per item or area (`varies`).",
+          "type": "string",
+          "const": "licence_varies"
+        },
+        {
+          "description": "The source's terms carry restrictions (share-alike, non-commercial).",
+          "type": "string",
+          "const": "restricted"
+        },
+        {
+          "description": "The layer's source record is not readable by this build.",
+          "type": "string",
+          "const": "unreadable_source"
+        },
+        {
+          "description": "The source must be credited (or may need to be) and has no credit\ntext.",
+          "type": "string",
+          "const": "missing_credit"
+        },
+        {
+          "description": "The block's frame scope names a frame that is not on its page.",
+          "type": "string",
+          "const": "frame_missing"
+        },
+        {
+          "description": "The block's frame scope names a frame that is hidden, or in a hidden\ngroup, so it draws nothing and is not credited.",
+          "type": "string",
+          "const": "frame_hidden"
+        },
+        {
+          "description": "The source's credit text holds a control character a block cannot\ndraw (tab, line feed and carriage return aside), so it is not\nlisted.",
+          "type": "string",
+          "const": "unusable_credit"
+        }
+      ]
+    },
+    "ReviewedPrintResult": {
+      "type": "object",
+      "properties": {
+        "export": {
+          "$ref": "#/$defs/PrintArtifact"
+        },
+        "manifest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "export",
+        "manifest"
+      ]
+    },
+    "PrintArtifact": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PagesExport"
+        },
+        {
+          "$ref": "#/$defs/PageExport"
+        }
+      ]
+    },
+    "PagesExport": {
+      "description": "What an `export.pages.run` job wrote.",
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "format": {
+          "description": "Always `pdf`.",
+          "$ref": "#/$defs/PageExportFormat"
+        },
+        "file": {
+          "type": "string"
+        },
+        "include_bleed": {
+          "type": "boolean"
+        },
+        "pages": {
+          "description": "The pages, in the file's order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportedPage"
+          }
+        },
+        "warnings": {
+          "description": "What was drawn other than as asked, each naming its page.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pdfx": {
+          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "job_id",
+        "format",
+        "file",
+        "include_bleed",
+        "pages",
+        "warnings"
+      ]
+    },
+    "ExportedPage": {
+      "description": "A page of a [`PagesExport`].",
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of what was exported (trim or media box), in\npoints: the page's MediaBox.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size_mm": {
+          "description": "The same in millimetres.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "layers": {
+          "description": "The page's optional content groups, `\"<frame> / <layer>\"`, in\norder: what a PDF reader's Layers panel lists for it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rasterized_regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PdfEffectRegion"
+          }
+        }
+      },
+      "required": [
+        "page_id",
+        "name",
+        "size_pt",
+        "size_mm",
+        "layers",
+        "rasterized_regions"
+      ]
+    },
+    "PdfEffectRegion": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Stable within this display list, even for unnamed or repeated groups.",
+          "type": "string"
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bounds_pt": {
+          "description": "Bounds of the sampled rectangle in top-left exported page points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "dpi": {
+          "type": "number",
+          "format": "double"
+        },
+        "pixels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "path",
+        "bounds_pt",
+        "dpi",
+        "pixels"
+      ]
+    },
+    "PdfxReport": {
+      "description": "What a PDF/X export was written to, in its result.",
+      "type": "object",
+      "properties": {
+        "standard": {
+          "$ref": "#/$defs/PdfxStandard"
+        },
+        "version": {
+          "description": "`PDF/X-4`: the file's `GTS_PDFXVersion`.",
+          "type": "string"
+        },
+        "output_intent": {
+          "description": "The output intent's profile reference (`asset:press.icc`).",
+          "type": "string"
+        },
+        "output_condition": {
+          "description": "Its `/OutputConditionIdentifier`: the profile's description, or its\nasset name without one.",
+          "type": "string"
+        },
+        "components": {
+          "description": "4 for a CMYK output intent, 3 for an RGB one.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "standard",
+        "version",
+        "output_intent",
+        "output_condition",
+        "components"
+      ]
+    },
+    "PageExport": {
+      "description": "What a page export wrote.",
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "page_id": {
+          "$ref": "#/$defs/PageId"
+        },
+        "format": {
+          "$ref": "#/$defs/PageExportFormat"
+        },
+        "file": {
+          "type": "string"
+        },
+        "size_pt": {
+          "description": "`[width, height]` of what was exported (trim or media box), in points.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size_mm": {
+          "description": "The same in millimetres.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "include_bleed": {
+          "type": "boolean"
+        },
+        "dpi": {
+          "description": "PNG only: the image's resolution and size in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width_px": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height_px": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "warnings": {
+          "description": "What was drawn other than as asked, from the compiled page: a text\nwhose font is not installed, set in the fallback face (#845). Empty\nwhen everything was drawn as asked.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rasterized_regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PdfEffectRegion"
+          }
+        },
+        "pdfx": {
+          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "job_id",
+        "page_id",
+        "format",
+        "file",
+        "size_pt",
+        "size_mm",
+        "include_bleed",
+        "warnings",
+        "rasterized_regions"
       ]
     },
     "PageSpec": {
@@ -4774,211 +5612,6 @@
         "p"
       ]
     },
-    "PageExport": {
-      "description": "What a page export wrote.",
-      "type": "object",
-      "properties": {
-        "job_id": {
-          "type": "string"
-        },
-        "page_id": {
-          "$ref": "#/$defs/PageId"
-        },
-        "format": {
-          "$ref": "#/$defs/PageExportFormat"
-        },
-        "file": {
-          "type": "string"
-        },
-        "size_pt": {
-          "description": "`[width, height]` of what was exported (trim or media box), in points.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "size_mm": {
-          "description": "The same in millimetres.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "include_bleed": {
-          "type": "boolean"
-        },
-        "dpi": {
-          "description": "PNG only: the image's resolution and size in pixels.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "width_px": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "height_px": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "warnings": {
-          "description": "What was drawn other than as asked, from the compiled page: a text\nwhose font is not installed, set in the fallback face (#845). Empty\nwhen everything was drawn as asked.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "rasterized_regions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PdfEffectRegion"
-          }
-        },
-        "pdfx": {
-          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PdfxReport"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "job_id",
-        "page_id",
-        "format",
-        "file",
-        "size_pt",
-        "size_mm",
-        "include_bleed",
-        "warnings",
-        "rasterized_regions"
-      ]
-    },
-    "PageExportFormat": {
-      "description": "What a page is exported as.",
-      "type": "string",
-      "enum": [
-        "png",
-        "svg",
-        "pdf"
-      ]
-    },
-    "PdfEffectRegion": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "description": "Stable within this display list, even for unnamed or repeated groups.",
-          "type": "string"
-        },
-        "group_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "bounds_pt": {
-          "description": "Bounds of the sampled rectangle in top-left exported page points.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 4,
-          "maxItems": 4
-        },
-        "dpi": {
-          "type": "number",
-          "format": "double"
-        },
-        "pixels": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 0
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
-      },
-      "required": [
-        "path",
-        "bounds_pt",
-        "dpi",
-        "pixels"
-      ]
-    },
-    "PdfxReport": {
-      "description": "What a PDF/X export was written to, in its result.",
-      "type": "object",
-      "properties": {
-        "standard": {
-          "$ref": "#/$defs/PdfxStandard"
-        },
-        "version": {
-          "description": "`PDF/X-4`: the file's `GTS_PDFXVersion`.",
-          "type": "string"
-        },
-        "output_intent": {
-          "description": "The output intent's profile reference (`asset:press.icc`).",
-          "type": "string"
-        },
-        "output_condition": {
-          "description": "Its `/OutputConditionIdentifier`: the profile's description, or its\nasset name without one.",
-          "type": "string"
-        },
-        "components": {
-          "description": "4 for a CMYK output intent, 3 for an RGB one.",
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 255
-        }
-      },
-      "required": [
-        "standard",
-        "version",
-        "output_intent",
-        "output_condition",
-        "components"
-      ]
-    },
-    "PdfxStandard": {
-      "description": "The PDF/X standard a PDF is written to.",
-      "oneOf": [
-        {
-          "description": "ISO 15930-7:2010 PDF/X-4, the output profile embedded.",
-          "type": "string",
-          "const": "x4"
-        }
-      ]
-    },
     "FrameRasterOptions": {
       "type": "object",
       "properties": {
@@ -7403,111 +8036,6 @@
         "overridden"
       ]
     },
-    "PagesExport": {
-      "description": "What an `export.pages.run` job wrote.",
-      "type": "object",
-      "properties": {
-        "job_id": {
-          "type": "string"
-        },
-        "format": {
-          "description": "Always `pdf`.",
-          "$ref": "#/$defs/PageExportFormat"
-        },
-        "file": {
-          "type": "string"
-        },
-        "include_bleed": {
-          "type": "boolean"
-        },
-        "pages": {
-          "description": "The pages, in the file's order.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ExportedPage"
-          }
-        },
-        "warnings": {
-          "description": "What was drawn other than as asked, each naming its page.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "pdfx": {
-          "description": "A PDF/X export only (#899): the standard and output intent it was\nwritten to.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PdfxReport"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "job_id",
-        "format",
-        "file",
-        "include_bleed",
-        "pages",
-        "warnings"
-      ]
-    },
-    "ExportedPage": {
-      "description": "A page of a [`PagesExport`].",
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "$ref": "#/$defs/PageId"
-        },
-        "name": {
-          "type": "string"
-        },
-        "size_pt": {
-          "description": "`[width, height]` of what was exported (trim or media box), in\npoints: the page's MediaBox.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "size_mm": {
-          "description": "The same in millimetres.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "layers": {
-          "description": "The page's optional content groups, `\"<frame> / <layer>\"`, in\norder: what a PDF reader's Layers panel lists for it.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "rasterized_regions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PdfEffectRegion"
-          }
-        }
-      },
-      "required": [
-        "page_id",
-        "name",
-        "size_pt",
-        "size_mm",
-        "layers",
-        "rasterized_regions"
-      ]
-    },
     "FontReport": {
       "description": "[`Session::font_report`]: every requested font of the document's drawn\ntext, worst first.",
       "type": "object",
@@ -7904,11 +8432,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "ProfileRef": {
-      "description": "A colour profile: builtin:srgb, or asset:<name>.icc for an ICC profile in the package's assets.",
-      "type": "string",
-      "pattern": "^(builtin:srgb|asset:[^/\\\\.][^/\\\\]*\\.([iI][cC][cCmM]))$"
     },
     "RenderingIntent": {
       "description": "How colours are mapped from one profile to another (the ICC rendering\nintents): `relative_colorimetric`, the default, keeps in-gamut colours\nexactly and maps paper white to white.",
@@ -8544,143 +9067,6 @@
         "stale",
         "sources",
         "diagnostics"
-      ]
-    },
-    "AttributionSource": {
-      "description": "One layer's credit that the block's scope counts, before deduplication.",
-      "type": "object",
-      "properties": {
-        "layer_id": {
-          "type": "string"
-        },
-        "layer_name": {
-          "type": "string"
-        },
-        "dataset_id": {
-          "description": "The catalog dataset, when the credit is a catalog source record's.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "origin": {
-          "$ref": "#/$defs/CreditOrigin"
-        },
-        "credit": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "layer_id",
-        "layer_name",
-        "origin",
-        "credit"
-      ]
-    },
-    "CreditOrigin": {
-      "description": "Where a credit came from.",
-      "oneOf": [
-        {
-          "description": "The layer's catalog source record (#57).",
-          "type": "string",
-          "const": "catalog"
-        },
-        {
-          "description": "A terrain layer's source provenance.",
-          "type": "string",
-          "const": "terrain"
-        },
-        {
-          "description": "A terrain-derived vector's input source provenance.",
-          "type": "string",
-          "const": "derived_terrain"
-        },
-        {
-          "description": "A raster or vector tile source's own attribution.",
-          "type": "string",
-          "const": "tile_source"
-        }
-      ]
-    },
-    "AttributionDiagnostic": {
-      "description": "Something about the credits a person has to look at: for preflight\n(#893) and the CLI, never dropped.",
-      "type": "object",
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/AttributionCode"
-        },
-        "layer_id": {
-          "description": "The layer it is about; `None` for `frame_missing` and\n`frame_hidden`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "layer_name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dataset_id": {
-          "description": "The catalog dataset, when the layer has a readable source record.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "code",
-        "message"
-      ]
-    },
-    "AttributionCode": {
-      "description": "What an [`AttributionDiagnostic`] reports.",
-      "oneOf": [
-        {
-          "description": "The source's licence has not been reviewed (`check`).",
-          "type": "string",
-          "const": "licence_check"
-        },
-        {
-          "description": "The source's licence differs per item or area (`varies`).",
-          "type": "string",
-          "const": "licence_varies"
-        },
-        {
-          "description": "The source's terms carry restrictions (share-alike, non-commercial).",
-          "type": "string",
-          "const": "restricted"
-        },
-        {
-          "description": "The layer's source record is not readable by this build.",
-          "type": "string",
-          "const": "unreadable_source"
-        },
-        {
-          "description": "The source must be credited (or may need to be) and has no credit\ntext.",
-          "type": "string",
-          "const": "missing_credit"
-        },
-        {
-          "description": "The block's frame scope names a frame that is not on its page.",
-          "type": "string",
-          "const": "frame_missing"
-        },
-        {
-          "description": "The block's frame scope names a frame that is hidden, or in a hidden\ngroup, so it draws nothing and is not credited.",
-          "type": "string",
-          "const": "frame_hidden"
-        },
-        {
-          "description": "The source's credit text holds a control character a block cannot\ndraw (tab, line feed and carriage return aside), so it is not\nlisted.",
-          "type": "string",
-          "const": "unusable_credit"
-        }
       ]
     },
     "AttributionRegeneration": {

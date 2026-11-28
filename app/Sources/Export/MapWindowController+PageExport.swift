@@ -38,6 +38,7 @@ extension MapWindowController {
                 }
                 try document.flushPendingDocumentEdits()
             })
+        runner.review.document = document
         let sheet = NSHostingController(rootView: PageExportSheet(runner: runner))
         sheet.sizingOptions = .preferredContentSize
         runner.host = sheet

@@ -1,14 +1,35 @@
 //! Capture the live model under the engine lock, then inspect detached bytes.
 use crate::{Engine, EngineError, NativeEditAdmission};
-use carto_session::{FindingCode, FindingTarget, PreflightReport, PreflightRequest, SessionError};
+use carto_session::{
+    AgentDocumentControl, FindingCode, FindingTarget, InvokeRequest, PreflightBasis,
+    PreflightReport, PreflightRequest, PreflightSnapshot, SessionError,
+};
 use std::sync::Arc;
 
 /// An opaque engine-verified correction, tied to one live document session.
 #[derive(uniffi::Object)]
 pub struct PreparedPreflightRemedy {
-    document: carto_session::AgentDocumentControl,
-    basis: carto_session::PreflightBasis,
-    request: carto_session::InvokeRequest,
+    document: AgentDocumentControl,
+    basis: PreflightBasis,
+    request: InvokeRequest,
+}
+
+impl PreparedPreflightRemedy {
+    pub(crate) fn prepare(
+        engine: &Engine,
+        snapshot: PreflightSnapshot,
+        document: AgentDocumentControl,
+        resolve: impl FnOnce(PreflightSnapshot) -> Result<InvokeRequest, SessionError>,
+    ) -> Result<Arc<Self>, EngineError> {
+        let basis = snapshot.basis();
+        let request = resolve(snapshot)?;
+        engine.with(|s| basis.verify(s))?;
+        Ok(Arc::new(Self {
+            document,
+            request,
+            basis,
+        }))
+    }
 }
 
 #[uniffi::export]
@@ -47,16 +68,11 @@ impl Engine {
             serde_json::from_str(&report_json).map_err(SessionError::from)?;
         let (snapshot, document) =
             self.with(|s| Ok((s.preflight_snapshot(), s.agent_document_control())))?;
-        let basis = snapshot.basis();
-        let request = snapshot
-            .run(&reviewed.request)?
-            .reviewed_remedy(&reviewed, row, choice)?;
-        self.with(|s| basis.verify(s))?;
-        Ok(Arc::new(PreparedPreflightRemedy {
-            document,
-            request,
-            basis,
-        }))
+        PreparedPreflightRemedy::prepare(self, snapshot, document, |snapshot| {
+            snapshot
+                .run(&reviewed.request)?
+                .reviewed_remedy(&reviewed, row, choice)
+        })
     }
 
     pub fn preflight_apply_remedy(

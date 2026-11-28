@@ -99,6 +99,7 @@ struct CompiledPage {
 /// session. See [`Session::prepare_pages_export`].
 #[derive(Debug, Clone)]
 pub struct PagesExportJob {
+    pub(crate) review: Option<crate::PrintReview>,
     agent: Option<publication::AgentExportBinding>,
     pages: Vec<CompiledPage>,
     /// The document's name: the PDF's title.
@@ -242,6 +243,7 @@ impl Session {
             }
         }
         Ok(PagesExportJob {
+            review: None,
             agent: self.agent_export_binding(),
             pages,
             profiles,
@@ -299,6 +301,17 @@ impl PagesExportJob {
         self.pages.iter().map(|p| &p.dl)
     }
 
+    pub(crate) fn summaries(&self) -> impl Iterator<Item = &ExportedPage> {
+        self.pages.iter().map(|page| &page.summary)
+    }
+
+    pub(crate) fn print_scenes(&self) -> impl Iterator<Item = (&DisplayList, serde_json::Value)> {
+        self.pages.iter().map(|p|(&p.dl,serde_json::json!({
+            "page":p.summary.page_id,"name":p.summary.name,"title":self.title,
+            "media_pt":p.pdf.size_pt,"trim_pt":p.pdf.trim_box,"bleed_pt":p.pdf.bleed_box,
+            "frames":p.layers.frames.iter().map(|f|(f.id,&f.name)).collect::<Vec<_>>(),"layers":p.summary.layers
+        })))
+    }
     /// Register this export in `jobs` (`export.pages.run`, labelled after
     /// the file) and run it as that job; a retried idempotency key returns
     /// the existing job and writes nothing.
@@ -326,9 +339,18 @@ impl PagesExportJob {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<PagesExport>, SessionError> {
         run_export_job(
+            self.review.as_ref(),
             self.agent.as_ref(),
             jobs,
-            JobSpec::export_to("export.pages.run", path, request),
+            JobSpec::export_to(
+                if self.review.is_some() {
+                    "export.preset.run"
+                } else {
+                    "export.pages.run"
+                },
+                path,
+                request,
+            ),
             path,
             listener,
             cancelled,
@@ -355,7 +377,7 @@ impl PagesExportJob {
                 format: PageExportFormat::Pdf,
                 file: path.to_path_buf(),
                 include_bleed: self.include_bleed,
-                pages: self.pages.iter().map(|p| p.summary.clone()).collect(),
+                pages: self.summaries().cloned().collect(),
                 warnings: self.warnings.clone(),
                 pdfx: self.pdfx.as_ref().map(|p| p.report.clone()),
             },

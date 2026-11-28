@@ -140,6 +140,47 @@ fn is_substituted(requested: Option<&str>, resolved: Option<&str>) -> bool {
     requested.is_some_and(|r| resolved.is_none_or(|f| !f.eq_ignore_ascii_case(r.trim())))
 }
 
+/// Hash the SFNT tables of the actual shaped faces, including fallbacks and
+/// faces used only by a rich-text range. A face is read once per review.
+/// File paths and font bytes never enter an export manifest.
+#[derive(Default)]
+pub struct PrintFontPrograms {
+    seen: std::collections::HashSet<u32>,
+    pub programs: std::collections::BTreeSet<(String, String)>,
+}
+
+impl PrintFontPrograms {
+    pub fn inspect(&mut self, item: &TextItem) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+        for run in text::shape(item) {
+            let face = run.font.typeface();
+            if !self.seen.insert(face.unique_id()) {
+                continue;
+            }
+            let name = face
+                .post_script_name()
+                .unwrap_or_else(|| face.family_name());
+            let mut tags = face
+                .read_table_tags()
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| format!("Cannot fingerprint the font {name}."))?;
+            tags.sort_unstable();
+            let mut digest = Sha256::new();
+            for tag in tags {
+                let data = face
+                    .copy_table_data(tag)
+                    .ok_or_else(|| format!("Cannot read an SFNT table of font {name}."))?;
+                digest.update(tag.to_be_bytes());
+                digest.update((data.len() as u64).to_be_bytes());
+                digest.update(data.as_bytes());
+            }
+            self.programs
+                .insert((name, format!("{:x}", digest.finalize())));
+        }
+        Ok(())
+    }
+}
+
 /// The fonts `t` is set in (see the module documentation).
 pub fn item_fonts(t: &TextItem) -> TextFonts {
     let resolved = text::family(t);

@@ -20,6 +20,7 @@ pub mod layer_source;
 pub mod library;
 pub mod measurement;
 pub mod package;
+pub mod print_preset;
 pub mod project;
 pub mod raster_source;
 pub mod raster_style;

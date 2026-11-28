@@ -56,7 +56,7 @@ use crate::{
 };
 
 /// The highest resolution of a PNG page export or a PDF effect, in dots per inch.
-pub const MAX_PAGE_EXPORT_DPI: f64 = 2400.0;
+pub use carto_core::print_preset::MAX_PAGE_EXPORT_DPI;
 /// The longest side of a PNG page export, in pixels: an A0 sheet at 1200
 /// dpi fits, and so does a 200-inch side at 300 dpi.
 pub const MAX_PAGE_EXPORT_SIDE_PX: u32 = 65_535;
@@ -67,36 +67,7 @@ const SVG_PRECISION: usize = 4;
 /// [`carto_render::DEFAULT_TILE`].
 const STRIP_BYTES: u64 = 32 << 20;
 
-/// What a page is exported as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PageExportFormat {
-    Png,
-    Svg,
-    Pdf,
-}
-
-impl PageExportFormat {
-    /// The format a file name's extension names (`.png`, `.svg`, `.pdf`,
-    /// any case).
-    pub fn from_path(path: &Path) -> Option<PageExportFormat> {
-        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        match ext.as_str() {
-            "png" => Some(PageExportFormat::Png),
-            "svg" => Some(PageExportFormat::Svg),
-            "pdf" => Some(PageExportFormat::Pdf),
-            _ => None,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            PageExportFormat::Png => "png",
-            PageExportFormat::Svg => "svg",
-            PageExportFormat::Pdf => "pdf",
-        }
-    }
-}
+pub use carto_core::print_preset::PageExportFormat;
 
 /// How [`Session::prepare_page_export`] writes a page.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +133,7 @@ pub struct PageExport {
 /// nothing of the session. See [`Session::prepare_page_export`].
 #[derive(Debug, Clone)]
 pub struct PageExportJob {
+    pub(crate) review: Option<crate::PrintReview>,
     agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
     page_id: PageId,
@@ -296,6 +268,7 @@ impl Session {
         }
         self.last_warnings.replace(warnings);
         Ok(PageExportJob {
+            review: None,
             agent: self.agent_export_binding(),
             dl,
             page_id: id,
@@ -412,6 +385,13 @@ impl PageExportJob {
         &self.dl
     }
 
+    pub(crate) fn print_scene(&self) -> (&DisplayList, serde_json::Value) {
+        (
+            &self.dl,
+            serde_json::json!({"media_pt":self.size_pt,"pixels":self.pixels}),
+        )
+    }
+
     /// Register this export in `jobs` (`export.page.run`, labelled after
     /// the file) and run it as that job; a retried idempotency key returns
     /// the existing job and writes nothing.
@@ -437,9 +417,18 @@ impl PageExportJob {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<PageExport>, SessionError> {
         run_export_job(
+            self.review.as_ref(),
             self.agent.as_ref(),
             jobs,
-            JobSpec::export_to("export.page.run", path, request),
+            JobSpec::export_to(
+                if self.review.is_some() {
+                    "export.preset.run"
+                } else {
+                    "export.page.run"
+                },
+                path,
+                request,
+            ),
             path,
             listener,
             cancelled,
@@ -572,6 +561,7 @@ type WriteFile<'a> =
 /// key returns the existing job and writes nothing.
 #[allow(clippy::too_many_arguments)]
 fn run_export_job<T>(
+    review: Option<&crate::PrintReview>,
     agent: Option<&publication::AgentExportBinding>,
     jobs: &JobRegistry,
     spec: JobSpec,
@@ -593,19 +583,36 @@ fn run_export_job<T>(
         JobTicket::Existing(record) => return Ok(Started::Existing(record)),
     };
     handle.start_unless_cancelled(cancelled)?;
-    let stopped =
-        || handle.cancel_requested() || agent.is_some_and(publication::AgentExportBinding::stopped);
+    let stopped = || {
+        handle.cancel_requested()
+            || agent.is_some_and(publication::AgentExportBinding::stopped)
+            || cancelled()
+    };
     let mut published = None;
     let result = (|| {
         if stopped() {
             return Err(SessionError::Cancelled);
         }
         let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
-        let staging =
+        let mut staging =
             map_export::StagedExport::new(path, &control).map_err(|error| SessionError::Write {
                 path: path.to_path_buf(),
                 error,
             })?;
+        // Observe both destinations before doing any work. A concurrent
+        // create or replacement must be refused at publication.
+        let manifest = review
+            .map(|review| -> Result<_, SessionError> {
+                let companion =
+                    staging
+                        .companion(crate::manifest_path(path)?)
+                        .map_err(|error| SessionError::Write {
+                            path: path.to_path_buf(),
+                            error,
+                        })?;
+                Ok((review, companion))
+            })
+            .transpose()?;
         let mut step = |p: ExportProgress| {
             handle.progress(
                 "page",
@@ -615,6 +622,15 @@ fn run_export_job<T>(
             listener(p) && !stopped()
         };
         write(staging.main(), &mut step)?;
+        if let Some((review, companion)) = manifest {
+            crate::print_delivery::write_manifest(
+                review,
+                path,
+                staging.main(),
+                &companion,
+                &stopped,
+            )?;
+        }
         let publication = staging.publish_issued(stopped, |outputs, recovery, issued| {
             publication::issue_export(agent, Some(&handle), outputs, recovery, issued)
         });

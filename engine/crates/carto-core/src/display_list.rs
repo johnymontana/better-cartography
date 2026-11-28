@@ -76,7 +76,7 @@ pub struct Group {
 /// standard deviation, in the group's own space; a backend maps it to
 /// device pixels through its transform, so the effect keeps its physical
 /// size at every resolution.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum Effect {
     /// The composite's alpha, blurred by `sigma`, moved by `offset` and
     /// filled with `color` (whose alpha is the shadow's opacity), drawn
@@ -381,7 +381,7 @@ pub struct PathItem {
     pub feature: Option<FeatureRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct FeatureRef {
     pub layer: LayerId,
     pub feature_id: i64,
@@ -482,7 +482,7 @@ pub struct Pattern {
     pub origin: PatternOrigin,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum PatternOrigin {
     Page,
     Placed(PaintTransform),
@@ -499,7 +499,7 @@ impl PatternOrigin {
 
 /// Affine placement of a paint within its drawing item's coordinate system.
 /// Keyed by canonical float bits so reusable SVG and PDF resources agree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct PaintTransform([u32; 6]);
 
 impl PaintTransform {
@@ -559,7 +559,7 @@ impl Paint {
 /// `<radialGradient>`). Outside its stops the end colours continue (SVG
 /// `spreadMethod="pad"`, Skia's clamp), and colours are interpolated in
 /// sRGB, not premultiplied, as SVG does.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Gradient {
     pub kind: GradientKind,
     /// At least one, offsets ascending in `0..=1`.
@@ -568,7 +568,7 @@ pub struct Gradient {
 }
 
 /// The geometry of a [`Gradient`], in its [`GradientUnits`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum GradientKind {
     /// Offset 0 at `start`, 1 at `end`, constant across the line between.
     Linear { start: [f32; 2], end: [f32; 2] },
@@ -576,7 +576,7 @@ pub enum GradientKind {
     Radial { center: [f32; 2], radius: f32 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct GradientStop {
     /// `0..=1` along the gradient.
     pub offset: f32,
@@ -584,7 +584,7 @@ pub struct GradientStop {
 }
 
 /// What a [`Gradient`]'s coordinates are measured in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
 pub enum GradientUnits {
     /// Fractions of the item's bounding box ([`Path::bounds`]): `[0, 0]` is
     /// its top-left corner, `[1, 1]` its bottom-right, so one gradient
@@ -764,20 +764,20 @@ impl Stroke {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum FillRule {
     #[default]
     NonZero,
     EvenOdd,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Path {
     pub commands: Vec<PathCmd>,
     pub fill_rule: FillRule,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum PathCmd {
     MoveTo([f32; 2]),
     LineTo([f32; 2]),
@@ -977,7 +977,7 @@ impl Default for TextItem {
 /// Typeface selection. Any font installed on the system can be named,
 /// variable fonts included; characters the face lacks fall back to a system
 /// font that has them.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FontSpec {
     /// Family name as the system knows it ("Avenir Next", "Skia"). `None`, or
     /// a family that is not installed, uses the system default. SVG
@@ -1014,7 +1014,7 @@ impl Default for FontSpec {
 /// twin of the text written just before it, with `fill="none"`, a `stroke`
 /// of `2 × width` and `stroke-linejoin="round"`. Not `paint-order="stroke"`
 /// on the text itself, which Illustrator ignores.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Halo {
     pub color: Color,
     /// How far the halo reaches beyond the glyph outlines, in output units.

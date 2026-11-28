@@ -68,8 +68,14 @@ struct PrintFinding: Decodable, Sendable {
             let families = evidence["font_uses"]?.arrayValue?.compactMap { $0["requested"]?.stringValue } ?? []
             return "Review the printed fonts and glyphs for \(families.joined(separator: ", "))."
         case "BLEED-01":
+            if evidence["reason"]?.stringValue == "preset_excludes_bleed" {
+                return "Artwork reaches trim but this PDF/X-4 delivery excludes bleed. Include bleed in these export settings."
+            }
             return "Artwork reaches the trim. Bleed is \(count("bleed_pt")) pt and this profile requires \(count("required_bleed_pt")) pt."
         case "CLR-01":
+            if evidence["reason"]?.stringValue == "press_condition" {
+                return "This preset requires a FOGRA39 CMYK press profile. The selected profile is “\(evidence["actual"]?.stringValue ?? "unknown")”."
+            }
             if evidence["reason"]?.stringValue == "output_intent" {
                 if let requested = evidence["requested"]?.stringValue {
                     return "The document cannot use “\(requested)” as its press profile. Choose an available ICC profile. See Evidence for the reason."
@@ -95,6 +101,7 @@ struct PrintFinding: Decodable, Sendable {
 
 struct PrintPreflightReport: Decodable, Sendable {
     struct Acceptance: Decodable, Sendable {
+        let evidence_sha256: String?
         let code: String
         let target: PrintFindingTarget
     }

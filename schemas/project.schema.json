@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 15
+      "maximum": 16
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -99,6 +99,13 @@
           "type": "null"
         }
       ]
+    },
+    "export_presets": {
+      "description": "Named, reusable delivery contracts saved by the document author.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ExportPreset"
+      }
     }
   },
   "required": [
@@ -118,7 +125,8 @@
         "schema_version": {
           "const": 6
         },
-        "measurement_policy": false
+        "measurement_policy": false,
+        "export_presets": false
       },
       "not": {
         "anyOf": [
@@ -198,7 +206,8 @@
         "measurement_policy": false,
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "required": [
         "visibility"
@@ -272,7 +281,8 @@
         "measurement_policy": false,
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "allOf": [
         {
@@ -378,7 +388,8 @@
         },
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "required": [
         "measurement_policy"
@@ -436,7 +447,8 @@
         },
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "allOf": [
         {
@@ -574,7 +586,8 @@
         },
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "allOf": [
         {
@@ -755,7 +768,8 @@
         },
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "allOf": [
         {
@@ -895,7 +909,8 @@
         },
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "allOf": [
         {
@@ -1064,7 +1079,8 @@
         },
         "visibility": {
           "type": "object"
-        }
+        },
+        "export_presets": false
       },
       "allOf": [
         {
@@ -1227,6 +1243,21 @@
             }
           ]
         }
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 16
+        },
+        "export_presets": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 128
+        }
+      },
+      "required": [
+        "export_presets"
       ]
     }
   ],
@@ -8803,6 +8834,218 @@
         "metres",
         "international_feet",
         "us_survey_feet"
+      ]
+    },
+    "ExportPreset": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/PageExportFormat"
+        },
+        "pdfx": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfxStandard"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresetProfile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dpi": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fonts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bleed": {
+          "type": "boolean"
+        },
+        "pages": {
+          "$ref": "#/$defs/PresetPages"
+        },
+        "svg_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresetSvgUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "bleed",
+        "pages"
+      ]
+    },
+    "PageExportFormat": {
+      "description": "What a page is exported as.",
+      "type": "string",
+      "enum": [
+        "png",
+        "svg",
+        "pdf"
+      ]
+    },
+    "PdfxStandard": {
+      "description": "The PDF/X standard a PDF is written to.",
+      "oneOf": [
+        {
+          "description": "ISO 15930-7:2010 PDF/X-4, the output profile embedded.",
+          "type": "string",
+          "const": "x4"
+        }
+      ]
+    },
+    "PresetProfile": {
+      "description": "A concrete package ICC, the document press profile, or the document press\nprofile with an explicit FOGRA39 output-condition requirement.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "document_cmyk"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fogra39"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/ProfileRef"
+            },
+            "type": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "reference"
+          ]
+        }
+      ]
+    },
+    "FontPolicy": {
+      "description": "What a PDF does with text's fonts.",
+      "oneOf": [
+        {
+          "description": "Embed subsets of the fonts, the text searchable and copyable.",
+          "type": "string",
+          "const": "embed"
+        },
+        {
+          "description": "Fill the glyphs' outlines as paths: no font in the file.",
+          "type": "string",
+          "const": "outline_all"
+        },
+        {
+          "description": "Refuse text that is not set as asked: a substituted family, a\ncharacter no installed font has, or a font that cannot be embedded.",
+          "type": "string",
+          "const": "refuse"
+        }
+      ]
+    },
+    "PresetPages": {
+      "description": "Page numbers are resolved to persistent ids when a custom range is saved.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "all"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "first"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageId"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "selected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "page_ids"
+          ]
+        }
+      ]
+    },
+    "PresetSvgUnit": {
+      "type": "string",
+      "enum": [
+        "mm",
+        "pt"
       ]
     }
   }

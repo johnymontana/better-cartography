@@ -15,7 +15,8 @@ use std::collections::{HashMap, HashSet};
 use super::{PdfError, Res, Writer, drawn_spot_inks};
 use crate::raster::{SampleDepth, render_export_tile};
 
-pub const DEFAULT_EFFECT_DPI: f64 = 300.;
+pub use carto_core::print_preset::DEFAULT_EFFECT_DPI;
+use carto_core::print_preset::MAX_PAGE_EXPORT_DPI;
 type Bounds = [f64; 4];
 
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
@@ -109,7 +110,7 @@ fn visit(
                     ink: ink.spot_name().unwrap_or("unnamed spot").to_owned(),
                 });
             }
-            if !(dpi.is_finite() && dpi > 0. && dpi <= 2400.) {
+            if !(dpi.is_finite() && dpi > 0. && dpi <= MAX_PAGE_EXPORT_DPI) {
                 return Err(PdfError::Effect(
                     "Choose an effects resolution above 0 and at most 2400 dpi".into(),
                 ));

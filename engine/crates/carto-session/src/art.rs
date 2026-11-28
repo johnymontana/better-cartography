@@ -377,6 +377,9 @@ impl schemars::JsonSchema for DashOrNone {
 struct ArtSchemas {
     preflight_request: crate::PreflightRequest,
     preflight_report: crate::PreflightReport,
+    print_review: crate::PrintReview,
+    reviewed_print_result: crate::ReviewedPrintResult,
+    print_preset_list: Vec<crate::NamedExportPreset>,
     page_spec: PageSpec,
     page_summary: PageSummary,
     page_dependencies: PageDependencies,
