@@ -502,6 +502,7 @@ fn export_pages_run_writes_pdfx_and_names_a_refused_page() {
         "path": path.to_str().unwrap(),
         "page_ids": [first, second],
         "include_bleed": true,
+        "dpi": 600,
         "pdfx": "x4",
         "output_intent": "asset:press.icc",
         "fonts": "embed",

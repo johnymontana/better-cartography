@@ -159,6 +159,9 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
     let path = PathBuf::from(a.str("path")?);
     let page_ids: Option<Vec<String>> = a.opt("page_ids")?;
     let include_bleed = a.opt_bool("include_bleed")?.unwrap_or(false);
+    let effect_dpi = a
+        .opt_f64("dpi")?
+        .unwrap_or(carto_render::pdf::DEFAULT_EFFECT_DPI);
     let pdfx = pdfx_request(a);
     let fonts = a.opt::<FontPolicy>("fonts")?;
     let request = super::data::job_request(a);
@@ -178,9 +181,7 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
         ));
     }
     let options = PagesExportOptions {
-        effect_dpi: a
-            .opt_f64("dpi")?
-            .unwrap_or(carto_render::pdf::DEFAULT_EFFECT_DPI),
+        effect_dpi,
         include_bleed,
         fonts: fonts.unwrap_or_default(),
     };
