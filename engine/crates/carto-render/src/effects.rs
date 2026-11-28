@@ -12,9 +12,9 @@
 //!
 //! | Effect | Skia raster (PNG, JPEG, TIFF) | Skia Metal (canvas) | SVG | PDF |
 //! |---|---|---|---|---|
-//! | Drop shadow | `image_filters::drop_shadow` on the group's layer | the same, recorded through `raster::draw_group_with` | `<filter>`: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite in`, `feMerge` with the source | refused, naming #900 |
-//! | Gaussian blur | `image_filters::blur` (decal edges) on the group's layer | the same | `<filter>`: `feGaussianBlur` | refused, naming #900 |
-//! | Inner shadow, inner/outer glow | Erode/dilate alpha, blur and optionally offset; subtract the original and modified alpha, tint the positive edge, then blend within the isolated stack | the same | `feMorphology`, `feGaussianBlur`, optional `feOffset`, arithmetic `feComposite`, flood, blend and inner alpha clip | refused, naming #900 |
+//! | Drop shadow | `image_filters::drop_shadow` on the group's layer | the same, recorded through `raster::draw_group_with` | `<filter>`: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite in`, `feMerge` with the source | local image at the chosen PDF effect DPI |
+//! | Gaussian blur | `image_filters::blur` (decal edges) on the group's layer | the same | `<filter>`: `feGaussianBlur` | local image at the chosen PDF effect DPI |
+//! | Inner shadow, inner/outer glow | Erode/dilate alpha, blur and optionally offset; subtract the original and modified alpha, tint the positive edge, then blend within the isolated stack | the same | `feMorphology`, `feGaussianBlur`, optional `feOffset`, arithmetic `feComposite`, flood, blend and inner alpha clip | local image at the chosen PDF effect DPI |
 //!
 //! Effects chain in order: each filter's input is the one before, the first
 //! one's the group's items. The Skia layer is saved without bounds, so

@@ -55,6 +55,11 @@ struct PrintFinding: Decodable, Sendable {
         switch code {
         case "TXT-01":
             return "\(count("visible_lines")) of \(count("line_count")) text lines fit in the frame."
+        case "FX-01":
+            if let detail = evidence["detail"]?.stringValue { return detail }
+            let regions = evidence["rasterized_regions"]?.arrayValue ?? []
+            let box = evidence["include_bleed"]?.boolValue == true ? "the media box" : "the trim box"
+            return "\(regions.count) effect region(s) in \(box) at \(count("dpi")) dpi. See Evidence for page bounds and pixel dimensions."
         case "IMG-02":
             let ppi = evidence["effective_ppi"]?.arrayValue?.compactMap(\.doubleValue).min()
             let resolution = ppi.map { $0.formatted(.number.precision(.fractionLength(0...1))) } ?? "Unknown"

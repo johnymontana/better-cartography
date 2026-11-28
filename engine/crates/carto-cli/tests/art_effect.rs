@@ -1,7 +1,7 @@
 //! #885's acceptance through the real binary: a drop shadow and a blur
 //! added with `carto art effect`, drawn in the PNG at their physical size
-//! at two resolutions and in the SVG as a `<filter>`, refused by PDF with
-//! #900 until disabled, then removed, leaving the project JSON of before.
+//! at two resolutions, in SVG as a `<filter>`, and in PDF as a localized
+//! effect region. Removing them restores the original project JSON.
 use std::path::Path;
 use std::process::Command;
 
@@ -176,13 +176,27 @@ fn a_shadow_and_a_blur_draw_at_their_size_and_pdf_waits_for_900() {
         "{text}"
     );
 
-    // PDF refuses the shadow, naming #900, and writes nothing.
     let pdf = dir.path().join("shadow.pdf");
-    let out = run(&["page", "export", p, "--page", "1", "--out", path(&pdf)]);
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("#900"), "{stderr}");
-    assert!(!pdf.exists());
+    let out = run(&[
+        "page",
+        "export",
+        p,
+        "--page",
+        "1",
+        "--out",
+        path(&pdf),
+        "--dpi",
+        "300",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(receipt["rasterized_regions"][0]["dpi"], 300.);
+    assert!(pdf.exists());
     assert_eq!(
         carto(&["art", "effect", "set", p, &id, &shadow, "--disable"]),
         [format!("edited effect {shadow}")]

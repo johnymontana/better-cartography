@@ -122,6 +122,7 @@ fn plain() -> PdfOptions {
         title: None,
         compress: false,
         fonts: FontPolicy::Embed,
+        effect_dpi: 300.,
     }
 }
 

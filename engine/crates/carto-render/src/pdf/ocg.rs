@@ -281,7 +281,7 @@ pub fn optional_content_names(dl: &DisplayList, layers: &PdfPageLayers) -> Vec<S
     Plan::new(&[(dl, page, layers.clone())]).names
 }
 
-impl Writer {
+impl Writer<'_> {
     /// Open the marked content of `g`'s OCGs, if it has any; how many were
     /// opened, each to be closed with `EMC`.
     pub(super) fn begin_optional(

@@ -146,7 +146,7 @@ fn a_page_exports_from_the_cli_at_its_physical_size() {
         ),
         (
             vec!["--page", "1", "-o", "x.svg", "--dpi", "300"],
-            "--dpi applies to a PNG",
+            "--dpi sets PNG resolution or PDF effect resolution",
         ),
         (
             vec!["--page", "1", "-o", "x.png", "--dpi", "0"],
@@ -320,7 +320,7 @@ fn a_page_exports_as_pdf_from_the_cli() {
         );
     }
     std::fs::remove_file(&refused).unwrap();
-    let output = run(&[
+    let lines = carto(&[
         "page",
         "export",
         p,
@@ -331,9 +331,8 @@ fn a_page_exports_as_pdf_from_the_cli() {
         "--dpi",
         "300",
     ]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--dpi applies to a PNG"));
-    assert!(!refused.exists());
+    assert_eq!(lines, [format!("wrote {} (210×297 mm)", refused.display())]);
+    assert!(refused.exists());
 }
 
 /// #863: `--pages` writes several pages into one PDF, each its own size,

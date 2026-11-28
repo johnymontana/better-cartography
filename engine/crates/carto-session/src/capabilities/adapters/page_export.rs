@@ -110,7 +110,11 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     }
     let options = PageExportOptions {
         format,
-        dpi: dpi.unwrap_or(PageExportOptions::default().dpi),
+        dpi: dpi.unwrap_or(if format == PageExportFormat::Pdf {
+            carto_render::pdf::DEFAULT_EFFECT_DPI
+        } else {
+            PageExportOptions::default().dpi
+        }),
         include_bleed,
         svg_unit: match unit.as_deref().unwrap_or("mm") {
             "mm" => SvgUnit::Mm,
@@ -174,6 +178,9 @@ fn run_pages(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> 
         ));
     }
     let options = PagesExportOptions {
+        effect_dpi: a
+            .opt_f64("dpi")?
+            .unwrap_or(carto_render::pdf::DEFAULT_EFFECT_DPI),
         include_bleed,
         fonts: fonts.unwrap_or_default(),
     };

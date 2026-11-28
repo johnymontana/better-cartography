@@ -48,7 +48,7 @@ enum PageSvgUnit: String, CaseIterable, Sendable {
 struct PageExportChoices: Sendable {
     var format: PageExportFormat = .pdf
     var pages = "all"
-    /// PNG only.
+    /// PNG output or localized PDF effects.
     var dpi = 300.0
     var includeBleed = false
     var worldFile = false
@@ -62,8 +62,16 @@ struct PageExportChoices: Sendable {
 /// `PagesExport` JSON (`schemas/art.schema.json`), what the sheet shows.
 private struct PagesExportResult: Decodable {
     struct Page: Decodable {
+        struct Region: Decodable {
+            let name: String?
+            let path: String
+            let dpi: Double
+            let bounds_pt: [Double]
+            let pixels: [UInt32]
+        }
         let page_id: String
         let name: String
+        let rasterized_regions: [Region]?
     }
     let file: String
     let warnings: [String]
@@ -193,7 +201,7 @@ final class PageExportRunner {
         if !(choices.isGeographic && choices.frameID != nil), choices.pages.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Name the pages to export: e.g. 1-2, 3,1 or all."
         }
-        if choices.isRaster,
+        if choices.isRaster || choices.format == .pdf,
            !(choices.dpi.isFinite && choices.dpi > 0 && choices.dpi <= Self.maximumDPI) {
             return "The resolution must be more than 0 and at most \(Int(Self.maximumDPI)) dpi."
         }
@@ -280,11 +288,17 @@ final class PageExportRunner {
                 case .pdf:
                     // Every page's frames and terrain are compiled under the
                     // engine's lock; the PDF is written without it.
-                    let job = try engine.preparePagesExport(pages: choices.pages, includeBleed: choices.includeBleed)
+                    let job = try engine.preparePagesExportAtDpi(pages: choices.pages, includeBleed: choices.includeBleed, effectDpi: choices.dpi)
                     await self?.prepared(id: id)
                     let json = try job.run(path: url.path, listener: relay)
                     let result = try JSONDecoder().decode(PagesExportResult.self, from: Data(json.utf8))
-                    outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings))
+                    let regions = result.pages.flatMap { page in
+                        (page.rasterized_regions ?? []).map { region in
+                            let box = region.bounds_pt.map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: ", ")
+                            return "\(page.name) · \(region.name ?? region.path) · \(region.dpi.formatted()) dpi · \(region.pixels.map(String.init).joined(separator: " × ")) pixels. Page region [\(box)] pt."
+                        }
+                    }
+                    outcome = .success(([URL(fileURLWithPath: result.file)], result.warnings + regions))
                 case .tiff,
                      .png where choices.isGeographic:
                     guard let basis else { throw EngineError.Failed(message: "The frame list is unavailable. Reopen Export.") }
@@ -315,8 +329,7 @@ final class PageExportRunner {
         }
     }
 
-    /// Cancel at the engine's next step: the PDF document is built in one
-    /// step that cannot be interrupted. Nothing is published after it.
+    /// The writer checks the relay between PDF effect tiles and before publication.
     func cancel() {
         relay?.cancel()
     }

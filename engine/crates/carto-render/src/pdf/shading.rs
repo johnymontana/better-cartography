@@ -88,7 +88,7 @@ pub(super) fn normalized(stops: &[GradientStop]) -> Vec<(f32, Color)> {
     out
 }
 
-impl Writer {
+impl Writer<'_> {
     /// The ink of gradient `g` on an item whose path has `bounds`, drawn
     /// by a line `stroke_width` wide (0 for a fill); `None` when Skia makes
     /// no shader of it, and the paint's colour is drawn.
@@ -151,7 +151,14 @@ impl Writer {
     /// their alphas in DeviceGray when `alpha`, else their colours in
     /// DeviceRGB; written the first time it is met.
     fn shading(&mut self, alpha: bool, coords: &[f32], stops: &[(f32, Color)]) -> Ref {
-        let components = |c: Color| if alpha { [c.a, 0, 0] } else { [c.r, c.g, c.b] };
+        let colors = self.mask_colors;
+        let components = |c: Color| {
+            if alpha {
+                [c.a, 0, 0]
+            } else {
+                colors.rgb([c.r, c.g, c.b])
+            }
+        };
         let key = ShadingKey {
             alpha,
             coords: coords.iter().map(|v| (v + 0.0).to_bits()).collect(),

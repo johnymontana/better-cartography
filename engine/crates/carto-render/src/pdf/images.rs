@@ -26,20 +26,20 @@
 use carto_core::display_list::{ImageData, ImageItem};
 use pdf_writer::{Content, Filter, Finish, Name, Ref};
 
-use super::{Res, Writer};
+use super::{Res, Writer, composite::MaskColor};
 
 /// What an image XObject is shared by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ImageKey {
-    /// An image item's: its pixels' identity and its size, interpolated.
-    Item(u64, u32, u32),
+    /// An image item's: its pixels' identity, size and luminance mode.
+    Item(u64, u32, u32, MaskColor),
     /// A pattern tile's (#875): its shared pixel buffer's address and its
-    /// size, not interpolated. The display list holds the buffer while it
-    /// is written, so the address names it.
-    Tile(usize, u32, u32),
+    /// size and luminance mode, not interpolated. The display list holds
+    /// the buffer while it is written, so the address names it.
+    Tile(usize, u32, u32, MaskColor),
 }
 
-impl Writer {
+impl Writer<'_> {
     pub(super) fn write_image(&mut self, item: &ImageItem, content: &mut Content, res: &mut Res) {
         let [x, y, w, h] = item.dest;
         if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
@@ -58,7 +58,12 @@ impl Writer {
 
     /// The image XObject of `item`, written the first time it is met.
     fn image(&mut self, item: &ImageItem) -> Option<Ref> {
-        let key = ImageKey::Item(item.rgba.cache_identity(), item.width, item.height);
+        let key = ImageKey::Item(
+            item.rgba.cache_identity(),
+            item.width,
+            item.height,
+            self.mask_colors,
+        );
         self.image_xobject(key, item.width, item.height, &item.rgba)
     }
 
@@ -70,6 +75,7 @@ impl Writer {
             std::sync::Arc::as_ptr(&image.rgba) as usize,
             image.width,
             image.height,
+            self.mask_colors,
         );
         self.image_xobject(key, image.width, image.height, &image.rgba)
     }
@@ -94,7 +100,7 @@ impl Writer {
         let mut rgb = Vec::with_capacity(count * 3);
         let mut alpha = Vec::with_capacity(count);
         for p in pixels.chunks_exact(4) {
-            rgb.extend_from_slice(&p[..3]);
+            rgb.extend_from_slice(&self.mask_colors.rgb([p[0], p[1], p[2]]));
             alpha.push(p[3]);
         }
         let image = self.alloc();

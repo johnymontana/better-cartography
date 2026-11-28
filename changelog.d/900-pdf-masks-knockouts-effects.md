@@ -1,0 +1,1 @@
+PDF preserves vector opacity masks and cartographic knockouts. Choose the resolution for shadows, glows and blurs in the page export sheet. Print preflight reports affected regions and refuses a fallback that would lose a spot ink.

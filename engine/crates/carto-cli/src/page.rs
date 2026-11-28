@@ -140,8 +140,8 @@ pub(crate) enum PageAction {
         /// The file to write: `.png`, `.svg` or `.pdf`.
         #[arg(long, short)]
         out: PathBuf,
-        /// PNG resolution in dots per inch (150 by default; 150, 300 and
-        /// 600 are the usual ones). An SVG or a PDF has none.
+        /// Resolution in dots per inch for PNG, GeoTIFF or localized PDF effects.
+        /// PNG defaults to 150 and PDF effects to 300. SVG uses its physical size.
         #[arg(long)]
         dpi: Option<f64>,
         /// Export the media box: the trim box grown by the page's bleed.
@@ -624,8 +624,10 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                 }
                 Some(PdfxLevel::None) | None => None,
             };
-            if format != PageExportFormat::Png && dpi.is_some() {
-                bail!("--dpi applies to a PNG; an SVG or a PDF has its physical size without one");
+            if format == PageExportFormat::Svg && dpi.is_some() {
+                bail!(
+                    "--dpi sets PNG resolution or PDF effect resolution; SVG uses its physical size"
+                );
             }
             if format != PageExportFormat::Pdf && fonts.is_some() {
                 bail!("--fonts applies to a PDF; a PNG or an SVG draws the glyphs");
@@ -646,6 +648,7 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
                     label: None,
                 };
                 let options = PagesExportOptions {
+                    effect_dpi: dpi.unwrap_or(PagesExportOptions::default().effect_dpi),
                     include_bleed: bleed,
                     fonts: font_policy(fonts),
                 };
@@ -673,7 +676,11 @@ pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
             let id = resolve_page(&s, &page)?;
             let options = PageExportOptions {
                 format,
-                dpi: dpi.unwrap_or(PageExportOptions::default().dpi),
+                dpi: dpi.unwrap_or(if format == PageExportFormat::Pdf {
+                    PagesExportOptions::default().effect_dpi
+                } else {
+                    PageExportOptions::default().dpi
+                }),
                 include_bleed: bleed,
                 svg_unit: match svg_unit {
                     SvgSizeUnit::Mm => SvgUnit::Mm,

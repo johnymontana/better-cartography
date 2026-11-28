@@ -25,6 +25,18 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             "The document by default, or one page identified by its UUID.",
         ),
         opt(
+            "effect_dpi",
+            ValueType::Number,
+            Unit::Dpi,
+            "Resolution of localized PDF effects in dots per inch. Default 300.",
+        ),
+        opt(
+            "include_bleed",
+            ValueType::Boolean,
+            Unit::None,
+            "Analyze PDF effect regions in the media box including bleed. Default is the trim box.",
+        ),
+        opt(
             "output_intent",
             ValueType::String,
             Unit::None,

@@ -306,7 +306,7 @@ fn effects_survive_saving_and_reopening_and_widen_the_canvas_bounds() {
 }
 
 #[test]
-fn png_and_svg_draw_effects_and_pdf_refuses_them_naming_900() {
+fn png_svg_and_pdf_draw_effects() {
     let (mut s, page, art) = session();
     let id = s.art_effect_add(&art, shadow()).unwrap().id().to_string();
     let dir = tempfile::tempdir().unwrap();
@@ -333,23 +333,18 @@ fn png_and_svg_draw_effects_and_pdf_refuses_them_naming_900() {
     assert_eq!(red(190, 140), 255);
     let svg = std::fs::read_to_string(export(&s, "a.svg", PageExportFormat::Svg).unwrap()).unwrap();
     assert!(svg.contains("<feOffset"), "{svg}");
-    let Err(SessionError::Validation(problems)) = export(&s, "a.pdf", PageExportFormat::Pdf) else {
-        panic!("a page with a drop shadow exported as PDF");
-    };
-    assert_eq!(problems[0].code, "unsupported");
-    assert!(
-        problems[0].message.contains("#900"),
-        "{}",
-        problems[0].message
-    );
-    assert!(!dir.path().join("a.pdf").exists());
-    // Disabled, the PDF is written.
+    let path = export(&s, "a.pdf", PageExportFormat::Pdf).unwrap();
+    let pdf = std::fs::read(path).unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+    // With the shadow disabled the PDF needs no effect image.
     let off = EffectPatch {
         enabled: Some(false),
         ..EffectPatch::default()
     };
     assert!(s.art_effect_set(&art, &id, off).unwrap());
-    export(&s, "off.pdf", PageExportFormat::Pdf).unwrap();
+    let path = export(&s, "off.pdf", PageExportFormat::Pdf).unwrap();
+    let pdf = std::fs::read(path).unwrap();
+    assert!(!String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
 }
 
 #[test]
@@ -381,4 +376,98 @@ fn groups_and_text_take_effects_too() {
         .unwrap();
     assert_eq!(s.art_effect_get(&group).unwrap().effects.len(), 1);
     assert_eq!(s.art_effect_get(&text).unwrap().effects.len(), 1);
+}
+
+#[test]
+fn pdf_compositor_snapshot_preflight_names_the_same_localized_region_as_the_export() {
+    let (mut session, page, art) = session();
+    session
+        .set_page(
+            &page,
+            crate::PagePatch {
+                bleed_pt: Some(12.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    session.art_effect_add(&art, shadow()).unwrap();
+    let target = session
+        .add_rect(
+            &page,
+            RectSpec {
+                name: Some("Masked artwork".into()),
+                at_pt: [80., 80.],
+                size_pt: [120., 120.],
+                corner_pt: None,
+                fill: Some(Color::BLACK.into()),
+                stroke: None,
+                stroke_width_pt: None,
+                index: None,
+            },
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let group = session.art_group(&[target, art.clone()], None).unwrap();
+    session
+        .art_mask_make(
+            &group.node.id.to_string(),
+            Some(&art),
+            carto_core::art::MaskKind::Luminance,
+            false,
+            true,
+        )
+        .unwrap();
+    session
+        .set_art(
+            &art,
+            crate::ArtPatch {
+                visible: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (dpi, include_bleed) in [(150., false), (600., true)] {
+        let report = session
+            .preflight_snapshot()
+            .run(&crate::PreflightRequest {
+                profile: crate::PreflightProfile::Proof,
+                scope: crate::PreflightScope::Document,
+                output_intent: None,
+                effect_dpi: Some(dpi),
+                include_bleed,
+            })
+            .unwrap();
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.code == crate::FindingCode::RasterEffect)
+            .unwrap();
+        assert_eq!(finding.severity, crate::FindingSeverity::Note);
+        let dir = tempfile::tempdir().unwrap();
+        let run = session
+            .export_page(
+                &page,
+                &dir.path().join("lookout.pdf"),
+                &PageExportOptions {
+                    format: PageExportFormat::Pdf,
+                    dpi,
+                    include_bleed,
+                    ..Default::default()
+                },
+                JobRequest::default(),
+                &mut |_| true,
+            )
+            .unwrap();
+        let crate::Started::New(receipt) = run else {
+            panic!("expected a fresh staged publication")
+        };
+        assert_eq!(
+            serde_json::to_value(&receipt.rasterized_regions).unwrap(),
+            finding.evidence["rasterized_regions"]
+        );
+        assert_eq!(receipt.rasterized_regions[0].dpi, dpi);
+        assert_eq!(finding.evidence["include_bleed"], include_bleed);
+    }
 }

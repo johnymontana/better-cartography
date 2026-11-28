@@ -42,6 +42,7 @@ pub(super) fn plain() -> PdfOptions {
         title: None,
         compress: false,
         fonts: FontPolicy::Embed,
+        effect_dpi: 300.,
     }
 }
 
@@ -97,6 +98,7 @@ fn a_title_is_the_document_title() {
             title: Some("Sheet 1".into()),
             compress: false,
             fonts: FontPolicy::Embed,
+            effect_dpi: 300.,
         },
     )
     .unwrap();
@@ -305,6 +307,7 @@ fn the_same_list_writes_the_same_bytes() {
         title: Some("Same".into()),
         compress: true,
         fonts: FontPolicy::Embed,
+        effect_dpi: 300.,
     };
     let a = write_pdf_page(&dl, &page, &opts).unwrap();
     let b = write_pdf_page(&dl, &page, &opts).unwrap();
@@ -454,7 +457,7 @@ pub(crate) fn poppler_and_raster(
 
 /// Assert that poppler draws `dl` within the golden DSSIM of the raster
 /// backend (see [`poppler_and_raster`]); skips without poppler.
-pub(super) fn assert_poppler_matches_raster(test: &str, dl: &DisplayList, size: [u32; 2]) {
+pub(crate) fn assert_poppler_matches_raster(test: &str, dl: &DisplayList, size: [u32; 2]) {
     let Some((pdf, raster)) = poppler_and_raster(test, dl, size) else {
         return;
     };
@@ -905,6 +908,7 @@ fn text_in_an_isolated_group_has_its_font_in_the_form_resources_and_is_determini
         title: None,
         compress: true,
         fonts: FontPolicy::Embed,
+        effect_dpi: 300.,
     };
     let page = PdfPage::trimmed([100.0, 100.0]);
     assert_eq!(
@@ -1162,7 +1166,7 @@ fn the_text_page_is_written_the_same_way_twice() {
 
 /// `pdf` rendered by poppler's Cairo backend (`pdftocairo`) at `dpi` as
 /// RGBA rows, or `None` (and a skip notice) when it is not installed.
-fn cairo(test: &str, pdf: &[u8], dpi: u32) -> Option<carto_testkit::golden::Image> {
+pub(crate) fn cairo(test: &str, pdf: &[u8], dpi: u32) -> Option<carto_testkit::golden::Image> {
     if Command::new("pdftocairo").arg("-v").output().is_err() {
         eprintln!("skipped {test}: no poppler/qpdf");
         return None;
@@ -1338,4 +1342,54 @@ fn the_refuse_policy_names_a_map_label_with_its_frame_and_layer() {
     };
     assert_eq!(issue.map_text, None);
     assert!(issue.message().contains("art.text.set_family"));
+}
+
+#[test]
+fn pdf_compositor_keeps_later_text_after_transformed_erasure_and_effects() {
+    use carto_core::display_list::Effect;
+    let title = "FIRE LOOKOUT";
+    let Some(mut text_item) = installed("vector title", "Helvetica", 400, title) else {
+        return;
+    };
+    text_item.origin = [18., 39.];
+    let group = |x, erase, color| Group {
+        transform: [1., 0., 0., 1., x, 8.],
+        knockout: erase,
+        items: vec![filled(square(42.), color)],
+        ..Default::default()
+    };
+    let glow = Group {
+        name: Some("Lookout boundary".into()),
+        effects: vec![Effect::Blur { sigma: 1.5 }],
+        ..group(4., false, Color::rgb(124, 184, 160))
+    };
+    let through = Group {
+        transform: [1., 0., 0., 1., 4., 0.],
+        items: vec![Item::Group(group(10., true, Color::rgb(160, 0, 0)))],
+        ..Default::default()
+    };
+    let dl = list(vec![
+        Item::Group(glow),
+        Item::Group(through),
+        Item::Group(group(46., false, Color::rgb(225, 184, 53))),
+        Item::Text(text_item),
+    ]);
+    let pdf = write_pdf_page(&dl, &PdfPage::trimmed([210., 70.]), &plain()).unwrap();
+    let stream = String::from_utf8_lossy(&pdf);
+    assert!(stream.contains("/SMask") && stream.contains("/Luminosity") && stream.contains("/TR "));
+    assert!(stream.contains("/Subtype /Image") && stream.contains("BT") && stream.contains(" l"));
+    assert_poppler_matches_raster("effect-cutout-text", &dl, [210, 70]);
+    if Command::new("pdftotext").arg("-v").output().is_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lookout.pdf");
+        std::fs::write(&path, pdf).unwrap();
+        let result = Command::new("pdftotext")
+            .arg(path)
+            .arg("-")
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let printed = String::from_utf8_lossy(&result.stdout);
+        assert!(printed.contains(title), "{printed:?}");
+    }
 }

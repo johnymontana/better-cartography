@@ -2606,7 +2606,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Add a drop shadow, Gaussian blur, inner shadow, inner glow or outer glow to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
+      "summary": "Add a drop shadow, Gaussian blur, inner shadow, inner glow or outer glow to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PDF samples the effect region at the chosen DPI. Returns the new effect with its id.",
       "arguments": [
         {
           "name": "art_id",
@@ -3976,7 +3976,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Make a group a masked group, as one undo step: one child directly in it (any item but a map frame, a scale bar or a group holding one; the topmost child when by is omitted) becomes its opacity mask, and the group's other children draw through its luminance (white keeps, black hides; the default) or its alpha, inverted when invert is true; it clips (what it does not cover is hidden) unless clip is false, when a luminance mask keeps what it does not cover. The mask child is not drawn while it masks, keeps its appearance and stays editable; while it masks it cannot be removed, moved out of the group or clip it. Returns the group's record. No step when the group already has that mask; a group masked otherwise is masked this way instead. Refused, with nothing changed, when a node is missing, the group is locked or in a locked group, by is not directly in the group (the group itself or an ancestor is a cycle), is or holds a map frame or a scale bar, or is the group's clip, an alpha mask does not clip, or clipping and masked groups would nest more than 16 deep. PDF export of a masked page is refused until #900.",
+      "summary": "Make a group a masked group, as one undo step: one child directly in it (any item but a map frame, a scale bar or a group holding one; the topmost child when by is omitted) becomes its opacity mask, and the group's other children draw through its luminance (white keeps, black hides; the default) or its alpha, inverted when invert is true; it clips (what it does not cover is hidden) unless clip is false, when a luminance mask keeps what it does not cover. The mask child is not drawn while it masks, keeps its appearance and stays editable; while it masks it cannot be removed, moved out of the group or clip it. Returns the group's record. No step when the group already has that mask; a group masked otherwise is masked this way instead. Refused, with nothing changed, when a node is missing, the group is locked or in a locked group, by is not directly in the group (the group itself or an ancestor is a cycle), is or holds a map frame or a scale bar, or is the group's clip, an alpha mask does not clip, or clipping and masked groups would nest more than 16 deep. PDF preserves a vector soft mask.",
       "arguments": [
         {
           "name": "art_id",
@@ -12326,7 +12326,7 @@
           "type": "number",
           "unit": "dpi",
           "required": false,
-          "doc": "PNG resolution, more than 0 and at most 2400; 150 by default. An SVG or a PDF has none and ignores it."
+          "doc": "PNG output resolution (default 150) or localized PDF effect resolution (default 300), above 0 and at most 2400 dots per inch. SVG uses its physical size."
         },
         {
           "name": "include_bleed",
@@ -12435,7 +12435,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. The result lists each page's size and its layers. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids. With pdfx x4 the file is PDF/X-4 (#899) as export.page.run writes it, a page whose paint the output intent cannot carry refused naming the page.",
+      "summary": "Export several pages, or all of them, into one PDF, in the order given: each page at its own size in points with its own MediaBox and BleedBox (the exported box) and TrimBox (the trim box), so an A2 and an A4 page share a file; drawn as export.page.run draws a PDF page (vector paths, embedded subset fonts, transparency groups and blend modes, gradients as shadings and image patterns as tiling patterns, CMYK and spot inks as process colour and Separations with overprint, #868). Images (raster layers, a map frame's terrain rendered at 300 dpi, or the highest resolution within 16,777,216 pixels for a larger frame) are image XObjects at their own pixel size with their alpha as a soft mask. Each layer a visible map frame draws is an optional content group named \"<frame> / <layer>\", its labels in it, on by default; hidden layers are not drawn and have none, and the Layers panel nests each frame's layers under its name. Each page lists its size, layers and rasterized effect regions with physical bounds and DPI. Vector soft masks preserve ordered knockouts. What the PDF cannot encode on any page is refused before any job or file, naming the page: a font that forbids embedding (unless fonts is outline_all, #862) or a colour font (code font_not_embeddable), a spot ink under a gradient, a pattern or a blend mode other than normal, or named as a colorant PDF reserves (All, None, Cyan, Magenta, Yellow, Black) (code unsupported), each at /format; under fonts refuse, text not set as asked at /fonts (#862). Runs as an export.pages.run job and publishes the file only when complete: Cancel or a failure leaves no new file and an existing one untouched. A page id that does not exist is missing_target; an empty list or a page listed twice is range at /page_ids. With pdfx x4 the file is PDF/X-4 (#899) as export.page.run writes it, a page whose paint the output intent cannot carry refused naming the page.",
       "arguments": [
         {
           "name": "path",
@@ -12443,6 +12443,13 @@
           "unit": "none",
           "required": true,
           "doc": "The output PDF, an absolute path ending in .pdf."
+        },
+        {
+          "name": "dpi",
+          "type": "number",
+          "unit": "dpi",
+          "required": false,
+          "doc": "Resolution in dots per inch for localized effect regions. Default 300."
         },
         {
           "name": "page_ids",
@@ -12531,6 +12538,7 @@
         ],
         "ffi": [
           "Engine.prepare_pages_export",
+          "Engine.prepare_pages_export_at_dpi",
           "PagesExportJob.run",
           "Engine.resolve_page_range"
         ],
@@ -18512,6 +18520,20 @@
           "unit": "none",
           "required": false,
           "doc": "The document by default, or one page identified by its UUID."
+        },
+        {
+          "name": "effect_dpi",
+          "type": "number",
+          "unit": "dpi",
+          "required": false,
+          "doc": "Resolution of localized PDF effects in dots per inch. Default 300."
+        },
+        {
+          "name": "include_bleed",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Analyze PDF effect regions in the media box including bleed. Default is the trim box."
         },
         {
           "name": "output_intent",

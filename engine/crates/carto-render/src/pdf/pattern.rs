@@ -30,7 +30,7 @@ use pdf_writer::{Content, Filter, Finish, Name, Rect};
 
 use super::{Ink, PatternKey, Res, Writer, matrix_bits, then};
 
-impl Writer {
+impl Writer<'_> {
     /// The ink of `pattern` painted with `color`'s alpha; `None` when its
     /// tile's pixels do not form an image, and the paint falls back.
     pub(super) fn tiling_ink(&mut self, pattern: &Pattern, color: Color) -> Option<Ink> {

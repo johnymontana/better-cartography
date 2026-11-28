@@ -26,7 +26,7 @@
 //! A shadow draws under the drawing it is of. The display list carries
 //! them on a group ([`crate::display_list::Effect`]); the Skia backends
 //! (raster and Metal) draw them as image filters, the SVG writer as a
-//! `<filter>`, and the PDF writer refuses them until #900.
+//! `<filter>`, and PDF samples only the filtered region at the export DPI.
 //!
 //! An appearance without effects writes exactly the JSON it wrote before
 //! #885; with effects it is `{"slots": […], "effects": […]}`.

@@ -4,7 +4,7 @@
 //! edit one undo step. Lengths are points in the space the node is placed
 //! in (page points on the page), so an effect keeps its physical size at
 //! every DPI; σ is half of each. PNG, the canvas and SVG draw them; PDF
-//! refuses them until #900.
+//! samples only the effect region.
 
 use super::prelude::*;
 
@@ -123,7 +123,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Add a drop shadow, Gaussian blur, inner shadow, inner glow or outer glow to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PNG, the canvas and SVG draw it; PDF refuses it until #900. Returns the new effect with its id.",
+        summary: "Add a drop shadow, Gaussian blur, inner shadow, inner glow or outer glow to an artwork node as one undo step, after its other effects unless index puts it earlier. Lengths are points on the page, so the effect keeps its physical size at every DPI; the softness σ is half of blur_pt or radius_pt. PDF samples the effect region at the chosen DPI. Returns the new effect with its id.",
         arguments: &[
             ART,
             arg(

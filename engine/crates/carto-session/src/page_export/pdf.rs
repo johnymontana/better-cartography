@@ -8,7 +8,7 @@ use carto_core::art::{ArtKind, Page};
 use carto_core::display_list::DisplayList;
 use carto_render::pdf::{
     FontPolicy, IccProfiles, PdfError, PdfFrame, PdfOptions, PdfPage, PdfPageLayers, PdfxProfile,
-    check_with, write_pdf_document_with, write_pdfx_document,
+    check_with, write_pdf_controlled,
 };
 
 use super::PageExportJob;
@@ -18,8 +18,7 @@ use crate::{ExportProgress, SessionError, ValidationProblem};
 /// `fonts`, before any job or file: a validation problem at `/format`,
 /// code `unsupported` for good naming the artwork for a spot ink under a
 /// gradient, a pattern or a blend mode other than normal, or named as a
-/// colorant PDF reserves (#868), or for a drop shadow or blur (#885; the
-/// PDF mapping is #900); code `font_not_embeddable` naming a font whose
+/// colorant PDF reserves (#868), code `font_not_embeddable` naming a font whose
 /// licence forbids embedding (unless the text is outlined, #862) or whose
 /// glyphs are colour images, such as emoji (#857); or under
 /// [`FontPolicy::Refuse`] a problem at `/fonts`, code `font_substituted` or
@@ -39,6 +38,25 @@ pub(super) fn refuse_unsupported(dl: &DisplayList, fonts: FontPolicy) -> Result<
         code: code.into(),
         message,
     }]))
+}
+
+pub(super) fn regions(
+    dl: &DisplayList,
+    size: [f64; 2],
+    dpi: f64,
+) -> Result<Vec<carto_render::pdf::PdfEffectRegion>, SessionError> {
+    carto_render::pdf::effect_regions(dl, size, dpi).map_err(|e| {
+        SessionError::Validation(vec![ValidationProblem {
+            path: "/format".into(),
+            code: if matches!(e, PdfError::EffectSpot { .. }) {
+                "spot_rasterization"
+            } else {
+                "effects"
+            }
+            .into(),
+            message: e.to_string(),
+        }])
+    })
 }
 
 /// The page's drawn map frames, in drawing order, those in groups of
@@ -72,29 +90,27 @@ pub(super) fn pdf_page(size_pt: [f64; 2], bleed_pt: f64, include_bleed: bool) ->
     }
 }
 
-/// `pages` written as one PDF into `file`, their text's fonts as `fonts`
-/// says (#862) and their tagged CMYK in the ICC `profiles` it was read in
-/// (#868), as PDF/X-4 for `pdfx` (#899): two steps, the document and the
-/// file.
+/// Write `pages` in one staged PDF with the supplied export options and color
+/// profiles. Check for cancellation between effect tiles, after assembly and
+/// after staging.
 pub(super) fn write_pdf_file(
     file: &Path,
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
-    title: Option<String>,
-    fonts: FontPolicy,
+    options: &PdfOptions,
     profiles: &IccProfiles,
     pdfx: Option<&PdfxProfile>,
     step: &mut dyn FnMut(ExportProgress) -> bool,
 ) -> Result<(), SessionError> {
-    let options = PdfOptions {
-        title,
-        fonts,
-        ..PdfOptions::default()
-    };
-    let bytes = match pdfx {
-        Some(pdfx) => write_pdfx_document(pages, &options, profiles, pdfx),
-        None => write_pdf_document_with(pages, &options, profiles),
-    }
-    .map_err(carto_render::RenderError::from)?;
+    let bytes = write_pdf_controlled(pages, options, profiles, pdfx, &mut || {
+        step(ExportProgress {
+            done_rows: 0,
+            total_rows: 2,
+        })
+    })
+    .map_err(|e| match e {
+        PdfError::Cancelled => SessionError::Cancelled,
+        other => carto_render::RenderError::from(other).into(),
+    })?;
     let mut go_on = |done_rows| {
         if step(ExportProgress {
             done_rows,
@@ -125,8 +141,12 @@ impl PageExportJob {
         write_pdf_file(
             file,
             &[(&self.dl, page, self.pdf_layers.clone())],
-            (!self.page_name.is_empty()).then(|| self.page_name.clone()),
-            self.options.fonts,
+            &PdfOptions {
+                title: (!self.page_name.is_empty()).then(|| self.page_name.clone()),
+                fonts: self.options.fonts,
+                effect_dpi: self.options.dpi,
+                ..PdfOptions::default()
+            },
             &self.pdf_profiles,
             self.pdfx.as_ref().map(|p| &p.profile),
             step,

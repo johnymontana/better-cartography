@@ -62,6 +62,11 @@
 //! the raster backend paints it. A gradient or a pattern is drawn in RGB;
 //! only a paint's own colour is printed in its CMYK or spot ink.
 //!
+//! Groups with opacity masks use vector transparency forms. A knockout
+//! masks earlier marks in its isolation group. Images are sampled only for
+//! an effect's clipped page-space region, at the caller's physical DPI.
+//! Export retains vector siblings and refuses to flatten spot ink.
+//!
 //! A spot ink under a gradient, a pattern or a blend mode other than
 //! normal, or named as a PDF colorant (All, None or a process ink), is
 //! refused for good ([`spot_refusal`]); and a font whose licence forbids
@@ -94,8 +99,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Group, IDENTITY_TRANSFORM, Item, LineCap, LineJoin, Paint,
-    Path, PathCmd, PathItem, Stroke,
+    BlendMode, DisplayList, FillRule, Group, IDENTITY_TRANSFORM, Item, LineCap, LineJoin, Mask,
+    Paint, Path, PathCmd, PathItem, Stroke,
 };
 use carto_core::style::Color;
 use pdf_writer::types::{
@@ -105,6 +110,8 @@ use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 
 mod color;
+mod composite;
+mod effects;
 mod glyf;
 mod images;
 mod ocg;
@@ -118,6 +125,7 @@ pub use color::{
     IccProfiles, SpotReason, SpotRefusal, has_tagged, overprint_warnings, spot_alternate_warnings,
     spot_refusal,
 };
+pub use effects::{DEFAULT_EFFECT_DPI, PdfEffectRegion, effect_regions};
 pub use ocg::{PdfFrame, PdfPageLayers, optional_content_names};
 pub use pdfx::{
     OutputProfile, PDFX_VERSION, PdfxDate, PdfxProfile, PdfxRefusal, pdfx_content_refusal,
@@ -204,12 +212,14 @@ impl PdfPage {
 }
 
 /// How [`write_pdf_document`] writes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PdfOptions {
     /// The document's `/Title`; none when `None`.
     pub title: Option<String>,
     /// Deflate the content streams (`/FlateDecode`); `true` by default.
     pub compress: bool,
+    /// Resolution of localized image effects, in physical page pixels per inch.
+    pub effect_dpi: f64,
     /// What text's fonts become (#862); embedded by default.
     pub fonts: FontPolicy,
 }
@@ -219,6 +229,7 @@ impl Default for PdfOptions {
         PdfOptions {
             title: None,
             compress: true,
+            effect_dpi: DEFAULT_EFFECT_DPI,
             fonts: FontPolicy::Embed,
         }
     }
@@ -243,24 +254,18 @@ pub enum PdfError {
     /// What PDF/X-4 cannot carry (#899).
     #[error("{}", .0.message())]
     Pdfx(PdfxRefusal),
-    /// A group with a drop shadow or a blur (#885): the PDF mapping is #900.
-    #[error("shadows, glows and blurs in PDF arrive with #900")]
-    Effects,
-    /// An opacity or luminance mask (#882), which the PDF writer maps to
-    /// soft masks with #900.
-    #[error("opacity and luminance masks in PDF arrive with #900")]
-    Mask,
-    #[error("cartographic knockout in PDF requires the print compositor (#900)")]
-    Knockout,
-}
-
-/// Whether `g` or a group under it carries effects (#885).
-fn has_effects(g: &Group) -> bool {
-    !g.effects.is_empty()
-        || g.items.iter().any(|item| match item {
-            Item::Group(child) => has_effects(child),
-            _ => false,
-        })
+    #[error(
+        "The effect on “{group}” would rasterize the spot ink “{ink}”. Remove the effect or explicitly convert the spot to process color."
+    )]
+    EffectSpot { group: String, ink: String },
+    #[error("PDF export was stopped before publication")]
+    Cancelled,
+    #[error("PDF effect fallback: {0}")]
+    Effect(String),
+    #[error(
+        "PDF needs too many nested knockout passes; enable Symbol Levels to combine adjacent erasers"
+    )]
+    KnockoutDepth,
 }
 
 /// Whether [`write_pdf_document`] can write `dl` with its fonts embedded:
@@ -270,8 +275,7 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 }
 
 /// Whether [`write_pdf_document`] can write `dl` under `fonts`: not when a
-/// group has effects ([`PdfError::Effects`], #885) or an opacity or
-/// luminance mask ([`PdfError::Mask`], #900), then what
+/// group exceeds the knockout limit, then what
 /// [`spot_refusal`] finds, then the first font its text is set in that
 /// cannot be embedded ([`FontRefusal`]; under [`FontPolicy::OutlineAll`]
 /// only one without outlines), then under [`FontPolicy::Refuse`] the first
@@ -279,13 +283,7 @@ pub fn check(dl: &DisplayList) -> Result<(), PdfError> {
 /// Shapes the text, as writing does; the page size is not checked.
 pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
     if dl.root.contains_knockout() {
-        return Err(PdfError::Knockout);
-    }
-    if has_effects(&dl.root) {
-        return Err(PdfError::Effects);
-    }
-    if masked(&dl.root) {
-        return Err(PdfError::Mask);
+        composite::check_knockout_depth(&dl.root, 0)?;
     }
     if let Some(refusal) = spot_refusal(dl) {
         return Err(PdfError::Spot(refusal));
@@ -303,15 +301,6 @@ pub fn check_with(dl: &DisplayList, fonts: FontPolicy) -> Result<(), PdfError> {
         return Err(PdfError::FontPolicy(Box::new(issue)));
     }
     Ok(())
-}
-
-/// Whether `g` or a group in it has a mask (#882).
-fn masked(g: &Group) -> bool {
-    g.mask.is_some()
-        || g.items.iter().any(|item| match item {
-            Item::Group(child) => masked(child),
-            _ => false,
-        })
 }
 
 /// `dl` as a one-page PDF without optional content: the one-page
@@ -345,7 +334,7 @@ pub fn write_pdf_document_with(
     opts: &PdfOptions,
     profiles: &IccProfiles,
 ) -> Result<Vec<u8>, PdfError> {
-    write_document(pages, opts, profiles, None)
+    write_pdf_controlled(pages, opts, profiles, None, &mut || true)
 }
 
 /// [`write_pdf_document_with`] as a PDF/X-4 file for the output condition
@@ -359,14 +348,16 @@ pub fn write_pdfx_document(
     profiles: &IccProfiles,
     pdfx: &PdfxProfile,
 ) -> Result<Vec<u8>, PdfError> {
-    write_document(pages, opts, profiles, Some(pdfx))
+    write_pdf_controlled(pages, opts, profiles, Some(pdfx), &mut || true)
 }
 
-fn write_document(
+/// Write vector page content with bounded cancellation checks while sampling effect tiles.
+pub fn write_pdf_controlled(
     pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
     opts: &PdfOptions,
     profiles: &IccProfiles,
     pdfx: Option<&PdfxProfile>,
+    keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<u8>, PdfError> {
     if pages.is_empty() {
         return Err(PdfError::NoPages);
@@ -383,9 +374,16 @@ fn write_document(
     }
     let count = i32::try_from(pages.len()).map_err(|_| PdfError::NoPages)?;
     let mut writer = Writer {
+        keep_going,
         pdf: Pdf::new(),
         next: 3 + 2 * count,
         gstates: BTreeMap::new(),
+        inverse_transfer: None,
+        art_masks: HashMap::new(),
+        mask_colors: composite::MaskColor::Rgb,
+        contains_knockouts: false,
+        effect_placements: HashMap::new(),
+        failure: None,
         fonts: text::Fonts::default(),
         compress: opts.compress,
         images: BTreeMap::new(),
@@ -426,8 +424,13 @@ fn write_document(
     for (((dl, page, _), (page_ref, contents)), wraps) in
         pages.iter().zip(&page_refs).zip(plan.wraps)
     {
+        writer.contains_knockouts = dl.root.contains_knockout();
+        writer.effect_placements = effects::placements(dl, page.size_pt, opts.effect_dpi)?;
         writer.wraps = wraps;
         writer.write_page(dl, page, tree, *page_ref, *contents);
+        if let Some(error) = writer.failure.take() {
+            return Err(error);
+        }
     }
     writer.write_fonts();
 
@@ -444,7 +447,7 @@ fn write_document(
     Ok(writer.pdf.finish())
 }
 
-impl Writer {
+impl Writer<'_> {
     /// One page: its content stream, then the page object.
     fn write_page(
         &mut self,
@@ -460,10 +463,13 @@ impl Writer {
         let flip = [1.0, 0.0, 0.0, -1.0, 0.0, hm];
         content.transform(flip);
         self.ctm = flip;
+        self.art_masks.clear();
         let mut res = Res::default();
         // Tagged paint blends in CMYK (#868).
         self.colors.cmyk_groups = has_tagged(&dl.root);
-        self.write_group(&dl.root, &mut content, &mut res);
+        if !dl.root.knockout {
+            self.write_group(&dl.root, &mut content, &mut res);
+        }
         let blend = self.blend_space();
         let bytes = self.encode(&content.finish());
 
@@ -500,7 +506,7 @@ struct GsKey {
     fill_alpha: Option<u32>,
     stroke_alpha: Option<u32>,
     blend: Option<u8>,
-    soft_mask: Option<i32>,
+    soft_mask: Option<composite::SoftMaskKey>,
     overprint: Option<(bool, bool)>,
 }
 
@@ -637,11 +643,19 @@ impl Res {
     }
 }
 
-struct Writer {
+struct Writer<'a> {
+    keep_going: &'a mut dyn FnMut() -> bool,
     pdf: Pdf,
     next: i32,
     /// Every ExtGState written, shared by every stream that uses it.
     gstates: BTreeMap<GsKey, Ref>,
+    inverse_transfer: Option<Ref>,
+    /// An embedded mask is independent of the channel its artwork is drawn in.
+    art_masks: HashMap<(*const Mask, [u32; 6]), composite::SoftMaskKey>,
+    mask_colors: composite::MaskColor,
+    contains_knockouts: bool,
+    effect_placements: HashMap<*const Group, effects::Placement>,
+    failure: Option<PdfError>,
     /// Every font text is set in, in the order met; written last.
     fonts: text::Fonts,
     compress: bool,
@@ -703,7 +717,7 @@ fn then(first: [f32; 6], second: [f32; 6]) -> [f32; 6] {
     ]
 }
 
-impl Writer {
+impl Writer<'_> {
     fn alloc(&mut self) -> Ref {
         let r = Ref::new(self.next);
         self.next += 1;
@@ -724,6 +738,10 @@ impl Writer {
             return *r;
         }
         let r = self.alloc();
+        let inverse = key
+            .soft_mask
+            .filter(|m| m.invert)
+            .map(|_| self.inverse_transfer());
         let mut gs = self.pdf.ext_graphics(r);
         if let Some(a) = key.fill_alpha {
             gs.non_stroking_alpha(f32::from_bits(a));
@@ -734,10 +752,17 @@ impl Writer {
         if let Some(b) = key.blend {
             gs.blend_mode(pdf_blend(BlendMode::ALL[usize::from(b)]));
         }
-        if let Some(group) = key.soft_mask {
-            gs.soft_mask()
-                .subtype(MaskType::Luminosity)
-                .group(Ref::new(group));
+        if let Some(mask) = key.soft_mask {
+            let mut sm = gs.soft_mask();
+            sm.subtype(if mask.alpha {
+                MaskType::Alpha
+            } else {
+                MaskType::Luminosity
+            })
+            .group(Ref::new(mask.form));
+            if let Some(inverse) = inverse {
+                sm.transfer_function(inverse);
+            }
         }
         if let Some((fill, stroke)) = key.overprint {
             gs.overprint(stroke)
@@ -750,19 +775,31 @@ impl Writer {
     }
 
     fn write_items(&mut self, items: &[Item], content: &mut Content, res: &mut Res) {
+        if self.contains_knockouts
+            && items
+                .iter()
+                .any(|item| matches!(item, Item::Group(g) if g.erases_backdrop()))
+        {
+            self.ordered_knockouts(items, content, res);
+            return;
+        }
         for item in items {
-            match item {
-                Item::Group(g) => {
-                    let opened = self.begin_optional(g, content, res);
-                    self.write_group(g, content, res);
-                    for _ in 0..opened {
-                        content.end_marked_content();
-                    }
+            self.write_item(item, content, res);
+        }
+    }
+
+    fn write_item(&mut self, item: &Item, content: &mut Content, res: &mut Res) {
+        match item {
+            Item::Group(g) => {
+                let opened = self.begin_optional(g, content, res);
+                self.write_group(g, content, res);
+                for _ in 0..opened {
+                    content.end_marked_content();
                 }
-                Item::Path(p) => self.write_path(p, content, res),
-                Item::Text(t) => self.write_text(t, content, res),
-                Item::Image(i) => self.write_image(i, content, res),
             }
+            Item::Path(p) => self.write_path(p, content, res),
+            Item::Text(t) => self.write_text(t, content, res),
+            Item::Image(i) => self.write_image(i, content, res),
         }
     }
 
@@ -771,8 +808,6 @@ impl Writer {
         if g.clip.as_ref().is_some_and(Path::is_empty) {
             return;
         }
-        // The rule `raster::draw_group_with` draws a layer by; a mask is
-        // refused before writing (#900), so `g.mask` only isolates here.
         let outer_ctm = self.ctm;
         if !is_form(g) {
             if g.is_transformed() {
@@ -788,12 +823,13 @@ impl Writer {
             return;
         }
         let form = self.alloc();
+        let mask = g.mask.as_ref().map(|m| self.art_mask(m, g.transform));
         let alpha = g.opacity.clamp(0.0, 1.0).to_bits();
         let gs = self.gstate(GsKey {
             fill_alpha: Some(alpha),
             stroke_alpha: Some(alpha),
             blend: Some(blend_index(g.blend)),
-            soft_mask: None,
+            soft_mask: mask,
             overprint: None,
         });
         let mut inner = Content::new();
@@ -813,7 +849,13 @@ impl Writer {
             };
             inner.end_path();
         }
-        self.write_items(&g.items, &mut inner, &mut inner_res);
+        if g.effects.is_empty() {
+            self.write_items(&g.items, &mut inner, &mut inner_res);
+        } else if self.failure.is_none() {
+            self.failure = self
+                .write_filtered_items(g, &mut inner, &mut inner_res)
+                .err();
+        }
         self.ctm = outer_ctm;
         let bytes = self.encode(&inner.finish());
         let blend = self.blend_space();
@@ -832,7 +874,9 @@ impl Writer {
         // inks under the form (#868): for normal blending the result is
         // the same. A form with another blend mode stays isolated, and
         // `overprint_warnings` says its overprint is knocked out.
-        let isolated = !self.colors.cmyk_groups || color::first_blend(g).is_some();
+        let isolated = self.mask_colors != composite::MaskColor::Rgb
+            || !self.colors.cmyk_groups
+            || color::first_blend(g).is_some();
         blend.write(
             xobject
                 .group()
@@ -979,7 +1023,7 @@ impl Writer {
                         },
                         stroke_alpha: alpha.filter(|_| !fill),
                         blend: None,
-                        soft_mask: mask.map(Ref::get),
+                        soft_mask: mask.map(composite::SoftMaskKey::luminosity),
                         overprint: None,
                     });
                     let name = res.gstate(gs);
@@ -1026,6 +1070,7 @@ impl Writer {
     /// Set the fill (`fill`) or stroke colour `c` in sRGB: DeviceRGB
     /// (`rg`, `RG`), or the ICCBased sRGB space in a PDF/X file (#899).
     fn set_srgb(&mut self, c: Color, fill: bool, content: &mut Content, res: &mut Res) {
+        let c = self.mask_color(c);
         match self.srgb_space() {
             Some(space) => {
                 let rgb = [c.r, c.g, c.b].map(|v| f32::from(v) / 255.0);
@@ -1088,7 +1133,7 @@ fn ink_alpha(ink: Ink, paint: &Paint) -> u8 {
 /// Whether `g` is written as a form XObject (a transparency group): the
 /// rule `raster::draw_group_with` draws a layer by.
 fn is_form(g: &Group) -> bool {
-    g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some() || g.mask.is_some()
+    g.isolates()
 }
 
 /// The item's stroke when it draws a line ([`Stroke::is_drawn`]).

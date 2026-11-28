@@ -62,7 +62,7 @@ pub struct Group {
     /// [`transform`](Self::transform), as stroke widths are. Effects make
     /// the group isolated, as an opacity does; its [`clip`](Self::clip)
     /// then clips their result too. Empty by default, which every backend
-    /// skips. The PDF writer refuses a group with effects until #900.
+    /// skips. PDF samples the affected region at its export resolution.
     pub effects: Vec<Effect>,
     pub items: Vec<Item>,
     /// A soft mask (#882, [`Mask`]): the luminance or alpha of its items

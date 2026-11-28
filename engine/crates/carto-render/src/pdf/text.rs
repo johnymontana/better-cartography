@@ -170,7 +170,11 @@ pub(super) fn font_refusal(
     while let Some(group) = stack.pop() {
         // Depth first in drawing order: children are pushed reversed.
         let mut children = Vec::new();
-        for item in &group.items {
+        for item in group
+            .items
+            .iter()
+            .chain(group.mask.iter().flat_map(|mask| &mask.items))
+        {
             match item {
                 Item::Group(child) => children.push(child),
                 Item::Text(t) => {
@@ -207,7 +211,11 @@ pub(super) fn font_issue(g: &Group) -> Option<crate::font_report::FontIssue> {
     let mut stack: Vec<(&Group, Option<MapText>)> = vec![(g, None)];
     while let Some((group, map)) = stack.pop() {
         let mut children = Vec::new();
-        for item in &group.items {
+        for item in group
+            .items
+            .iter()
+            .chain(group.mask.iter().flat_map(|mask| &mask.items))
+        {
             match item {
                 Item::Group(child) => {
                     let child_map = match &map {
@@ -462,7 +470,7 @@ fn plain(typeface: &Typeface, size: f32) -> Font {
     font
 }
 
-impl Writer {
+impl Writer<'_> {
     pub(super) fn write_text(&mut self, t: &TextItem, content: &mut Content, res: &mut Res) {
         let runs = crate::text::pdf_runs(t);
         if runs.iter().all(|r| r.glyphs.is_empty()) {

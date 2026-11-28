@@ -2,8 +2,8 @@
 import AppKit
 import SwiftUI
 
-/// Layout › Export… (#901, board 23): the format, the pages, the PNG's
-/// resolution, bleed and the SVG unit, then the run's stages and its result.
+/// Layout › Export… (#901, board 23): format, pages, raster or effect
+/// resolution, bleed and SVG units, then the run's stages and result.
 /// `PageExportRunner` does the work; the engine resolves the page range.
 struct PageExportSheet: View {
     @Bindable var runner: PageExportRunner
@@ -75,7 +75,7 @@ struct PageExportSheet: View {
                 Button("Cancel", role: .cancel) { runner.cancel() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(!cancellable)
-                    .help("Cancel takes effect at the next step: preparing the pages and building the PDF document are not interrupted. A cancelled export writes nothing and keeps an existing file.")
+                    .help("Cancel is checked between PDF effect tiles, between output steps and before publishing. An existing destination is preserved.")
             }
         }
     }
@@ -108,16 +108,15 @@ private struct PageExportForm: View {
                 }
                 if !runner.choices.isRaster || runner.choices.frameID == nil {
                     TextField("Pages", text: $runner.choices.pages)
-                    .help("1-2, 3,1, page ids or all")
-                    .accessibilityIdentifier("page-export-pages")
+                        .help("1-2, 3,1, page ids or all")
+                        .accessibilityIdentifier("page-export-pages")
                 }
-                if runner.choices.isRaster {
+                if runner.choices.isRaster || format == .pdf {
                     resolution
-                } else if format == .pdf {
-                    LabeledContent("Raster / effects") {
-                        Text("\(PageExportRunner.pdfImageDPI) ppi").monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .help("Terrain and raster images in the PDF are drawn at \(PageExportRunner.pdfImageDPI) ppi; text and vectors stay vector")
+                }
+                if format == .pdf {
+                    Text("This resolution applies to PDF effects. Terrain is sampled separately at up to \(PageExportRunner.pdfImageDPI) ppi.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if !runner.choices.isRaster || runner.choices.frameID == nil {
                     Toggle("Include bleed", isOn: $runner.choices.includeBleed)
@@ -151,7 +150,7 @@ private struct PageExportForm: View {
     }
 
     private var resolution: some View {
-        LabeledContent("Resolution") {
+        LabeledContent(runner.choices.format == .pdf ? "Effect resolution" : "Resolution") {
             HStack(spacing: 6) {
                 Picker("Resolution", selection: $runner.choices.dpi) {
                     ForEach(presets, id: \.self) { Text("\(Int($0)) dpi").tag($0) }
