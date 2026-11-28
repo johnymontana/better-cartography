@@ -141,6 +141,41 @@ struct PageExportRunnerTests {
         }
     }
 
+    @Test func aPrintPresetCanSetRequiredBleedFromItsReview() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let layout = LayoutWorkspaceModel(document: document)
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        let page = try #require(layout.addPage(.a2, landscape: true))
+        let added = document.performEngineEdit("Add artwork at the trim") { engine in
+            _ = try engine.artAddRect(pageId: page.id, specJson: ##"{"at_pt":[0,0],"size_pt":[24,12],"fill":"#221144"}"##)
+            return true
+        }
+        manager.endUndoGrouping()
+        try #require(added)
+
+        let form = runner(engine)
+        form.review.document = document
+        form.review.selected = "A2 Poster"
+        let shown = form.review.current(form.choices)
+        await form.review.read(shown)
+        let report = try #require(form.review.report, "Review unavailable: \(form.review.error ?? "the displayed document changed")")
+        let row = try #require(report.preflight.findings.firstIndex { $0.code == "BLEED-01" })
+        let revision = engine.revision()
+        manager.beginUndoGrouping()
+        await form.review.apply(row, 0, at: shown)
+        manager.endUndoGrouping()
+        #expect(form.review.error == nil, "\(form.review.error ?? "")")
+        #expect(engine.revision() == revision + 1)
+
+        await form.review.read(form.review.current(form.choices))
+        let refreshed = try #require(form.review.report)
+        #expect(!refreshed.preflight.findings.contains { $0.code == "BLEED-01" })
+    }
+
     @Test func aLateSavePanelCannotExportAnUnreviewedRevision() async throws {
         let engine = try engineWithTwoPages()
         let form = runner(engine)

@@ -147,13 +147,10 @@ final class PagePrintReview {
               let document, let raw, let report, !document.hasRegisteredDrafts,
               report.preflight.findings.indices.contains(row), report.preflight.findings[row].remedies.indices.contains(choice)
         else { return }
-        let engine = self.engine
+        let engine = self.engine, owner = self.owner
         do {
-            let object = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
-            guard let preflight = object?["preflight"] else { return }
-            let json = String(decoding: try JSONSerialization.data(withJSONObject: preflight), as: UTF8.self)
             let remedy = try await Task.detached(priority: .userInitiated) {
-                try engine.preflightPrepareRemedy(reportJson: json, row: UInt32(row), choice: UInt32(choice))
+                try engine.preparePrintRemedy(owner: owner, reviewJson: raw, row: UInt32(row), choice: UInt32(choice))
             }.value
             guard self.raw == raw, wanted == key, wanted == current(wanted.choices),
                   !document.hasRegisteredDrafts else { return }

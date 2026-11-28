@@ -7,7 +7,10 @@ use carto_session::{
     AgentDocumentControl, JobRegistry, JobRequest, PrintReview, Session, SessionError,
 };
 
-use crate::{DocumentLifecycleControl, Engine, EngineError, ExportListener, NativeEditAdmission};
+use crate::{
+    DocumentLifecycleControl, Engine, EngineError, ExportListener, NativeEditAdmission,
+    preflight::PreparedPreflightRemedy,
+};
 
 #[derive(uniffi::Object)]
 pub struct ReviewedPrintJob {
@@ -115,6 +118,22 @@ impl Engine {
             }
             review.accept(row)?;
             Ok(serde_json::to_string(&review)?)
+        })
+    }
+    pub fn prepare_print_remedy(
+        &self,
+        owner: Arc<DocumentLifecycleControl>,
+        review_json: String,
+        row: u32,
+        choice: u32,
+    ) -> Result<Arc<PreparedPreflightRemedy>, EngineError> {
+        let review: PrintReview = serde_json::from_str(&review_json).map_err(SessionError::from)?;
+        let (snapshot, document) = self.with(|s| {
+            verify_owner(s, &owner)?;
+            Ok((s.preflight_snapshot(), s.agent_document_control()))
+        })?;
+        PreparedPreflightRemedy::prepare(self, snapshot, document, |snapshot| {
+            snapshot.print_remedy(&review, row, choice)
         })
     }
     pub fn prepare_reviewed_print(

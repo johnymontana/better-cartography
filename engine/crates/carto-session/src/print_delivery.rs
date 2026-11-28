@@ -14,9 +14,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AttributionDiagnostic, AttributionSource, ExportProgress, FindingCode, FindingSeverity,
-    FindingTarget, JobRegistry, JobRequest, PageExportFormat, PageExportJob, PageExportOptions,
-    PagesExportJob, PagesExportOptions, PdfxRequest, PreflightProfile, PreflightReport,
-    PreflightRequest, PreflightScope, Session, SessionError, Started, ValidationProblem,
+    FindingTarget, InvokeRequest, JobRegistry, JobRequest, PageExportFormat, PageExportJob,
+    PageExportOptions, PagesExportJob, PagesExportOptions, PdfxRequest, PreflightProfile,
+    PreflightReport, PreflightRequest, PreflightScope, PreflightSnapshot, Session, SessionError,
+    Started, ValidationProblem,
 };
 
 mod resources;
@@ -113,6 +114,20 @@ impl PrintReview {
             }
         }
         Ok(())
+    }
+}
+
+impl PreflightSnapshot {
+    /// Recheck the displayed finding with the preset's delivery settings.
+    pub fn print_remedy(
+        self,
+        review: &PrintReview,
+        row: u32,
+        choice: u32,
+    ) -> Result<InvokeRequest, SessionError> {
+        let preset = &review.settings.preset;
+        self.run_delivery(&review.preflight.request, preset.pdfx.map(|_| preset.bleed))?
+            .reviewed_remedy(&review.preflight, row, choice)
     }
 }
 

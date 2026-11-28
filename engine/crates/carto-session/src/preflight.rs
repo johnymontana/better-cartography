@@ -415,11 +415,19 @@ impl PreflightSnapshot {
     }
 
     pub fn run(self, request: &PreflightRequest) -> Result<PreflightReport, SessionError> {
+        self.run_delivery(request, Some(true))
+    }
+
+    pub(crate) fn run_delivery(
+        self,
+        request: &PreflightRequest,
+        bleed: Option<bool>,
+    ) -> Result<PreflightReport, SessionError> {
         // Artwork reads use only project state and managed source bytes. This
         // detached session shares the domain readers without holding a live lock.
         let mut reader = Session::new("Preflight snapshot");
         reader.project = self.project;
         reader.assets = self.assets;
-        reader.preflight_run(request)
+        reader.preflight_delivery(request, bleed)
     }
 }
