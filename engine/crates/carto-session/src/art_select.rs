@@ -716,6 +716,7 @@ impl Session {
     /// locked, the nodes are on more than one page, or fewer than three are
     /// distributed.
     pub fn art_align(&mut self, request: AlignRequest) -> Result<Vec<ArtRecord>, SessionError> {
+        self.terrain_writable()?;
         let (page_id, ids) = self.selection(&request.art_ids)?;
         if request.distribute && ids.len() < 3 {
             return Err(range(

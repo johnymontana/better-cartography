@@ -12138,6 +12138,7 @@ pub use fonts::{
 mod art_boolean;
 // Node editing of page paths (#861).
 mod art_path_edit;
+pub use art::FireFinderPlacement;
 pub use art::PageNode;
 pub use art::{GuideEdit, SnapRequest, SnapResult, SnapSettings, SnapSource, SnapTarget};
 // Offset path and outline stroke (#889).

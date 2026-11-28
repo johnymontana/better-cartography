@@ -2849,11 +2849,20 @@ fn a4_page_with_an_open_and_a_closed_path_at_150_dpi() {
 /// box (`art_text::layout`) and the paper just outside it is blank.
 #[test]
 fn a4_page_with_a_point_text_title_at_150_dpi() {
-    use carto_core::art::Page;
+    use carto_core::art::{ArtKind, Page, TextRun};
     use carto_render::art_text;
     use carto_render::page::{PageCompileOptions, compile_page, output_size};
     let (_, bytes) = carto_testkit::m5::read("page.text-a4");
-    let page: Page = serde_json::from_slice(&bytes).unwrap();
+    let mut page: Page = serde_json::from_slice(&bytes).unwrap();
+    // CoreText's system cascade can choose different faces for the Japanese line.
+    // Give this pixel fixture an explicit face while keeping the entire caption.
+    let ArtKind::Text { content, runs, .. } = &mut page.items[1].kind else {
+        panic!("the fixture caption must be text");
+    };
+    let start = content.rfind('\n').expect("the fixture has two lines") + 1;
+    let mut run = TextRun::plain([start, content.len()]);
+    run.props.font = Some("Hiragino Sans".into());
+    runs.push(run);
     for node in &page.items {
         let layout = art_text::layout(node, &[]).unwrap();
         if layout.substituted {

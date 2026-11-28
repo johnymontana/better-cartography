@@ -217,7 +217,8 @@ struct LayoutNodeSelection: Equatable {
 /// A press on a node or a handle (#861): previewed by the node overlay,
 /// sent as one `art.path_node.move` when the button comes up, and dropped
 /// with no engine call by Escape, another tool or another page (VEC-005).
-struct LayoutNodeDrag: Equatable {
+struct LayoutNodeDrag {
+    let observation: LayoutGestureOrigin
     let artID: String
     let nodeID: UInt32
     let part: LayoutNodePart
@@ -255,7 +256,7 @@ extension LayoutWorkspaceModel {
     var anchorPath: LayoutAnchorPath? {
         let items = selection.items
         guard items.count == 1, let item = items.first, item.kind == .path else { return nil }
-        let key = "\(item.id)#\(document.state.pageGeneration)"
+        let key = "\(item.id)#\(document.state.pageGeneration)#\(document.engine.revision())#\(session() ?? "")"
         if let cached = cachedAnchorPath, cached.key == key { return cached.path }
         let path = (try? document.engine.artPathGet(artId: item.id)).flatMap(LayoutAnchorPath.decode)
         cachedAnchorPath = (key, path)
@@ -304,7 +305,10 @@ extension LayoutWorkspaceModel {
     /// nothing, as Select does. Nothing reaches the engine until `anchorUp`.
     func anchorDown(at viewPoint: CGPoint, shift: Bool) {
         nodeDrag = nil
-        guard let geometry = pageGeometry else { return }
+        guard let observation = gestureOrigin(), let geometry = pageGeometry else {
+            refuse("The page changed. Move the anchor after the layout refreshes.")
+            return
+        }
         let point = geometry.pagePoint(viewPoint)
         if let path = anchorPath, let hit = nodeHit(atView: viewPoint, geometry: geometry) {
             let (node, part) = hit
@@ -317,7 +321,7 @@ extension LayoutWorkspaceModel {
                 }
                 if !ids.contains(node.id) { selectNodes([node.id]) }
             }
-            nodeDrag = LayoutNodeDrag(artID: path.artID, nodeID: node.id, part: part, start: point,
+            nodeDrag = LayoutNodeDrag(observation: observation, artID: path.artID, nodeID: node.id, part: part, start: point,
                                       origin: node.point(part), thresholdPt: Self.dragThresholdView / geometry.scale,
                                       pointer: point)
             return
@@ -355,10 +359,9 @@ extension LayoutWorkspaceModel {
         }
         let target = drag.target
         guard target != drag.origin else { return true }
-        return nodeEdit(drag.actionName) { engine in
-            try engine.artPathNodeMove(artId: drag.artID, nodeId: drag.nodeID, part: drag.part.rawValue,
-                                       xPt: Double(target.x), yPt: Double(target.y))
-        }
+        return moveObservedNode(.init(artId: drag.artID, nodeId: drag.nodeID, part: drag.part.rawValue,
+                                      xPt: Double(target.x), yPt: Double(target.y)),
+                                observation: drag.observation, actionName: drag.actionName)
     }
 
     /// Drop the running drag; nothing was sent. `true` when there was one.
@@ -481,13 +484,30 @@ extension LayoutWorkspaceModel {
     /// page coordinate in `unit`, "Move Anchor". `false` when the text is
     /// not a length (`errorMessage` says why) or the engine refused it.
     @discardableResult
-    func commitNodeCoordinate(_ text: String, vertical: Bool) -> Bool {
-        guard let path = anchorPath, let node = selectedNode,
+    func commitNodeCoordinate(_ text: String, vertical: Bool, observed: LayoutGestureOrigin? = nil) -> Bool {
+        guard let observation = observed ?? gestureOrigin(),
+              let path = anchorPath, let node = selectedNode,
               let value = length(text, title: vertical ? "the anchor's y" : "the anchor's x") else { return false }
-        return nodeEdit("Move Anchor") { engine in
-            try engine.artPathNodeMove(artId: path.artID, nodeId: node.id, part: LayoutNodePart.anchor.rawValue,
-                                       xPt: vertical ? nil : value, yPt: vertical ? value : nil)
+        return moveObservedNode(.init(artId: path.artID, nodeId: node.id, part: LayoutNodePart.anchor.rawValue,
+                                      xPt: vertical ? nil : value, yPt: vertical ? value : nil),
+                                observation: observation, actionName: "Move Anchor")
+    }
+
+    private func moveObservedNode(_ movement: NativePathNodeMove, observation: LayoutGestureOrigin,
+                                  actionName: String) -> Bool {
+        guard selectedPage?.id == observation.pageID else {
+            refuse("The selected page changed. Select the anchor again.")
+            return false
         }
+        var refused = false
+        document.performScopedEngineEdit(actionName, expectedHistory: observation.history, onError: {
+            refused = true
+            self.fail($0)
+        }) { engine, admission in
+            try engine.artPathNodeMoveNative(admission: admission, expectedRevision: observation.revision, movement: movement)
+        }
+        if !refused { clearError() }
+        return !refused
     }
 
     /// What the node overlay draws on a page placed by `geometry`: the

@@ -1734,12 +1734,16 @@
           "Session.art_align"
         ],
         "ffi": [
-          "Engine.art_align"
+          "Engine.art_align",
+          "Engine.art_align_native"
         ],
         "cli": [
           "art align"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPrecisionEdit",
+          "MapWindowController.transformAndAlignArtwork"
+        ]
       }
     },
     {
@@ -2974,6 +2978,72 @@
         ],
         "native": [
           "EffectsInspector"
+        ]
+      }
+    },
+    {
+      "id": "art.fire_finder.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Insert the editable Osborne Fire Finder illustration on a page, including a bearing dial, two schematic station bearings, captions and source notes.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Page id from page.tree.list."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": false,
+          "doc": "Panel's top-left [x,y] in trim-relative page points. Defaults to the upper right."
+        },
+        {
+          "name": "width_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Panel width. Height scales proportionally. Defaults to the designed width or smaller to fit the page."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1008",
+      "tests": [
+        "fire_finder_is_editable_and_independent_after_reopen",
+        "fire_finder_controlled_result_is_the_editable_group_and_checks_placement"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_fire_finder"
+        ],
+        "ffi": [
+          "Engine.art_add_fire_finder"
+        ],
+        "cli": [
+          "art add fire-finder"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.addFireFinder",
+          "MapWindowController.insertFireFinder"
         ]
       }
     },
@@ -4996,7 +5066,8 @@
           "Session.path_node_move"
         ],
         "ffi": [
-          "Engine.art_path_node_move"
+          "Engine.art_path_node_move",
+          "Engine.art_path_node_move_native"
         ],
         "cli": [
           "art node move"
@@ -6979,6 +7050,8 @@
           "art transform"
         ],
         "native": [
+          "MapWindowController.transformAndAlignArtwork",
+          "LayoutWorkspaceModel.applyPrecisionEdit",
           "LayoutWorkspaceModel.commitDrag",
           "LayoutWorkspaceModel.nudge",
           "LayoutSelectionOverlay"

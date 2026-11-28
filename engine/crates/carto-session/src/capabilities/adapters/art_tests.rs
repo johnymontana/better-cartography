@@ -510,3 +510,27 @@ fn page_lifecycle_dispatch_remaps_and_reorders() {
     s.undo().unwrap();
     assert_eq!(state(&s), before);
 }
+
+#[test]
+fn fire_finder_controlled_result_is_the_editable_group_and_checks_placement() {
+    let (mut s, page, _) = session();
+    let args = json!({"page_id":page, "width_pt":125., "at_pt":[10.,20.]});
+    let before = state(&s);
+    let res = successful(invoke_approved(
+        &mut s,
+        InvokeRequest::new("art.fire_finder.add", args.clone()),
+    ));
+    let id = res["node"]["id"].as_str().unwrap();
+    assert_eq!(res, result_json(&s.art_get(id).unwrap()).unwrap());
+    assert_eq!(res["node"]["kind"]["type"], "group");
+    assert_eq!(res["node"]["transform"][4], 10.);
+    s.undo().unwrap();
+    assert_eq!(state(&s), before);
+    let refused = s.invoke(InvokeRequest::new(
+        "art.fire_finder.add",
+        json!({"page_id": page, "width_pt": -1.}),
+    ));
+    assert!(!matches!(refused, Outcome::Success { .. }));
+    assert_eq!(state(&s), before);
+    assert_reads_every_argument(&mut s, "art.fire_finder.add", args);
+}

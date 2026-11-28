@@ -1,0 +1,3298 @@
+{
+  "id": "68b7eb5a-b015-4abb-acd8-acc516242e39",
+  "name": "The Osborne Fire Finder",
+  "size_pt": [496.06299213, 623.62204724],
+  "margins_pt": [0, 0, 0, 0],
+  "bleed_pt": 0.0,
+  "guides": [],
+  "items": [
+    {
+      "id": "9b2c30fe-9fa9-4246-bb20-1dc3098ed142",
+      "name": "Osborne Fire Finder · editable schematic",
+      "visible": true,
+      "locked": false,
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "appearance": {
+        "fill": null,
+        "stroke": null
+      },
+      "kind": {
+        "type": "group",
+        "children": [
+          {
+            "id": "c615d246-b4f3-4098-be19-88c7396bd8b9",
+            "name": "01 · Panel and heading",
+            "visible": true,
+            "locked": false,
+            "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            "appearance": {
+              "fill": null,
+              "stroke": null
+            },
+            "kind": {
+              "type": "group",
+              "children": [
+                {
+                  "id": "b9931f83-0e3f-4cad-8bce-5b3c9640d02e",
+                  "name": "Panel paper",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#faf7ef"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "rect",
+                    "w": 496.06299213,
+                    "h": 623.62204724,
+                    "corner": 0.0
+                  }
+                },
+                {
+                  "id": "3854965e-ca9b-416b-a25a-0ef7d3c06bde",
+                  "name": "Field note band",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "rect",
+                    "w": 496.06299213,
+                    "h": 4.2519685,
+                    "corner": 0.0
+                  }
+                },
+                {
+                  "id": "1b66fe99-332f-4643-900f-2f1cdf0e02a6",
+                  "name": "Section",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 22.67716535],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "FIELD NOTES     /     FIRE DETECTION",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "b931079f-f51d-4431-b57f-c4be219a8790",
+                  "name": "Title",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 53.85826772],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "The Osborne Fire Finder",
+                    "font": {
+                      "family": "Georgia",
+                      "size_pt": 24.0,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "3ef8d94d-81b1-451d-9633-6bd04a6258b9",
+                  "name": "Introduction",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 73.7007874],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "A lookout used two aligned sights to report a direction to smoke.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 12.0,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "4ec463a3-9953-4b22-bbdf-c4c57928aa2a",
+                  "name": "Rule · instrument",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#afbbad"
+                      },
+                      "width_pt": 0.65
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [14.1732283, 85.0393701],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [481.8897638, 85.0393701],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "cf12232d-3640-43d5-bc6f-b96609f3912e",
+            "name": "02 · Dial, sights and operating sequence",
+            "visible": true,
+            "locked": false,
+            "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            "appearance": {
+              "fill": null,
+              "stroke": null
+            },
+            "kind": {
+              "type": "group",
+              "children": [
+                {
+                  "id": "1899940f-07d2-4487-bfb1-c42326367b76",
+                  "name": "Figure A",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 102.04724409],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "A   /   THE INSTRUMENT",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "2b13f0f2-9009-4df3-bcc3-cbc4e44f8db7",
+                  "name": "Graduated brass ring",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#d4b983"
+                    },
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#253834"
+                      },
+                      "width_pt": 1.0
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [232.4409449, 206.9291339],
+                            "in": [232.4409449, 153.7010603],
+                            "out": [232.4409449, 260.1572074],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [136.0629921, 303.3070866],
+                            "in": [189.2910657, 303.3070866],
+                            "out": [82.8349186, 303.3070866],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [39.6850394, 206.9291339],
+                            "in": [39.6850394, 260.1572074],
+                            "out": [39.6850394, 153.7010603],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [136.0629921, 110.5511811],
+                            "in": [82.8349186, 110.5511811],
+                            "out": [189.2910657, 110.5511811],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "5237d870-d301-4b35-beff-929234148c30",
+                  "name": "Map disk",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#e5ede5"
+                    },
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#426358"
+                      },
+                      "width_pt": 0.72
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [221.6692913, 206.9291339],
+                            "in": [221.6692913, 159.6500803],
+                            "out": [221.6692913, 254.2081874],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [136.0629921, 292.5354331],
+                            "in": [183.3420457, 292.5354331],
+                            "out": [88.7839386, 292.5354331],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [50.4566929, 206.9291339],
+                            "in": [50.4566929, 254.2081874],
+                            "out": [50.4566929, 159.6500803],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [136.0629921, 121.3228346],
+                            "in": [88.7839386, 121.3228346],
+                            "out": [183.3420457, 121.3228346],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "4a6513fc-be6c-4810-9e17-0d602cc81f54",
+                  "name": "Map disk · illustrative contours",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#a5b5a6"
+                      },
+                      "width_pt": 0.65
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [133.2283465, 175.7480315],
+                            "in": [133.2283465, 167.9203736],
+                            "out": [133.2283465, 183.5756894],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [107.7165354, 189.9212598],
+                            "in": [121.8063196, 189.9212598],
+                            "out": [93.6267513, 189.9212598],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [82.2047244, 175.7480315],
+                            "in": [82.2047244, 183.5756894],
+                            "out": [82.2047244, 167.9203736],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [107.7165354, 161.5748031],
+                            "in": [93.6267513, 161.5748031],
+                            "out": [121.8063196, 161.5748031],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 4,
+                            "p": [124.7244094, 175.7480315],
+                            "in": [124.7244094, 171.0514368],
+                            "out": [124.7244094, 180.4446262],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 5,
+                            "p": [107.7165354, 184.2519685],
+                            "in": [117.1097249, 184.2519685],
+                            "out": [98.323346, 184.2519685],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 6,
+                            "p": [90.7086614, 175.7480315],
+                            "in": [90.7086614, 180.4446262],
+                            "out": [90.7086614, 171.0514368],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 7,
+                            "p": [107.7165354, 167.2440945],
+                            "in": [98.323346, 167.2440945],
+                            "out": [117.1097249, 167.2440945],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 8,
+                            "p": [187.0866142, 235.2755906],
+                            "in": [187.0866142, 225.8824011],
+                            "out": [187.0866142, 244.66878],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 9,
+                            "p": [153.0708661, 252.2834646],
+                            "in": [171.857245, 252.2834646],
+                            "out": [134.2844872, 252.2834646],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 10,
+                            "p": [119.0551181, 235.2755906],
+                            "in": [119.0551181, 244.66878],
+                            "out": [119.0551181, 225.8824011],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 11,
+                            "p": [153.0708661, 218.2677165],
+                            "in": [134.2844872, 218.2677165],
+                            "out": [171.857245, 218.2677165],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 12,
+                            "p": [175.7480315, 235.2755906],
+                            "in": [175.7480315, 229.4831237],
+                            "out": [175.7480315, 241.0680574],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 13,
+                            "p": [153.0708661, 245.7637795],
+                            "in": [165.5951187, 245.7637795],
+                            "out": [140.5466135, 245.7637795],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 14,
+                            "p": [130.3937008, 235.2755906],
+                            "in": [130.3937008, 241.0680574],
+                            "out": [130.3937008, 229.4831237],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 15,
+                            "p": [153.0708661, 224.7874016],
+                            "in": [140.5466135, 224.7874016],
+                            "out": [165.5951187, 224.7874016],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 16,
+                            "p": [165.2598425, 235.2755906],
+                            "in": [165.2598425, 232.6141869],
+                            "out": [165.2598425, 237.9369942],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 17,
+                            "p": [153.0708661, 240.0944882],
+                            "in": [159.8026519, 240.0944882],
+                            "out": [146.3390804, 240.0944882],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 18,
+                            "p": [140.8818898, 235.2755906],
+                            "in": [140.8818898, 237.9369942],
+                            "out": [140.8818898, 232.6141869],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 19,
+                            "p": [153.0708661, 230.4566929],
+                            "in": [146.3390804, 230.4566929],
+                            "out": [159.8026519, 230.4566929],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "a94cd71f-8724-4bc8-80f3-654a25920cc4",
+                  "name": "Azimuth graduations · 5 degree illustration",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#253834"
+                      },
+                      "width_pt": 0.62
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [136.0629921, 111.6850394],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [136.0629921, 118.7716535],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 2,
+                            "p": [144.3640619, 112.0474719],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [144.0428896, 115.7184886],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 4,
+                            "p": [152.6019556, 113.1320112],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 5,
+                            "p": [151.9620552, 116.7610665],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 6,
+                            "p": [160.7139777, 114.9304032],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 7,
+                            "p": [159.7602193, 118.4898779],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 8,
+                            "p": [168.638391, 117.4289611],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 9,
+                            "p": [167.3780333, 120.8917654],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 10,
+                            "p": [176.3148858, 120.6086694],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 11,
+                            "p": [174.7575208, 123.9484492],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 12,
+                            "p": [183.6850394, 124.4453285],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 13,
+                            "p": [181.8425197, 127.6366662],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 14,
+                            "p": [190.6927604, 128.9097392],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 15,
+                            "p": [188.5791087, 131.9283467],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 16,
+                            "p": [197.284716, 133.9679245],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 17,
+                            "p": [194.9160183, 136.7908285],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 18,
+                            "p": [203.4107372, 139.5813888],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 19,
+                            "p": [198.3997443, 144.5923817],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 20,
+                            "p": [209.0242014, 145.70741],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 21,
+                            "p": [206.2012975, 148.0761077],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 22,
+                            "p": [214.0823868, 152.2993656],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 23,
+                            "p": [211.0637793, 154.4130173],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 24,
+                            "p": [218.5467975, 159.3070866],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 25,
+                            "p": [215.3554598, 161.1496063],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 26,
+                            "p": [222.3834566, 166.6772402],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 27,
+                            "p": [219.0436768, 168.2346051],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 28,
+                            "p": [225.5631649, 174.353735],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 29,
+                            "p": [222.1003606, 175.6140927],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 30,
+                            "p": [228.0617228, 182.2781483],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 31,
+                            "p": [224.5022481, 183.2319066],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 32,
+                            "p": [229.8601148, 190.3901704],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 33,
+                            "p": [226.2310595, 191.0300708],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 34,
+                            "p": [230.9446541, 198.6280641],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 35,
+                            "p": [227.2736374, 198.9492364],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 36,
+                            "p": [231.3070866, 206.9291339],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 37,
+                            "p": [224.2204724, 206.9291339],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 38,
+                            "p": [230.9446541, 215.2302037],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 39,
+                            "p": [227.2736374, 214.9090313],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 40,
+                            "p": [229.8601148, 223.4680973],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 41,
+                            "p": [226.2310595, 222.8281969],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 42,
+                            "p": [228.0617228, 231.5801194],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 43,
+                            "p": [224.5022481, 230.6263611],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 44,
+                            "p": [225.5631649, 239.5045327],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 45,
+                            "p": [222.1003606, 238.244175],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 46,
+                            "p": [222.3834566, 247.1810275],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 47,
+                            "p": [219.0436768, 245.6236626],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 48,
+                            "p": [218.5467975, 254.5511811],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 49,
+                            "p": [215.3554598, 252.7086614],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 50,
+                            "p": [214.0823868, 261.5589022],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 51,
+                            "p": [211.0637793, 259.4452504],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 52,
+                            "p": [209.0242014, 268.1508577],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 53,
+                            "p": [206.2012975, 265.78216],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 54,
+                            "p": [203.4107372, 274.2768789],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 55,
+                            "p": [198.3997443, 269.265886],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 56,
+                            "p": [197.284716, 279.8903432],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 57,
+                            "p": [194.9160183, 277.0674392],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 58,
+                            "p": [190.6927604, 284.9485286],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 59,
+                            "p": [188.5791087, 281.929921],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 60,
+                            "p": [183.6850394, 289.4129392],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 61,
+                            "p": [181.8425197, 286.2216015],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 62,
+                            "p": [176.3148858, 293.2495984],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 63,
+                            "p": [174.7575208, 289.9098185],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 64,
+                            "p": [168.638391, 296.4293066],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 65,
+                            "p": [167.3780333, 292.9665023],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 66,
+                            "p": [160.7139777, 298.9278645],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 67,
+                            "p": [159.7602193, 295.3683898],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 68,
+                            "p": [152.6019556, 300.7262565],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 69,
+                            "p": [151.9620552, 297.0972012],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 70,
+                            "p": [144.3640619, 301.8107958],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 71,
+                            "p": [144.0428896, 298.1397791],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 72,
+                            "p": [136.0629921, 302.1732283],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 73,
+                            "p": [136.0629921, 295.0866142],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 74,
+                            "p": [127.7619223, 301.8107958],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 75,
+                            "p": [128.0830947, 298.1397791],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 76,
+                            "p": [119.5240287, 300.7262565],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 77,
+                            "p": [120.1639291, 297.0972012],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 78,
+                            "p": [111.4120065, 298.9278645],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 79,
+                            "p": [112.3657649, 295.3683898],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 80,
+                            "p": [103.4875933, 296.4293066],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 81,
+                            "p": [104.747951, 292.9665023],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 82,
+                            "p": [95.8110985, 293.2495984],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 83,
+                            "p": [97.3684634, 289.9098185],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 84,
+                            "p": [88.4409449, 289.4129392],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 85,
+                            "p": [90.2834646, 286.2216015],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 86,
+                            "p": [81.4332238, 284.9485286],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 87,
+                            "p": [83.5468756, 281.929921],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 88,
+                            "p": [74.8412683, 279.8903432],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 89,
+                            "p": [77.2099659, 277.0674392],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 90,
+                            "p": [68.715247, 274.2768789],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 91,
+                            "p": [73.72624, 269.265886],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 92,
+                            "p": [63.1017828, 268.1508577],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 93,
+                            "p": [65.9246867, 265.78216],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 94,
+                            "p": [58.0435974, 261.5589022],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 95,
+                            "p": [61.062205, 259.4452504],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 96,
+                            "p": [53.5791867, 254.5511811],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 97,
+                            "p": [56.7705244, 252.7086614],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 98,
+                            "p": [49.7425276, 247.1810275],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 99,
+                            "p": [53.0823075, 245.6236626],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 100,
+                            "p": [46.5628194, 239.5045327],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 101,
+                            "p": [50.0256237, 238.244175],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 102,
+                            "p": [44.0642615, 231.5801194],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 103,
+                            "p": [47.6237362, 230.6263611],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 104,
+                            "p": [42.2658694, 223.4680973],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 105,
+                            "p": [45.8949248, 222.8281969],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 106,
+                            "p": [41.1813302, 215.2302037],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 107,
+                            "p": [44.8523469, 214.9090313],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 108,
+                            "p": [40.8188976, 206.9291339],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 109,
+                            "p": [47.9055118, 206.9291339],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 110,
+                            "p": [41.1813302, 198.6280641],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 111,
+                            "p": [44.8523469, 198.9492364],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 112,
+                            "p": [42.2658694, 190.3901704],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 113,
+                            "p": [45.8949248, 191.0300708],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 114,
+                            "p": [44.0642615, 182.2781483],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 115,
+                            "p": [47.6237362, 183.2319066],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 116,
+                            "p": [46.5628194, 174.353735],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 117,
+                            "p": [50.0256237, 175.6140927],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 118,
+                            "p": [49.7425276, 166.6772402],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 119,
+                            "p": [53.0823075, 168.2346051],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 120,
+                            "p": [53.5791867, 159.3070866],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 121,
+                            "p": [56.7705244, 161.1496063],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 122,
+                            "p": [58.0435974, 152.2993656],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 123,
+                            "p": [61.062205, 154.4130173],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 124,
+                            "p": [63.1017828, 145.70741],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 125,
+                            "p": [65.9246867, 148.0761077],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 126,
+                            "p": [68.715247, 139.5813888],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 127,
+                            "p": [73.72624, 144.5923817],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 128,
+                            "p": [74.8412683, 133.9679245],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 129,
+                            "p": [77.2099659, 136.7908285],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 130,
+                            "p": [81.4332238, 128.9097392],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 131,
+                            "p": [83.5468756, 131.9283467],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 132,
+                            "p": [88.4409449, 124.4453285],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 133,
+                            "p": [90.2834646, 127.6366662],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 134,
+                            "p": [95.8110985, 120.6086694],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 135,
+                            "p": [97.3684634, 123.9484492],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 136,
+                            "p": [103.4875933, 117.4289611],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 137,
+                            "p": [104.747951, 120.8917654],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 138,
+                            "p": [111.4120065, 114.9304032],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 139,
+                            "p": [112.3657649, 118.4898779],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 140,
+                            "p": [119.5240287, 113.1320112],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 141,
+                            "p": [120.1639291, 116.7610665],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 142,
+                            "p": [127.7619223, 112.0474719],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 143,
+                            "p": [128.0830947, 115.7184886],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "e09cf934-3044-406f-838e-f48503fcc55f",
+                  "name": "Sighting tape · axis through station",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#aa482f"
+                      },
+                      "width_pt": 1.55
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [71.9222825, 271.0698435],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [200.2037017, 142.7884243],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "250bb7f6-3e2f-42b6-8170-7a32224b54bb",
+                  "name": "Lookout at map centre",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#faf7ef"
+                    },
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#aa482f"
+                      },
+                      "width_pt": 1.12
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [139.8897638, 206.9291339],
+                            "in": [139.8897638, 204.8156662],
+                            "out": [139.8897638, 209.0426015],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [136.0629921, 210.7559055],
+                            "in": [138.1764598, 210.7559055],
+                            "out": [133.9495245, 210.7559055],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [132.2362205, 206.9291339],
+                            "in": [132.2362205, 209.0426015],
+                            "out": [132.2362205, 204.8156662],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [136.0629921, 203.1023622],
+                            "in": [133.9495245, 203.1023622],
+                            "out": [138.1764598, 203.1023622],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "aa2788c5-5e4d-41ca-b450-78e1dccf2978",
+                  "name": "Rear peep sight",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [62.9024952, 268.4641271],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [69.3165662, 262.0500562],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [80.9420698, 273.6755598],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [74.5279989, 280.0896307],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "1ad380b6-e676-4565-895a-a5ad9214e851",
+                  "name": "Rear peep aperture",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#faf7ef"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [74.3317313, 271.0698435],
+                            "in": [74.3317313, 269.7391416],
+                            "out": [74.3317313, 272.4005453],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [71.9222825, 273.4792923],
+                            "in": [73.2529844, 273.4792923],
+                            "out": [70.5915807, 273.4792923],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [69.5128337, 271.0698435],
+                            "in": [69.5128337, 272.4005453],
+                            "out": [69.5128337, 269.7391416],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [71.9222825, 268.6603946],
+                            "in": [70.5915807, 268.6603946],
+                            "out": [73.2529844, 268.6603946],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "d6ac690e-bb88-49b2-b7fd-142cd5554f84",
+                  "name": "Front sight",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [191.1839144, 140.1827079],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [197.5979854, 133.768637],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [209.223489, 145.3941406],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [202.8094181, 151.8082115],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "4b289790-bb2c-4d7c-a89e-ed014ccbde68",
+                  "name": "Front sight hair",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#faf7ef"
+                      },
+                      "width_pt": 0.8
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [197.7984251, 145.1937009],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [202.6089783, 140.3831476],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "39ac65e6-0180-4094-9ec2-782d8af5e536",
+                  "name": "Sight direction",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "slots": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000002",
+                        "kind": {
+                          "type": "stroke",
+                          "width_pt": 1.35,
+                          "cap": "butt",
+                          "join": "miter",
+                          "align": "center",
+                          "markers": {
+                            "end": {
+                              "shape": "triangle",
+                              "size_pt": 11.33858268
+                            }
+                          }
+                        },
+                        "paint": {
+                          "type": "solid",
+                          "color": "#aa482f"
+                        },
+                        "opacity": 1.0,
+                        "blend": "normal",
+                        "enabled": true
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [204.8138152, 138.1783108],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [210.2256876, 132.7664384],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "c1e2ecad-6e1a-4c97-af76-85a76894704c",
+                  "name": "Vernier on the sight ring",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [51.5, 283.2],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [61.8, 281.2],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [58.5, 290.4],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "18ac02ac-956e-43d0-8b9e-6e518ed2f561",
+                  "name": "Vernier label leader",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#253834"
+                      },
+                      "width_pt": 0.6
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [56.5, 288.5],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [89.0, 316.3464567],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [110.0, 316.3464567],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "4fee5c66-295d-457d-9643-441918ab636c",
+                  "name": "Vernier label",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 113.0, 319.18110236],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Vernier",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 8.8,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "feeb710e-ee69-4fe7-9e1c-b63d289db445",
+                  "name": "Dial orientation",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 337.32283465],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Schematic plan · 045° sight line",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "cbcb4819-7b56-447f-9a2a-ee1d5455504a",
+                  "name": "Step one",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 127.55905512],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "01   ORIENT",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "d882a8f7-7866-4ec5-9872-5ac76cb361d3",
+                  "name": "Orientation instruction",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 144.56692913],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Level the instrument. Check its\norientation against a landmark\nwhose bearing is known.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 11.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "ad1516a2-2418-403a-827b-59bdf5a0d0af",
+                  "name": "Step two",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 201.25984252],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "02   SIGHT",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "0e80feda-cf90-4ca7-b2f7-d6af1b460ca5",
+                  "name": "Sighting instruction",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 218.26771654],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Turn the sight ring. Look through\nthe rear peep and align the front\nhair with the base of the smoke.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 11.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "10d804e9-d829-4caa-9b76-b7b7ed3a4be0",
+                  "name": "Step three",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 274.96062992],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "03   REPORT",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "af8cc2f5-f401-4bef-b112-1e5be73d1b83",
+                  "name": "Report instruction",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 291.96850394],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Read the horizontal bearing at\nthe vernier. One reading gives\na direction from this station.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 11.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "61b8a366-5eb9-405e-aa46-9bc55b3ac668",
+                  "name": "Front hair caption",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 208.34645669, 128.97637795],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Front hair",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 8.1,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "fd4550aa-e208-42db-a747-fda990ad23db",
+                  "name": "Rear peep caption",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 15.59055118, 277.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Rear peep",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 8.1,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "52edbd29-d153-476a-aaa6-2f67694b0ef3",
+                  "name": "Lookout centre caption",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 147.4015748, 212.5984252],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Station",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 8.8,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "72f18e5f-51dc-4ecb-8134-fbc1cee715c6",
+                  "name": "Map north caption",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 136.06299213, 135.49606299],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "N",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 8.3,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "center",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "02501c80-8263-4051-853d-318baef7620f",
+            "name": "03 · Two stations and their intersecting sight lines",
+            "visible": true,
+            "locked": false,
+            "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            "appearance": {
+              "fill": null,
+              "stroke": null
+            },
+            "kind": {
+              "type": "group",
+              "children": [
+                {
+                  "id": "01514266-4f99-4742-b915-b220e258800b",
+                  "name": "Rule · intersection",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#afbbad"
+                      },
+                      "width_pt": 0.65
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [14.1732283, 351.496063],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [481.8897638, 351.496063],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "a7cf03db-4db5-44af-9f47-8b23edc1b40f",
+                  "name": "Figure B",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 374.17322835],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "B   /   CROSSING TWO BEARINGS",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "57cb6cbe-f4f7-45d4-99b7-b6722849d271",
+                  "name": "Plot background",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 388.34645669],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#edf1e9"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "rect",
+                    "w": 240.94488189,
+                    "h": 144.56692913,
+                    "corner": 0.0
+                  }
+                },
+                {
+                  "id": "5c4e2cb2-5be1-49ee-a664-aa97bf167180",
+                  "name": "Page north",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "slots": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000002",
+                        "kind": {
+                          "type": "stroke",
+                          "width_pt": 1.0,
+                          "cap": "butt",
+                          "join": "miter",
+                          "align": "center",
+                          "markers": {
+                            "end": {
+                              "shape": "triangle",
+                              "size_pt": 9.35433071
+                            }
+                          }
+                        },
+                        "paint": {
+                          "type": "solid",
+                          "color": "#426358"
+                        },
+                        "opacity": 1.0,
+                        "blend": "normal",
+                        "enabled": true
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [31.1811024, 428.0314961],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [31.1811024, 410.0314961],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "7461a25f-827b-458e-9441-af4878ed7c86",
+                  "name": "North indicator",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 31.18110236, 401.1023622],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "N",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "center",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "4b05cbdb-dd34-448e-aa3d-a32a24404e14",
+                  "name": "Station A · bearing 045",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "slots": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000002",
+                        "kind": {
+                          "type": "stroke",
+                          "width_pt": 1.5,
+                          "cap": "butt",
+                          "join": "miter",
+                          "align": "center",
+                          "markers": {
+                            "end": {
+                              "shape": "triangle",
+                              "size_pt": 11.33858268
+                            }
+                          }
+                        },
+                        "paint": {
+                          "type": "solid",
+                          "color": "#aa482f"
+                        },
+                        "opacity": 1.0,
+                        "blend": "normal",
+                        "enabled": true
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [65.1968504, 501.7322835],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [168.9045915, 398.0245424],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "bf865916-d75a-4774-8ebf-b6f5741cb74f",
+                  "name": "Station B · bearing 315",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "slots": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000002",
+                        "kind": {
+                          "type": "stroke",
+                          "width_pt": 1.5,
+                          "cap": "butt",
+                          "join": "miter",
+                          "align": "center",
+                          "markers": {
+                            "end": {
+                              "shape": "triangle",
+                              "size_pt": 11.33858268
+                            }
+                          }
+                        },
+                        "paint": {
+                          "type": "solid",
+                          "color": "#236f83"
+                        },
+                        "opacity": 1.0,
+                        "blend": "normal",
+                        "enabled": true
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [229.6062992, 501.7322835],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [125.8985581, 398.0245424],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "5f8bf629-1a26-4bdd-8380-1bde288b446b",
+                  "name": "Smoke intersection",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#faf7ef"
+                    },
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#253834"
+                      },
+                      "width_pt": 1.0
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [151.9370079, 419.5275591],
+                            "in": [151.9370079, 417.0227085],
+                            "out": [151.9370079, 422.0324096],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [147.4015748, 424.0629921],
+                            "in": [149.9064253, 424.0629921],
+                            "out": [144.8967243, 424.0629921],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [142.8661417, 419.5275591],
+                            "in": [142.8661417, 422.0324096],
+                            "out": [142.8661417, 417.0227085],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [147.4015748, 414.992126],
+                            "in": [144.8967243, 414.992126],
+                            "out": [149.9064253, 414.992126],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "9c0ba94f-7ee7-4058-ad4e-8059d57927a1",
+                  "name": "Station A roof",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#aa482f"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [56.1259843, 494.3622047],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [65.1968504, 488.4094488],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [74.2677165, 494.3622047],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "9c1b0764-4a81-4e2b-bf48-b42a70ab85a0",
+                  "name": "Station A cab",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 59.38582677, 494.36220472],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#aa482f"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "rect",
+                    "w": 11.62204724,
+                    "h": 6.51968504,
+                    "corner": 0.0
+                  }
+                },
+                {
+                  "id": "a018341b-ae8e-4a95-9e97-baf816d9c000",
+                  "name": "Station A legs",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#aa482f"
+                      },
+                      "width_pt": 1.25
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [60.9448819, 500.8818898],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [57.2598425, 511.9370079],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 2,
+                            "p": [69.4488189, 500.8818898],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [73.1338583, 511.9370079],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 4,
+                            "p": [58.1102362, 509.6692913],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 5,
+                            "p": [71.1496063, 505.4173228],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "209f8dbf-ed6b-4db4-bda9-4627f35de335",
+                  "name": "Station B roof",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#236f83"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": true,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [220.5354331, 494.3622047],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [229.6062992, 488.4094488],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 2,
+                            "p": [238.6771654, 494.3622047],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "c35826f3-fcfa-4a17-b726-dc3a636d1282",
+                  "name": "Station B cab",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 223.79527559, 494.36220472],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#236f83"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "rect",
+                    "w": 11.62204724,
+                    "h": 6.51968504,
+                    "corner": 0.0
+                  }
+                },
+                {
+                  "id": "ace3bf9f-dcde-4e61-8cd5-0606087dd7c7",
+                  "name": "Station B legs",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#236f83"
+                      },
+                      "width_pt": 1.25
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [225.3543307, 500.8818898],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [221.6692913, 511.9370079],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 2,
+                            "p": [233.8582677, 500.8818898],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 3,
+                            "p": [237.5433071, 511.9370079],
+                            "mode": "corner"
+                          }
+                        ]
+                      },
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 4,
+                            "p": [222.519685, 509.6692913],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 5,
+                            "p": [235.5590551, 505.4173228],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "5a7c00ef-daa8-4872-a342-5f8ffa69730f",
+                  "name": "Bearing A",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 51.02362205, 527.24409449],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#aa482f"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "A   045°",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "90e170fc-6cbc-4479-a27b-6c519aea4ebf",
+                  "name": "Bearing B",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 204.09448819, 527.24409449],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#236f83"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "B   315°",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "e5e1ee35-48c8-42a3-9abf-de6ccf74bc85",
+                  "name": "Incidence",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 416.69291339],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Two reports",
+                    "font": {
+                      "family": "Georgia",
+                      "size_pt": 17.0,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "51d0791e-2ebb-4589-9953-afc9b17d6204",
+                  "name": "Explain intersection",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 442.20472441],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Plot both bearings for the same\nsmoke. Their crossing estimates its\nlocation. This diagram is schematic.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 11.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "62d4c1fa-33d7-43ec-903f-4804017d7661",
+                  "name": "Reference",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 266.45669291, 490.39370079],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Clockwise from page north here.\nTrue north follows a meridian.\nGrid north follows the projected grid.\nMagnetic north follows a compass.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 11.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "24f22d6f-95a2-4391-9ea5-8c1508e4f982",
+                  "name": "Paired ray intersection caption",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 147.4015748, 398.83464567],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "Smoke",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "center",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "cc93b1ba-2bea-45a9-a89a-d34af5158d8d",
+            "name": "04 · Manual references",
+            "visible": true,
+            "locked": false,
+            "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            "appearance": {
+              "fill": null,
+              "stroke": null
+            },
+            "kind": {
+              "type": "group",
+              "children": [
+                {
+                  "id": "a7f838ec-0f37-4f50-947c-48fd2fbfb282",
+                  "name": "Rule · references",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                  "appearance": {
+                    "fill": null,
+                    "stroke": {
+                      "paint": {
+                        "type": "solid",
+                        "color": "#afbbad"
+                      },
+                      "width_pt": 0.65
+                    }
+                  },
+                  "kind": {
+                    "type": "path",
+                    "subpaths": [
+                      {
+                        "closed": false,
+                        "nodes": [
+                          {
+                            "id": 0,
+                            "p": [14.1732283, 549.9212598],
+                            "mode": "corner"
+                          },
+                          {
+                            "id": 1,
+                            "p": [481.8897638, 549.9212598],
+                            "mode": "corner"
+                          }
+                        ]
+                      }
+                    ],
+                    "fill_rule": "nonzero"
+                  }
+                },
+                {
+                  "id": "60414f93-1666-4556-b6e2-ba1151b4be69",
+                  "name": "Source label",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 569.76377953],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#426358"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "SOURCES",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.0,
+                      "weight": 700,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 1.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "027dfda8-37d0-48f6-861f-fe45d6107888",
+                  "name": "Manual credit",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 589.60629921],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "USDA Forest Service, Fireman’s Guide, California Region (1955), figs. 98–102.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                },
+                {
+                  "id": "68b6a7ac-82c6-4ff4-8ab4-8f46a5e13656",
+                  "name": "Manual credit figure",
+                  "visible": true,
+                  "locked": false,
+                  "transform": [1.0, 0.0, 0.0, 1.0, 14.17322835, 603.77952756],
+                  "appearance": {
+                    "fill": {
+                      "type": "solid",
+                      "color": "#253834"
+                    },
+                    "stroke": null
+                  },
+                  "kind": {
+                    "type": "text",
+                    "content": "U.S. Geological Survey, North Arrows on USGS Topographic Maps.",
+                    "font": {
+                      "family": "Helvetica",
+                      "size_pt": 9.5,
+                      "weight": 400,
+                      "italic": false
+                    },
+                    "align": "left",
+                    "tracking_pt": 0.0,
+                    "anchor": [0.0, 0.0]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

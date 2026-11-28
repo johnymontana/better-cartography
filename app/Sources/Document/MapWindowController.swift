@@ -562,6 +562,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(groupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canGroup == true }
         if item.action == #selector(ungroupLayoutItems(_:)) { return isLayoutVisible && layoutWorkspace?.model.canUngroup == true }
         if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible && !isProcessingVisible }
+        if item.action == #selector(insertFireFinder(_:)) { return canAddMapFrame }
+        if item.action == #selector(transformAndAlignArtwork(_:)) {
+            return canAddMapFrame && layoutWorkspace?.model.selection.isEmpty == false
+        }
         if item.action == #selector(addLocatorFrame(_:)) { return canAddLocatorFrame }
         if item.action == #selector(editMapContents(_:)) { return canEditMapContents }
         if item.action == #selector(editArtworkEffects(_:)) { return isLayoutVisible && layoutWorkspace?.model.selection.items.count == 1 }

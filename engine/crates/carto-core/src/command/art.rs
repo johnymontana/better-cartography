@@ -1120,9 +1120,11 @@ impl Command for AddArt {
             .ok_or_else(|| page_not_found(self.page))?;
         page.check_new_links(&self.node)
             .map_err(CommandError::Other)?;
-        if page.items.len() >= MAX_ITEMS_PER_PAGE {
+        let existing = crate::art::group::count(&page.items);
+        let incoming = crate::art::group::count(std::slice::from_ref(&self.node));
+        if existing.saturating_add(incoming) > MAX_ITEMS_PER_PAGE {
             return Err(CommandError::Other(format!(
-                "page “{}” already has {MAX_ITEMS_PER_PAGE} items",
+                "adding {incoming} artwork items would exceed the {MAX_ITEMS_PER_PAGE}-item limit on page “{}”",
                 page.name
             )));
         }

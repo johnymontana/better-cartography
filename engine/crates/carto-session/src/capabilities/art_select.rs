@@ -211,6 +211,8 @@ pub(super) const ROWS: &[Capability] = &[
                 "art transform",
             ],
             native: &[
+                "MapWindowController.transformAndAlignArtwork",
+                "LayoutWorkspaceModel.applyPrecisionEdit",
                 "LayoutWorkspaceModel.commitDrag",
                 "LayoutWorkspaceModel.nudge",
                 "LayoutSelectionOverlay",
@@ -258,9 +260,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: BINDING_TESTS,
         bindings: Bindings {
             session: &["Session.art_align"],
-            ffi: &["Engine.art_align"],
+            ffi: &["Engine.art_align", "Engine.art_align_native"],
             cli: &["art align"],
-            native: &[],
+            native: &[
+                "LayoutWorkspaceModel.applyPrecisionEdit",
+                "MapWindowController.transformAndAlignArtwork",
+            ],
         },
     },
     Capability {

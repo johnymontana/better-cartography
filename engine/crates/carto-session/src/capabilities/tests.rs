@@ -936,6 +936,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.path_node.move", "art.path.get"),
     ("art.path_node.remove", "art.path.get"),
     ("art.path_node.set_mode", "art.path.get"),
+    ("art.fire_finder.add", "art.tree.list"),
     ("art.rect.add", "art.tree.list"),
     ("art.subpath.apply", "art.path.get"),
     ("art.subpath.close", "art.path.get"),

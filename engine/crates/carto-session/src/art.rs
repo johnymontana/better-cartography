@@ -19,6 +19,9 @@ pub use carto_core::art::PageSize;
 
 use crate::{Session, SessionError};
 
+mod osborne;
+pub use osborne::FireFinderPlacement;
+
 mod snap;
 pub use snap::{GuideEdit, SnapRequest, SnapResult, SnapSettings, SnapSource, SnapTarget};
 
@@ -379,6 +382,7 @@ struct ArtSchemas {
     page_dependencies: PageDependencies,
     page_disposition: PageDisposition,
     page_patch: PagePatch,
+    fire_finder_placement: FireFinderPlacement,
     rect_spec: RectSpec,
     art_patch: ArtPatch,
     art_record: ArtRecord,

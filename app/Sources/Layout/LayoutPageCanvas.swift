@@ -239,6 +239,7 @@ struct LayoutPageCanvas: View {
                 }.padding(6).cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 8)).padding(12)
             }
         }
+        .sheet(item: $model.artworkDialog) { LayoutArtworkSheet(model: model, dialog: $0) }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }
     }
 

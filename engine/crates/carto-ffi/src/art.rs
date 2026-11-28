@@ -135,6 +135,21 @@ impl Engine {
         to_json!(self.with(|s| s.add_path(&page_id, spec))?)
     }
 
+    /// Add an editable schematic to the inspected page, in one undo step.
+    pub fn art_add_fire_finder(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        page_id: String,
+        placement_json: String,
+    ) -> Result<String, EngineError> {
+        let placement = from_json!(placement_json, carto_session::FireFinderPlacement)?;
+        to_json!(self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.add_fire_finder(&page_id, placement)
+        })?)
+    }
+
     /// Publish a pen draft against its originating document and revision.
     pub fn art_add_path_native(
         &self,
@@ -254,6 +269,61 @@ mod tests {
         fn document_changed(&self, event: ChangeEvent) {
             self.0.lock().unwrap().push(event);
         }
+    }
+
+    #[test]
+    fn fire_finder_and_anchor_edit_require_the_observed_writable_document() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[900,700]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let id = page["id"].as_str().unwrap().to_string();
+        let owner = engine.document_lifecycle_control();
+        let admission = owner.begin_native_edit().unwrap();
+        let insert =
+            |rev| engine.art_add_fire_finder(admission.clone(), rev, id.clone(), "{}".into());
+        let rev = engine.revision();
+        assert!(insert(rev - 1).is_err());
+        engine.set_terrain_writable(false).unwrap();
+        assert!(insert(rev).is_err());
+        assert_eq!(engine.revision(), rev);
+        engine.set_terrain_writable(true).unwrap();
+        let group: Value = serde_json::from_str(&insert(rev).unwrap()).unwrap();
+        let ray = group["node"]["kind"]["children"][2]["kind"]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == "Station A · bearing 045")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        let before = engine.art_path_get(ray.into()).unwrap();
+        let movement = || crate::art_path_edit::NativePathNodeMove {
+            art_id: ray.into(),
+            node_id: 1,
+            part: "anchor".into(),
+            x_pt: Some(450.),
+            y_pt: None,
+        };
+        let move_at = |rev| engine.art_path_node_move_native(admission.clone(), rev, movement());
+        assert!(move_at(rev).is_err());
+        let rev = engine.revision();
+        engine.set_terrain_writable(false).unwrap();
+        assert!(move_at(rev).is_err());
+        assert_eq!(engine.art_path_get(ray.into()).unwrap(), before);
+        engine.set_terrain_writable(true).unwrap();
+        assert!(move_at(rev).unwrap());
+        engine.undo().unwrap();
+        assert_eq!(engine.art_path_get(ray.into()).unwrap(), before);
+        let rev = engine.revision();
+        owner.invalidate();
+        assert!(move_at(rev).is_err());
+        assert!(insert(rev).is_err());
+        assert_eq!(engine.revision(), rev);
+        admission.finish();
     }
 
     #[test]

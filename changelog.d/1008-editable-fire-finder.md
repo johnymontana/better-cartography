@@ -1,0 +1,1 @@
+Layout can insert an editable Osborne Fire Finder illustration with a graduated dial, sights, two schematic station bearings and source captions. Transform and Align Selection places, sizes, turns and aligns ordinary page artwork numerically. Anchor edits check the document and revision observed when editing began.
