@@ -67,6 +67,8 @@ struct ManifestFixtureTests {
     /// - arrays of free-form objects: a terrain import's local sources
     ///   (`terrain.layer.import sources`, #328) and a catalog refresh's column
     ///   mapping overrides (`catalog.refresh.apply mapping`, #360);
+    /// - A print review's finding evidence and remedy arguments contain arbitrary JSON
+    ///   (`export.preset.run review`). The review still has typed surrounding fields.
     /// - a keyed map: in `page.tree.remove disposition`, only the retarget action's
     ///   `targets` dictionary (assignment ID to replacement artwork UUID) is JSON text.
     ///
@@ -83,6 +85,7 @@ struct ManifestFixtureTests {
         "agent.proposal.begin steps",
         "agent.reference.query conversation_refs",
         "catalog.refresh.apply mapping",
+        "export.preset.run review",
         "host.context.set context",
         "layer.style.set_patch patch",
         "page.tree.remove disposition",
@@ -112,6 +115,9 @@ struct ManifestFixtureTests {
         }
         // Everything else is pinned.
         #expect(actual.filter { !objects.contains($0) } == Self.pinnedRefusals)
+        let reviewedExport = try #require(catalog.tool(named: "export_preset_run"))
+        #expect(!reviewedExport.bridged.jsonTextProperties.contains("review"))
+        #expect(reviewedExport.bridged.nestedJSONTextSchemas["review"]?.isEmpty == false)
         // The SDK can still type the disposition and its action. Only the dictionary
         // with keys from this particular page's dependency report needs decoding.
         let removal = try #require(catalog.tool(named: "page_tree_remove"))
