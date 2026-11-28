@@ -129,13 +129,12 @@ impl ExportPreset {
         if self.format != PageExportFormat::Svg && self.svg_unit.is_some() {
             return Err("SVG size units apply only to SVG.".into());
         }
-        if let PresetPages::Selected { page_ids } = &self.pages {
-            if page_ids.is_empty()
+        if let PresetPages::Selected { page_ids } = &self.pages
+            && (page_ids.is_empty()
                 || page_ids.len() > 4096
-                || page_ids.iter().collect::<BTreeSet<_>>().len() != page_ids.len()
-            {
-                return Err("Choose between 1 and 4096 distinct page ids.".into());
-            }
+                || page_ids.iter().collect::<BTreeSet<_>>().len() != page_ids.len())
+        {
+            return Err("Choose between 1 and 4096 distinct page ids.".into());
         }
         let single = match &self.pages {
             PresetPages::First => true,

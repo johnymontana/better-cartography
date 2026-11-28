@@ -350,10 +350,10 @@ impl Session {
                     include_bleed: preset.bleed,
                     fonts: preset.fonts.unwrap_or_default(),
                 };
-                PreparedPrintExport::Pdf(match &pdfx {
+                PreparedPrintExport::Pdf(Box::new(match &pdfx {
                     Some(p) => self.prepare_pages_export_pdfx(Some(&names), &opts, p)?,
                     None => self.prepare_pages_export(Some(&names), &opts)?,
-                })
+                }))
             } else {
                 let opts = PageExportOptions {
                     format: preset.format,
@@ -365,7 +365,7 @@ impl Session {
                     },
                     ..Default::default()
                 };
-                PreparedPrintExport::Proof(self.prepare_page_export(&names[0], &opts)?)
+                PreparedPrintExport::Proof(Box::new(self.prepare_page_export(&names[0], &opts)?))
             };
             resources.extend(prepared.resources()?);
             job = Some(prepared);
@@ -459,8 +459,8 @@ pub struct ReviewedPrintResult {
 
 #[derive(Debug)]
 pub enum PreparedPrintExport {
-    Pdf(PagesExportJob),
-    Proof(PageExportJob),
+    Pdf(Box<PagesExportJob>),
+    Proof(Box<PageExportJob>),
 }
 
 impl PreparedPrintExport {
