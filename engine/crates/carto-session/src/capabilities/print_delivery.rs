@@ -96,7 +96,11 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.review_export_preset",
                 "Session.review_draft_export",
             ],
-            ffi: &["Engine.inspect_print_preset", "Engine.accept_print_warning"],
+            ffi: &[
+                "Engine.inspect_print_preset",
+                "Engine.accept_print_warning",
+                "Engine.prepare_print_remedy",
+            ],
             cli: &["page preset review", "page preset accept"],
             native: &["PrintDeliveryPanel"],
         },

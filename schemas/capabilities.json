@@ -12583,7 +12583,8 @@
         ],
         "ffi": [
           "Engine.inspect_print_preset",
-          "Engine.accept_print_warning"
+          "Engine.accept_print_warning",
+          "Engine.prepare_print_remedy"
         ],
         "cli": [
           "page preset review",
