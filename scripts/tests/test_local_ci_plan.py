@@ -93,7 +93,12 @@ class HostedCiNeeded(unittest.TestCase):
                                   "App (Xcode)": "xcode-27"})
                 self.assertEqual(jobs["engine"]["needs"], "guard")
                 self.assertEqual(jobs["app"]["needs"], "guard")
-                self.assertIn("approved", jobs["guard"]["if"])
+                self.assertEqual(set(triggers["pull_request"]["types"]), {"labeled", "synchronize"})
+                self.assertIn("contains(github.event.pull_request.labels.*.name, 'approved')", jobs["guard"]["if"])
+                self.assertIn("github.event.label.name == 'approved'", jobs["guard"]["if"])
+                self.assertEqual(jobs["app"]["if"], "needs.guard.outputs.app == 'yes'")
+                self.assertIn("github.event.label.name != 'approved'", workflow["concurrency"]["group"])
+                self.assertIn("github.run_id", workflow["concurrency"]["group"])
             else:
                 self.assertEqual(set(triggers["pull_request"]["types"]), {"opened", "reopened", "synchronize"})
                 self.assertTrue(all(job["runs-on"] == "ubuntu-latest" and "needs" not in job
@@ -104,6 +109,10 @@ class AppJobNeeded(unittest.TestCase):
     def test_corpus_and_oracle_changes_run_the_production_bridge(self):
         for path in ["evals/regressions/fast-feedback/ff01-list.yaml", "evals/golden/001.png",
                      "evals/regressions/fast-feedback/mocks/ff01-list.mock.json",
+                     "engine/crates/carto-cli/Cargo.toml", "engine/crates/carto-cli/src/main.rs",
+                     "engine/crates/carto-cli/src/eval.rs", "engine/crates/carto-cli/src/eval/runner.rs",
+                     "engine/crates/carto-session/Cargo.toml", "engine/crates/carto-session/src/eval.rs",
+                     "engine/crates/carto-session/src/eval/assertions.rs",
                      "scripts/test-fast-feedback.py", "scripts/test-headless-runner.py",
                      "scripts/test-headless-assertions.py", "scripts/test-integrity.py",
                      "evals/integrity/int04-skill-injection.yaml",
@@ -122,6 +131,7 @@ class AppJobNeeded(unittest.TestCase):
                      "engine/Cargo.lock", "engine/Cargo.toml", "engine/.cargo/config.toml",
                      "scripts/build-engine.sh", "Makefile", ".github/workflows/ci.yml",
                      "scripts/local-ci.sh", "deps/build.sh", "vendor/skia-bindings/build.rs",
+                     "scripts/model-catalog/bundle.py", "schemas/capabilities.json",
                      "skills/export.md", "scripts/agent-offline/launch.py", "scripts/sandbox/confine.py",
                      "scripts/check-terrain-kernel.py", "testdata/fetch.sh", "testdata/natural-earth.sha256",
                      "testdata/catalog-fixtures/source.json",
