@@ -64,11 +64,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install pinned toolchain without Apple targets
-        run: |
-          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
-          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/linux-rust
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check

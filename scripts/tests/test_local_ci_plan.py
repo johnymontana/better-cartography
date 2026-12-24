@@ -334,6 +334,22 @@ class GeneratedSteps(unittest.TestCase):
         self.assertNotIn("cargo test", app)
         self.assertIn("LOCAL CI FAILED at step: engine: Test", engine)
 
+    def test_multi_command_steps_stop_at_the_first_failure(self):
+        self.ci.write_text(textwrap.dedent("""\
+            jobs:
+              app:
+                steps:
+                  - name: Build
+                    run: |
+                      false
+                      echo hidden
+            """))
+        _, scripts = self.scripts(nextest=False)
+        result = subprocess.run(["bash", "-c", scripts["app"]], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("LOCAL CI FAILED at step: app: Build", result.stdout)
+        self.assertNotIn("hidden", result.stdout)
+
     def test_timing_steps_wait_for_quiet_and_retry_once(self):
         _, scripts = self.scripts(nextest=False)
         engine = scripts["engine"]
@@ -411,42 +427,22 @@ class WholeTrainSceneBase(unittest.TestCase):
             self.assertFalse(receipt.exists())
 
 
-class AppTestResultBundle(unittest.TestCase):
-    """xcodebuild exits 64 when -resultBundlePath exists; a self-hosted runner can keep one."""
+class AppTestPlan(unittest.TestCase):
+    """Local CI must build the same products before the hosted test command."""
 
-    def test_app_unit_tests_step_survives_a_stale_result_bundle(self):
+    def test_local_plan_builds_products_and_runs_the_hosted_app_checks(self):
+        self.assertTrue(plan.app_job_needed(["scripts/ci-app-checks.py"]))
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "app").mkdir()
-            stale = root / "app-tests.xcresult"
-            (stale / "Data").mkdir(parents=True)
-            stub = root / "bin"
-            stub.mkdir()
-            xcodebuild = stub / "xcodebuild"
-            xcodebuild.write_text(textwrap.dedent("""\
-                #!/bin/bash
-                while [ $# -gt 0 ]; do
-                  if [ "$1" = -resultBundlePath ]; then
-                    [ -e "$2" ] && { echo "Existing file at -resultBundlePath $2" >&2; exit 64; }
-                    mkdir -p "$2"; exit 0
-                  fi
-                  shift
-                done
-                exit 1
-                """))
-            xcodebuild.chmod(0o755)
             workflow = Path(__file__).parents[2] / ".github/workflows/ci.yml"
-            out = root / "generated"
-            plan.generate_steps(workflow, out)
-            app_script = (out / "steps-app.sh").read_text()
-            start = 'echo "::group::app: App unit tests"'
-            end = 'echo "::endgroup:: app: App unit tests'
-            step = app_script.split(start, 1)[1].split(end, 1)[0]
-            env = {**os.environ, "RUNNER_TEMP": str(root), "PATH": f"{stub}:{os.environ['PATH']}"}
-            result = subprocess.run(["bash", "-c", f'set -euo pipefail\nROOT="{root}"\n' + step],
-                                    cwd=root, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse((stale / "Data").exists(), "the stale bundle was not cleared")
+            plan.generate_steps(workflow, temp)
+            app = (Path(temp) / "steps-app.sh").read_text()
+            self.assertEqual(app.count("scripts/ci-app-checks.py"), 1)
+            builds = app.split("scripts/ci-app-checks.py", 1)[0]
+            self.assertIn("-scheme BetterCartography", builds)
+            self.assertIn("build-for-testing", builds)
+            self.assertIn("-scheme CartoAgentRunner", builds)
+            self.assertIn("cargo build --workspace --release --bin carto", builds)
+            self.assertIn("scripts/ci-app-checks.py release", app)
 
 
 if __name__ == "__main__":

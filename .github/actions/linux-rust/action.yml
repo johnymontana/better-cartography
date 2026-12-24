@@ -1,0 +1,10 @@
+name: Linux Rust
+description: Install the pinned compiler and rustfmt without Apple targets.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+        rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
+        echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"

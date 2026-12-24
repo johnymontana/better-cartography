@@ -22,7 +22,7 @@ from pathlib import Path
 # steps (carto-ffi included, in the dev profile); release-only breakage is rare and
 # CARTO_LOCAL_CI_FULL=1 covers the doubt.
 APP_PATHS = re.compile(
-    r"^(app/|evals/|skills/|scripts/(agent-offline|sandbox)/|scripts/check-terrain-kernel\.py$"
+    r"^(app/|evals/|skills/|scripts/(agent-offline|sandbox)/|scripts/(check-terrain-kernel|ci-app-checks)\.py$"
     r"|testdata/(fetch\.sh$|natural-earth\.sha256$|catalog-fixtures/)|docs/m3-status\.md$"
     r"|scripts/test-(integrity|fast-feedback|headless-runner|headless-assertions)\.py$|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
     r"|engine/\.cargo/|engine/rust-toolchain\.toml$|rust-toolchain\.toml$|scripts/build-engine\.sh$"
@@ -116,7 +116,11 @@ wf["jobs"].each do |jn, job|
     out << "start=$SECONDS"
     senv = (s["env"] || {}).map { |k, v| "#{k}=#{v.to_s.inspect}" }.join(" ")
     wd = s["working-directory"] ? "cd \"$ROOT/#{s["working-directory"]}\"" : "cd \"$ROOT\""
-    body = ["( #{wd}; #{senv.empty? ? "" : "export #{senv};"}", run, ")"]
+    # A subshell used in an if/|| condition silently ignores errexit. Run a
+    # fresh shell so e.g. a failed sample build cannot be hidden by a later
+    # successful command. Quote the delimiter to preserve embedded heredocs.
+    body = ["( #{wd} && bash -euo pipefail <<'CARTO_CI_STEP'",
+            senv.empty? ? "" : "export #{senv}", run, "CARTO_CI_STEP", ")"]
     # Never fetch shallow here: the base is local already, and a --depth fetch writes the
     # shared .git/shallow, which other worktrees see mid-run (#246).
     if timed

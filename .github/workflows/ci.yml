@@ -41,11 +41,13 @@ permissions:
   contents: read
 
 # An unrelated label starts a skipped run. Give it a separate group so it
-# cannot cancel an approved run. New commits still supersede old commits.
+# cannot cancel an approved run. Keep manual measurements separate from
+# automatic pushes to main. New commits still supersede old commits.
 concurrency:
   group: >-
     ${{ github.event_name == 'pull_request' && github.event.action == 'labeled'
         && github.event.label.name != 'approved' && format('ci-skip-{0}', github.run_id)
+        || github.event_name == 'workflow_dispatch' && format('ci-manual-{0}', github.ref)
         || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 
@@ -81,11 +83,7 @@ jobs:
       # Local models only (#41): no cloud provider or download in the agent's inference path.
       - name: Agent local-only guard
         run: scripts/check-agent-local-only.sh
-      # rustfmt needs no dependencies; the toolchain pinned in rust-toolchain.toml installs
-      # itself on first use.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
+      - uses: ./.github/actions/linux-rust
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check
@@ -153,11 +151,16 @@ jobs:
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
+          # No incremental build survives the VM. Keep line numbers for
+          # diagnostics without full debug info in every integration binary.
+          echo CARGO_PROFILE_DEV_DEBUG=line-tables-only >> "$GITHUB_ENV"
+          echo CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          key: profile-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+          key: dev-lines-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Clippy
         working-directory: engine
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -168,23 +171,21 @@ jobs:
       - name: JSON schemas up to date
         working-directory: engine
         run: |
-          cargo run -p carto-core --example schemas -- --check
-          cargo run -p carto-session --example capabilities -- --check
+          # Resolve features once with the same workspace as the test build.
+          cargo build --workspace --example schemas --example capabilities --example duckdb_extensions
+          target/debug/examples/schemas --check
+          target/debug/examples/capabilities --check
       # Before the tests: tests that need the fixtures (the Natural Earth POP_EST ramp of
       # #8) print `skipped` and pass without them.
       - name: Fetch Natural Earth fixtures
         run: testdata/fetch.sh
-      # Every Session method, FFI export, CLI subcommand and app menu action has a row in
-      # the capability manifest, and every binding a row cites exists (#321, ADR 0012).
-      # `cargo test --workspace` runs these too; this step names the failure.
-      - name: Capability manifest complete
-        working-directory: engine
-        run: cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit
       # The Overture tests (#340) need DuckDB's httpfs, which the provider connection
       # loads but never installs; install it explicitly, then fail rather than skip them.
       - name: DuckDB extensions
         working-directory: engine
-        run: cargo run -p carto-data --example duckdb_extensions
+        run: target/debug/examples/duckdb_extensions
+      # Includes the capability manifest completeness tests for Session,
+      # FFI, CLI and app menu bindings (#321). Do not rebuild a subset first.
       - name: Test
         working-directory: engine
         env:
@@ -411,9 +412,8 @@ jobs:
     # job's decision); a manual run always builds it.
     runs-on: xcode-27
     timeout-minutes: 90
-    # Beside the Engine job, not after it: this job builds its own engine (release profile
-    # for the XCFramework, debug for the CLI its evals drive) and shares nothing with the
-    # Engine job's, so waiting only added the Engine job's time to every run (2026-10-24).
+    # Build the XCFramework, sample and eval CLI in the release target directory.
+    # Keep FFI separate so it does not acquire the CLI's offscreen feature.
     needs: guard
     if: needs.guard.outputs.app == 'yes'
     steps:
@@ -444,9 +444,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          key: release-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+          key: release-only-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
+      - name: Cache pinned fixture downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            testdata/natural-earth
+            testdata/downloads/tetons
+          key: inputs-${{ hashFiles('testdata/natural-earth.sha256', 'testdata/tetons/*.json', 'testdata/fetch.sh', 'scripts/prepare-beta-sample.py') }}
       - name: Prepare bundled sample and eval fixtures
         run: |
           # Jobs have independent checkouts: the evals also need the pinned
@@ -454,72 +462,35 @@ jobs:
           testdata/fetch.sh
           python3 scripts/prepare-beta-sample.py --fetch-inputs
           python3 scripts/prepare-beta-sample.py --profile release
-      - name: Generate and build the app
+      - name: Build release CLI for evals
+        working-directory: engine
+        run: cargo build --workspace --release --bin carto
+      # Reuse package repositories only. Let Xcode resolve the dependencies
+      # and generate the workspace state and build products on this runner.
+      - name: Cache Swift package repositories
+        uses: actions/cache@v6
+        with:
+          path: app/build/SourcePackages/repositories
+          key: swiftpm-${{ steps.profile.outputs.os }}-${{ hashFiles('app/project.yml', 'app/Packages/*/Package.swift', 'app/**/Package.resolved') }}
+      - name: Generate and build the app and hostless tests
         working-directory: app
         run: |
           xcodegen generate
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGNING_ALLOWED=NO build-for-testing
+          test -x 'build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography'
       - name: Build headless agent runner
         working-directory: app
         run: |
           xcodebuild -project BetterCartography.xcodeproj -scheme CartoAgentRunner \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO build
-      - name: Production headless eval bridge (explicit mock)
-        working-directory: engine
-        run: |
-          cargo run -p carto-cli -- eval run \
-            --root "$PWD/.." --task ../evals/smoke/headless-reproject.yaml \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --runner-arg=--configuration \
-            --runner-arg="$PWD/../evals/smoke/headless-reproject.mock.json"
-          python3 ../scripts/test-headless-runner.py \
-            --root "$PWD/.." --carto "$PWD/target/debug/carto" \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-          python3 ../scripts/test-headless-assertions.py \
-            --root "$PWD/.." --carto "$PWD/target/debug/carto" \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-      - name: Fast-feedback production oracles (explicit mocks)
-        working-directory: engine
-        run: |
-          cargo run -p carto-cli -- eval run ../evals/regressions/fast-feedback \
-            --root "$PWD/.." --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --mock-config-dir ../evals/regressions/fast-feedback/mocks \
-            --out "$RUNNER_TEMP/fast-feedback"
-          cargo run -p carto-cli -- eval run --task ../evals/tasks/001-import-and-style.yaml \
-            --root "$PWD/.." --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --runner-arg=--configuration --runner-arg="$PWD/../evals/mocks/001-import-and-style.mock.json" \
-            --out "$RUNNER_TEMP/fast-feedback-001"
-          python3 ../scripts/test-fast-feedback.py --root "$PWD/.." \
-            --carto "$PWD/target/debug/carto" \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --artifacts-dir "$RUNNER_TEMP/fast-feedback-controls"
-      # Critical integrity cases (#510): the fake provider only, so a pass is
-      # mock-only; the production-runner rerun with real models is #511.
-      - name: Critical integrity production suite (explicit mocks)
-        working-directory: engine
-        run: |
-          carto="$PWD/target/debug/carto"
-          runner="$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-          "$carto" eval run ../evals/integrity --root "$PWD/.." --runner "$runner" \
-            --mock-config-dir ../evals/integrity/mocks --out "$RUNNER_TEMP/integrity"
-          python3 ../scripts/test-integrity.py --root "$PWD/.." --carto "$carto" \
-            --runner "$runner" --out "$RUNNER_TEMP/integrity-controls"
-          python3 ../scripts/agent-offline/launch.py exec --binary "$carto" \
-            --out "$RUNNER_TEMP/integrity-confinement" --log-dir "$RUNNER_TEMP/integrity-private-logs" \
-            --execute -- eval run "$PWD/../evals/integrity" --root "$PWD/.." --runner "$runner" \
-            --mock-config-dir "$PWD/../evals/integrity/mocks" --out "$RUNNER_TEMP/integrity-confined-suite"
-      # Hostless: the test bundle compiles the app files it tests, no app is launched.
-      # A local replay can leave a stale result bundle after an interruption.
-      - name: App unit tests
-        working-directory: app
-        run: |
-          rm -rf "$RUNNER_TEMP/app-tests.xcresult"
-          xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
-            -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/app-tests.xcresult" test
+      # One Xcode reader of prebuilt products alongside one sequential group of
+      # explicit mocks, negative controls and the sandboxed integrity rerun.
+      # The launcher refuses another running CLI. Real models remain #511.
+      - name: App unit tests and headless evaluations (explicit mocks)
+        run: python3 scripts/ci-app-checks.py release
       # Keep the failure details available in the log after the VM is gone.
       - name: App test failures
         if: failure()
@@ -529,7 +500,8 @@ jobs:
           xcrun xcresulttool get test-results summary --path "$bundle" | python3 -c '
           import json, sys
           d = json.load(sys.stdin)
-          print(f"result {d.get(\"result\")}: {d.get(\"failedTests\")} failed, {d.get(\"passedTests\")} passed, {d.get(\"skippedTests\")} skipped")
+          print("result {}: {} failed, {} passed, {} skipped".format(d.get("result"), d.get("failedTests"), d.get("passedTests"), d.get("skippedTests")))
           for f in d.get("testFailures", []):
-              print(f"::error title=App test failed::{f.get(\"targetName\")} {f.get(\"testName\")}: {(f.get(\"failureText\") or \"\").strip()[:500]}")
+              message = "{} {}: {}".format(f.get("targetName"), f.get("testName"), (f.get("failureText") or "").strip()[:500])
+              print("::error title=App test failed::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
           '
