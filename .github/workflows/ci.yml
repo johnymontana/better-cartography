@@ -7,16 +7,9 @@ name: CI
 # (scripts/local_ci_plan.py CI_IGNORED). scripts/local-ci.sh replays the `run:` steps of
 # every job below on a Mac when the hosted runners cannot be used.
 #
-# Where the macOS jobs run is a repository variable, so switching costs no commit:
-# CI_ENGINE_RUNNER and CI_APP_RUNNER are JSON label lists; unset, both jobs use GitHub's
-# `xcode-27` image. Since 2026-10-24 they name the two self-hosted runners on the owner's
-# Mac (~/actions-runner/{engine,app}, labels carto-engine and carto-app, one per job so
-# each keeps a warm build directory of its own and the two jobs run at the same time).
-# CI_GUARD_RUNNER does the same for the guard job (default `ubuntu-latest`). Self-hosted
-# minutes are free; the hosted macOS image bills at ten times Linux and a full run of both
-# jobs cost about three dollars. Steps that only make sense on an ephemeral
-# image (Homebrew, selecting Xcode, downloading Metal, rust-cache) are skipped on a
-# self-hosted runner, which has the tools installed and keeps engine/target between runs.
+# Use only standard GitHub-hosted images. The two Mac jobs have independent
+# ephemeral disks. Keep the hosted-only setup conditions on shell steps so
+# scripts/local_ci_plan.py can omit them when replaying CI on a configured Mac.
 on:
   push:
     branches: [main]
@@ -39,9 +32,7 @@ on:
 permissions:
   contents: read
 
-# macOS arm64 runners are billed by the minute and queue, so a newer run of the same ref
-# cancels the one it supersedes: a later push to a pull request, or the next merge of a
-# train on main. The last run on main still saves the Rust caches.
+# Let newer commits supersede obsolete work on the same ref.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -66,10 +57,7 @@ jobs:
       github.event_name != 'pull_request'
       || (contains(github.event.pull_request.labels.*.name, 'approved')
           && (github.event.action != 'labeled' || github.event.label.name == 'approved'))
-    # CI_GUARD_RUNNER, like the macOS jobs' variables: on a self-hosted runner this job
-    # takes seconds and spends no budget at all (an exhausted budget refuses even a Linux
-    # job, and with it the whole run). Unset, the cheapest hosted image.
-    runs-on: ${{ fromJSON(vars.CI_GUARD_RUNNER || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       app: ${{ steps.changes.outputs.app }}
@@ -84,7 +72,6 @@ jobs:
       # rustfmt needs no dependencies; the toolchain pinned in rust-toolchain.toml installs
       # itself on first use.
       - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
         with:
           components: rustfmt
       - name: Format
@@ -113,31 +100,14 @@ jobs:
     name: Engine (Rust)
     # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
     # ADR 0006), and test binaries built for 27 do not launch on macOS 26 (#148).
-    runs-on: ${{ fromJSON(vars.CI_ENGINE_RUNNER || '["xcode-27"]') }}
-    # A green run takes 5 to 10 minutes from cache; a cold Rust cache about twice that.
-    timeout-minutes: 60
+    runs-on: xcode-27
+    timeout-minutes: 90
     needs: guard
     steps:
       - uses: actions/checkout@v4
-      # A self-hosted runner keeps one checkout per repository and this job's build
-      # directory beside it, so the second run compiles only what changed. (A hosted image
-      # starts empty and rust-cache restores the dependencies instead.)
-      - name: Persistent build directory
-        if: runner.environment == 'self-hosted'
-        run: |
-          keep="$RUNNER_TOOL_CACHE/carto/$GITHUB_JOB"
-          mkdir -p "$keep/engine-target"
-          rm -rf engine/target && ln -s "$keep/engine-target" engine/target
-          # Incremental state is per branch (one directory per crate per feature set) and
-          # grew to 22 GB within a day of pull requests; a run only reuses the entries of
-          # its own branch. Keep the newest set per crate and drop the rest; dependency
-          # artifacts in deps/ stay, which is what makes the second run fast.
-          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 1
-          df -h / | tail -1
       - name: Build cache helper
         run: python3 -m unittest discover -s scripts/tests -v
       - uses: ./.github/actions/select-xcode
-        if: runner.environment == 'github-hosted'
       # carto-terrain's build script compiles its Metal shaders with Xcode's Metal compiler,
       # which Xcode 27 ships as a separate component the image does not preinstall (the App
       # job needs it for MLX too). Without it every cargo build of the workspace fails with
@@ -149,7 +119,6 @@ jobs:
             || xcodebuild -downloadComponent MetalToolchain
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
         with:
           components: rustfmt, clippy
       - name: Native dependencies
@@ -174,7 +143,6 @@ jobs:
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
         with:
           workspaces: engine
           key: profile-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
@@ -423,14 +391,11 @@ jobs:
 
   app:
     name: App (Xcode)
-    # `macos-latest` (macOS 26) tops out at Xcode 26.6. Xcode 27 ships on the `xcode-27`
-    # image (macOS 27, public preview: actions/runner-images#14404) with 27.0 as
-    # /Applications/Xcode_27.app plus 27.1 and a 27.2 beta. Cold about 12 min, from cache
-    # about 4.5 (2.5 of them installing GDAL and xcodegen with Homebrew).
+    # Pin the standard Apple silicon image with the required macOS 27 runtime.
     # Skipped when no path that can change what it builds or tests changed (the Guard
     # job's decision); a manual run always builds it.
-    runs-on: ${{ fromJSON(vars.CI_APP_RUNNER || '["xcode-27"]') }}
-    timeout-minutes: 60
+    runs-on: xcode-27
+    timeout-minutes: 90
     # Beside the Engine job, not after it: this job builds its own engine (release profile
     # for the XCFramework, debug for the CLI its evals drive) and shares nothing with the
     # Engine job's, so waiting only added the Engine job's time to every run (2026-10-24).
@@ -438,20 +403,8 @@ jobs:
     if: needs.guard.outputs.app == 'yes'
     steps:
       - uses: actions/checkout@v4
-      - name: Persistent build directories
-        if: runner.environment == 'self-hosted'
-        run: |
-          keep="$RUNNER_TOOL_CACHE/carto/$GITHUB_JOB"
-          mkdir -p "$keep/engine-target" "$keep/app-build" "$keep/downloads"
-          rm -rf engine/target app/build testdata/downloads
-          ln -s "$keep/engine-target" engine/target
-          ln -s "$keep/app-build" app/build
-          ln -s "$keep/downloads" testdata/downloads
-          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 1
-          df -h / | tail -1
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).
       - uses: ./.github/actions/select-xcode
-        if: runner.environment == 'github-hosted'
       # MLX (the agent's on-device models, ADR 0004) compiles Metal shaders; Xcode 27 ships
       # the Metal toolchain as a separate component that the image does not preinstall.
       - name: Metal toolchain
@@ -460,7 +413,6 @@ jobs:
           xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
             || xcodebuild -downloadComponent MetalToolchain
       - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
       - name: Native dependencies
         if: runner.environment == 'github-hosted'
         run: brew install gdal pkgconf xcodegen
@@ -475,7 +427,6 @@ jobs:
       # (the job id already separates them; the key names it). The key's parts are the Engine
       # job's.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
         with:
           workspaces: engine
           key: release-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
@@ -546,8 +497,7 @@ jobs:
             --execute -- eval run "$PWD/../evals/integrity" --root "$PWD/.." --runner "$runner" \
             --mock-config-dir "$PWD/../evals/integrity/mocks" --out "$RUNNER_TEMP/integrity-confined-suite"
       # Hostless: the test bundle compiles the app files it tests, no app is launched.
-      # xcodebuild refuses an existing -resultBundlePath (exit 64), and a self-hosted runner can
-      # keep $RUNNER_TEMP from an interrupted run, so clear the bundle first.
+      # A local replay can leave a stale result bundle after an interruption.
       - name: App unit tests
         working-directory: app
         run: |
@@ -555,8 +505,7 @@ jobs:
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/app-tests.xcresult" test
-      # On a self-hosted runner the derived-data result bundles are overwritten by the next
-      # run, and artifact upload is budget-gated, so the failing tests must be in the log.
+      # Keep the failure details available in the log after the VM is gone.
       - name: App test failures
         if: failure()
         run: |
