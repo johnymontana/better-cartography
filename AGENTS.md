@@ -17,10 +17,10 @@ for every milestone. They override anything below that conflicts:
 - Issues are user-visible slices: "A tester can …", a click path and a screenshot as
   acceptance, with engine, FFI and Swift wiring in the same issue. An issue body fits on one
   screen.
-- Hosted CI is the merge gate. It runs when a reviewed pull request gets the `approved`
-  label; `scripts/merge-queue.sh` (#732) merges approved pull requests whose checks are green.
-  Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
-  get no run and merge without one. `scripts/local-ci.sh` is the fallback, not a requirement.
+- `.github/workflows/ci.yml` is the merge gate. The `approved` label starts it after review.
+  `scripts/merge-queue.sh` (#732) merges approved pull requests once the gate passes or
+  when all changed paths are ignored (see *Build and test*).
+  `scripts/local-ci.sh` remains an optional fallback.
 - Local-only inference and truthful reporting stay mandatory.
 
 ## Beta 0.5: tester feedback
@@ -142,55 +142,46 @@ Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --
 --all-targets -- -D warnings`, `cargo test --workspace`. CI runs exactly these, then the
 benchmark budgets (`cargo bench -p carto-labels --bench place -- --test`, the label
 placement budget, and `cargo bench --workspace --bench scene --profile dev -- --test`, the
-scene build and cold-frame budgets), on pull requests that change `engine/` or `vendor/`
-the scene regression gate (`scripts/bench-scene-ab.sh`: the PR's base and the PR interleaved
-turn by turn on the same runner; fails at more than 10 % slower; needs `jq`), two CLI smoke
-renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuild` prints
+scene build and cold-frame budgets), two CLI smoke renders and a CLI smoke export on
+Natural Earth. For changes to `engine/` or `vendor/`, the scene regression gate runs on
+pushes to main and in local CI. `scripts/bench-scene-ab.sh` interleaves the base and the
+merge on the same runner and fails at more than 10 % slower (needs `jq`). `xcodebuild` prints
 harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, whose Metal
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
-Hosted CI runs on every push to main and on a pull request's `labeled` and `synchronize`
-events: adding the `approved` label starts the real run, and a push to an approved pull
-request runs it again (other labels start a run whose jobs skip; see below). A Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
-the App job is skipped when no app-affecting path changed. The two macOS jobs run side by
-side on self-hosted runners on the owner's Mac, two of each since 2026-10-31. Jobs go by
-label: either `carto-engine` runner takes an engine (or guard) job, either `carto-app` runner
-an app job.
 
-| Runners | Directory | Started by |
-|---|---|---|
-| `m3max-engine`, `m3max-app` (since 2026-10-24) | `~/actions-runner/{engine,app}` | launchd services |
-| `m3max-engine2`, `m3max-app2` (since 2026-10-31) | `~/actions-runner/{engine2,app2}`, `_work` on `/Volumes/Samsung2T` | a terminal: `cd ~/actions-runner/<r> && nohup ./run.sh >> run.log 2>&1 &` |
+Both workflows use standard GitHub-hosted runners. Compute is free for this public
+repository. Cache and artifact storage remain limited.
 
-launchd jobs cannot reach the removable volume, so the second two run from a terminal and
-does not survive a reboot or logout; restart it by hand. Each runner keeps its build
-directories under its tool cache, so runs are incremental and cost nothing; at job start CI
-prunes stale workspace artifact sets, incremental directories and test, binary and example
-executables with `scripts/prune-incremental.py <target> --keep 1`, which keeps dependency
-artifacts warm. The repository variables `CI_GUARD_RUNNER`, `CI_ENGINE_RUNNER` and
-`CI_APP_RUNNER` choose the runners (the guard job shares the engine label); delete them to
-fall back to GitHub's images, where a run bills about three dollars and an exhausted budget
-refuses even the Linux guard job. A self-hosted runner is one build slot on the Mac (about
-35 GB at peak).
+- `.github/workflows/ci-fast.yml` runs script and portable Rust checks on Linux when a pull
+  request opens, reopens or receives a push, on pushes to main and by manual dispatch.
+  These checks give early feedback. The queue only accepts a `ci.yml` pull request run
+  on the current head.
+- `.github/workflows/ci.yml` runs when the reviewer or orchestrating agent adds `approved`,
+  on subsequent pushes to an approved pull request, on pushes to main and by manual dispatch.
+  Unrelated labels cannot cancel an active gate. `Guard (Linux)` on `ubuntu-latest` checks
+  deployment targets, local-only inference and formatting, and decides whether the app is
+  affected. After Guard passes, `Engine (Rust)` and, for app-affecting changes, `App (Xcode)`
+  run in parallel on separate `xcode-27` runners with a 90-minute limit each. Manual runs
+  always include App.
+- For pushes and pull requests both workflows ignore `docs/`, `changelog.d/`, `website/`,
+  root Markdown files and `.github/workflows/website.yml`. Three test inputs under `docs/`
+  trigger both workflows under the usual approval rules. They are `docs/m3-status.md`,
+  `docs/qa/tetons-fixture/rivers-style.json` and `docs/qa/tetons-fixture/terrain-import.json.in`.
+  Keep both filters aligned with `CI_IGNORED` in `scripts/local_ci_plan.py`, which the queue uses.
 
-`.github/workflows/ci.yml` runs on the `labeled` and `synchronize` pull-request events and
-sets `concurrency: ci-${{ github.ref }}` with `cancel-in-progress: true`. Adding any label
-to a pull request (`ci-failed`, `in-progress`, …) therefore starts a new run, whose jobs skip
-unless the label is `approved`, and that run cancels the pull request's run in progress; the
-merge queue then labels the pull request `ci-failed`. Add labels only when no run is in
-progress on that pull request. Removing a label and commenting start no run.
+On 2026-11-01 the previous runners saw a SIGSEGV in the `carto_session` test
+binary (runs 41313095471 on #984 and 41357060162 attempt 3 on #988), missing temporary
+fixtures (main run 41355179831 attempt 2), timing budget failures and missed 10–20 s
+`eventually` deadlines in app tests (`NativeAgentChatTests` now allows 40 s, #968).
+All passed on re-run.
 
-Under load the hosted jobs flake a few times a day: a SIGSEGV in the `carto_session` test
-binary (runs 41313095471 on #984 and 41357060162 attempt 3 on #988, 2026-11-01), temp-dir
-fixtures vanishing (`Could not open GDAL dataset …/T/.tmp…`, main run 41355179831 attempt
-2), timing budgets, and 10–20 s `eventually` deadlines in the app tests
-(`NativeAgentChatTests` now allows 40 s, #968). All of those passed on re-run. Before any
-repair, re-run the failed jobs once (`gh run rerun <run> --failed`) and remove the
-`ci-failed` label, since the merge queue skips a labelled pull request; the M5 scheduler
-does both itself when the pull request still merges cleanly.
+For a failed gate on a pull request that still merges cleanly, re-run the failed jobs once
+(`gh run rerun <run> --failed`) and remove the `ci-failed` label after starting the retry.
+The queue skips a labelled pull request. The M5 scheduler handles this automatically.
 
-`scripts/local-ci.sh <pr> [<pr>...]` builds the merge commit GitHub would test and runs every
-`run:` step of `ci.yml` from it in a persistent worktree (`.claude/worktrees/localci`). It is
+`scripts/local-ci.sh <pr> [<pr>...]` builds the merge commit GitHub would test and replays
+the applicable `ci.yml` steps in a persistent worktree (`.claude/worktrees/localci`). It is
 the fallback when the hosted runners cannot be used, or the way to test a batch of approved
 pull requests together before they merge: several form a train, each head is merged in turn
 and the steps run once. Merge the train by hand in the receipt's order and check that main's
@@ -228,9 +219,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   `python3 scripts/worktree-cache.py publish <source-checkout>`; do not restart its app build
   until publication finishes. A fresh worktree build can take 10 GB or more. Seeding also
   writes a gitignored `.cargo/config.toml` capping cargo at 6 jobs
-  (`CARTO_WORKTREE_CARGO_JOBS`); run long builds under `nice -n 10` so the CI runners on the
-  same Mac win the CPU. Delete `engine/target` and `app/build` from the worktree when you are
-  done.
+  (`CARTO_WORKTREE_CARGO_JOBS`). Run long builds under `nice -n 10` to limit contention
+  between worktrees. Delete `engine/target` and `app/build` from the worktree when you are done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
   A loop's own fix round on its not-yet-approved branch still rebases onto `origin/main` and
@@ -241,19 +231,14 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   never rebases or force-pushes, and the permission classifier refuses force-pushes there.
 - A reviewed pull request gets the `approved` label from whoever ran the review loop: since
   2026-10-25 the orchestrating agent adds it itself once the correctness review has no
-  must-fix finding, so the owner is not needed for routine merges. That label starts hosted CI on it
-  (`.github/workflows/ci.yml`: a Linux guard job, then the Engine and App jobs on macOS,
-  the App job only when an app-affecting path changed), and `scripts/merge-queue.sh`
-  (#732), run on a timer, merges it once the checks are green. Pull requests that change
-  only `docs/`, `changelog.d/`, `website/` or root Markdown files get no run and merge
-  without one. The queue merges oldest first and holds newer slice pull requests (`issue-*`
-  branches) while the oldest approved slice's CI is pending or it is being repaired
-  (`scripts/roadmap/README.md`). A failed run labels the pull request `ci-failed` with the
-  reason; if it looks like a load flake, re-run the failed jobs once and remove the label
-  (see Build and test), otherwise fix, push, and remove the label. Adding a label while a run is in progress
-  cancels that run (see Build and test). Hosted CI tests each pull request against main as it was
-  when the run started; the run on main after the merge, which also carries the scene
-  regression gate, catches what two merges in a row break together. `scripts/local-ci.sh
+  must-fix finding, so the owner is not needed for routine merges. The label starts the
+  merge gate described above. `scripts/merge-queue.sh` (#732) runs on a timer and merges
+  oldest first. It holds newer slices (`issue-*` branches) while the oldest approved
+  slice's CI is pending or it is being repaired (`scripts/roadmap/README.md`). The queue
+  marks a failed gate `ci-failed` with the reason. Follow the retry policy above, then fix
+  any persistent failure, push and remove the label. CI tests each pull request against
+  main as it was when the run started. The run on main after the merge catches what two
+  merges in a row break together. `scripts/local-ci.sh
   <pr> [<pr>...]` is the fallback when the hosted runners cannot be used, or when a batch
   should be tested together as a train before it merges: merge the train in order, then
   check that `main`'s tree equals the `LOCAL CI tree` the receipt printed. Run it again if
@@ -303,9 +288,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 - Minimum macOS is 27 (ADR 0006): the app (`app/project.yml`), the engine
   (`engine/.cargo/config.toml`), its Swift package (`app/Packages/CartoEngine/Package.swift`),
   the agent package (`app/Packages/CartoAgent/Package.swift`) and the static vcpkg dependencies
-  (`deps/triplets/arm64-osx-release.cmake`) all target 27.0, and both CI jobs run on macOS 27
-  (the self-hosted runners, or the `xcode-27` image when the runner variables are deleted).
-  Keep the five equal and raise them together; `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
+  (`deps/triplets/arm64-osx-release.cmake`) all target 27.0. Both native CI jobs run on
+  macOS 27 (`xcode-27`). Keep the five equal and raise them together.
+  `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`
@@ -314,12 +299,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   Only DuckDB's `v1.5.0` storage format keeps that type in a file, so every database file is
   written in it (`carto_data::STORAGE_VERSION`, #186). A package from before keeps plain
   `GEOMETRY` columns; its layers' CRS is still in `project.json`, which is what rendering uses.
-- The GitHub Actions budget ran out on 2026-10-10 after two days of running both macOS jobs
-  on every push; the owner restored it on 2026-10-15 with the `approved`-label trigger,
-  the Linux guard job and the paths filter in place. If hosted runs fail in seconds without
-  starting, the budget is exhausted again: gate merges on `scripts/local-ci.sh` until it is
-  raised. Since 2026-10-24 the macOS jobs run on the owner's self-hosted runners and spend no
-  budget at all.
+- The Actions budget outage of 2026-10-10 led to the `approved` trigger, Linux guard
+  and path filters on 2026-10-15. For current runner and storage rules see *Build and test*.
 - The agent runs local models only (ADR 0004, amendment of 2026-10-13): no cloud provider,
   Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
   (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`

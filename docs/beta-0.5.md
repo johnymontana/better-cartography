@@ -122,14 +122,13 @@ Originally these overrode AGENTS.md while the beta was open; AGENTS.md now carri
 5. **Issues are user-visible slices.** "A tester can …", the click path, a screenshot or GIF
    as acceptance. Engine, FFI and Swift wiring live in the same issue so a review cannot split
    off a native follow-up. An issue body fits on one screen.
-6. **Merging.** Hosted CI is the gate. A reviewed pull request gets the `approved` label, which
-   starts one hosted run (a Linux guard job, then the macOS Engine job, then the App job only
-   when an app-affecting path changed). `scripts/merge-queue.sh` (#732), on a timer, merges
-   approved pull requests whose checks are green. Pull requests that change only `docs/`,
-   `changelog.d/`, `website/` or root Markdown files get no run and merge without one. A
-   failed run labels the pull request `ci-failed` with the reason; fix, push, remove the
-   label. `scripts/local-ci.sh` is the fallback for an exhausted budget or a batch that
-   should be tested together.
+6. **Merging.** The `approved` label starts `ci.yml` after review. The Linux guard runs first,
+   then Engine and, for app-affecting changes, App run in parallel on GitHub-hosted Macs.
+   `ci-fast.yml` provides independent Linux feedback. `scripts/merge-queue.sh` (#732) merges
+   approved pull requests once the gate passes or when all changed paths are ignored
+   (see AGENTS.md, *Build and test*, including the exceptions under `docs/`). The queue marks
+   failures `ci-failed` with the reason. Fix, push and remove the label. `scripts/local-ci.sh`
+   is the fallback if hosted runs are unavailable or a batch needs testing together.
 7. **Known gaps are release notes.** A behaviour that is wrong but not on the tester journey
    goes into the release notes' known-limitations list, not into a blocking issue.
 8. **Truthfulness rules stay.** Local-only inference, no mocked evidence presented as
@@ -140,8 +139,7 @@ Originally these overrode AGENTS.md while the beta was open; AGENTS.md now carri
 Only the owner can do these. The loop records them as pending until they are done.
 
 - Apple Developer ID certificate and notarization credentials for #73.
-- Keep the GitHub Actions budget funded (restored 2026-10-15; the `approved`-label trigger
-  keeps it to one run per pull request). Start `scripts/merge-queue.sh` on a timer.
+- Keep `scripts/merge-queue.sh` running on a timer.
 - Invite five to ten testers; keep the list in #733.
 - A 16 GB Apple silicon Mac for #509, later. Not a beta gate.
 - Triage #731 weekly.
