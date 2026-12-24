@@ -73,10 +73,19 @@ enum BridgeFixtures {
         return (engine, layer, directory)
     }
 
-    /// The catalog of a real engine's manifest, built once: building it describes every
-    /// row and converts every schema.
-    static func catalog(invoker: any CapabilityInvoker, run: UUID = UUID()) throws -> (ToolCatalog, TurnContext) {
+    /// Invocation tests can bridge just the operations they call. Keep the real
+    /// manifest order and a fresh turn. Catalog and routing tests use every row.
+    static func catalog(invoker: any CapabilityInvoker, run: UUID = UUID(),
+                        operationIDs: Set<String>? = nil) throws -> (ToolCatalog, TurnContext) {
         let turn = TurnContext(runID: run, startingRevision: invoker.currentRevision())
-        return (try ToolCatalog(manifest: try CapabilityManifest.load(from: invoker), invoker: invoker, turn: turn), turn)
+        var manifest = try CapabilityManifest.load(from: invoker)
+        if let operationIDs {
+            let rows = manifest.rows.filter { operationIDs.contains($0.id) }
+            if let missing = operationIDs.subtracting(rows.map(\.id)).sorted().first {
+                throw ToolCatalogError.unknownOperation(missing)
+            }
+            manifest = CapabilityManifest(rows: rows)
+        }
+        return (try ToolCatalog(manifest: manifest, invoker: invoker, turn: turn), turn)
     }
 }

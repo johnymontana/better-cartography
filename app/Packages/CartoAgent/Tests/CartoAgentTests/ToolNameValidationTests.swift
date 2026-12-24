@@ -14,6 +14,19 @@ struct ToolNameValidationTests {
         return #"{"operations": [\#(rows.joined(separator: ","))]}"#
     }
 
+    @Test func scopedFixtureBridgesOnlyRequestedRowsInManifestOrder() throws {
+        let invoker = ScriptedInvoker(manifestJSON: Self.manifest(["test.z", "test.invalid", "test.a"]),
+                                      schemas: ["test.invalid": "{}"])
+        let (catalog, _) = try BridgeFixtures.catalog(invoker: invoker, operationIDs: ["test.a", "test.z"])
+        #expect(catalog.names == ["test_z", "test_a"])
+        #expect(throws: ToolCatalogError.unknownOperation("test.missing")) {
+            _ = try BridgeFixtures.catalog(invoker: invoker, operationIDs: ["test.missing"])
+        }
+        #expect(throws: ToolCatalogError.unknownOperation("test.invalid")) {
+            _ = try BridgeFixtures.catalog(invoker: invoker)
+        }
+    }
+
     @Test func duplicateToolNamesAreRefused() throws {
         // `layer.tree.list` and `layer_tree.list` would both be `layer_tree_list`.
         let invoker = ScriptedInvoker(manifestJSON: Self.manifest(["layer.tree.list", "layer_tree.list"]))
