@@ -22,7 +22,9 @@ from pathlib import Path
 # steps (carto-ffi included, in the dev profile); release-only breakage is rare and
 # CARTO_LOCAL_CI_FULL=1 covers the doubt.
 APP_PATHS = re.compile(
-    r"^(app/|evals/|scripts/test-(integrity|fast-feedback|headless-runner|headless-assertions)\.py$|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
+    r"^(app/|evals/|skills/|scripts/(agent-offline|sandbox)/|scripts/check-terrain-kernel\.py$"
+    r"|testdata/(fetch\.sh$|natural-earth\.sha256$|catalog-fixtures/)|docs/m3-status\.md$"
+    r"|scripts/test-(integrity|fast-feedback|headless-runner|headless-assertions)\.py$|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
     r"|engine/\.cargo/|engine/rust-toolchain\.toml$|rust-toolchain\.toml$|scripts/build-engine\.sh$"
     r"|Makefile$|\.github/|scripts/local-ci\.sh$|scripts/local_ci_plan\.py$|deps/|vendor/)"
     r"|^(scripts/prepare-beta-sample\.py$|testdata/tetons/|testdata/terrain/fetch\.py$"
@@ -35,11 +37,12 @@ def app_job_needed(paths):
     return any(APP_PATHS.match(p.strip()) for p in paths if p.strip())
 
 
-# The paths hosted CI ignores (`paths-ignore` in .github/workflows/ci.yml; the two lists
-# must agree, test_local_ci_plan checks it). A change that stays inside them gets no
+# Both hosted workflows exclude these paths, except for inputs to tests or the
+# sample build under docs/. A change that stays inside the exclusions gets no
 # hosted run and merges without one (docs/beta-0.5.md rule 6, scripts/merge-queue.sh).
 CI_IGNORED = re.compile(
-    r"^(docs/|changelog\.d/|website/|[^/]+\.md$|\.github/workflows/website\.yml$)"
+    r"^(docs/(?!(?:m3-status\.md|qa/tetons-fixture/(?:rivers-style\.json|terrain-import\.json\.in))$)"
+    r"|changelog\.d/|website/|[^/]+\.md$|\.github/workflows/website\.yml$)"
 )
 
 
@@ -92,8 +95,7 @@ wf["jobs"].each do |jn, job|
     next unless s["run"]
     cond = s["if"].to_s
     next if cond.include?("failure()")
-    # Steps for one kind of runner only (Homebrew and Xcode on an ephemeral image, the
-    # persistent build directories of a self-hosted runner) have no local counterpart.
+    # Hosted image setup has no local counterpart.
     next if cond.include?("runner.environment")
     next if s["run"] =~ /\A\s*brew install/
     name = "#{jn}: #{s["name"]}"

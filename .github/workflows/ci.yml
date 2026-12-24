@@ -13,28 +13,40 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'changelog.d/**'
-      - 'website/**'
-      - '*.md'
-      - '.github/workflows/website.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!changelog.d/**'
+      - '!website/**'
+      - '!*.md'
+      - '!.github/workflows/website.yml'
+      - 'docs/m3-status.md'
+      - 'docs/qa/tetons-fixture/rivers-style.json'
+      - 'docs/qa/tetons-fixture/terrain-import.json.in'
   pull_request:
     types: [labeled, synchronize]
-    paths-ignore:
-      - 'docs/**'
-      - 'changelog.d/**'
-      - 'website/**'
-      - '*.md'
-      - '.github/workflows/website.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!changelog.d/**'
+      - '!website/**'
+      - '!*.md'
+      - '!.github/workflows/website.yml'
+      - 'docs/m3-status.md'
+      - 'docs/qa/tetons-fixture/rivers-style.json'
+      - 'docs/qa/tetons-fixture/terrain-import.json.in'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Let newer commits supersede obsolete work on the same ref.
+# An unrelated label starts a skipped run. Give it a separate group so it
+# cannot cancel an approved run. New commits still supersede old commits.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: >-
+    ${{ github.event_name == 'pull_request' && github.event.action == 'labeled'
+        && github.event.label.name != 'approved' && format('ci-skip-{0}', github.run_id)
+        || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 
 env:
@@ -62,7 +74,7 @@ jobs:
     outputs:
       app: ${{ steps.changes.outputs.app }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       # The five copies of the minimum macOS agree (#175).
       - name: Deployment targets
         run: scripts/check-deployment-target.sh
@@ -92,7 +104,7 @@ jobs:
           fi
           base=${CARTO_LOCAL_CI_BASE_SHA:-$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')}
           git fetch --no-tags --depth=1 origin "$base"
-          app=$(git diff --no-renames --name-only "$base" HEAD | python3 scripts/local_ci_plan.py app-needed)
+          app=$(git diff --no-renames --name-only -z "$base" HEAD | python3 scripts/local_ci_plan.py app-needed --null)
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "app job: $app (changes against $base)"
 
@@ -104,8 +116,8 @@ jobs:
     timeout-minutes: 90
     needs: guard
     steps:
-      - uses: actions/checkout@v4
-      - name: Build cache helper
+      - uses: actions/checkout@v6
+      - name: Script tests on macOS
         run: python3 -m unittest discover -s scripts/tests -v
       - uses: ./.github/actions/select-xcode
       # carto-terrain's build script compiles its Metal shaders with Xcode's Metal compiler,
@@ -225,12 +237,13 @@ jobs:
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         # Artifact storage is part of the Actions budget; when it is exhausted the upload
         # fails although every build and test passed. The run's verdict is the tests'.
         continue-on-error: true
         with:
           name: golden-diffs
+          retention-days: 14
           path: engine/target/golden-diffs
           if-no-files-found: ignore
       # `--workspace --bin carto` resolves dependency features exactly like `cargo test
@@ -295,12 +308,13 @@ jobs:
           # The places are labelled on import (#27), and at world scale some find no room.
           if grep '^warning:' "$RUNNER_TEMP/ramp.err" | grep -qv 'found no room'; then exit 1; fi
       - name: Upload demo.png
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         # Artifact storage is part of the Actions budget; when it is exhausted the upload
         # fails although every build and test passed. The run's verdict is the tests'.
         continue-on-error: true
         with:
           name: demo-png
+          retention-days: 7
           path: |
             ${{ runner.temp }}/demo.png
             ${{ runner.temp }}/ramp.png
@@ -380,12 +394,13 @@ jobs:
             exit 1
           fi
       - name: Upload demo.svg
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         # Artifact storage is part of the Actions budget; when it is exhausted the upload
         # fails although every build and test passed. The run's verdict is the tests'.
         continue-on-error: true
         with:
           name: demo-svg
+          retention-days: 7
           path: ${{ runner.temp }}/demo.svg
           if-no-files-found: error
 
@@ -402,7 +417,7 @@ jobs:
     needs: guard
     if: needs.guard.outputs.app == 'yes'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).
       - uses: ./.github/actions/select-xcode
       # MLX (the agent's on-device models, ADR 0004) compiles Metal shaders; Xcode 27 ships

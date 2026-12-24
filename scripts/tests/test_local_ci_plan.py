@@ -1,5 +1,6 @@
 """Decisions made by scripts/local-ci.sh: app-job skipping and generated job scripts."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import selectors
@@ -66,23 +67,37 @@ class HostedCiNeeded(unittest.TestCase):
                      ".github/workflows/ci.yml", "scripts/merge-queue.sh"]:
             self.assertTrue(plan.ci_needed([path]), path)
 
-    def test_ci_yml_ignores_exactly_the_same_paths(self):
-        ci_yml = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text()
-        head = ci_yml.split("\njobs:", 1)[0]
-        globs = [line.strip()[3:-1] for line in head.splitlines()
-                 if line.strip().startswith("- '")]
-        self.assertEqual(len(globs), 10, "two trigger blocks of five patterns")
-        self.assertEqual(globs[:5], globs[5:], "push and pull_request ignore the same paths")
-        for glob in globs[:5]:
-            sample = glob.replace("**", "x/y").replace("*", "x")
-            self.assertFalse(plan.ci_needed([sample]), f"{glob!r} ignored by ci.yml but not CI_IGNORED")
-        # Nothing CI_IGNORED ignores escapes ci.yml's five patterns.
-        for sample in ["docs/x.md", "changelog.d/x.md", "website/x", "x.md",
-                       ".github/workflows/website.yml"]:
-            self.assertTrue(any(
-                (g.endswith("/**") and sample.startswith(g[:-2]))
-                or (g == "*.md" and "/" not in sample and sample.endswith(".md"))
-                or g == sample for g in globs[:5]), sample)
+    def test_both_workflows_match_the_merge_queue(self):
+        ignored = ["docs/**", "changelog.d/**", "website/**", "*.md", ".github/workflows/website.yml"]
+        inputs = ["docs/m3-status.md", "docs/qa/tetons-fixture/rivers-style.json",
+                  "docs/qa/tetons-fixture/terrain-import.json.in"]
+        expected = ["**", *["!" + glob for glob in ignored], *inputs]
+        for glob in ignored:
+            self.assertFalse(plan.ci_needed([glob.replace("**", "x/y").replace("*", "x")]))
+        for path in inputs:
+            self.assertTrue(plan.ci_needed([path]), path)
+            self.assertTrue(plan.app_job_needed([path]), path)
+        for file in ("ci.yml", "ci-fast.yml"):
+            path = Path(__file__).parents[2] / ".github/workflows" / file
+            # Ruby YAML 1.1 reads the unquoted key 'on' as true.
+            workflow = json.loads(subprocess.check_output([
+                "ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_file(ARGV[0]))", path]))
+            triggers = workflow.get("on", workflow.get("true"))
+            for event in ("push", "pull_request"):
+                self.assertEqual(triggers[event]["paths"], expected, (file, event))
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            jobs = workflow["jobs"]
+            if file == "ci.yml":
+                self.assertEqual({job["name"]: job["runs-on"] for job in jobs.values()},
+                                 {"Guard (Linux)": "ubuntu-latest", "Engine (Rust)": "xcode-27",
+                                  "App (Xcode)": "xcode-27"})
+                self.assertEqual(jobs["engine"]["needs"], "guard")
+                self.assertEqual(jobs["app"]["needs"], "guard")
+                self.assertIn("approved", jobs["guard"]["if"])
+            else:
+                self.assertEqual(set(triggers["pull_request"]["types"]), {"opened", "reopened", "synchronize"})
+                self.assertTrue(all(job["runs-on"] == "ubuntu-latest" and "needs" not in job
+                                    for job in jobs.values()))
 
 
 class AppJobNeeded(unittest.TestCase):
@@ -98,7 +113,7 @@ class AppJobNeeded(unittest.TestCase):
 
     def test_engine_only_and_docs_changes_skip_the_app_job(self):
         self.assertFalse(plan.app_job_needed([
-            "engine/crates/carto-session/src/lib.rs", "docs/m3-status.md",
+            "engine/crates/carto-session/src/lib.rs", "docs/m5-status.md",
             "scripts/worktree-cache.py", "CHANGELOG.md", "testdata/README.md", ""]))
 
     def test_app_affecting_paths_need_it(self):
@@ -107,6 +122,9 @@ class AppJobNeeded(unittest.TestCase):
                      "engine/Cargo.lock", "engine/Cargo.toml", "engine/.cargo/config.toml",
                      "scripts/build-engine.sh", "Makefile", ".github/workflows/ci.yml",
                      "scripts/local-ci.sh", "deps/build.sh", "vendor/skia-bindings/build.rs",
+                     "skills/export.md", "scripts/agent-offline/launch.py", "scripts/sandbox/confine.py",
+                     "scripts/check-terrain-kernel.py", "testdata/fetch.sh", "testdata/natural-earth.sha256",
+                     "testdata/catalog-fixtures/source.json",
                      "scripts/prepare-beta-sample.py", "testdata/tetons/lakes.geojson",
                      "testdata/tetons/sources.json", "testdata/terrain/fetch.py",
                      "engine/crates/carto-session/examples/tetons_map.rs",

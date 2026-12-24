@@ -1,0 +1,91 @@
+name: Fast checks
+
+# Early feedback on unreviewed changes. The approval gate stays in ci.yml.
+# Main seeds the dependency cache that newly opened PRs can read.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!changelog.d/**'
+      - '!website/**'
+      - '!*.md'
+      - '!.github/workflows/website.yml'
+      - 'docs/m3-status.md'
+      - 'docs/qa/tetons-fixture/rivers-style.json'
+      - 'docs/qa/tetons-fixture/terrain-import.json.in'
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!changelog.d/**'
+      - '!website/**'
+      - '!*.md'
+      - '!.github/workflows/website.yml'
+      - 'docs/m3-status.md'
+      - 'docs/qa/tetons-fixture/rivers-style.json'
+      - 'docs/qa/tetons-fixture/terrain-import.json.in'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Guards and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: scripts/check-deployment-target.sh
+      - run: scripts/check-agent-local-only.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      # The full suite also runs on macOS for native packaging semantics.
+      - run: python3 -m unittest discover -s scripts/tests -v
+
+  portable:
+    name: Portable Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain without Apple targets
+        run: |
+          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+      - name: Format
+        working-directory: engine
+        run: cargo fmt --all --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          key: linux-portable-v1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Verify Natural Earth fixtures
+        run: testdata/fetch.sh
+      # Only the Linux feedback build uses unoptimized dependencies. Exercise
+      # CPU paths and generated core schemas. Full CI covers Metal and GDAL.
+      - name: Test portable crates
+        working-directory: engine
+        run: |
+          cargo test --locked \
+            --config 'profile.test.package."*".opt-level=0' \
+            --config 'profile.test.package.carto-labels.opt-level=0' \
+            -p carto-core -p carto-labels -p carto-catalog -p carto-terrain -p carto-testkit \
+            --features carto-testkit/catalog,carto-testkit/pdfx
