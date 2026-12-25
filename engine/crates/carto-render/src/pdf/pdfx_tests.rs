@@ -444,6 +444,47 @@ fn trim_box_outside(pdf: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Export the same known-good and known-bad inputs for the independent
+/// validator (#914). Neither missing macOS assets nor a missing qpdf may
+/// leave behind a corpus that appears to be ready for validation.
+#[test]
+#[ignore = "explicit local export for scripts/validate-pdfx.sh"]
+fn export_pdfx_validation_corpus() {
+    let dir =
+        std::path::PathBuf::from(std::env::var_os("CARTO_PDFX_CORPUS").expect("output directory"));
+    let press = generic_cmyk_bytes().expect("the macOS Generic CMYK print profile");
+    let pdf = write_fixture(&press, true, false).unwrap();
+    let compressed = write_fixture(&press, true, true).unwrap();
+    let cases = [
+        ("press.pdf", pdf.clone(), None),
+        ("press-compressed.pdf", compressed, None),
+        (
+            "missing-output-intent.pdf",
+            patched(&pdf, b"/OutputIntents", b"/XutputIntents"),
+            Some("X4-07"),
+        ),
+        (
+            "missing-font.pdf",
+            patched(&pdf, b"/FontFile", b"/XontFile"),
+            Some("X4-09"),
+        ),
+        ("outside-trim.pdf", trim_box_outside(&pdf), Some("X4-08")),
+    ];
+    for (name, data, expected) in &cases {
+        let report = carto_testkit::pdfx::check_bytes(data).expect("install qpdf");
+        assert_eq!(
+            report.failed().into_iter().collect::<Vec<_>>(),
+            expected.iter().copied().collect::<Vec<_>>(),
+            "{name}: {}",
+            report.text()
+        );
+    }
+    std::fs::create_dir(&dir).expect("a new private corpus directory");
+    for (name, data, _) in cases {
+        std::fs::write(dir.join(name), data).unwrap();
+    }
+}
+
 /// Acceptance of #899: files broken on purpose from the valid fixture
 /// (uncompressed, patched byte for byte at the same length) fail the
 /// checklist for the intended reason and no other: without an output
