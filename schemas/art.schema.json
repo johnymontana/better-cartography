@@ -8637,7 +8637,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
+          "description": "`swatch`, `fill`, `stroke`, `grid stroke`, `text style`, `text run` or an effect kind.",
           "type": "string"
         },
         "name": {
@@ -8662,7 +8662,7 @@
       ]
     },
     "ColorLocation": {
-      "description": "Where a colour value of the document is: a swatch's value, the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855), or the colour of one of a node's effects\n(a drop shadow's, #885).",
+      "description": "Where a document colour lives in a swatch, artwork, frame grid, effect,\ntext style or text run.",
       "oneOf": [
         {
           "type": "object",
@@ -8699,6 +8699,34 @@
           "required": [
             "kind",
             "art",
+            "slot"
+          ]
+        },
+        {
+          "description": "A stroke of grid `grid` (zero-based, bottom first) on frame `art`.\nSlot IDs are local to each grid's style.",
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "grid": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "slot": {
+              "$ref": "#/$defs/SlotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "grid_paint"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "grid",
             "slot"
           ]
         },
@@ -8775,7 +8803,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
+          "description": "`swatch`, `fill`, `stroke`, `grid stroke`, `text style`, `text run` or an effect kind.",
           "type": "string"
         },
         "name": {
