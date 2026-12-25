@@ -34,6 +34,13 @@ final class LayoutSmokeTests: XCTestCase {
     }
 
     @MainActor
+    func testEmbeddedSymbolTransfer() async throws {
+        let scene = try LayoutCapture()
+        defer { scene.close() }
+        try await scene.transfer()
+    }
+
+    @MainActor
     func testSVGAndClipboard() async throws {
         let scene = try LayoutCapture()
         defer { scene.close() }
@@ -199,9 +206,22 @@ extension LayoutCapture {
         XCTAssertEqual(library.graphicStyles.first?.name, "Approach")
         layout.showSymbolLibrary = true
         try await capture("symbols")
+    }
 
-        // Move an actual linked instance to a separate, initially empty
-        // library, without accessing or replacing the general pasteboard.
+    func transfer() async throws {
+        let imageFile = folder.deletingLastPathComponent().appendingPathComponent("Relief.png")
+        let id = try edit {
+            try XCTUnwrap(layout.placeImages([imageFile], at: CGPoint(x: 266, y: 189)).first)
+        }
+        let original = try XCTUnwrap(layout.imageRecord(id))
+        try edit { XCTAssertTrue(layout.setImageBox(id, .width(309, of: original), actionName: "Resize Image")) }
+        let empty = try XCTUnwrap(layout.artworkLibrary())
+        try edit {
+            XCTAssertTrue(layout.applyLibraryEdit(["type":"new_symbol", "name":"Relief", "art_ids":[id]],
+                                                   "New Symbol", snapshot: empty))
+        }
+        // Transfer a linked symbol with its embedded image, never using the
+        // general pasteboard. Detach to check the bytes in the destination.
         let source = try XCTUnwrap(layout.selection.items.first)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -210,22 +230,44 @@ extension LayoutCapture {
         XCTAssertTrue(copied)
         let destination = try LayoutCapture()
         defer { destination.close() }
-        try destination.type("Larkspur route", x: 88, y: 145, size: 46)
-        try destination.block("Trail", "#40808a", 97, 308, 641, 9)
+        try destination.type("Relief reference", x: 78, y: 122, size: 41)
+        try destination.block("Rule", "#19736a", 78, 144, 686, 6)
         let previous = destination.document.engine.revision()
-        try destination.edit { XCTAssertTrue(destination.layout.pasteArtwork(inPlace: true, from: board)) }
-        let pasted = try XCTUnwrap(destination.layout.selection.items.first)
+        let target = destination.layout
+        try destination.edit { XCTAssertTrue(target.pasteArtwork(inPlace: true, from: board)) }
+        let pasted = try XCTUnwrap(target.selection.items.first)
         XCTAssertNotEqual(pasted.id, source.id)
+        XCTAssertEqual(pasted.kind, .symbolInstance)
+        XCTAssertEqual(pasted.boundsPt, source.boundsPt)
         XCTAssertEqual(destination.document.engine.revision(), previous + 1)
-        let imported = try XCTUnwrap(destination.layout.artworkLibrary()?.symbols.first)
-        XCTAssertEqual(imported.name, "Shelter")
+        let imported = try XCTUnwrap(target.artworkLibrary()?.symbols.first)
+        XCTAssertEqual(imported.name, "Relief")
         XCTAssertEqual(imported.users, [pasted.id])
-        destination.layout.showSymbolLibrary = true
+        target.showSymbolLibrary = true
         try await destination.capture("clipboard-transfer")
         destination.manager.undo()
         destination.document.consumeNativeHistory()
-        XCTAssertEqual(destination.layout.artworkLibrary()?.symbols.count, 0)
-        XCTAssertEqual(layout.artworkLibrary()?.symbols.first?.users.count, 3)
+        XCTAssertEqual(target.artworkLibrary()?.symbols.count, 0)
+        XCTAssertEqual(layout.artworkLibrary()?.symbols.first?.users.count, 1)
+        destination.manager.redo()
+        destination.document.consumeNativeHistory()
+        let library = try XCTUnwrap(target.artworkLibrary())
+        try destination.edit {
+            XCTAssertTrue(target.applyLibraryEdit(["type": "detach", "art_id": pasted.id],
+                                                   "Detach Artwork", snapshot: library))
+        }
+        let child = try XCTUnwrap(target.pageItems.first { $0.parentID == pasted.id })
+        let image = try XCTUnwrap(target.imageRecord(child.id))
+        XCTAssertTrue(image.assetPresent)
+        XCTAssertEqual(image.sha256, original.sha256)
+        XCTAssertEqual(image.px, original.px)
+        XCTAssertEqual(image.cropPx, original.cropPx)
+        target.showSymbolLibrary = false
+        target.isolatedGroupID = pasted.id
+        target.setSelection([child.id])
+        try await destination.capture("detached-image", inspector: Form {
+            LayoutImageInspector(model: target, image: image)
+        }.formStyle(.grouped))
     }
 
     func svgAndClipboard() async throws {

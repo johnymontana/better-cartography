@@ -7,6 +7,7 @@ umask 077
 root=$(mktemp -d /private/tmp/better-cartography-smoke.XXXXXXXX)
 evidence="$root/evidence"
 mkdir "$evidence"
+cp ../testdata/terrain/generalization/final-export/historical/scale100k-300.png "$root/Relief.png"
 echo "Mac smoke evidence: $evidence" | tee "$evidence/smoke.log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
@@ -40,12 +41,12 @@ import sys
 
 evidence = Path(sys.argv[1])
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 11
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 12
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected all eleven Mac smoke tests to pass, with no failures or skips")
+    sys.exit("Expected all twelve Mac smoke tests to pass, with no failures or skips")
 screens = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "export",
            "swatches", "freeze-artwork", "proposal-variants", "clipboard-payload"]
-for name in ("shapes", "expanded-shape", "rotated-grid", "locator", "proof-plates", "symbols", "clipboard-transfer", "svg-import", "clipboard"):
+for name in ("shapes", "expanded-shape", "rotated-grid", "locator", "proof-plates", "symbols", "clipboard-transfer", "detached-image", "svg-import", "clipboard"):
     screens.extend([name, name + "-metal"])
 for name in screens:
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
