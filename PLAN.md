@@ -623,8 +623,9 @@ Feature sequence: **M0 → M1 → M2 v1 → M3 Interactive Agent Preview → M3.
 → M4 → M5 → M5.1 Studio production → M3.5 Terrain v2 → M5.5 → M6 → M7** (owner-revised
 October 16; the October 14 order placed M3.5 before M4; M5.1 was added on October 25).
 “Earliest open milestone” follows this order, not numeric GitHub milestone IDs. As of
-November 1, M2 v1 and the M3 preview are done; M3.1 and M4 are implemented and only their
-owner acceptance epics #50 and #58 remain open; M5 is active (`docs/m5-status.md`). Terrain v2 (milestone 12, #479) follows M5, except #318
+December 25, 2026, M2 v1 and the M3 preview are done. M3.1 and M4 await owner
+acceptance (#50 and #58). M5 is active (`docs/m5-status.md`). Terrain v2 (milestone 12,
+#479) follows M5.1, except #318
 (source refresh, relink and offline preparation), which is in M4 because M4's source
 refresh #360 builds on it. Beta 0.5 groups tester feedback and gates no milestone.
 Explicit issue dependencies and current review/merge policy remain in force.
@@ -852,8 +853,10 @@ architecture and historical spike/acceptance evidence remain intact.
 The old “first two weeks” list is historical M0 planning, not the current queue.
 Milestone records are `docs/m1-status.md` to `docs/m5-status.md` (with `docs/m3.1-status.md`).
 Use them and the milestone acceptance issues rather than copying a changing checklist into this plan.
-Status on 2026-11-01: item 1 is done; of item 2, the M3 preview is done, M3.1 and M4 are
-implemented with #50 and #58 awaiting owner acceptance, and M5 is active.
+As of 2026-12-25, item 1 and the M3 preview are done. M3.1 and M4 await owner acceptance
+(#50 and #58). See [M5 status](docs/m5-status.md) for the current work.
+Technical qualification (#390) precedes customer and print-shop acceptance (#391). Both
+are required for #68.
 
 1. Complete revised M2 Terrain v1 #40: pending acceptance PRs/editor correctness,
    #476 local-input integrity, #320 baseline qualification and the actual basic
@@ -862,7 +865,7 @@ implemented with #50 and #58 awaiting owner acceptance, and M5 is active.
    bounded safe tools, Stop and native history/Save correctness. Complete M3.1 #50
    afterwards; #328/#50 retain 100% of implemented v1 capabilities and original
    local-only/model/integrity qualification. Then M4 (including #318) and M5, then
-   required M3.5 #317/#477/#478/#479 (sequence revised 2026-10-16). Keep optional neural work in
+   M5.1 Studio production and required M3.5 #317/#477/#478/#479 (sequence revised 2026-10-16). Keep optional neural work in
    milestone 10 unless explicitly elected. Follow later milestone contracts; each
    new capability brings its agent adapter. A scope update alone starts no code or release work.
 3. Inventory M5.5 implementation and prototype difficult identity/topology boundaries
