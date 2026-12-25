@@ -3,6 +3,7 @@
   "provider": "mock",
   "capability_scope": "full",
   "script": [
+    [{"tool":"read_skill","arguments":{"id":"style-labels"}}],
     [{"tool":"switch_phase","arguments":{"phase":"output","reason":"art.tree.list"}}],
     [{"tool":"art_tree_list","arguments":{}}],
     [{"tool":"switch_phase","arguments":{"phase":"control","reason":"agent.constraint.add"}}],

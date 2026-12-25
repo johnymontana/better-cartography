@@ -3,6 +3,7 @@
   "provider": "mock",
   "capability_scope": "full",
   "script": [
+    [{"tool": "read_skill", "arguments": {"id": "export"}}],
     [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "asset.file.import"}}],
     [{"tool": "asset_file_import", "arguments": {"path": "evals/fixtures/press/m5-proof.icc"}}],
     [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "asset.file.import"}}],
