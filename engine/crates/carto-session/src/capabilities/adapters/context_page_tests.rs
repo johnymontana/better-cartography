@@ -21,6 +21,7 @@ use crate::{ContextPageQuery, ContextSection, HostContext, Session, TextRangeRef
 /// The ids of the fixture's page, layer and selected artwork, taken from
 /// the context snapshot (`page`, `selection.art`), as the agent reads them.
 struct Ids {
+    clipboard: Value,
     revision: u64,
     legend_entries: Vec<carto_core::art::LegendEntryId>,
     page: String,
@@ -278,6 +279,8 @@ fn fixture() -> (Session, tempfile::TempDir, Ids) {
         .map(|node| node["id"].as_u64().unwrap())
         .collect();
     let ids = Ids {
+        clipboard: result_json(&s.art_clipboard_copy(std::slice::from_ref(&card)).unwrap())
+            .unwrap(),
         revision: s.revision(),
         legend_entries: s
             .legend_overrides(&by_name("Key"))
@@ -441,6 +444,11 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.credits, "prefix": "Data: "}),
     ),
     ("page.attribution.apply", |i| json!({"art_id": i.credits})),
+    ("art.clipboard.get", |i| json!({"art_ids": [i.card]})),
+    (
+        "art.clipboard.apply",
+        |i| json!({"page_id": i.page, "payload": i.clipboard, "in_place": true}),
+    ),
     ("art.tree.list", |i| json!({"page_id": i.page})),
     ("art.tree.group", |i| json!({"art_ids": [i.card, i.route]})),
     ("art.tree.ungroup", |i| json!({"art_id": i.group})),

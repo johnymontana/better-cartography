@@ -188,7 +188,27 @@ pub fn compile_page_with(
     opts: &PageCompileOptions,
     scene: &SceneOptions,
 ) -> Result<DisplayList, PageCompileError> {
-    compile_page_observing(project, db, page, opts, scene, None)
+    compile_page_observing(project, db, page, opts, scene, None, None)
+}
+
+/// Draw selected roots alone, resolving path text and frame links against
+/// the whole source page. The roots already have page-space transforms.
+pub fn compile_selection_with(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    roots: &[ArtNode],
+    scene: &SceneOptions,
+) -> Result<DisplayList, PageCompileError> {
+    compile_page_observing(
+        project,
+        db,
+        page,
+        &PageCompileOptions::default(),
+        scene,
+        None,
+        Some(roots),
+    )
 }
 
 type ArtworkSpots = std::collections::BTreeMap<ArtId, Vec<carto_core::color::ColorValue>>;
@@ -214,6 +234,7 @@ pub fn artwork_spot_inks(
         &PageCompileOptions::default(),
         &scene,
         Some(&spots),
+        None,
     )?;
     Ok(spots.into_inner())
 }
@@ -225,6 +246,7 @@ fn compile_page_observing(
     opts: &PageCompileOptions,
     scene: &SceneOptions,
     spots: Option<&RefCell<ArtworkSpots>>,
+    roots: Option<&[ArtNode]>,
 ) -> Result<DisplayList, PageCompileError> {
     let page = project
         .page(page)
@@ -241,7 +263,7 @@ fn compile_page_observing(
         let b = page.bleed_pt as f32;
         root.transform = [1.0, 0.0, 0.0, 1.0, b, b];
     }
-    for node in page.items.iter().filter(|n| n.visible) {
+    for node in roots.unwrap_or(&page.items).iter().filter(|n| n.visible) {
         // Each top-level node is checked whole, its children with it.
         validate(node)?;
         let context = Context {

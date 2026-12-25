@@ -270,7 +270,7 @@ pub(crate) fn image_filter(effects: &[Effect], cpu_scale: Option<[f32; 2]>) -> O
 /// through its transform, cut to its clip and grown by its effects. `None`
 /// when they draw nothing measurable. A generous box for a filter region,
 /// not a hit test.
-pub(crate) fn content_bounds(items: &[Item]) -> Option<[f32; 4]> {
+pub fn content_bounds(items: &[Item]) -> Option<[f32; 4]> {
     items.iter().filter_map(item_bounds).reduce(union)
 }
 

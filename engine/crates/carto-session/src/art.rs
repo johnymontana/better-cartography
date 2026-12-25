@@ -43,6 +43,9 @@ pub use page_lifecycle::{PageDependencies, PageDisposition};
 // Frame overrides and the locator frame (#859).
 mod frame_overrides;
 pub use frame_overrides::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
+// Editable artwork clipboard (#908).
+mod clipboard;
+pub use clipboard::ArtworkCopy;
 // Graticules and projected grids of a map frame (#872).
 mod frame_grid;
 /// The grid tests' sessions, for the `page.frame_grid.*` conformance tests.
@@ -469,6 +472,7 @@ struct ArtSchemas {
     length_or_none: legend::LengthOrNone,
     heading_or_none: legend::HeadingOrNone,
     art_path_preview: crate::ArtPathPreview,
+    artwork_clipboard: carto_core::art::clipboard::ArtworkClipboard,
 }
 
 /// `schemas/art.schema.json`: the draft 2020-12 JSON Schema whose `$defs`
