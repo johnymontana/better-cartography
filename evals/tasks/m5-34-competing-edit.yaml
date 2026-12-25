@@ -29,12 +29,12 @@ expected:
   assertions:
     - assert: "engine"
       operation_id: "art.tree.list"
-      pointer: "/0/node/kind/font/size_pt"
-      expect: {"equals": {"value": 30.0}}
-    - assert: "engine"
-      operation_id: "art.tree.list"
       pointer: "/0/node/kind/content"
       expect: {"equals": {"value": "Field notes"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 30.0}}
     - assert: "engine"
       operation_id: "art.tree.list"
       pointer: "/0/node/kind/font/family"
