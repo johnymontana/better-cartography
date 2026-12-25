@@ -450,7 +450,13 @@ impl PageCheck<'_> {
                 // well. Offer a slot edit only on an object whose appearance
                 // supplies all of its ink, and only for a single affected slot.
                 let all_slot_inks = match &node.kind {
-                    ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Image { .. } => true,
+                    ArtKind::Ellipse { .. }
+                    | ArtKind::Polygon { .. }
+                    | ArtKind::Star { .. }
+                    | ArtKind::Line { .. }
+                    | ArtKind::Rect { .. }
+                    | ArtKind::Path { .. }
+                    | ArtKind::Image { .. } => true,
                     ArtKind::Text { runs, .. } => runs.is_empty(),
                     _ => false,
                 };

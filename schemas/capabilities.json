@@ -4610,7 +4610,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, a rectangle's size and corner radius, and a path's fill rule (art.path.set_nodes replaces its nodes; art.text.set edits a text's content and font). A text takes a fill and no stroke. Unchanged when nothing changes; refused while the node is locked, and for a move or turn of a text set along a path (it follows its path; change its offset with art.text.set_frame).",
+      "summary": "Edit one artwork node: name, visibility, raw transform, fill and stroke (null removes them), stroke width, shape size, rectangle corner radius, polygon sides, star points and inner radius, and a path's fill rule (art.path.set_nodes replaces its nodes; art.text.set edits a text's content and font). A text takes a fill and no stroke. Unchanged when nothing changes; refused while the node is locked, and for a move or turn of a text set along a path (it follows its path; change its offset with art.text.set_frame).",
       "arguments": [
         {
           "name": "art_id",
@@ -4674,7 +4674,7 @@
           },
           "unit": "points",
           "required": false,
-          "doc": "A rectangle's [width, height]."
+          "doc": "Shape width and height, or signed endpoint offsets for a line."
         },
         {
           "name": "corner_pt",
@@ -4693,6 +4693,27 @@
           "unit": "none",
           "required": false,
           "doc": "Locator outlines on a map frame. Each has of (a frame ID on this page) and optional style with color and width_pt. An empty array clears them."
+        },
+        {
+          "name": "sides",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Polygon sides from 3 to 256."
+        },
+        {
+          "name": "points",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Star points from 3 to 256."
+        },
+        {
+          "name": "inner",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Star inner radius as a fraction greater than zero and less than one."
         },
         {
           "name": "fill_rule",
@@ -4729,14 +4750,17 @@
           "Session.set_art"
         ],
         "ffi": [
-          "Engine.art_set"
+          "Engine.art_set",
+          "Engine.art_set_shape"
         ],
         "cli": [
           "art set"
         ],
         "native": [
           "LayoutWorkspaceModel.setFrameBox",
-          "LayoutWorkspaceModel.setIndicators"
+          "LayoutWorkspaceModel.setIndicators",
+          "LayoutWorkspaceModel.editShape",
+          "LayoutShapeInspector"
         ]
       }
     },
@@ -5760,6 +5784,161 @@
         ],
         "native": [
           "LayoutWorkspaceModel.addRectangle"
+        ]
+      }
+    },
+    {
+      "id": "art.shape.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Draw a parametric primitive in page points. The outline is black and 1 pt wide. Closed shapes have a grey fill. The default polygon has six sides and the default star has five points and a half inner radius. Use art.node.set to change paint or dimensions.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The page's id (a UUID), as page.tree.list reports it."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "values": [
+            "rect",
+            "ellipse",
+            "polygon",
+            "star",
+            "line"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Primitive to place. Edit its parameters with art.node.set."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "Top left in page points, or the start of a line."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "Shape width and height, or signed endpoint offsets for a line."
+        },
+        {
+          "name": "corner_pt",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Rectangle corner radius. Defaults to zero."
+        },
+        {
+          "name": "sides",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Polygon sides from 3 to 256."
+        },
+        {
+          "name": "points",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Star points from 3 to 256."
+        },
+        {
+          "name": "inner",
+          "type": "number",
+          "unit": "none",
+          "required": false,
+          "doc": "Star inner radius as a fraction greater than zero and less than one."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#871",
+      "tests": [
+        "shape_adapters_match_session_and_preserve_identity",
+        "shape_edits_expansion_and_reader_requirement_are_atomic"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_shape"
+        ],
+        "ffi": [
+          "Engine.art_add_shape"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.finishShape"
+        ]
+      }
+    },
+    {
+      "id": "art.shape.expand",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Convert an unlocked rectangle, ellipse, polygon, star or line to a Bézier path in place. The ID, appearance and transform survive. Undo restores the editable shape parameters.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The artwork node's id (a UUID), as art.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#871",
+      "tests": [
+        "shape_adapters_match_session_and_preserve_identity",
+        "shape_edits_expansion_and_reader_requirement_are_atomic"
+      ],
+      "bindings": {
+        "session": [
+          "Session.expand_shape"
+        ],
+        "ffi": [
+          "Engine.art_expand_shape"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.expandShape"
         ]
       }
     },

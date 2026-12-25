@@ -72,6 +72,66 @@ struct LayoutPenToolTests {
         }
     }
 
+    @Test func shapesConstrainEditExpandAndUndoToTheOriginalParameters() throws {
+        let f = try fixture("shapes")
+        defer { f.document.close() }
+        let model = f.model
+        model.snapping = false
+        #expect(LayoutTool.forKey("M") == .rect)
+        #expect(LayoutTool.forKey("l") == .ellipse)
+        #expect(model.chooseTool(.ellipse))
+        model.shapeFromCenter = true
+        press(f, CGPoint(x: 150, y: 150), dragTo: CGPoint(x: 190, y: 180), shift: true)
+        let circle = try #require(model.selection.items.first)
+        #expect(circle.kind == .ellipse)
+        #expect(abs(circle.bounds.midX - 150) < 0.01)
+        #expect(abs(circle.bounds.midY - 150) < 0.01)
+        #expect(abs(circle.bounds.width - 80) < 0.01)
+        #expect(circle.bounds.width == circle.bounds.height)
+        let before = try #require(model.gestureOrigin())
+        let mm40 = 40.0 * LayoutUnits.pointsPerMillimetre
+        step(f) { #expect(model.editShape(circle.id, fields: ["size_pt": [mm40, 80.0]], origin: before)) }
+        let origin = try #require(model.gestureOrigin())
+        #expect(origin.revision == before.revision + 1)
+        step(f) { #expect(!model.expandShape(circle.id, origin: before)) }
+        #expect(f.document.engine.revision() == origin.revision)
+        step(f) { #expect(model.expandShape(circle.id, origin: origin)) }
+        #expect(model.tool == .anchor)
+        #expect(model.anchorPath?.artID == circle.id)
+        #expect(model.anchorPath?.nodes.count == 4)
+        model.selectNodes([1])
+        step(f) { #expect(model.commitNodeCoordinate("100pt", vertical: true)) }
+        f.manager.undo()
+        f.manager.undo()
+        let restored = try #require(model.pageItems.first)
+        #expect(restored.kind == .ellipse)
+        #expect(abs(restored.bounds.width - mm40) < 0.01)
+        f.manager.undo()
+        f.manager.undo()
+        #expect(model.pageItems.isEmpty)
+    }
+
+    @Test func shapeDraftCancelsAndLinesKeepTheirDirection() throws {
+        let f = try fixture("shape-cancel")
+        defer { f.document.close() }
+        let model = f.model
+        model.snapping = false
+        let before = f.document.engine.revision()
+        for tool in [LayoutTool.rect, .ellipse, .polygon, .star, .line] {
+            #expect(model.chooseTool(tool))
+            model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x: 80, y: 80)), shift: false)
+            model.canvasMouseDragged(to: f.geometry.viewPoint(CGPoint(x: 140, y: 110)), shift: false)
+            #expect(model.canvasEscape())
+            model.canvasMouseUp()
+        }
+        #expect(f.document.engine.revision() == before)
+        press(f, CGPoint(x: 200, y: 200), dragTo: CGPoint(x: 100, y: 205), shift: true)
+        let line = try #require(model.selection.items.first?.shape)
+        #expect(abs(line.w + 100) < 0.01)
+        #expect(line.h == 0)
+        #expect(f.document.engine.revision() == before + 1)
+    }
+
     // MARK: The draft (pure)
 
     @Test func theDraftsSpecHasCornersSymmetricHandlesAndClosure() throws {
