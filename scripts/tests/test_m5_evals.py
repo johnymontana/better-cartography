@@ -16,6 +16,12 @@ class M5Controls(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    def test_skill_preflight_precedes_export_tools_and_approvals(self):
+        for name in ["m5-29-raster", "m5-30-pdfx"]:
+            mock = CHECKS["read"](ROOT / "evals/mocks" / (name + ".mock.json"))
+            self.assertEqual(mock["script"][0], [{"tool": "read_skill", "arguments": {"id": "export"}}])
+            self.assertEqual(mock["script"][1][0]["tool"], "switch_phase")
+
     def test_every_control_changes_exactly_one_real_operation(self):
         evals = ROOT / "evals"
         wrong = self.root / "wrong"
@@ -33,7 +39,7 @@ class M5Controls(unittest.TestCase):
             self.assertEqual(before[0]["tool"], after[0]["tool"])
             for stream in changed["script"]:
                 for step in stream:
-                    if step["tool"] in ("switch_phase", "finish", "ask_user"):
+                    if step["tool"] in ("switch_phase", "finish", "ask_user", "read_skill"):
                         continue
                     row = operations[step["tool"]]
                     self.assertEqual(row["availability"]["state"], "implemented", name)
