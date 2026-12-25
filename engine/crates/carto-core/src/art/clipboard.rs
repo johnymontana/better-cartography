@@ -1,4 +1,4 @@
-//! Within-document artwork transfer (#908). Roots are snapshots in page
+//! Editable artwork transfer (#908, #910). Roots are snapshots in page
 //! coordinates, bottom first. A selected group carries its children once.
 //! Native hosts own the pasteboard and the session checks resource identity.
 use super::symbols::{GraphicStyle, SymbolDefinition};
@@ -9,11 +9,10 @@ use crate::color_profile::DocumentColor;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// Editable artwork from one open document. Images refer to existing
-/// resources. No file contents, paths or access grants are imported.
+/// Editable artwork captured by a session. File grants are never transferred.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ArtworkClipboard {
@@ -34,6 +33,13 @@ pub struct ArtworkClipboard {
     pub graphic_styles: Vec<GraphicStyle>,
     /// Referenced package assets by name and SHA-256.
     pub assets: BTreeMap<String, String>,
+    /// Base64 image and pattern bytes, stored once per SHA-256.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bundle: BTreeMap<String, String>,
+    /// SHA-256 of the ICC resources interpreting these colours. Profile
+    /// files themselves never leave the source document.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profile_hashes: BTreeMap<String, String>,
 }
 
 impl ArtworkClipboard {
@@ -152,6 +158,8 @@ impl ArtworkClipboard {
             symbols,
             graphic_styles,
             assets: BTreeMap::new(),
+            bundle: BTreeMap::new(),
+            profile_hashes: BTreeMap::new(),
         })
     }
 

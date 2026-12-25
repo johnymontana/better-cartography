@@ -204,6 +204,43 @@ struct LayoutImageTests {
 
     // MARK: Through the engine
 
+    @Test func aPlacedImageSymbolPastesIntoAnotherDocumentAndDetachesAtOriginalSize() async throws {
+        let source = try fixture("clipboard-source")
+        let target = try fixture("clipboard-target")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); close(source); close(target) }
+        let file = try png("Cabin.png", in: source.directory)
+        let id = try #require(step(source) { source.model.placeImages([file], at: CGPoint(x: 40, y: 60)) }.first)
+        let original = try #require(source.model.imageRecord(id))
+        let empty = try #require(source.model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_symbol", "name": "Cabin", "art_ids": [id]]
+        step(source) { #expect(source.model.applyLibraryEdit(make, "New Symbol", snapshot: empty)) }
+        let first = try #require(source.model.selection.items.first)
+        let task = try #require(source.model.copyArtwork(cut: false, to: board))
+        let copied = await task.value
+        #expect(copied)
+        try FileManager.default.removeItem(at: file)
+        step(target) { #expect(target.model.pasteArtwork(inPlace: true, from: board)) }
+        let placed = try #require(target.model.selection.items.first)
+        #expect(placed.kind == .symbolInstance)
+        #expect(placed.id != first.id)
+        #expect(placed.boundsPt == first.boundsPt)
+        #expect(target.model.artworkLibrary()?.symbols.count == 1)
+        target.manager.undo()
+        target.document.consumeNativeHistory()
+        #expect(target.model.pageItems.isEmpty)
+        #expect(target.model.artworkLibrary()?.symbols.isEmpty == true)
+        target.manager.redo()
+        target.document.consumeNativeHistory()
+        let library = try #require(target.model.artworkLibrary())
+        let detach = ["type": "detach", "art_id": placed.id]
+        step(target) { #expect(target.model.applyLibraryEdit(detach, "Detach Artwork", snapshot: library)) }
+        let item = try #require(target.model.pageItems.first { $0.parentID == placed.id })
+        let image = try #require(target.model.imageRecord(item.id))
+        #expect(image.assetPresent && image.sha256 == original.sha256)
+        #expect(image.px == original.px && image.cropPx == original.cropPx)
+    }
+
     @Test func placingIsOneUndoStepAndTheSameBytesShareOneAsset() throws {
         let f = try fixture("place")
         defer { close(f) }
