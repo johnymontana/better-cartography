@@ -22,6 +22,39 @@ pub(crate) const MAX_SMALL_ASSETS: u64 = 64 * 1024 * 1024;
 const MAX_TREE_ENTRIES: usize = 100_000;
 const MAX_TREE_DEPTH: usize = 64;
 
+/// Measure an edited candidate using the same pretty encoding as Project::to_json.
+/// Stop at the package limit without allocating an expanded JSON string. Reserve
+/// the parent identity and revision digits for both the edit and a subsequent
+/// Save As, which can be the first write of an untitled document.
+pub(crate) fn fits_after_import(candidate: Project) -> Result<bool, SessionError> {
+    fits_metadata_limit(candidate, MAX_JSON)
+}
+
+fn fits_metadata_limit(mut candidate: Project, limit: u64) -> Result<bool, SessionError> {
+    candidate.revision = candidate.revision.saturating_add(2);
+    candidate.parent_document_id = Some(candidate.document_id);
+    candidate.document_id = carto_core::DocumentId::new();
+
+    struct Budget(u64);
+    impl Write for Budget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let Some(left) = self.0.checked_sub(bytes.len() as u64) else {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            };
+            self.0 = left;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    match serde_json::to_writer_pretty(Budget(limit), &candidate) {
+        Ok(()) => Ok(true),
+        Err(e) if e.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, SessionError> {
     fn visit(
         layers: &[Layer],
@@ -906,6 +939,20 @@ mod tests {
     use super::*;
     use crate::terrain::*;
     use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+
+    #[test]
+    fn import_budget_matches_pretty_project_bytes_including_save_as() {
+        let mut project = Project::new("Δ map \"one\"");
+        project.revision = 8;
+        let mut copy = project.clone();
+        copy.parent_document_id = Some(project.document_id);
+        copy.document_id = carto_core::DocumentId::new();
+        copy.revision = 10;
+        let bytes = copy.to_json().unwrap().len() as u64;
+        assert!(fits_metadata_limit(project.clone(), bytes).unwrap());
+        assert!(!fits_metadata_limit(project, bytes - 1).unwrap());
+    }
+
     #[test]
     fn close_refuses_late_ordinary_writer_capture_and_keeps_an_already_owned_snapshot() {
         let mut session = Session::new("Owned ordinary save");
