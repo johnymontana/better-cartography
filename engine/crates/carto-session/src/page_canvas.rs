@@ -83,7 +83,75 @@ fn refuse(path: &str, message: impl Into<String>) -> SessionError {
     }])
 }
 
+/// A snapshot to render without holding the document lock.
+pub struct SeparationJob {
+    list: Arc<DisplayList>,
+    size: [f64; 2],
+}
+
+impl SeparationJob {
+    pub fn run(
+        self,
+        overprint: bool,
+    ) -> Result<carto_render::separations::Separations, SessionError> {
+        carto_render::separations::separate(&self.list, self.size, overprint)
+            .map_err(|why| refuse("/proof/plates", why))
+    }
+}
+
+/// A screen-only published plate composite. No connection to a mutable session.
+pub struct PlateCanvas(pub DisplayList);
+
+impl PlateCanvas {
+    /// # Safety
+    /// All Metal handles must be live and valid as for Session::render_page_into_texture.
+    pub unsafe fn render(
+        &self,
+        target: &MetalTarget,
+        zoom: f64,
+        offset: [f64; 2],
+    ) -> Result<(), SessionError> {
+        check_transform(zoom, offset)?;
+        // SAFETY: caller provides the device, queue and live destination.
+        unsafe { draw_page(target, &self.0, zoom, offset) }
+    }
+}
+
 impl Session {
+    /// Offline page compilation and plate inspection use the same page snapshot.
+    pub fn separation_job(&self, page_id: &str) -> Result<SeparationJob, SessionError> {
+        let (id, list) = self.compile_canvas_page(page_id)?;
+        let size = self
+            .project
+            .page(id)
+            .ok_or_else(|| SessionError::PageNotFound(page_id.into()))?
+            .size_pt;
+        Ok(SeparationJob { list, size })
+    }
+
+    pub fn separations(
+        &self,
+        page_id: &str,
+    ) -> Result<carto_render::separations::Separations, SessionError> {
+        self.separation_job(page_id)?.run(true)
+    }
+
+    /// Build the display lookup table for a packaged or installed proof profile.
+    /// The profile belongs to the viewer. Neither it nor the simulation is an edit.
+    pub fn page_proof_cube(
+        &self,
+        profile: &[u8],
+        intent: &str,
+        paper: bool,
+        black: bool,
+    ) -> Result<Vec<u8>, SessionError> {
+        let intent = intent
+            .parse()
+            .map_err(|message: String| refuse("/proof/intent", message))?;
+        carto_render::color_profile::proof::cube(profile, intent, paper, black)
+            .map_err(|message| refuse("/proof/profile", message))
+    }
+
     /// The page's display list as the canvas draws it: the trim box at the
     /// origin, as [`prepare_page_export`](Self::prepare_page_export)
     /// compiles it without bleed.
@@ -193,31 +261,46 @@ impl Session {
         zoom: f64,
         offset: [f64; 2],
     ) -> Result<(), SessionError> {
-        if !(zoom.is_finite() && zoom > 0.0 && zoom <= MAX_PAGE_CANVAS_ZOOM) {
-            return Err(refuse(
-                "/zoom",
-                format!(
-                    "the zoom must be more than 0 and at most {MAX_PAGE_CANVAS_ZOOM} pixels per \
-                     point, not {zoom}"
-                ),
-            ));
-        }
-        if !offset.iter().all(|v| v.is_finite()) {
-            return Err(refuse("/offset", "the offset must be finite"));
-        }
+        check_transform(zoom, offset)?;
         let (_, dl) = self.compile_canvas_page(page_id)?;
-        let transform = ViewTransform {
-            scale: zoom,
-            translate: offset,
-        };
-        // SAFETY: forwarded from the caller.
-        unsafe {
-            with_shared_renderer(target.device, target.queue, |renderer| {
-                renderer.render(target, &dl, None, transform)
-            })
-        }?;
-        Ok(())
+        // SAFETY: caller provides the live Metal target.
+        unsafe { draw_page(target, &dl, zoom, offset) }
     }
+}
+
+fn check_transform(zoom: f64, offset: [f64; 2]) -> Result<(), SessionError> {
+    if !(zoom.is_finite() && zoom > 0.0 && zoom <= MAX_PAGE_CANVAS_ZOOM) {
+        return Err(refuse(
+            "/zoom",
+            format!(
+                "the zoom must be more than 0 and at most {MAX_PAGE_CANVAS_ZOOM} pixels per \
+                     point, not {zoom}"
+            ),
+        ));
+    }
+    if !offset.iter().all(|v| v.is_finite()) {
+        return Err(refuse("/offset", "the offset must be finite"));
+    }
+    Ok(())
+}
+
+unsafe fn draw_page(
+    target: &MetalTarget,
+    dl: &DisplayList,
+    zoom: f64,
+    offset: [f64; 2],
+) -> Result<(), SessionError> {
+    let transform = ViewTransform {
+        scale: zoom,
+        translate: offset,
+    };
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        with_shared_renderer(target.device, target.queue, |renderer| {
+            renderer.render(target, dl, None, transform)
+        })
+    }?;
+    Ok(())
 }
 
 /// `a` after `b`: the affine map of applying `a` (a child's transform) and

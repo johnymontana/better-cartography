@@ -550,8 +550,19 @@ pub(super) const ROWS: &[Capability] = &[
             "the_page_canvas_draws_through_the_engine_and_reports_its_scene",
         ],
         bindings: Bindings {
-            session: &["Session.page_scene", "Session.render_page_into_texture"],
-            ffi: &["Engine.page_scene", "Engine.render_page_into_texture"],
+            session: &[
+                "Session.page_scene",
+                "Session.render_page_into_texture",
+                "Session.page_proof_cube",
+                "Session.separation_job",
+                "Session.separations",
+            ],
+            ffi: &[
+                "Engine.page_scene",
+                "Engine.render_page_into_texture",
+                "Engine.page_proof_cube",
+                "Engine.page_separations",
+            ],
             cli: &[],
             native: &["LayoutPageRenderer", "LayoutPageScene"],
         },

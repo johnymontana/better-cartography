@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import CoreImage
 import MetalKit
 import SwiftUI
 import os
@@ -12,6 +13,8 @@ struct LayoutPageDrawRequest: Equatable {
     let pasteboard: LayoutPasteboard
     let generation: Int
     let mapGeneration: Int?
+    var proof: Data?
+    var plates: LayoutPlateDraw?
 
     var sceneKey: String {
         "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")"
@@ -31,6 +34,7 @@ struct LayoutPageDrawRequest: Equatable {
 final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     private let engine: Engine
     private let queue: (any MTLCommandQueue)?
+    private var proofContext: CIContext?
     /// What to draw; `nil` clears the view. Setting a different request asks
     /// for one frame.
     var request: LayoutPageDrawRequest? {
@@ -85,11 +89,59 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         guard let request, let queue, viewSize.width >= 1, viewSize.height >= 1,
               let geometry = request.pasteboard.geometry(request.page, in: viewSize) else { return false }
         let (zoom, offset) = geometry.artworkTransform(pixelsPerPoint: Double(texture.width) / Double(viewSize.width))
-        try engine.renderPageIntoTexture(
-            pageId: request.page.id, device: Self.handle(texture.device), queue: Self.handle(queue),
-            texture: Self.handle(texture), width: UInt32(texture.width), height: UInt32(texture.height),
-            zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        // Render once into a private target for proofing. The unproofed
+        // path retains the original direct-to-drawable render.
+        let target: any MTLTexture
+        if request.proof != nil {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: texture.pixelFormat,
+                width: texture.width, height: texture.height, mipmapped: false)
+            descriptor.storageMode = .private
+            descriptor.usage = [.renderTarget, .shaderRead]
+            guard let intermediate = texture.device.makeTexture(descriptor: descriptor) else {
+                throw ProofFailure.renderTarget
+            }
+            target = intermediate
+        } else {
+            target = texture
+        }
+        if let plates = request.plates {
+            try plates.canvas.renderIntoTexture(
+                device: Self.handle(texture.device), queue: Self.handle(queue),
+                texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
+                zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        } else {
+            try engine.renderPageIntoTexture(
+                pageId: request.page.id, device: Self.handle(texture.device), queue: Self.handle(queue),
+                texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
+                zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        }
+        if let cube = request.proof {
+            let trim = CGRect(origin: offset, size: CGSize(width: request.page.width * zoom, height: request.page.height * zoom))
+            try proof(target, into: texture, on: queue, trim: trim, cube: cube)
+        }
         return true
+    }
+
+    private enum ProofFailure: Error { case renderTarget, composition }
+
+    /// The engine draws encoded sRGB. Compose on paper before simulating
+    /// the press, preserving transparency outside the page and leaving
+    /// SwiftUI guides, text handles and inspector chrome untouched.
+    private func proof(_ source: any MTLTexture, into destination: any MTLTexture,
+                       on queue: any MTLCommandQueue, trim: CGRect, cube: Data) throws {
+        guard let image = CIImage(mtlTexture: source, options: [.colorSpace: NSNull()]),
+              let commands = queue.makeCommandBuffer(), cube.count == 33 * 33 * 33 * 16 else {
+            throw ProofFailure.composition
+        }
+        let context = proofContext ?? CIContext(mtlCommandQueue: queue, options: [
+            .workingColorSpace: NSNull(), .cacheIntermediates: false
+        ])
+        proofContext = context
+        let paper = CIImage(color: .white).cropped(to: trim)
+        let preview = image.composited(over: paper).cropped(to: image.extent)
+            .applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
+        context.render(preview, to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: nil)
+        commands.commit()
     }
 
     /// Present a transparent frame.
