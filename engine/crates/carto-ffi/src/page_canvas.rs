@@ -9,8 +9,105 @@ use carto_session::{MetalTarget, SessionError};
 
 use crate::{Engine, EngineError};
 
+use std::sync::Arc;
+
+fn metal_target(
+    device: u64,
+    queue: u64,
+    texture: u64,
+    width: u32,
+    height: u32,
+) -> Result<MetalTarget, EngineError> {
+    if device == 0 || queue == 0 || texture == 0 {
+        return Err(EngineError::Failed("null Metal object".into()));
+    }
+    let handle = |p: u64| std::ptr::with_exposed_provenance::<std::ffi::c_void>(p as usize);
+    Ok(MetalTarget {
+        device: handle(device),
+        queue: handle(queue),
+        texture: handle(texture),
+        width,
+        height,
+    })
+}
+
+#[derive(uniffi::Record)]
+pub struct NativeInkPlate {
+    pub id: String,
+    pub name: String,
+    pub spot: bool,
+    pub coverage: f64,
+}
+
+#[derive(uniffi::Object)]
+pub struct NativeSeparations {
+    inner: carto_session::Separations,
+}
+
+#[uniffi::export]
+impl NativeSeparations {
+    pub fn plates(&self) -> Vec<NativeInkPlate> {
+        self.inner
+            .plates
+            .iter()
+            .map(|plate| NativeInkPlate {
+                id: plate.id.clone(),
+                name: plate.name.clone(),
+                spot: plate.spot,
+                coverage: plate.coverage,
+            })
+            .collect()
+    }
+    pub fn warnings(&self) -> Vec<String> {
+        self.inner.warnings.clone()
+    }
+
+    pub fn preview(&self, hidden: Vec<String>) -> Arc<NativePlateCanvas> {
+        Arc::new(NativePlateCanvas {
+            inner: carto_session::PlateCanvas(self.inner.preview(&hidden)),
+        })
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct NativePlateCanvas {
+    inner: carto_session::PlateCanvas,
+}
+
+#[uniffi::export]
+impl NativePlateCanvas {
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_into_texture(
+        &self,
+        device: u64,
+        queue: u64,
+        texture: u64,
+        width: u32,
+        height: u32,
+        zoom: f64,
+        offset_x: f64,
+        offset_y: f64,
+    ) -> Result<(), EngineError> {
+        let target = metal_target(device, queue, texture, width, height)?;
+        // SAFETY: the same live Metal objects as Engine::render_page_into_texture.
+        unsafe { self.inner.render(&target, zoom, [offset_x, offset_y]) }?;
+        Ok(())
+    }
+}
+
 #[uniffi::export]
 impl Engine {
+    pub fn page_separations(
+        &self,
+        page_id: String,
+        overprint: bool,
+    ) -> Result<Arc<NativeSeparations>, EngineError> {
+        let job = self.with(|s| s.separation_job(&page_id))?;
+        Ok(Arc::new(NativeSeparations {
+            inner: job.run(overprint)?,
+        }))
+    }
+
     /// A 33³ RGBA float32 cube, native byte order, red varying fastest.
     /// For the final canvas composite only. ICC data stays local.
     pub fn page_proof_cube(
@@ -52,17 +149,7 @@ impl Engine {
         offset_x: f64,
         offset_y: f64,
     ) -> Result<(), EngineError> {
-        if device == 0 || queue == 0 || texture == 0 {
-            return Err(EngineError::Failed("null Metal object".into()));
-        }
-        let handle = |p: u64| std::ptr::with_exposed_provenance::<std::ffi::c_void>(p as usize);
-        let target = MetalTarget {
-            device: handle(device),
-            queue: handle(queue),
-            texture: handle(texture),
-            width,
-            height,
-        };
+        let target = metal_target(device, queue, texture, width, height)?;
         // SAFETY: the Swift caller passes live Metal objects as documented
         // above; UniFFI cannot express that contract in the signature.
         self.with(|s| unsafe {

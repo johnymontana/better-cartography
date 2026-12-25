@@ -14,6 +14,7 @@ struct LayoutPageDrawRequest: Equatable {
     let generation: Int
     let mapGeneration: Int?
     var proof: Data?
+    var plates: LayoutPlateDraw?
 
     var sceneKey: String {
         "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")"
@@ -103,10 +104,17 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         } else {
             target = texture
         }
-        try engine.renderPageIntoTexture(
-            pageId: request.page.id, device: Self.handle(texture.device), queue: Self.handle(queue),
-            texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
-            zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        if let plates = request.plates {
+            try plates.canvas.renderIntoTexture(
+                device: Self.handle(texture.device), queue: Self.handle(queue),
+                texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
+                zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        } else {
+            try engine.renderPageIntoTexture(
+                pageId: request.page.id, device: Self.handle(texture.device), queue: Self.handle(queue),
+                texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
+                zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
+        }
         if let cube = request.proof {
             let trim = CGRect(origin: offset, size: CGSize(width: request.page.width * zoom, height: request.page.height * zoom))
             try proof(target, into: texture, on: queue, trim: trim, cube: cube)

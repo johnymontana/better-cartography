@@ -12097,7 +12097,8 @@ mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
-pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene};
+pub use carto_render::separations::Separations;
+pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, SeparationJob};
 // Frame overrides and the locator frame (#859).
 pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Graticules and projected grids of a map frame (#872).
