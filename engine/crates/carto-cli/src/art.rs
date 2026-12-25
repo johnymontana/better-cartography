@@ -1039,6 +1039,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
+                | ArtKind::SymbolInstance { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             let text = match r.node.kind {
@@ -1051,6 +1052,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
+                | ArtKind::SymbolInstance { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             match (json, path, text) {
