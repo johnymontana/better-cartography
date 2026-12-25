@@ -81,7 +81,21 @@ fn rewrite_linked(
             .ok_or_else(|| CommandError::Other(format!("artwork {art} lost its paint")))?
             .paint
             .clone();
-        appearance.set_slot_paint(slot, make(&current));
+        let updated = if let Some(mut g) = current.gradient().cloned() {
+            for stop in g.stops.iter_mut().filter(|s| s.swatch == Some(id)) {
+                let next = make(&Paint::linked(stop.color.clone(), id));
+                stop.color = next.value().clone();
+                stop.swatch = next.swatch();
+            }
+            let paint = Paint::from_surface(crate::art::surface_paint::SurfacePaint::Gradient(g));
+            paint
+                .validate()
+                .map_err(|e| CommandError::Other(e.to_string()))?;
+            paint
+        } else {
+            make(&current)
+        };
+        appearance.set_slot_paint(slot, updated);
         displaced.push((art, slot, current));
     }
     Ok(displaced)
@@ -226,6 +240,7 @@ pub struct RemoveSwatch {
     pub id: SwatchId,
     removed: Option<(usize, Swatch)>,
     unlinked: Displaced,
+    replacement: Option<SwatchId>,
 }
 
 impl RemoveSwatch {
@@ -234,6 +249,15 @@ impl RemoveSwatch {
             id,
             removed: None,
             unlinked: Vec::new(),
+            replacement: None,
+        }
+    }
+
+    /// Replace every use and remove the old swatch atomically.
+    pub fn replacing(id: SwatchId, replacement: SwatchId) -> Self {
+        Self {
+            replacement: Some(replacement),
+            ..Self::new(id)
         }
     }
 }
@@ -254,8 +278,17 @@ impl Command for RemoveSwatch {
             .position(|s| s.id == self.id)
             .ok_or_else(|| swatch_not_found(self.id))?;
         let mut candidate = project.clone();
-        let unlinked = rewrite_linked(&mut candidate, self.id, |paint| {
-            Paint::from_value(paint.value().clone())
+        let replacement = match self.replacement {
+            None => None,
+            Some(id) if id == self.id => {
+                return Err(CommandError::Other("Choose a different swatch.".into()));
+            }
+            Some(id) => Some(project.swatch(id).ok_or_else(|| swatch_not_found(id))?),
+        };
+        let unlinked = rewrite_linked(&mut candidate, self.id, |paint| match replacement {
+            Some(s) if s.global => Paint::linked(s.value.clone(), s.id),
+            Some(s) => Paint::from_value(s.value.clone()),
+            None => Paint::from_value(paint.value().clone()),
         })?;
         let swatch = project.swatches.remove(index);
         project.pages = candidate.pages;
@@ -336,6 +369,72 @@ mod tests {
         p.pages = vec![page];
         p.validate_terrain_storage().unwrap();
         (p, ids.0, ids.1, ids.2)
+    }
+
+    #[test]
+    fn linked_gradient_and_solid_users_change_and_replace_atomically() {
+        use crate::art::surface_paint::SurfacePaint;
+        let blue = swatch("Ocean", ColorValue::rgb(Color::rgb(0, 0, 255)), true);
+        let green = swatch("Pine", ColorValue::rgb(Color::rgb(20, 99, 60)), true);
+        let (mut p, ..) = sample(&blue);
+        p.swatches.push(green.clone());
+        let gradient: SurfacePaint = serde_json::from_value(serde_json::json!({
+            "type":"gradient","shape":"linear","units":"object","start":[0,0],"end":[1,0],
+            "stops":[{"offset":0,"color":blue.value,"swatch":blue.id},
+                     {"offset":0.5,"color":"#ffffff"},
+                     {"offset":1,"color":blue.value,"swatch":blue.id}]
+        }))
+        .unwrap();
+        p.pages[0].items[2].appearance = Appearance::fill(Paint::from_surface(gradient));
+        p.refresh_schema_version();
+        assert_eq!(p.schema_version, 19);
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(Project::from_json(&json).unwrap(), p);
+        assert_eq!(p.paints_linked_to(blue.id).len(), 3);
+        let before = p.clone();
+        let bad = SwatchPatch {
+            value: Some(reflex_blue()),
+            ..Default::default()
+        };
+        assert!(SetSwatch::new(blue.id, bad).apply(&mut p).is_err());
+        assert!(
+            RemoveSwatch::replacing(blue.id, blue.id)
+                .apply(&mut p)
+                .is_err()
+        );
+        assert_eq!(p, before);
+        let facets = [ChangeFacet::Document, ChangeFacet::Page];
+        let patch = SwatchPatch {
+            value: Some(green.value.clone()),
+            ..Default::default()
+        };
+        let changed = round_trip(&mut p, Box::new(SetSwatch::new(blue.id, patch)), &facets);
+        let stops = &changed.pages[0].items[2].appearance.slots()[0]
+            .paint
+            .gradient()
+            .unwrap()
+            .stops;
+        assert_eq!(stops[0].color, green.value);
+        assert_eq!(stops[1].swatch, None);
+        assert_eq!(stops[2].color, green.value);
+        let replaced = round_trip(
+            &mut p,
+            Box::new(RemoveSwatch::replacing(blue.id, green.id)),
+            &facets,
+        );
+        assert_eq!(replaced.paints_linked_to(green.id).len(), 3);
+        assert!(replaced.swatch(blue.id).is_none());
+        let unlinked = round_trip(&mut p, Box::new(RemoveSwatch::new(green.id)), &facets);
+        assert!(unlinked.schema_version < 19);
+        assert_eq!(
+            unlinked.pages[0].items[2].appearance.slots()[0]
+                .paint
+                .gradient()
+                .unwrap()
+                .stops[2]
+                .color,
+            green.value
+        );
     }
 
     /// Execute, then undo, redo and undo again, checking each state exactly

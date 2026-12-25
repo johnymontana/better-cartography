@@ -10247,7 +10247,9 @@
         "cli": [
           "color profile show"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10319,7 +10321,9 @@
           "color profile assign",
           "color profile convert"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10373,12 +10377,15 @@
           "Session.color_profile_assign"
         ],
         "ffi": [
-          "Engine.color_profile_assign"
+          "Engine.color_profile_assign",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color profile assign"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10432,12 +10439,15 @@
           "Session.color_profile_convert"
         ],
         "ffi": [
-          "Engine.color_profile_convert"
+          "Engine.color_profile_convert",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color profile convert"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10493,12 +10503,15 @@
           "Session.swatch_add"
         ],
         "ffi": [
-          "Engine.swatch_add"
+          "Engine.swatch_add",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch add"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10533,12 +10546,15 @@
           "Session.swatch_list"
         ],
         "ffi": [
-          "Engine.swatch_list"
+          "Engine.swatch_list",
+          "Engine.swatch_usage"
         ],
         "cli": [
           "color swatch list"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10575,15 +10591,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.swatch_remove"
+          "Session.swatch_remove",
+          "Session.swatch_replace"
         ],
         "ffi": [
-          "Engine.swatch_remove"
+          "Engine.swatch_remove",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch remove"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10645,12 +10665,15 @@
           "Session.swatch_set"
         ],
         "ffi": [
-          "Engine.swatch_set"
+          "Engine.swatch_set",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch set"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {

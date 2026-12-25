@@ -3922,6 +3922,17 @@
         },
         "color": {
           "$ref": "#/$defs/ColorValue"
+        },
+        "swatch": {
+          "description": "A global sRGB swatch. The resolved colour travels with the stop.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwatchId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

@@ -101,7 +101,11 @@ impl ArtworkClipboard {
                         .clone(),
                 );
             }
-            swatches.extend(node.appearance.paints().filter_map(|paint| paint.swatch()));
+            swatches.extend(
+                node.appearance
+                    .paints()
+                    .flat_map(|paint| paint.swatch_links()),
+            );
             if let ArtKind::Text {
                 paragraph_style,
                 runs,

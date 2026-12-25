@@ -705,6 +705,20 @@ pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String>
         .flat_map(|p| crate::art::group::all_nodes(&p.items))
     {
         for paint in node.appearance.paints() {
+            if let Some(g) = paint.gradient() {
+                for stop in &g.stops {
+                    let Some(id) = stop.swatch else { continue };
+                    if !swatches
+                        .iter()
+                        .any(|s| s.id == id && s.global && s.value == stop.color)
+                    {
+                        return Err(format!(
+                            "artwork “{}” has a gradient stop that no longer matches global swatch {id}",
+                            node.name
+                        ));
+                    }
+                }
+            }
             let Some(id) = paint.swatch() else { continue };
             match swatches.iter().find(|s| s.id == id) {
                 Some(s) if s.global => {}
@@ -727,6 +741,24 @@ pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String>
 }
 
 impl Project {
+    /// Slot names in document order, for the native swatch review.
+    pub fn swatch_usage(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for (name, appearance) in self
+            .resource_nodes()
+            .map(|n| (&n.name, &n.appearance))
+            .chain(self.graphic_styles.iter().map(|s| (&s.name, &s.appearance)))
+        {
+            for slot in appearance.slots() {
+                let mut seen = std::collections::HashSet::new();
+                for id in slot.paint.swatch_links().filter(|id| seen.insert(*id)) {
+                    out.entry(id.to_string()).or_default().push(name.clone());
+                }
+            }
+        }
+        out
+    }
+
     pub fn swatch(&self, id: SwatchId) -> Option<&Swatch> {
         self.swatches.iter().find(|s| s.id == id)
     }
@@ -741,7 +773,7 @@ impl Project {
                 .map(|s| (ArtId(s.id.0), &s.appearance)),
         ) {
             for slot in appearance.slots() {
-                if slot.paint.swatch() == Some(id) {
+                if slot.paint.swatch_links().any(|linked| linked == id) {
                     out.push((art, slot.id));
                 }
             }

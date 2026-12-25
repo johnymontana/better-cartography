@@ -150,6 +150,21 @@ impl Session {
         Ok(true)
     }
 
+    /// Replace the uses of a swatch and remove it in one history step.
+    pub fn swatch_replace(
+        &mut self,
+        swatch_id: &str,
+        replacement: &str,
+    ) -> Result<(), SessionError> {
+        let id = self.existing_swatch(swatch_id)?;
+        let next = self.existing_swatch(replacement)?;
+        self.history.execute(
+            &mut self.project,
+            Box::new(RemoveSwatch::replacing(id, next)),
+        )?;
+        Ok(())
+    }
+
     /// Remove a swatch as one undo step ("Remove swatch"). The paints
     /// linked to it keep their colour and are unlinked; Undo relinks them.
     pub fn swatch_remove(&mut self, swatch_id: &str) -> Result<(), SessionError> {
