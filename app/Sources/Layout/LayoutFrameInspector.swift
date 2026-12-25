@@ -6,22 +6,16 @@ import SwiftUI
 /// frame's box in the workspace's unit, its centre in CRS units, its scale
 /// 1 : N, the scale policy and the frame's CRS (read-only here: #850 sets
 /// them through `art.frame.set`, the CLI and the assistant), Clip to frame,
-/// and Rotation shown as unavailable
-/// (#171; frame rotation is #895). Each accepted value is one engine undo
+/// and the map's clockwise rotation within the frame. Each accepted value is one engine undo
 /// step (`art.node.set` for the box, `art.frame.set` for the view); the
 /// project's map view is never touched. Edit Map Contents (and Done) enter
 /// and leave contents mode (#852, `FrameContentsMode`). Board 19's Source
-/// picker, Scale policy picker and graticule are not part of this build;
+/// picker and Scale policy picker are not part of this build;
 /// Frame Overrides is `FrameOverridesSection` (#859).
 @MainActor
 struct LayoutFrameInspector: View {
     @Bindable var model: LayoutWorkspaceModel
     let frame: LayoutFrameRecord
-
-    /// Whether the Rotation control takes input: not until #895.
-    static let rotationAvailable = false
-    /// Board 19's tooltip for rotation, naming the owning issues.
-    static let rotationHelp = "Rotation is not available yet (#171; frame rotation is #895)"
 
     var body: some View {
         Group {
@@ -43,20 +37,6 @@ struct LayoutFrameInspector: View {
                 length("Y", frame.y, action: "Move Map Frame") { .y($0, of: frame) }
                 length("W", frame.width, action: "Resize Map Frame") { .width($0, of: frame) }
                 length("H", frame.height, action: "Resize Map Frame") { .height($0, of: frame) }
-                LabeledContent("Rotation") {
-                    // Shown, never editable: frame rotation is #895's.
-                    HStack(spacing: 4) {
-                        TextField("Rotation", value: .constant(frame.rotationDeg), format: .number)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 110)
-                            .disabled(!Self.rotationAvailable)
-                            .accessibilityLabel("Rotation, unavailable")
-                        Text("°").foregroundStyle(.secondary).accessibilityHidden(true)
-                            .frame(width: 20, alignment: .leading)
-                    }
-                }
-                .help(Self.rotationHelp)
-                .accessibilityIdentifier("FrameRotation")
             }
             Section {
                 // #852: drag in the frame pans its map; Escape or Done returns.
@@ -82,6 +62,19 @@ struct LayoutFrameInspector: View {
                 }
                 coordinate("Centre X", axis: 0)
                 coordinate("Centre Y", axis: 1)
+                LabeledContent("Rotation") {
+                    HStack(spacing: 4) {
+                        LayoutCommitField(text: LayoutFrameRecord.formatCoordinate(frame.rotationDeg),
+                                          accessibilityName: "Map rotation in degrees clockwise",
+                                          commit: { model.commitFrameRotation(frame.id, text: $0) },
+                                          session: model.session)
+                            .frame(maxWidth: 110)
+                            .id("\(frame.id)-rotation")
+                        Text("°").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                .help("Turn the map and its grids clockwise inside this frame. The frame stays in place.")
+                .accessibilityIdentifier("FrameRotation")
                 LabeledContent("CRS", value: frame.crs)
                     .help("The CRS the frame's map is drawn in. It is not chosen in this inspector yet.")
                 Toggle("Clip to frame", isOn: Binding(get: { frame.clip }, set: { on in
