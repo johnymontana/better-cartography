@@ -226,6 +226,24 @@ struct FrameContentsModeTests {
 
     // MARK: Through the engine
 
+    @Test func aQuarterTurnPutsNorthToTheRightForZoomAndPan() throws {
+        let f = try fixture("turned")
+        defer { f.document.close() }
+        step(f) { #expect(f.model.commitFrameRotation(f.frame, text: "90")) }
+        #expect(f.model.enterFrameContents(f.frame))
+        let session = try #require(f.model.activeFrameContents)
+        let right = CGPoint(x: session.box.midX + 20, y: session.box.midY)
+        let anchor = session.mapPoint(right)
+        let delta = 20 * session.unitsPerPoint
+        #expect(close(anchor[0], session.center[0]))
+        #expect(close(anchor[1], session.center[1] + delta))
+        step(f) { #expect(f.model.panContents(dx: 20, dy: 0)) }
+        let panned = try record(f)
+        #expect(close(panned.center[0], session.center[0]))
+        #expect(close(panned.center[1], session.center[1] - delta))
+        #expect(panned.rotationDeg == 90)
+    }
+
     /// The issue's click path: double-click the frame ▸ drag (the map pans)
     /// ▸ Escape ▸ drag (the frame moves) ▸ ⌘Z twice.
     @Test func aDragPansTheMapThenEscapeAndTheNextDragMovesTheFrame() throws {
