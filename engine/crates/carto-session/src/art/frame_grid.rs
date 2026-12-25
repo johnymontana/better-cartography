@@ -601,6 +601,114 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// A meridian 40 pt east of centre crosses the top of this 300 × 200
+    /// box at x = 150 + (40 + 100 sin θ) / cos θ, or the right at y = 140
+    /// after a quarter turn. Tick paths and upright text are in page points.
+    #[test]
+    fn turned_grid_ticks_and_labels_match_canvas_and_exports_after_reopen() {
+        use carto_core::art::FontSpec;
+        use carto_core::art::frame_grid::{GridLabelFormat, GridLabels, GridSide};
+        use carto_core::display_list::PathCmd;
+
+        let (mut s, page) = session("EPSG:3857");
+        let frame = s
+            .add_frame(
+                &page,
+                spec(
+                    "Map",
+                    [80.0, 80.0],
+                    [300.0, 200.0],
+                    [-40_000.0, 0.0],
+                    1000.0 * 72.0 / 0.0254,
+                ),
+            )
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        let mut grid = FrameGrid::graticule(GridInterval::Value(10.0));
+        grid.labels = Some(GridLabels {
+            sides: [GridSide::Top, GridSide::Right].into_iter().collect(),
+            format: GridLabelFormat::DecimalDegrees,
+            precision: 0,
+            inside: false,
+            offset_pt: 2.0,
+            font: FontSpec::new("Helvetica", 8.0),
+            color: Color::BLACK,
+        });
+        s.set_frame_grids(&frame, vec![grid]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (turn, start, end) in [
+            (0.0, [270.0, 80.0], [270.0, 77.0]),
+            (30.0, [333.923_03, 80.0], [333.923_03, 77.0]),
+            (90.0, [380.0, 220.0], [383.0, 220.0]),
+        ] {
+            s.set_frame(
+                &frame,
+                FramePatch {
+                    rotation_deg: Some(turn),
+                    ..FramePatch::default()
+                },
+            )
+            .unwrap();
+            let (_, canvas) = s.compile_canvas_page(&page).unwrap();
+            let frame_group = frames(&canvas)[0];
+            let group = |name: &str| {
+                frame_group
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Group(g) if g.name.as_deref() == Some(name) => Some(g),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert!(group("grids").clip.is_some());
+            let labels = group("grid-labels");
+            assert!(labels.clip.is_none());
+            let (tick, caption) = labels
+                .items
+                .chunks_exact(2)
+                .find_map(|pair| match pair {
+                    [Item::Path(tick), Item::Text(text)] if text.text == "0°E" => {
+                        Some((tick, text))
+                    }
+                    _ => None,
+                })
+                .expect("prime meridian label");
+            let [PathCmd::MoveTo(from), PathCmd::LineTo(to)] = tick.path.commands.as_slice() else {
+                panic!("expected a single tick");
+            };
+            for (actual, expected) in [(*from, start), (*to, end)] {
+                assert!(
+                    (actual[0] - expected[0]).hypot(actual[1] - expected[1]) < 0.001,
+                    "{turn}°: {actual:?} vs {expected:?}"
+                );
+            }
+            if turn == 90.0 {
+                assert!(caption.origin[0] > end[0]);
+            } else {
+                assert!(caption.origin[1] < end[1]);
+            }
+            let package = dir.path().join(format!("turned-{turn}.bcarto"));
+            s.save_package(&package).unwrap();
+            let reopened = Session::open_package(&package).unwrap();
+            assert_eq!(reopened.compile_canvas_page(&page).unwrap().1, canvas);
+            for format in [
+                PageExportFormat::Svg,
+                PageExportFormat::Png,
+                PageExportFormat::Pdf,
+            ] {
+                let options = PageExportOptions {
+                    format,
+                    ..PageExportOptions::default()
+                };
+                let job = reopened.prepare_page_export(&page, &options).unwrap();
+                assert_eq!(job.display_list(), canvas.as_ref(), "{turn}°, {format:?}");
+            }
+        }
+    }
+
     fn pixels(group: &Group) -> Vec<u8> {
         let dl = DisplayList {
             root: Group {
