@@ -5,13 +5,12 @@
 //!
 //! # Geometry
 //!
-//! Everything is computed in frame-local points through ADR 0015's frame
-//! view equation, `[u, v] = [w/2 + (X − Cx)/m, h/2 − (Y − Cy)/m]`, with the
-//! frame's resolved centre C and `m` (`carto_core::art::frame`), in the
-//! frame CRS (`view.crs`, else the project's).
+//! Both grid kinds use ADR 0015's [frame view equation](frame::to_local).
+//! The map turns inside the box before clipping and edge intersections.
+//! The page's frame group applies any separate rotation of the box.
 //!
 //! - A projected grid in the frame CRS draws exact two-point lines at
-//!   `k × interval` across the extent the frame shows: no transform.
+//!   `k × interval` across the extent the frame shows: no reprojection.
 //! - A graticule (WGS 84 degrees), and a projected grid in another CRS, are
 //!   curves in the frame CRS. Each line is sampled (at most 2° apart for a
 //!   graticule) and bisected adaptively until the curve's midpoint lies
@@ -149,30 +148,28 @@ pub struct GridLines {
     pub report: Vec<Untransformable>,
 }
 
-/// The frame view equation of one frame: its box, resolved centre and `m`,
-/// the extent it shows and its CRS.
+/// A frame's view, box, query extent and CRS.
 #[derive(Debug, Clone)]
-struct FrameGeometry {
+struct FrameGeometry<'a> {
     w: f64,
     h: f64,
-    centre: [f64; 2],
-    m: f64,
+    view: &'a FrameView,
+    degrees: Option<f64>,
     extent: [f64; 4],
     crs: String,
     /// The box grown by the margin lines are clipped to.
     outer: [f64; 4],
 }
 
-impl FrameGeometry {
-    fn new(view: &FrameView, w: f64, h: f64, project_crs: &Crs, margin: f64) -> FrameGeometry {
+impl<'a> FrameGeometry<'a> {
+    fn new(view: &'a FrameView, w: f64, h: f64, project_crs: &Crs, margin: f64) -> Self {
         let crs = view.crs.as_ref().unwrap_or(project_crs).to_auth_string();
         let degrees = carto_data::geographic_degrees_per_unit(&crs);
-        let (centre, _) = frame::resolve(view, w, h, degrees);
         FrameGeometry {
             w,
             h,
-            centre,
-            m: frame::resolved_units_per_point(view, w, h, degrees),
+            view,
+            degrees,
             extent: frame::extent(view, w, h, degrees),
             crs,
             outer: [-margin, -margin, w + margin, h + margin],
@@ -180,11 +177,8 @@ impl FrameGeometry {
     }
 
     /// Frame-local points of frame-CRS `[x, y]`.
-    fn local(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        [
-            self.w / 2.0 + (x - self.centre[0]) / self.m,
-            self.h / 2.0 - (y - self.centre[1]) / self.m,
-        ]
+    fn local(&self, xy: [f64; 2]) -> [f64; 2] {
+        frame::to_local(self.view, self.w, self.h, self.degrees, xy)
     }
 
     /// `points` in `from`, in frame-local points; `None` for a point that
@@ -1027,6 +1021,54 @@ pub(super) fn grid_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In Web Mercator the equator and prime meridian meet at (0, 0).
+    /// At 1 km per point this crossing is 40 pt east of the view centre.
+    /// Both the projected grid and the graticule must turn about that centre.
+    #[test]
+    fn rotated_grids_cross_at_the_map_point_and_clip_to_the_box() {
+        let mut view = FrameView::fixed([-40_000.0, 0.0], 1000.0 * 72.0 / 0.0254);
+        view.grids = vec![
+            FrameGrid::projected(None, GridInterval::Value(1_000_000.0)),
+            FrameGrid::graticule(GridInterval::Value(10.0)),
+        ];
+        // The first line is constant x / longitude. Its edge crossings
+        // satisfy (u − 150) cos θ + (v − 100) sin θ = 40.
+        for (turn, crossing, edges) in [
+            (0.0, [190.0, 100.0], [[190.0, 0.0], [190.0, 200.0]]),
+            (
+                30.0,
+                [184.641016, 120.0],
+                [[253.923048, 0.0], [138.452995, 200.0]],
+            ),
+            (90.0, [150.0, 140.0], [[300.0, 140.0], [0.0, 140.0]]),
+        ] {
+            view.rotation_deg = turn;
+            let drawn = frame_grid_lines(&view, 300.0, 200.0, &Crs::Epsg { code: 3857 });
+            for grid in drawn.grids {
+                assert_eq!(grid.line_count, 2, "{turn}°: {grid:?}");
+                for line in grid.lines {
+                    let parts = clip_parts(line.parts, [0.0, 0.0, 300.0, 200.0]);
+                    let [part] = parts.as_slice() else {
+                        panic!("{turn}°: {parts:?}")
+                    };
+                    assert!(
+                        part.windows(2)
+                            .any(|p| to_segment(crossing, p[0], p[1]) < 0.001),
+                        "{turn}°: {part:?}"
+                    );
+                    if matches!(line.axis, GridAxis::Easting | GridAxis::Meridian) {
+                        for edge in edges {
+                            assert!(
+                                part.iter().any(|&p| distance(edge, p) < 0.001),
+                                "{turn}°: {edge:?} missing from {part:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// #872: an automatic interval puts 3 or more lines across both axes
     /// for aspects up to 4:1, at most 12 across the longer one up to 1.5:1,
