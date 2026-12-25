@@ -29,13 +29,15 @@ const REPRESENTATION_SCHEMA_VERSION: u32 = 12;
 pub(crate) const ART_PAINT_SCHEMA_VERSION: u32 = 13;
 pub(crate) const STROKE_SCHEMA_VERSION: u32 = 15;
 const PRINT_PRESET_SCHEMA_VERSION: u32 = 16;
-pub const SCHEMA_VERSION: u32 = PRINT_PRESET_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–16";
+pub(crate) const FREEZE_SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = FREEZE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–17";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
         || version == u64::from(PRINT_PRESET_SCHEMA_VERSION)
+        || version == u64::from(FREEZE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -247,13 +249,32 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
         },
         "required": ["export_presets"]
     }));
+    let frozen = json!({"$anchor":"frozenNode","anyOf":[
+        field("provenance",json!({"type":"object"})),
+        field("kind",contains("children",json!({"$ref":"#frozenNode"})))
+    ]});
+    schema.insert("if".into(), contains("pages", contains("items", frozen)));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":FREEZE_SCHEMA_VERSION})),
+    );
+    schema.insert(
+        "else".into(),
+        field(
+            "schema_version",
+            json!({"maximum":PRINT_PRESET_SCHEMA_VERSION}),
+        ),
+    );
+    variants.push(json!({
+        "properties":{"schema_version":{"const":FREEZE_SCHEMA_VERSION}}
+    }));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 16))]
+    #[schemars(range(min = 6, max = 17))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,

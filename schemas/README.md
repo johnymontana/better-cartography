@@ -6,6 +6,7 @@ the same definitions the engine uses:
 
 | File | Describes |
 |------|-----------|
+| `art-freeze.schema.json` | A freeze request, review report and result for [freezing a live layer](../docs/freeze-to-art.md) (#905) |
 | `project.schema.json` | `project.json` in a `.bcarto` package |
 | `style.schema.json` | a vector layer's style, as `carto style get|set` reads and writes it |
 | `preset.schema.json` | a style preset file, `engine/crates/carto-core/assets/presets/*.json` |

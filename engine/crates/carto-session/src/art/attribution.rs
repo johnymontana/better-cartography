@@ -33,8 +33,8 @@
 //! "© OpenStreetMap contributors, Overture Maps Foundation" are two
 //! obligations and two lines.
 //!
-//! Frozen artwork (#905) will carry the lineage of the layers it was frozen
-//! from; it is not merged, so no frozen art is credited yet.
+//! Visible frozen artwork (#905) contributes the credit captured on its layer
+//! group, including after hiding, deleting or refreshing the live source.
 //!
 //! # Diagnostics
 //!
@@ -182,6 +182,8 @@ pub enum CreditOrigin {
     DerivedTerrain,
     /// A raster or vector tile source's own attribution.
     TileSource,
+    /// The saved credit of frozen artwork.
+    Frozen,
 }
 
 /// One layer's credit that the block's scope counts, before deduplication.
@@ -433,6 +435,26 @@ impl Session {
         for (project, scale) in &frames {
             self.collect_layers(&project.layers, *scale, &mut out);
         }
+        for node in carto_core::art::group::visible_nodes(&page.items) {
+            let Some(source) = &node.provenance else {
+                continue;
+            };
+            if matches!(scope, AttributionScope::Frame { id } if id != source.frame) {
+                continue;
+            }
+            for credit in &source.credits {
+                if !out.credits.contains(credit) {
+                    out.credits.push(credit.clone());
+                }
+                out.sources.push(AttributionSource {
+                    layer_id: source.layer.to_string(),
+                    layer_name: node.name.clone(),
+                    dataset_id: None,
+                    origin: CreditOrigin::Frozen,
+                    credit: credit.clone(),
+                });
+            }
+        }
         out
     }
 
@@ -452,7 +474,7 @@ impl Session {
     }
 
     /// One drawn layer's credits and diagnostics.
-    fn collect_layer(&self, layer: &Layer, out: &mut Collected) {
+    pub(crate) fn collect_layer(&self, layer: &Layer, out: &mut Collected) {
         match parse_snapshot(layer) {
             Ok(None) => {}
             Ok(Some(snapshot)) => self.collect_snapshot(layer, &snapshot, out),

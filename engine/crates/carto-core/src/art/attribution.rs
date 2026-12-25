@@ -15,9 +15,7 @@
 //! hit tests, SVG and PDF text all go through the one text pipeline. An
 //! empty composition draws nothing.
 //!
-//! Frozen artwork (#905) is not a source yet: a frozen copy of a frame's map
-//! keeps no lineage to the layers it came from until #905 records one, so
-//! the regeneration credits only live map frames' layers today.
+//! Frozen artwork (#905) keeps its source credit on each frozen layer group.
 //!
 //! `scope` says whose sources count: [`AttributionScope::Page`] the layers
 //! of every visible map frame on the page, [`AttributionScope::Frame`] one
@@ -132,6 +130,7 @@ pub fn as_point_text(node: &ArtNode) -> Option<ArtNode> {
             indent_pt: 0.0,
         },
         id: node.id,
+        provenance: node.provenance.clone(),
         name: node.name.clone(),
         visible: node.visible,
         locked: node.locked,

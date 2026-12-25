@@ -104,6 +104,84 @@ fn validate_or_restore(
     Ok(())
 }
 
+/// Place a snapshot directly above its frame, optionally suppressing the
+/// originals in that frame only. Both changes share one page history step.
+#[derive(Debug)]
+pub struct FreezeArt {
+    pub frame: ArtId,
+    pub group: ArtNode,
+    pub hide: Vec<crate::LayerId>,
+    before: Option<crate::art::FrameView>,
+}
+
+impl FreezeArt {
+    pub fn new(frame: ArtId, group: ArtNode, hide: Vec<crate::LayerId>) -> Self {
+        Self {
+            frame,
+            group,
+            hide,
+            before: None,
+        }
+    }
+}
+
+impl Command for FreezeArt {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::document(ChangeFacet::Page)
+    }
+
+    fn label(&self) -> String {
+        "Freeze layers to artwork".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        check_unlocked(project, self.frame)?;
+        let place = project
+            .art_location(self.frame)
+            .ok_or_else(|| art_not_found(self.frame))?;
+        let page = project.page_mut(place.page).expect("located page");
+        let siblings = page.siblings_mut(place.parent()).expect("located siblings");
+        let ArtKind::Frame { view, .. } = &mut siblings[place.index].kind else {
+            return Err(other("freeze needs a map frame"));
+        };
+        self.before = Some(view.clone());
+        for layer in &self.hide {
+            view.overrides.entry(*layer).or_default().visible = Some(false);
+        }
+        siblings.insert(place.index + 1, self.group.clone());
+        if let Err(error) = page.validate() {
+            self.revert(project)?;
+            return Err(other(error.message));
+        }
+        project.refresh_schema_version();
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let place = project
+            .art_location(self.frame)
+            .ok_or_else(|| art_not_found(self.frame))?;
+        let siblings = project
+            .page_mut(place.page)
+            .expect("located page")
+            .siblings_mut(place.parent())
+            .expect("located siblings");
+        if siblings.get(place.index + 1).map(|n| n.id) != Some(self.group.id) {
+            return Err(art_not_found(self.group.id));
+        }
+        let ArtKind::Frame { view, .. } = &mut siblings[place.index].kind else {
+            return Err(other("freeze needs a map frame"));
+        };
+        *view = self
+            .before
+            .take()
+            .ok_or_else(|| other("no frame state to restore"))?;
+        siblings.remove(place.index + 1);
+        project.refresh_schema_version();
+        Ok(())
+    }
+}
+
 /// Put sibling nodes into a new group (see the module documentation).
 #[derive(Debug)]
 pub struct GroupArt {

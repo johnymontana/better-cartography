@@ -3689,6 +3689,16 @@
         "appearance": {
           "$ref": "#/$defs/Appearance"
         },
+        "provenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrozenSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/ArtKind"
         }
@@ -4399,6 +4409,43 @@
             "radius_pt"
           ]
         }
+      ]
+    },
+    "FrozenSource": {
+      "description": "A historical source, never a live link. The snapshot identifies the\nreviewed rendering. A feature's key is its table feature id, shared by\nits marks and labels. The outer group's frame binding applies only while\nit and the frame are siblings, so either can be detached by regrouping.",
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "frame": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "bound": {
+          "type": "boolean",
+          "default": false
+        },
+        "credits": {
+          "description": "Captured once on each layer group, independent of a later refresh.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "snapshot",
+        "key",
+        "frame"
       ]
     },
     "ArtKind": {
