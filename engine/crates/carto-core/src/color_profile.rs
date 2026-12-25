@@ -41,7 +41,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::art::{ArtId, ArtKind, ArtNode, EffectId, Page, Paint, SlotId, TextStyleId, group};
+use crate::art::{ArtId, ArtKind, ArtNode, EffectId, Page, Paint, SlotId, TextStyleId};
 use crate::assets::{Asset, is_plain_name};
 use crate::color::{ColorValue, SwatchId};
 use crate::project::Project;
@@ -365,29 +365,31 @@ pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
             out.push((ColorLocation::TextStyle { style: style.id }, fill));
         }
     }
-    for node in project
-        .pages
-        .iter()
-        .flat_map(|p| group::all_nodes(&p.items))
+    for (art, appearance, runs) in project
+        .resource_nodes()
+        .map(|n| (n.id, &n.appearance, runs_of(n)))
+        .chain(
+            project
+                .graphic_styles
+                .iter()
+                .map(|style| (ArtId(style.id.0), &style.appearance, &[][..])),
+        )
     {
-        for slot in node.appearance.slots() {
+        for slot in appearance.slots() {
             if cmyk_part(slot.paint.value()).is_some() {
-                let location = ColorLocation::Paint {
-                    art: node.id,
-                    slot: slot.id,
-                };
+                let location = ColorLocation::Paint { art, slot: slot.id };
                 out.push((location, slot.paint.value()));
             }
         }
-        for (run, r) in runs_of(node).iter().enumerate() {
+        for (run, r) in runs.iter().enumerate() {
             if let Some(fill) = r.props.fill.as_ref().filter(|v| cmyk_part(v).is_some()) {
-                out.push((ColorLocation::TextRun { art: node.id, run }, fill));
+                out.push((ColorLocation::TextRun { art, run }, fill));
             }
         }
-        for effect in node.appearance.effects() {
+        for effect in appearance.effects() {
             if let Some(value) = effect.color().filter(|v| cmyk_part(v).is_some()) {
                 let location = ColorLocation::Effect {
-                    art: node.id,
+                    art,
                     effect: effect.id(),
                 };
                 out.push((location, value));
@@ -402,20 +404,21 @@ pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValu
     match location {
         ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| &s.value),
         ColorLocation::Paint { art, slot } => project
-            .art(art)?
-            .appearance
+            .resource_appearance(art)?
             .slot(slot)
             .map(|s| s.paint.value()),
         ColorLocation::Effect { art, effect } => {
-            project.art(art)?.appearance.effect(effect)?.color()
+            project.resource_appearance(art)?.effect(effect)?.color()
         }
         ColorLocation::TextStyle { style } => (project.text_styles.iter())
             .find(|s| s.id == style)?
             .fill
             .as_ref(),
-        ColorLocation::TextRun { art, run } => {
-            runs_of(project.art(art)?).get(run)?.props.fill.as_ref()
-        }
+        ColorLocation::TextRun { art, run } => runs_of(project.resource_node(art)?)
+            .get(run)?
+            .props
+            .fill
+            .as_ref(),
     }
 }
 
@@ -425,7 +428,14 @@ pub fn location_name(project: &Project, location: ColorLocation) -> Option<Strin
         ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| s.name.clone()),
         ColorLocation::Paint { art, .. }
         | ColorLocation::Effect { art, .. }
-        | ColorLocation::TextRun { art, .. } => project.art(art).map(|n| n.name.clone()),
+        | ColorLocation::TextRun { art, .. } => project
+            .resource_node(art)
+            .map(|n| n.name.clone())
+            .or_else(|| {
+                project
+                    .graphic_style(crate::art::DefinitionId(art.0))
+                    .map(|s| s.name.clone())
+            }),
         ColorLocation::TextStyle { style } => (project.text_styles.iter())
             .find(|s| s.id == style)
             .map(|s| s.name.clone()),
@@ -446,17 +456,17 @@ pub fn set_value_at(project: &mut Project, location: ColorLocation, value: Color
             }
         }
         ColorLocation::Paint { art, slot } => {
-            let Some(node) = project.art_mut(art) else {
+            let Some(appearance) = project.resource_appearance_mut(art) else {
                 return false;
             };
-            let Some(paint) = node.appearance.slot(slot).map(|s| repaint(&s.paint, value)) else {
+            let Some(paint) = appearance.slot(slot).map(|s| repaint(&s.paint, value)) else {
                 return false;
             };
-            node.appearance.set_slot_paint(slot, paint)
+            appearance.set_slot_paint(slot, paint)
         }
         ColorLocation::Effect { art, effect } => project
-            .art_mut(art)
-            .is_some_and(|node| node.appearance.set_effect_color(effect, value)),
+            .resource_appearance_mut(art)
+            .is_some_and(|a| a.set_effect_color(effect, value)),
         ColorLocation::TextStyle { style } => {
             match project.text_styles.iter_mut().find(|s| s.id == style) {
                 Some(s) if s.fill.is_some() => {
@@ -470,7 +480,7 @@ pub fn set_value_at(project: &mut Project, location: ColorLocation, value: Color
             let Some(ArtNode {
                 kind: ArtKind::Text { runs, .. },
                 ..
-            }) = project.art_mut(art)
+            }) = project.resource_node_mut(art)
             else {
                 return false;
             };

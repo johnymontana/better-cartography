@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::art::double_option;
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::art::text_style::{node_uses, restyle_node, unlink_node, validate_text_styles};
-use crate::art::{ArtId, ArtKind, ArtNode, Page, TextAlign, TextStyle, TextStyleId};
+use crate::art::{ArtId, ArtKind, ArtNode, TextAlign, TextStyle, TextStyleId};
 use crate::color::ColorValue;
 use crate::project::Project;
 
@@ -142,14 +142,11 @@ fn changes(rewrote: bool) -> ChangeSet {
 /// Every text node of `pages` (group children included) that `make`
 /// changes: its id and what it becomes, in page and tree order.
 fn changed_nodes(
-    pages: &[Page],
+    project: &Project,
     mut make: impl FnMut(&ArtNode) -> Result<Option<ArtNode>, String>,
 ) -> Result<Vec<(ArtId, ArtNode)>, String> {
     let mut out = Vec::new();
-    for node in pages
-        .iter()
-        .flat_map(|p| crate::art::group::all_nodes(&p.items))
-    {
+    for node in project.resource_nodes() {
         if !matches!(node.kind, ArtKind::Text { .. }) {
             continue;
         }
@@ -169,7 +166,7 @@ pub fn restyled_by(
     styles: &[TextStyle],
     id: TextStyleId,
 ) -> Result<Vec<(ArtId, ArtNode)>, String> {
-    changed_nodes(&project.pages, |node| {
+    changed_nodes(project, |node| {
         if !node_uses(node, styles, id) {
             return Ok(None);
         }
@@ -186,7 +183,7 @@ fn replace_nodes(
     let mut displaced = Vec::with_capacity(nodes.len());
     for (id, next) in nodes {
         let node = project
-            .art_mut(id)
+            .resource_node_mut(id)
             .ok_or_else(|| CommandError::Other(format!("artwork not found: {id}")))?;
         displaced.push((id, std::mem::replace(node, next)));
     }
@@ -197,7 +194,7 @@ fn replace_nodes(
 fn restore_nodes(project: &mut Project, displaced: Displaced) -> Result<(), CommandError> {
     for (id, node) in displaced.into_iter().rev() {
         let slot = project
-            .art_mut(id)
+            .resource_node_mut(id)
             .ok_or_else(|| CommandError::Other(format!("artwork not found: {id}")))?;
         *slot = node;
     }
@@ -369,7 +366,7 @@ impl RemoveTextStyle {
             }
         }
         validate_text_styles(&styles).map_err(|e| CommandError::Other(e.message))?;
-        let nodes = changed_nodes(&project.pages, |node| {
+        let nodes = changed_nodes(project, |node| {
             if !node_uses(node, &project.text_styles, id) {
                 return Ok(None);
             }
@@ -435,7 +432,7 @@ impl Command for RemoveTextStyle {
                 if children.len() == 1 { "is" } else { "are" }
             )));
         }
-        let nodes = changed_nodes(&project.pages, |node| {
+        let nodes = changed_nodes(project, |node| {
             unlink_node(node, self.id).map_err(|e| format!("text “{}”: {}", node.name, e.message))
         })
         .map_err(CommandError::Other)?;

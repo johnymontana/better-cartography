@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 17
+      "maximum": 18
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -78,6 +78,20 @@
         "$ref": "#/$defs/TextStyle"
       }
     },
+    "symbols": {
+      "description": "Shared artwork definitions, drawn through symbol instances.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SymbolDefinition"
+      }
+    },
+    "graphic_styles": {
+      "description": "Named appearances for linked or independent application.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GraphicStyle"
+      }
+    },
     "visibility": {
       "description": "Declared terrain visibility assumptions. Older documents have no declaration.",
       "anyOf": [
@@ -120,70 +134,117 @@
     "pages"
   ],
   "if": {
-    "type": "object",
-    "properties": {
-      "pages": {
-        "type": "array",
-        "contains": {
-          "type": "object",
-          "properties": {
-            "items": {
-              "type": "array",
-              "contains": {
-                "$anchor": "frozenNode",
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "provenance": {
-                        "type": "object"
-                      }
-                    },
-                    "required": [
-                      "provenance"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "symbols": {
+            "type": "array",
+            "minItems": 1
+          }
+        },
+        "required": [
+          "symbols"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "graphic_styles": {
+            "type": "array",
+            "minItems": 1
+          }
+        },
+        "required": [
+          "graphic_styles"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "pages": {
+            "type": "array",
+            "contains": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "contains": {
+                    "$anchor": "libraryNode",
+                    "anyOf": [
+                      {
                         "type": "object",
                         "properties": {
-                          "children": {
-                            "type": "array",
-                            "contains": {
-                              "$ref": "#frozenNode"
-                            }
+                          "graphic_style": {
+                            "type": "string"
                           }
                         },
                         "required": [
-                          "children"
+                          "graphic_style"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "const": "symbol_instance"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "object",
+                            "properties": {
+                              "children": {
+                                "type": "array",
+                                "contains": {
+                                  "$ref": "#libraryNode"
+                                }
+                              }
+                            },
+                            "required": [
+                              "children"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
                         ]
                       }
-                    },
-                    "required": [
-                      "kind"
                     ]
                   }
-                ]
-              }
+                }
+              },
+              "required": [
+                "items"
+              ]
             }
-          },
-          "required": [
-            "items"
-          ]
-        }
+          }
+        },
+        "required": [
+          "pages"
+        ]
       }
-    },
-    "required": [
-      "pages"
     ]
   },
   "then": {
     "type": "object",
     "properties": {
       "schema_version": {
-        "const": 17
+        "const": 18
       }
     },
     "required": [
@@ -191,15 +252,88 @@
     ]
   },
   "else": {
-    "type": "object",
-    "properties": {
-      "schema_version": {
-        "maximum": 16
-      }
+    "if": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "contains": {
+                  "$anchor": "frozenNode",
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "provenance": {
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "provenance"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "object",
+                          "properties": {
+                            "children": {
+                              "type": "array",
+                              "contains": {
+                                "$ref": "#frozenNode"
+                              }
+                            }
+                          },
+                          "required": [
+                            "children"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "items"
+            ]
+          }
+        }
+      },
+      "required": [
+        "pages"
+      ]
     },
-    "required": [
-      "schema_version"
-    ]
+    "then": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 17
+        }
+      },
+      "required": [
+        "schema_version"
+      ]
+    },
+    "else": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "maximum": 16
+        }
+      },
+      "required": [
+        "schema_version"
+      ]
+    }
   },
   "oneOf": [
     {
@@ -1346,6 +1480,13 @@
       "properties": {
         "schema_version": {
           "const": 17
+        }
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 18
         }
       }
     }
@@ -6549,6 +6690,17 @@
             }
           ]
         },
+        "graphic_style": {
+          "description": "Materialised appearance follows this shared style until detached.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/ArtKind"
         }
@@ -7019,9 +7171,46 @@
         "frame"
       ]
     },
+    "DefinitionId": {
+      "description": "Stable identity of a symbol or graphic style in the document library.",
+      "type": "string",
+      "format": "uuid"
+    },
     "ArtKind": {
       "description": "What an artwork node is: its geometry in its own space.",
       "oneOf": [
+        {
+          "description": "A reference in the document library. The checked local bounds let\nhit testing and transforms work without duplicating the definition.",
+          "type": "object",
+          "properties": {
+            "symbol": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "overrides": {
+              "$ref": "#/$defs/InstanceOverrides",
+              "default": {}
+            },
+            "bounds_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "type": {
+              "type": "string",
+              "const": "symbol_instance"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "symbol",
+            "bounds_pt"
+          ]
+        },
         {
           "description": "A rectangle spanning `(0, 0)–(w, h)` in the node's space, its corners\nrounded by `corner` points.",
           "type": "object",
@@ -7518,6 +7707,23 @@
           ]
         }
       ]
+    },
+    "InstanceOverrides": {
+      "type": "object",
+      "properties": {
+        "fill": {
+          "description": "Replace the first existing fill of each painted object, including\nnested symbols. Strokes, images, effects, clips and masks are kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Subpath": {
       "description": "One open or closed run of nodes.",
@@ -8644,6 +8850,61 @@
       "enum": [
         "paragraph",
         "character"
+      ]
+    },
+    "SymbolDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DefinitionId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtNode"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "items"
+      ]
+    },
+    "GraphicStyle": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DefinitionId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "appearance": {
+          "$ref": "#/$defs/Appearance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "appearance"
       ]
     },
     "VisibilitySettings": {
