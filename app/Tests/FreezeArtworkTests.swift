@@ -138,14 +138,18 @@ struct FreezeArtworkTests {
         manager.beginUndoGrouping()
         let extra = layout.addMapFrame()
         manager.endUndoGrouping()
-        _ = try #require(extra)
+        let extraID = try #require(extra)
         let revision = document.engine.revision()
-        manager.beginUndoGrouping()
+        // With groupsByEvent disabled an empty group masks the previous
+        // undo name. The rejected operation must not register any undo.
         let changed = model.apply()
-        manager.endUndoGrouping()
         #expect(!changed && model.errorMessage != nil)
         #expect(document.engine.revision() == revision)
         #expect(manager.undoActionName == "Add Map Frame")
+        manager.undo()
+        document.consumeNativeHistory()
+        #expect(!layout.pageItems.contains { $0.id == extraID })
+        #expect(layout.pageItems.contains { $0.id == second })
     }
 
     private func render(_ model: FreezeArtworkModel) throws {
