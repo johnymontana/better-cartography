@@ -111,7 +111,7 @@ private struct Journey {
         let lakes = try XCTUnwrap(sample.state.layers.first { $0.name == "Lakes" && $0.kind == "vector" })
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
-        try await rendered(sample, "sample")
+        try await rendered(sample, "sample", terrainIDs: [relief.id])
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
@@ -132,6 +132,7 @@ private struct Journey {
         try capture(window, "contours")
         model.add()
         let group = try XCTUnwrap(sample.state.selectedLayerID)
+        let derived = try XCTUnwrap(sample.state.layers.first { $0.parentId == group && $0.kind == "terrain" })
         let contours = try XCTUnwrap(sample.state.layers.first { $0.parentId == group && $0.kind == "vector" })
         guard try sample.engine.contourSourceInfo(layerId: contours.id).interval == 100 else {
             throw Failure("Wrong contour interval")
@@ -164,14 +165,14 @@ private struct Journey {
             throw Failure("Saved document identity, contours or Lakes opacity did not survive reopen")
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
-        try await rendered(reopened, "reopened")
+        try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
 
     /// A ready job alone can describe a newer image than the one on screen.
     /// Require current Final pixels and placed labels in the same settled draw.
-    func rendered(_ document: MapDocument, _ name: String) async throws {
+    func rendered(_ document: MapDocument, _ name: String, terrainIDs: Set<String>) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
         window.makeKeyAndOrderFront(nil)
         let content = try XCTUnwrap(window.contentView)
@@ -184,10 +185,11 @@ private struct Journey {
             frames += 1
             guard captureResult == nil, !document.engine.lastFrameWasStale(),
                   document.engine.placedLabels().contains(where: { vectors.contains($0.layerId) }),
-                  let reports = try? document.engine.terrainRenderStatus(),
-                  reports.contains(where: {
-                      $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback
-                  }) else { return }
+                  let reports = try? document.engine.terrainRenderStatus() else { return }
+            let ready = reports.filter {
+                $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback
+            }
+            guard terrainIDs.isSubset(of: Set(ready.map(\.layerId))) else { return }
             captureResult = Result { try readback(texture, on: queue, name: name + "-metal") }
         }
         defer { renderer.captureSettledTexture = nil }
