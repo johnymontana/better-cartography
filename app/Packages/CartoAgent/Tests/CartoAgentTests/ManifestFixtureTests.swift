@@ -71,6 +71,8 @@ struct ManifestFixtureTests {
     ///   (`export.preset.run review`). The review still has typed surrounding fields.
     /// - a keyed map: in `page.tree.remove disposition`, only the retarget action's
     ///   `targets` dictionary (assignment ID to replacement artwork UUID) is JSON text.
+    /// - Clipboard payloads contain keyed assets and frame and legend overrides.
+    ///   These dictionaries fall back individually inside the typed payload.
     ///
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
@@ -84,6 +86,7 @@ struct ManifestFixtureTests {
         "agent.eval_task.check task",
         "agent.proposal.begin steps",
         "agent.reference.query conversation_refs",
+        "art.clipboard.apply payload",
         "catalog.refresh.apply mapping",
         "export.preset.run review",
         "host.context.set context",
@@ -115,6 +118,9 @@ struct ManifestFixtureTests {
         }
         // Everything else is pinned.
         #expect(actual.filter { !objects.contains($0) } == Self.pinnedRefusals)
+        let clipboard = try #require(catalog.tool(named: "art_clipboard_apply"))
+        #expect(!clipboard.bridged.jsonTextProperties.contains("payload"))
+        #expect(clipboard.bridged.nestedJSONTextSchemas["payload"]?.isEmpty == false)
         let reviewedExport = try #require(catalog.tool(named: "export_preset_run"))
         #expect(!reviewedExport.bridged.jsonTextProperties.contains("review"))
         #expect(reviewedExport.bridged.nestedJSONTextSchemas["review"]?.isEmpty == false)
