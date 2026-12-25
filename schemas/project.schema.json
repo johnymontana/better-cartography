@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 19
+      "maximum": 21
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -134,197 +134,87 @@
     "pages"
   ],
   "if": {
-    "anyOf": [
-      {
-        "type": "object",
-        "properties": {
-          "pages": {
-            "type": "array",
-            "contains": {
-              "type": "object",
-              "properties": {
-                "items": {
-                  "type": "array",
-                  "contains": {
-                    "$anchor": "stopNode",
-                    "anyOf": [
-                      {
+    "type": "object",
+    "properties": {
+      "pages": {
+        "type": "array",
+        "contains": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "contains": {
+                "$anchor": "indicatorNode",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
                         "type": "object",
                         "properties": {
-                          "appearance": {
+                          "view": {
                             "type": "object",
                             "properties": {
-                              "slots": {
+                              "extent_indicators": {
                                 "type": "array",
-                                "contains": {
-                                  "type": "object",
-                                  "properties": {
-                                    "paint": {
-                                      "type": "object",
-                                      "properties": {
-                                        "stops": {
-                                          "type": "array",
-                                          "contains": {
-                                            "type": "object",
-                                            "properties": {
-                                              "swatch": {
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "swatch"
-                                            ]
-                                          }
-                                        }
-                                      },
-                                      "required": [
-                                        "stops"
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "paint"
-                                  ]
-                                }
+                                "minItems": 1
                               }
                             },
                             "required": [
-                              "slots"
+                              "extent_indicators"
                             ]
                           }
                         },
                         "required": [
-                          "appearance"
-                        ]
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "type": "object",
-                            "properties": {
-                              "children": {
-                                "type": "array",
-                                "contains": {
-                                  "$ref": "#stopNode"
-                                }
-                              }
-                            },
-                            "required": [
-                              "children"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "kind"
+                          "view"
                         ]
                       }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "object",
+                        "properties": {
+                          "children": {
+                            "type": "array",
+                            "contains": {
+                              "$ref": "#indicatorNode"
+                            }
+                          }
+                        },
+                        "required": [
+                          "children"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
                     ]
                   }
-                }
-              },
-              "required": [
-                "items"
-              ]
+                ]
+              }
             }
-          }
-        },
-        "required": [
-          "pages"
-        ]
-      },
-      {
-        "type": "object",
-        "properties": {
-          "symbols": {
-            "type": "array",
-            "contains": {
-              "type": "object",
-              "properties": {
-                "items": {
-                  "type": "array",
-                  "contains": {
-                    "$ref": "#stopNode"
-                  }
-                }
-              },
-              "required": [
-                "items"
-              ]
-            }
-          }
-        },
-        "required": [
-          "symbols"
-        ]
-      },
-      {
-        "type": "object",
-        "properties": {
-          "graphic_styles": {
-            "type": "array",
-            "contains": {
-              "type": "object",
-              "properties": {
-                "appearance": {
-                  "type": "object",
-                  "properties": {
-                    "slots": {
-                      "type": "array",
-                      "contains": {
-                        "type": "object",
-                        "properties": {
-                          "paint": {
-                            "type": "object",
-                            "properties": {
-                              "stops": {
-                                "type": "array",
-                                "contains": {
-                                  "type": "object",
-                                  "properties": {
-                                    "swatch": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "swatch"
-                                  ]
-                                }
-                              }
-                            },
-                            "required": [
-                              "stops"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "paint"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "slots"
-                  ]
-                }
-              },
-              "required": [
-                "appearance"
-              ]
-            }
-          }
-        },
-        "required": [
-          "graphic_styles"
-        ]
+          },
+          "required": [
+            "items"
+          ]
+        }
       }
+    },
+    "required": [
+      "pages"
     ]
   },
   "then": {
     "type": "object",
     "properties": {
       "schema_version": {
-        "const": 19
+        "const": 21
       }
     },
     "required": [
@@ -337,30 +227,6 @@
         {
           "type": "object",
           "properties": {
-            "symbols": {
-              "type": "array",
-              "minItems": 1
-            }
-          },
-          "required": [
-            "symbols"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "graphic_styles": {
-              "type": "array",
-              "minItems": 1
-            }
-          },
-          "required": [
-            "graphic_styles"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
             "pages": {
               "type": "array",
               "contains": {
@@ -369,36 +235,55 @@
                   "items": {
                     "type": "array",
                     "contains": {
-                      "$anchor": "libraryNode",
+                      "$anchor": "stopNode",
                       "anyOf": [
                         {
                           "type": "object",
                           "properties": {
-                            "graphic_style": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "graphic_style"
-                          ]
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
+                            "appearance": {
                               "type": "object",
                               "properties": {
-                                "type": {
-                                  "const": "symbol_instance"
+                                "slots": {
+                                  "type": "array",
+                                  "contains": {
+                                    "type": "object",
+                                    "properties": {
+                                      "paint": {
+                                        "type": "object",
+                                        "properties": {
+                                          "stops": {
+                                            "type": "array",
+                                            "contains": {
+                                              "type": "object",
+                                              "properties": {
+                                                "swatch": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "swatch"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "stops"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "paint"
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
-                                "type"
+                                "slots"
                               ]
                             }
                           },
                           "required": [
-                            "kind"
+                            "appearance"
                           ]
                         },
                         {
@@ -410,7 +295,7 @@
                                 "children": {
                                   "type": "array",
                                   "contains": {
-                                    "$ref": "#libraryNode"
+                                    "$ref": "#stopNode"
                                   }
                                 }
                               },
@@ -436,6 +321,91 @@
           "required": [
             "pages"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "symbols": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#stopNode"
+                    }
+                  }
+                },
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          },
+          "required": [
+            "symbols"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "graphic_styles": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "appearance": {
+                    "type": "object",
+                    "properties": {
+                      "slots": {
+                        "type": "array",
+                        "contains": {
+                          "type": "object",
+                          "properties": {
+                            "paint": {
+                              "type": "object",
+                              "properties": {
+                                "stops": {
+                                  "type": "array",
+                                  "contains": {
+                                    "type": "object",
+                                    "properties": {
+                                      "swatch": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "swatch"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "stops"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "paint"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "slots"
+                    ]
+                  }
+                },
+                "required": [
+                  "appearance"
+                ]
+              }
+            }
+          },
+          "required": [
+            "graphic_styles"
+          ]
         }
       ]
     },
@@ -443,7 +413,7 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 18
+          "const": 19
         }
       },
       "required": [
@@ -452,70 +422,117 @@
     },
     "else": {
       "if": {
-        "type": "object",
-        "properties": {
-          "pages": {
-            "type": "array",
-            "contains": {
-              "type": "object",
-              "properties": {
-                "items": {
-                  "type": "array",
-                  "contains": {
-                    "$anchor": "frozenNode",
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "provenance": {
-                            "type": "object"
-                          }
-                        },
-                        "required": [
-                          "provenance"
-                        ]
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "symbols": {
+                "type": "array",
+                "minItems": 1
+              }
+            },
+            "required": [
+              "symbols"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "graphic_styles": {
+                "type": "array",
+                "minItems": 1
+              }
+            },
+            "required": [
+              "graphic_styles"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pages": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "contains": {
+                        "$anchor": "libraryNode",
+                        "anyOf": [
+                          {
                             "type": "object",
                             "properties": {
-                              "children": {
-                                "type": "array",
-                                "contains": {
-                                  "$ref": "#frozenNode"
-                                }
+                              "graphic_style": {
+                                "type": "string"
                               }
                             },
                             "required": [
-                              "children"
+                              "graphic_style"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "const": "symbol_instance"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "object",
+                                "properties": {
+                                  "children": {
+                                    "type": "array",
+                                    "contains": {
+                                      "$ref": "#libraryNode"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "children"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind"
                             ]
                           }
-                        },
-                        "required": [
-                          "kind"
                         ]
                       }
-                    ]
-                  }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
                 }
-              },
-              "required": [
-                "items"
-              ]
-            }
+              }
+            },
+            "required": [
+              "pages"
+            ]
           }
-        },
-        "required": [
-          "pages"
         ]
       },
       "then": {
         "type": "object",
         "properties": {
           "schema_version": {
-            "const": 17
+            "const": 18
           }
         },
         "required": [
@@ -523,15 +540,88 @@
         ]
       },
       "else": {
-        "type": "object",
-        "properties": {
-          "schema_version": {
-            "maximum": 16
-          }
+        "if": {
+          "type": "object",
+          "properties": {
+            "pages": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "contains": {
+                      "$anchor": "frozenNode",
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "provenance": {
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "provenance"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "object",
+                              "properties": {
+                                "children": {
+                                  "type": "array",
+                                  "contains": {
+                                    "$ref": "#frozenNode"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "children"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          },
+          "required": [
+            "pages"
+          ]
         },
-        "required": [
-          "schema_version"
-        ]
+        "then": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 17
+            }
+          },
+          "required": [
+            "schema_version"
+          ]
+        },
+        "else": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "maximum": 16
+            }
+          },
+          "required": [
+            "schema_version"
+          ]
+        }
       }
     }
   },
@@ -1694,6 +1784,13 @@
       "properties": {
         "schema_version": {
           "const": 19
+        }
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 21
         }
       }
     }
@@ -8371,6 +8468,13 @@
           "items": {
             "$ref": "#/$defs/FrameGrid"
           }
+        },
+        "extent_indicators": {
+          "description": "Other frames whose visible boundaries appear on this map.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtentIndicator"
+          }
         }
       },
       "additionalProperties": false,
@@ -8571,6 +8675,40 @@
           "additionalProperties": false
         }
       ]
+    },
+    "ExtentIndicator": {
+      "type": "object",
+      "properties": {
+        "of": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "style": {
+          "$ref": "#/$defs/IndicatorStyle",
+          "default": {
+            "color": "#b73a1f",
+            "width_pt": 1.5
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "of"
+      ]
+    },
+    "IndicatorStyle": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Color",
+          "default": "#b73a1f"
+        },
+        "width_pt": {
+          "type": "number",
+          "format": "double",
+          "default": 1.5
+        }
+      },
+      "additionalProperties": false
     },
     "GroupMask": {
       "description": "A group's soft mask (#882): the child `by` (directly in the group, not\na map frame) whose `kind` of value, inverted when `invert` is set,\nmodulates the group's other children. `by` is not drawn while it masks.",

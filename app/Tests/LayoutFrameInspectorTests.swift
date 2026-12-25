@@ -70,6 +70,33 @@ struct LayoutFrameInspectorTests {
 
     // MARK: Through the engine
 
+    @Test func locatorPointsAtAnotherFrameAndRejectsACycle() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("locator"))
+        manager.beginUndoGrouping()
+        _ = model.addPage(.a4, landscape: false)
+        let source = try #require(model.addMapFrame())
+        let locator = try #require(model.addMapFrame())
+        manager.endUndoGrouping()
+        let box = try #require(model.frameRecord(locator))
+        manager.beginUndoGrouping()
+        #expect(model.setIndicators(box, [.init(of: source)]))
+        manager.endUndoGrouping()
+        #expect(model.frameRecord(locator)?.indicators.first?.of == source)
+        let detail = try #require(model.frameRecord(source))
+        let revision = document.engine.revision()
+        manager.beginUndoGrouping()
+        #expect(!model.setIndicators(detail, [.init(of: locator)]))
+        manager.endUndoGrouping()
+        #expect(document.engine.revision() == revision)
+        manager.undo()
+        document.consumeNativeHistory()
+        #expect(model.frameRecord(locator)?.indicators.isEmpty == true)
+    }
+
     @Test func aFrameIsAddedSelectedScaledUndoneSavedAndReopened() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

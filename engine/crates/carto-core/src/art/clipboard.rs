@@ -207,9 +207,10 @@ impl ArtworkClipboard {
         for page in &project.pages {
             for n in group::all_nodes(&page.items) {
                 if !selected.contains(&n.id)
-                    && n.kind
-                        .page_link()
-                        .is_some_and(|(_, target)| selected.contains(&target))
+                    && (matches!(&n.kind, ArtKind::Frame{view,..} if view.extent_indicators.iter().any(|i|selected.contains(&i.of)))
+                        || n.kind
+                            .page_link()
+                            .is_some_and(|(_, target)| selected.contains(&target)))
                 {
                     return Err(format!("Include linked artwork “{}” in the cut.", n.name));
                 }

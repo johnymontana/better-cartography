@@ -48,6 +48,7 @@
 //! many, so a long strip keeps square cells and three lines across. A grid
 //! that would draw more than `MAX_GRID_LINES` lines draws nothing and warns.
 
+pub(super) mod indicator;
 mod labels;
 pub use labels::{frame_grid_label_counts, frame_grid_label_counts_with_assets};
 
@@ -553,7 +554,15 @@ fn densify(
     from: &str,
     g: &FrameGeometry,
     first_step: f64,
+    source: Option<&FrameGeometry>,
 ) -> Vec<(Vec<Sample>, Vec<Gap>)> {
+    let project = |points: &[[f64; 2]]| {
+        if let Some(source) = source {
+            indicator::project_boundary(points, source, g)
+        } else {
+            g.project(points, from)
+        }
+    };
     let mut lines: Vec<(Vec<Sample>, Vec<Gap>)> = Vec::with_capacity(curves.len());
     let mut points = Vec::new();
     for c in curves {
@@ -572,7 +581,7 @@ fn densify(
             .collect();
         lines.push((samples, vec![Gap::Open; n]));
     }
-    let mapped = g.project(&points, from);
+    let mapped = project(&points);
     let mut k = 0;
     for (samples, _) in &mut lines {
         for s in samples.iter_mut() {
@@ -593,12 +602,10 @@ fn densify(
         if mids.is_empty() {
             break;
         }
-        let last = depth == MAX_DEPTH;
-        let mapped = if last {
-            Vec::new()
-        } else {
-            g.project(&mids, from)
-        };
+        // Stop refining a pathological projection. Unresolved long gaps are
+        // split below, never drawn across the page.
+        let last = depth == MAX_DEPTH || (source.is_some() && mids.len() > 8192);
+        let mapped = if last { Vec::new() } else { project(&mids) };
         let mut k = 0;
         for (samples, gaps) in &mut lines {
             let mut next_samples = Vec::with_capacity(samples.len());
@@ -782,7 +789,7 @@ fn draw(index: usize, plan: &Plan, g: &FrameGeometry) -> (Vec<GridLine>, Vec<Unt
             } else {
                 (x1 - x0).max(y1 - y0) / 64.0
             };
-            let densified = densify(&curves, from, g, first_step);
+            let densified = densify(&curves, from, g, first_step, None);
             for (c, (samples, gaps)) in curves.iter().zip(densified) {
                 let mut parts = Vec::new();
                 let mut part: Vec<[f64; 2]> = Vec::new();

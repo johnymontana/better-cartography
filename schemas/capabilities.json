@@ -4678,6 +4678,17 @@
           "doc": "A rectangle's corner radius."
         },
         {
+          "name": "extent_indicators",
+          "type": "array",
+          "of": {
+            "type": "object",
+            "shape": "An ExtentIndicator with of and optional style fields in art.schema.json."
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Locator outlines on a map frame. Each has of (a frame ID on this page) and optional style with color and width_pt. An empty array clears them."
+        },
+        {
           "name": "fill_rule",
           "type": "enum",
           "values": [
@@ -4718,7 +4729,8 @@
           "art set"
         ],
         "native": [
-          "LayoutWorkspaceModel.setFrameBox"
+          "LayoutWorkspaceModel.setFrameBox",
+          "LayoutWorkspaceModel.setIndicators"
         ]
       }
     },
