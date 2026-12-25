@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.simple.get"}}],
+    [{"tool": "style_simple_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "control", "reason": "agent.proposal.begin"}}],
+    [{"tool": "agent_proposal_begin", "arguments": {"title": "Darker population map", "rationale": "Darken the fill while retaining the stroke.", "base_revision": 4, "steps": [{"operation": "style.simple.set", "arguments": {"layer_id": "$layer:Countries", "fill": "#2a6fb0"}}]}}]
+  ]
+}

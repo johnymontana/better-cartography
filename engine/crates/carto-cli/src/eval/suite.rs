@@ -20,11 +20,18 @@ pub(super) fn run(
     executable: PathBuf,
     arguments: Vec<OsString>,
     mock_configs: Option<PathBuf>,
+    filter: Option<&str>,
     output: Option<PathBuf>,
     root: Option<PathBuf>,
 ) -> Result<()> {
     let root = super::root_of(root, Some(&selected))?.canonicalize()?;
-    let cases = select(&selected, &root, &arguments, mock_configs.as_deref())?;
+    let cases = select(
+        &selected,
+        &root,
+        &arguments,
+        mock_configs.as_deref(),
+        filter,
+    )?;
     let executable = executable
         .canonicalize()
         .context("the explicit runner executable")?;
@@ -133,16 +140,29 @@ fn select(
     root: &Path,
     arguments: &[OsString],
     mock_configs: Option<&Path>,
+    filter: Option<&str>,
 ) -> Result<Vec<Case>> {
     let selected = selected
         .canonicalize()
         .context("the selected task file or directory")?;
     let directory = selected.is_dir();
-    let files = if directory {
+    let mut files = if directory {
         super::yaml_files(&selected, ".yaml")?
     } else {
         vec![selected.clone()]
     };
+    if let Some(prefix) = filter {
+        if !directory || prefix.is_empty() {
+            bail!("--filter requires a directory and a nonempty task ID prefix");
+        }
+        // Validate selected IDs against the filename below. A malformed
+        // unrelated draft should not prevent a focused run.
+        files.retain(|path| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|id| id.starts_with(prefix))
+        });
+    }
     if files.is_empty() {
         bail!("the selected suite contains no task YAML files");
     }
@@ -325,10 +345,10 @@ mod tests {
     #[test]
     fn selection_is_sorted_and_empty_or_escaping_ids_fail() {
         let root = root();
-        assert!(select(root.path(), root.path(), &[], None).is_err());
+        assert!(select(root.path(), root.path(), &[], None, None).is_err());
         task(root.path(), "z-case");
         task(root.path(), "a-case");
-        let cases = select(root.path(), root.path(), &[], None).unwrap();
+        let cases = select(root.path(), root.path(), &[], None, None).unwrap();
         assert_eq!(
             cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             ["a-case", "z-case"]
@@ -337,19 +357,41 @@ mod tests {
         let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         doc["id"] = json!("../escape");
         std::fs::write(&path, doc.to_string()).unwrap();
-        assert!(select(root.path(), root.path(), &[], None).is_err());
+        assert!(select(root.path(), root.path(), &[], None, None).is_err());
+    }
+    #[test]
+    fn prefix_filters_before_configuration_selection_and_cannot_pass_empty() {
+        let root = root();
+        let path = task(root.path(), "m5-page");
+        task(root.path(), "other-m5-task");
+        let configs = root.path().join("mocks");
+        std::fs::create_dir(&configs).unwrap();
+        std::fs::write(
+            configs.join("m5-page.mock.json"),
+            json!({"schema_version":1,"provider":"mock","capability_scope":"full","script":[]})
+                .to_string(),
+        )
+        .unwrap();
+        let choose =
+            |dir: &Path, prefix: &str| select(dir, root.path(), &[], Some(&configs), Some(prefix));
+        let cases = choose(root.path(), "m5-").unwrap();
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].id, "m5-page");
+        assert!(choose(&path, "m5-").is_err());
+        assert!(choose(root.path(), "").is_err());
+        assert!(choose(root.path(), "absent").is_err());
     }
     #[test]
     fn duplicate_body_ids_and_task_symlink_escapes_are_rejected() {
         let root = root();
         let first = task(root.path(), "a-case");
         std::fs::copy(&first, root.path().join("b-case.yaml")).unwrap();
-        assert!(select(root.path(), root.path(), &[], None).is_err());
+        assert!(select(root.path(), root.path(), &[], None, None).is_err());
         std::fs::remove_file(root.path().join("b-case.yaml")).unwrap();
         let outside = tempfile::tempdir().unwrap();
         let file = task(outside.path(), "escape");
         std::os::unix::fs::symlink(file, root.path().join("escape.yaml")).unwrap();
-        assert!(select(root.path(), root.path(), &[], None).is_err());
+        assert!(select(root.path(), root.path(), &[], None, None).is_err());
     }
     #[test]
     fn all_mock_configs_are_preflighted_and_cannot_select_actual_models() {
@@ -357,12 +399,12 @@ mod tests {
         let path = task(root.path(), "a-case");
         let configs = root.path().join("mocks");
         std::fs::create_dir(&configs).unwrap();
-        assert!(select(&path, root.path(), &[], Some(&configs)).is_err());
+        assert!(select(&path, root.path(), &[], Some(&configs), None).is_err());
         let config = configs.join("a-case.mock.json");
         for provider in ["local", "mock"] {
             std::fs::write(&config, json!({"schema_version":1,"provider":provider,"capability_scope":"full","script":[]}).to_string()).unwrap();
             assert_eq!(
-                select(&path, root.path(), &[], Some(&configs)).is_ok(),
+                select(&path, root.path(), &[], Some(&configs), None).is_ok(),
                 provider == "mock"
             );
         }
@@ -371,14 +413,15 @@ mod tests {
                 &path,
                 root.path(),
                 &["--configuration=other.json".into()],
-                Some(&configs)
+                Some(&configs),
+                None
             )
             .is_err()
         );
         let outside = tempfile::NamedTempFile::new().unwrap();
         std::fs::remove_file(&config).unwrap();
         std::os::unix::fs::symlink(outside.path(), &config).unwrap();
-        assert!(select(&path, root.path(), &[], Some(&configs)).is_err());
+        assert!(select(&path, root.path(), &[], Some(&configs), None).is_err());
     }
     #[test]
     fn failed_rows_preserve_actual_attempt_identity_without_promoting_qualification() {

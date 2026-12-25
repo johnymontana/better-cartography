@@ -16,6 +16,7 @@ public actor HeadlessRuntime {
     private let output: HeadlessOutput
     private let catalog: ModelCatalog
     private var engine: Engine?
+    private var mockBindings: HeadlessMockBindings?
     private let coordinator: ResourceCoordinator
     private var bridge: EngineJobBridge?
     private var runner: AgentRunner?
@@ -147,9 +148,13 @@ public actor HeadlessRuntime {
         try await Self.engineWork { try engine.openPackage(path: package) }
         guard !stopState.withLock({ $0.stopped }) else { throw CancellationError() }
         let profile: ModelProfile
-        let mockBindings: HeadlessMockBindings?
-        if case .mock = configuration.provider { mockBindings = HeadlessMockBindings(engine: engine) }
-        else { mockBindings = nil }
+        if case .mock = configuration.provider {
+            if let raw = ProcessInfo.processInfo.environment["CARTO_EVAL_MOCK_CATALOG_PORT"] {
+                guard let port = UInt16(raw), port > 0 else { throw HeadlessConfigurationError.invalid }
+                try engine.setCatalogFixtureBaseUrl(url: "http://127.0.0.1:\(port)")
+            }
+            mockBindings = HeadlessMockBindings(engine: engine, output: directory)
+        }
         let resolver: FakeToolArgumentsResolver?
         if let bindings = mockBindings {
             resolver = { _, json in try await bindings.resolve(json) }
@@ -224,6 +229,8 @@ public actor HeadlessRuntime {
                 _ = try await runner.start(goal: text, profile: profile, limits: limits, history: history)
             }
         case .approval(let scope, let approve, let subset):
+            let plan = await mockBindings?.plan
+            let subset = try HeadlessMockBindings.scriptArguments(subset, engine: engine, output: outDirectory, plan: plan)
             guard let pending = pendingApproval,
                   HeadlessTurn.matches(scope: scope, argumentsSubset: subset,
                     pending: pending),
@@ -236,6 +243,7 @@ public actor HeadlessRuntime {
             guard case .success = Outcome.decode(result) else { throw HeadlessRuntimeError.scriptedEngineTurnRefused }
             try acknowledgeTurn()
         case .manual(let operationID, let arguments):
+            let arguments = try HeadlessMockBindings.scriptArguments(arguments, engine: engine, output: outDirectory)
             let result = try await Self.engineWork {
                 try engine.invoke(operationId: operationID, argumentsJson: arguments.jsonText,
                                   expectedRevision: engine.revision(), idempotencyKey: nil)
@@ -293,6 +301,10 @@ public actor HeadlessRuntime {
                     throw HeadlessRuntimeError.toolBudgetExceeded
                 }
                 for completion in summary.toolCompletions {
+                    if completion.operationID == "catalog.acquisition.preview",
+                       case .success(_, let plan, _) = completion.outcome {
+                        await mockBindings?.recordPlan(plan)
+                    }
                     guard completion.key.runID == event.runID,
                           let index = toolTurns[completion.key.description] else { throw HeadlessRuntimeError.artifactWriteFailed }
                     let delivery = summary.resultDeliveries[completion.key].flatMap {

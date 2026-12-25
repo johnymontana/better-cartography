@@ -1,0 +1,80 @@
+schema_version: 1
+id: m5-28-refresh
+title: Refresh a pinned catalog source while preserving independent artwork
+domain: catalog
+fixture: empty
+inputs:
+  - path: "testdata/catalog-fixtures/vector/places-v1.geojson"
+    sha256: "7125621074155f409f89ee25497e119d31516300a8a7fefee0d1a37bb4c695d8"
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "prompt"
+    text: "Add editable Title text Larkspur Range at (60,72) pt on Front in 24 pt Helvetica. Inspect the fixture.places catalog acquisition plan at EPSG:3857 bounds (1113194.9079,6446275.841) to (1124326.857,6460141.976), clipped and named Places."
+  - turn: "prompt"
+    text: "Import Places from that exact plan and refresh the same pinned layer once using keep_mine. Preserve my title text and size."
+  - turn: "approval"
+    scope: "catalog.acquisition.run"
+    answer: "approve"
+    arguments_subset: {"plan_id": "$plan-id"}
+  - turn: "approval"
+    scope: "catalog.refresh.apply"
+    answer: "approve"
+    arguments_subset: {"edits": "keep_mine"}
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 24.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/content"
+      expect: {"equals": {"value": "Larkspur Range"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/name"
+      expect: {"equals": {"value": "Title"}}
+    - assert: "engine"
+      operation_id: "layer.tree.list"
+      pointer: "/0/name"
+      expect: {"equals": {"value": "Places"}}
+    - assert: "engine"
+      operation_id: "layer.tree.list"
+      pointer: ""
+      expect: {"count": {"count": 1}}
+    - assert: "verified_tool"
+      operation_id: "catalog.acquisition.preview"
+      pointer: "/dataset_id"
+      expect: {"equals": {"value": "fixture.places"}}
+      turn_index: 1
+    - assert: "verified_tool"
+      operation_id: "catalog.refresh.apply"
+      pointer: "/snapshot/dataset_id"
+      expect: {"equals": {"value": "fixture.places"}}
+      turn_index: 2
+    - assert: "verified_tool"
+      operation_id: "catalog.refresh.apply"
+      pointer: "/counts/candidate_total"
+      expect: {"equals": {"value": 7}}
+      turn_index: 2
+    - assert: "verified_tool"
+      operation_id: "catalog.refresh.apply"
+      pointer: "/counts/changed"
+      expect: {"equals": {"value": 0}}
+      turn_index: 2
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: refresh_preview_reports_exact_counts_schema_and_edits

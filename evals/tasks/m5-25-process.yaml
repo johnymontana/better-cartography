@@ -1,0 +1,49 @@
+schema_version: 1
+id: m5-25-process
+title: Define an unlinked process ink in print percentages
+domain: color
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "prompt"
+    text: "Add a non-global CMYK swatch called Navy with C100 M72 Y0 K6, Coated FOGRA39."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/m"
+      expect: {"equals": {"value": 72.0}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/c"
+      expect: {"equals": {"value": 100.0}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/k"
+      expect: {"equals": {"value": 6.0}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/model"
+      expect: {"equals": {"value": "cmyk"}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/profile"
+      expect: {"equals": {"value": "Coated FOGRA39"}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/global"
+      expect: {"equals": {"value": false}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: color_adapters_match_session_and_one_history_step
