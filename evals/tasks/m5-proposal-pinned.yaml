@@ -32,6 +32,11 @@ expected:
   require_finish: false
   assertions:
     - assert: verified_tool
+      operation_id: agent.proposal.begin
+      pointer: "/alternative_steps/1/arguments/fill"
+      expect: {"equals": {"value": "#194978"}}
+      turn_index: 5
+    - assert: verified_tool
       operation_id: agent.constraint.add
       turn_index: 3
       pointer: "/kind"
@@ -57,11 +62,6 @@ expected:
       operation_id: agent.proposal.begin
       pointer: "/alternative_steps/0/after/size_pt"
       expect: {"equals": {"value": 32.0}}
-      turn_index: 5
-    - assert: verified_tool
-      operation_id: agent.proposal.begin
-      pointer: "/alternative_steps/1/arguments/fill"
-      expect: {"equals": {"value": "#194978"}}
       turn_index: 5
     - assert: verified_tool
       operation_id: agent.proposal.begin
