@@ -7,6 +7,14 @@ import SwiftUI
 /// (`design/native-v0.2`, `Tool.symbol`).
 enum LayoutTool: String, CaseIterable, Identifiable {
     case select, anchor, pen, text
+    case rect, ellipse, polygon, star, line
+
+    var isShape: Bool {
+        switch self {
+        case .rect, .ellipse, .polygon, .star, .line: true
+        default: false
+        }
+    }
     var id: String { rawValue }
 
     var symbol: String {
@@ -15,6 +23,11 @@ enum LayoutTool: String, CaseIterable, Identifiable {
         case .anchor: "cursorarrow.and.square.on.square.dashed"
         case .pen: "pencil.tip.crop.circle.badge.plus"
         case .text: "textformat"
+        case .rect: "rectangle"
+        case .ellipse: "oval"
+        case .polygon: "hexagon"
+        case .star: "star"
+        case .line: "line.diagonal"
         }
     }
 
@@ -24,6 +37,11 @@ enum LayoutTool: String, CaseIterable, Identifiable {
         case .anchor: "Edit Anchors"
         case .pen: "Pen"
         case .text: "Text"
+        case .rect: "Rectangle"
+        case .ellipse: "Ellipse"
+        case .polygon: "Polygon"
+        case .star: "Star"
+        case .line: "Line"
         }
     }
 
@@ -34,10 +52,13 @@ enum LayoutTool: String, CaseIterable, Identifiable {
         case .anchor: "a"
         case .pen: "p"
         case .text: "t"
+        case .rect: "m"
+        case .ellipse: "l"
+        case .polygon, .star, .line: nil
         }
     }
 
-    /// The tool a key chooses: V, A, P and T, either case.
+    /// The tool a key chooses: V, A, P, T, M and L, either case.
     static func forKey(_ characters: String?) -> LayoutTool? {
         guard let characters, characters.count == 1, let key = characters.lowercased().first else { return nil }
         return allCases.first { $0.key == key }
@@ -48,6 +69,8 @@ enum LayoutTool: String, CaseIterable, Identifiable {
         case .select: "Select (V): select, move and resize items on the page"
         case .anchor: "Edit Anchors (A): click an anchor of the selected path, drag it or its handles; the path bar converts, adds, deletes, splits, joins and reverses"
         case .pen: "Pen (P): click for a corner, drag for a smooth node, click the first node to close, Return to finish, Escape to discard"
+        case .rect, .ellipse, .polygon, .star, .line:
+            "\(title)\(key.map { " (\($0.uppercased()))" } ?? "") · Drag to draw. Hold Shift to constrain or Option to draw from the centre."
         case .text: "Text (T): click for point text, drag for a text box; double-click text to edit it"
         }
     }

@@ -32,9 +32,10 @@ const PRINT_PRESET_SCHEMA_VERSION: u32 = 16;
 pub(crate) const FREEZE_SCHEMA_VERSION: u32 = 17;
 pub(crate) const LIBRARY_SCHEMA_VERSION: u32 = 18;
 pub(crate) const STOP_LINK_SCHEMA_VERSION: u32 = 19;
+pub(crate) const SHAPE_SCHEMA_VERSION: u32 = 20;
 pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
 pub const SCHEMA_VERSION: u32 = INDICATOR_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–19 and 21";
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–21";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -44,6 +45,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(LIBRARY_SCHEMA_VERSION)
         || version == u64::from(STOP_LINK_SCHEMA_VERSION)
         || version == u64::from(INDICATOR_SCHEMA_VERSION)
+        || version == u64::from(SHAPE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -309,6 +311,29 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     }));
     variants.push(json!({"properties":{"schema_version":{"const":LIBRARY_SCHEMA_VERSION}}}));
     variants.push(json!({"properties":{"schema_version":{"const":STOP_LINK_SCHEMA_VERSION}}}));
+    variants.push(json!({"properties":{"schema_version":{"const":SHAPE_SCHEMA_VERSION}}}));
+    // Shape nodes can occur inside a group or inside a symbol definition.
+    let shape = json!({"$anchor":"shapeNode","anyOf":[
+        field("kind",field("type",json!({"enum":["ellipse","polygon","star","line"]}))),
+        field("kind",contains("children",json!({"$ref":"#shapeNode"})))
+    ]});
+    let previous = json!({
+        "if": schema.remove("if").unwrap(),
+        "then": schema.remove("then").unwrap(),
+        "else": schema.remove("else").unwrap(),
+    });
+    schema.insert(
+        "if".into(),
+        json!({"anyOf":[
+            contains("pages",contains("items",shape)),
+            contains("symbols",contains("items",json!({"$ref":"#shapeNode"})))
+        ]}),
+    );
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":SHAPE_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), previous);
     let indicator = json!({"$anchor":"indicatorNode","anyOf":[
         field("kind",field("view",field("extent_indicators",json!({"type":"array","minItems":1})))),
         field("kind",contains("children",json!({"$ref":"#indicatorNode"})))
@@ -661,6 +686,17 @@ impl Project {
         if self.pages.iter().flat_map(|p| crate::art::group::all_nodes(&p.items)).any(|n|
             matches!(&n.kind, crate::art::ArtKind::Frame { view, .. } if !view.extent_indicators.is_empty())) {
             return INDICATOR_SCHEMA_VERSION;
+        }
+        if self.resource_nodes().any(|n| {
+            matches!(
+                n.kind,
+                crate::art::ArtKind::Ellipse { .. }
+                    | crate::art::ArtKind::Polygon { .. }
+                    | crate::art::ArtKind::Star { .. }
+                    | crate::art::ArtKind::Line { .. }
+            )
+        }) {
+            return SHAPE_SCHEMA_VERSION;
         }
         if self
             .resource_nodes()

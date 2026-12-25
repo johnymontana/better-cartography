@@ -22,6 +22,7 @@ final class LayoutWorkspaceModel {
     /// Another page discards the pen's draft (#858).
     var selectedPageID: String? {
         didSet {
+            if shapeDrag?.origin.pageID != selectedPage?.id { shapeDrag = nil }
             if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil }
             publishActivePage()
         }
@@ -30,7 +31,7 @@ final class LayoutWorkspaceModel {
     /// the page it shows is then the document's active page (#911).
     @ObservationIgnored var isShown = false {
         didSet {
-            if !isShown { exitFrameContents() }
+            if !isShown { shapeDrag = nil; exitFrameContents() }
             publishActivePage()
         }
     }
@@ -105,6 +106,8 @@ final class LayoutWorkspaceModel {
             if penDraft == nil { penReview = nil; penOrigin = nil }
         }
     }
+    var shapeDrag: LayoutShapeDrag?
+    @ObservationIgnored var shapeFromCenter = false
     var penReview: LayoutPenReview?
     var textPress: LayoutTextPress?
     var textDraft: LayoutTextDraft?

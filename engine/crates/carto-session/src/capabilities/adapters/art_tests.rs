@@ -269,6 +269,9 @@ fn art_adapters_match_session_and_one_history_step() {
     // fill_rule is a path's (#842): the rectangle refuses it, once read.
     let mut with_rule = args.clone();
     with_rule["fill_rule"] = json!("evenodd");
+    with_rule["sides"] = json!(6);
+    with_rule["points"] = json!(5);
+    with_rule["inner"] = json!(0.4);
     fn set(s: &mut Session) {
         let art = s.art_list(None).unwrap()[0].node.id.to_string();
         let patch: ArtPatch = serde_json::from_value(json!({"name": " Moved ",
@@ -533,4 +536,74 @@ fn fire_finder_controlled_result_is_the_editable_group_and_checks_placement() {
     assert!(!matches!(refused, Outcome::Success { .. }));
     assert_eq!(state(&s), before);
     assert_reads_every_argument(&mut s, "art.fire_finder.add", args);
+}
+
+#[test]
+fn shape_adapters_match_session_and_preserve_identity() {
+    use carto_core::art::ArtKind;
+    let (mut s, page, _) = session();
+    fn add(s: &mut Session) {
+        let page = s.page_list()[0].id.to_string();
+        s.add_shape(
+            &page,
+            crate::ShapeSpec {
+                kind: crate::ShapeType::Star,
+                at_pt: [30., 50.],
+                size_pt: [50., 60.],
+                points: Some(8),
+                inner: Some(0.4),
+                sides: None,
+                corner_pt: None,
+            },
+        )
+        .unwrap();
+    }
+    let args = json!({"page_id":page,"kind":"star","at_pt":[30.,50.],"size_pt":[50.,60.],"points":8,"inner":0.4});
+    assert_edit_matches_with(&mut s, "art.shape.add", args.clone(), add, state_renumbered);
+    let id = s
+        .art_list(Some(&page))
+        .unwrap()
+        .last()
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let mut all = args;
+    all["sides"] = json!(5);
+    all["corner_pt"] = json!(3.);
+    let before = state(&s);
+    // These fields apply to other shapes, so the star must refuse them.
+    assert_reads_every_argument(&mut s, "art.shape.add", all);
+    assert_eq!(state(&s), before);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("shapes.bcarto");
+    s.save_package(&package).unwrap();
+    let mut s = Session::open_package(&package).unwrap();
+    assert!(matches!(
+        s.art_get(&id).unwrap().node.kind,
+        ArtKind::Star { points: 8, .. }
+    ));
+    fn expand(s: &mut Session) {
+        let id = s
+            .art_list(None)
+            .unwrap()
+            .last()
+            .unwrap()
+            .node
+            .id
+            .to_string();
+        s.expand_shape(&id).unwrap();
+    }
+    let args = json!({"art_id":id});
+    assert_edit_matches(&mut s, "art.shape.expand", args.clone(), expand);
+    let path = s.art_get(&id).unwrap();
+    assert!(matches!(&path.node.kind,ArtKind::Path{subpaths,..} if subpaths[0].nodes.len()==16));
+    let revision = s.revision();
+    assert_reads_every_argument(&mut s, "art.shape.expand", args);
+    assert_eq!(s.revision(), revision, "already expanded");
+    s.undo().unwrap();
+    s.set_art_locked(&id, true).unwrap();
+    let before = state(&s);
+    assert!(s.expand_shape(&id).is_err());
+    assert_eq!(state(&s), before);
 }

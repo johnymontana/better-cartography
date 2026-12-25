@@ -109,12 +109,21 @@ pub struct ArtPatch {
     pub stroke: Option<Option<PaintRef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_width_pt: Option<f64>,
-    /// A rectangle's `[w, h]`, in points.
+    /// Size in points, or signed endpoint offsets for a line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_pt: Option<[f64; 2]>,
     /// A rectangle's corner radius, in points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corner_pt: Option<f64>,
+    /// Sides of a polygon, 3 to 256.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sides: Option<u16>,
+    /// Outer points of a star, 3 to 256.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<u16>,
+    /// Star inner radius as a fraction of the outer radius in (0,1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inner: Option<f64>,
     /// A path's subpaths, replacing every node (#842).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subpaths: Option<Vec<Subpath>>,
@@ -470,7 +479,45 @@ impl ArtPatch {
         {
             return not_for(field);
         }
+        if let Some(count) = self.sides {
+            let ArtKind::Polygon { sides, .. } = &mut next.kind else {
+                return not_for(ArtField::Sides);
+            };
+            *sides = count;
+        }
+        if let Some(count) = self.points {
+            let ArtKind::Star { points, .. } = &mut next.kind else {
+                return not_for(ArtField::Points);
+            };
+            *points = count;
+        }
+        if let Some(radius) = self.inner {
+            let ArtKind::Star { inner, .. } = &mut next.kind else {
+                return not_for(ArtField::Inner);
+            };
+            *inner = radius;
+        }
         match &mut next.kind {
+            ArtKind::Ellipse { w, h }
+            | ArtKind::Polygon { w, h, .. }
+            | ArtKind::Star { w, h, .. }
+            | ArtKind::Line { w, h } => {
+                if self.subpaths.is_some() {
+                    return not_for(ArtField::Subpaths);
+                }
+                if self.fill_rule.is_some() {
+                    return not_for(ArtField::FillRule);
+                }
+                if self.corner_pt.is_some() {
+                    return not_for(ArtField::CornerPt);
+                }
+                if let Some(field) = frame_field {
+                    return not_for(field);
+                }
+                if let Some([new_w, new_h]) = self.size_pt {
+                    (*w, *h) = (new_w, new_h);
+                }
+            }
             ArtKind::Rect { w, h, corner } => {
                 if self.subpaths.is_some() {
                     return not_for(ArtField::Subpaths);
@@ -1170,6 +1217,7 @@ impl Command for AddArt {
 pub struct SetArt {
     pub id: ArtId,
     pub patch: ArtPatch,
+    expand_shape: bool,
     previous: Option<ArtNode>,
     // Keep exact matrices for undo, avoiding a second inverse/rounding.
     bound: Vec<(ArtId, [f64; 6])>,
@@ -1178,10 +1226,21 @@ pub struct SetArt {
 impl SetArt {
     pub fn new(id: ArtId, patch: ArtPatch) -> Self {
         SetArt {
+            expand_shape: false,
             id,
             patch,
             previous: None,
             bound: Vec::new(),
+        }
+    }
+
+    /// Keep expansion separate from general patch JSON. The validated
+    /// replacement retains all node metadata and shares SetArt's lock,
+    /// nested-group validation and exact undo path.
+    pub fn expand_shape(id: ArtId) -> Self {
+        Self {
+            expand_shape: true,
+            ..Self::new(id, ArtPatch::default())
         }
     }
 
@@ -1239,6 +1298,9 @@ impl Command for SetArt {
     }
 
     fn label(&self) -> String {
+        if self.expand_shape {
+            return "Expand to Path".into();
+        }
         let name = match (&self.previous, &self.patch.name) {
             (Some(node), _) => node.name.as_str(),
             (None, Some(name)) => name.as_str(),
@@ -1253,10 +1315,14 @@ impl Command for SetArt {
             return Err(locked(node));
         }
         let node = project.art(self.id).ok_or_else(|| art_not_found(self.id))?;
-        let next = self
+        let mut next = self
             .patch
             .apply_to(node, &project.swatches)
             .map_err(other)?;
+        if self.expand_shape {
+            next.kind = next.kind.expanded_shape().map_err(other)?;
+            next.validate().map_err(other)?;
+        }
         text_style::check_tree_links(&next, &project.text_styles).map_err(other)?;
         if next.kind.page_link() != node.kind.page_link() || self.patch.extent_indicators.is_some()
         {
@@ -1293,7 +1359,7 @@ impl Command for SetArt {
             }
             return Err(other(error));
         }
-        if reader_changed {
+        if reader_changed || self.expand_shape {
             project.refresh_schema_version();
         }
         self.previous = Some(previous);
@@ -1313,7 +1379,7 @@ impl Command for SetArt {
                 != previous.appearance.contains_surface_paint();
         *node = previous;
         self.restore_bound(project);
-        if reader_changed {
+        if reader_changed || self.expand_shape {
             project.refresh_schema_version();
         }
         Ok(())
@@ -1659,6 +1725,9 @@ mod tests {
             stroke_width_pt: Some(2.0),
             size_pt: Some([7.0, 8.0]),
             corner_pt: Some(1.5),
+            sides: None,
+            points: None,
+            inner: None,
             subpaths: None,
             fill_rule: None,
             content: None,

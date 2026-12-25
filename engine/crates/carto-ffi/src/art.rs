@@ -135,6 +135,49 @@ impl Engine {
         to_json!(self.with(|s| s.add_path(&page_id, spec))?)
     }
 
+    /// Publish a shape drag against its originating page revision.
+    pub fn art_add_shape(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        page_id: String,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec = from_json!(spec_json, carto_session::ShapeSpec)?;
+        to_json!(self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.add_shape(&page_id, spec)
+        })?)
+    }
+
+    /// Change one shape parameter against the inspected document revision.
+    pub fn art_set_shape(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        art_id: String,
+        patch_json: String,
+    ) -> Result<bool, EngineError> {
+        let patch = from_json!(patch_json, ArtPatch)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.set_art(&art_id, patch)
+        })
+    }
+
+    /// Replace shape parameters with editable Bézier nodes, retaining the artwork ID.
+    pub fn art_expand_shape(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        art_id: String,
+    ) -> Result<String, EngineError> {
+        to_json!(self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.expand_shape(&art_id)
+        })?)
+    }
+
     /// Add an editable schematic to the inspected page, in one undo step.
     pub fn art_add_fire_finder(
         &self,

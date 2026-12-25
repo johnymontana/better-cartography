@@ -2344,7 +2344,7 @@
           "format": "double"
         },
         "size_pt": {
-          "description": "A rectangle's `[w, h]`, in points.",
+          "description": "Size in points, or signed endpoint offsets for a line.",
           "type": [
             "array",
             "null"
@@ -2358,6 +2358,34 @@
         },
         "corner_pt": {
           "description": "A rectangle's corner radius, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "sides": {
+          "description": "Sides of a polygon, 3 to 256.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "points": {
+          "description": "Outer points of a star, 3 to 256.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "inner": {
+          "description": "Star inner radius as a fraction of the outer radius in (0,1).",
           "type": [
             "number",
             "null"
@@ -4579,6 +4607,121 @@
             "type": {
               "type": "string",
               "const": "rect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        },
+        {
+          "description": "Ellipse inscribed in a box of w × h points.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "ellipse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h"
+          ]
+        },
+        {
+          "description": "Polygon fitted to the box, with one vertex at the top.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "sides": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "type": {
+              "type": "string",
+              "const": "polygon"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "sides"
+          ]
+        },
+        {
+          "description": "Star fitted to the box. Inner is a fraction of the outer radius.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "points": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "inner": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "star"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "points",
+            "inner"
+          ]
+        },
+        {
+          "description": "Line from (0, 0) to the signed endpoint (w, h) in points.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "line"
             }
           },
           "additionalProperties": false,

@@ -529,9 +529,15 @@ fn style_source(p: &Project, id: ArtId) -> Result<crate::art::Appearance, String
     let node = editable(p, id)?;
     if !matches!(
         node.kind,
-        ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Image { .. }
+        ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
+            | ArtKind::Rect { .. }
+            | ArtKind::Path { .. }
+            | ArtKind::Image { .. }
     ) {
-        return Err("Choose a rectangle, path or image as the graphic style source.".into());
+        return Err("Choose a shape, path or image as the graphic style source.".into());
     }
     Ok(node.appearance.clone())
 }

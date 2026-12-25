@@ -553,6 +553,13 @@ pub fn shape_paths(kind: &super::ArtKind) -> Option<(std::borrow::Cow<'_, [Subpa
             subpaths,
             fill_rule,
         } => Some((std::borrow::Cow::Borrowed(subpaths), *fill_rule)),
+        super::ArtKind::Ellipse { .. }
+        | super::ArtKind::Polygon { .. }
+        | super::ArtKind::Star { .. }
+        | super::ArtKind::Line { .. } => Some((
+            std::borrow::Cow::Owned(vec![super::shape::outline(kind)]),
+            FillRule::Nonzero,
+        )),
         super::ArtKind::Rect { w, h, corner } => Some((
             std::borrow::Cow::Owned(vec![boolean::rect_subpath(*w, *h, *corner)]),
             FillRule::Nonzero,
