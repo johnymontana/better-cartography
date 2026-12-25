@@ -71,6 +71,51 @@ appendix (`carto_testkit::pdfx`, over `qpdf --json`), run by the tests on synthe
 and on any file with `cargo run -p carto-testkit --features pdfx --example pdfx_check -- x.pdf`.
 Passing it is not a PDF/X conformance claim. Print-shop qualification (#381) stays open.
 
+### Independent report workflow
+
+On the licensed Mac, use pdfToolbox CLI 15 or later and a reviewed, check-only PDF/X-4
+profile exported as a `.kfpx`. Install qpdf to check the inputs. Pin the exact executable
+and profile with `shasum -a 256` and record the complete trimmed output of
+`pdfToolbox --version` in a private JSON file. Use the profile's stable error trigger IDs
+or unique custom check IDs for a missing output intent, a TrimBox outside the BleedBox
+and a missing embedded font respectively. Review the three IDs against the profile before
+running. Never derive them from the output being graded.
+
+```json
+{
+  "version": "<exact version output>",
+  "binary_sha256": "<executable sha256>",
+  "profile_sha256": "<profile sha256>",
+  "error_ids": {
+    "X4-07": "<output intent ID>",
+    "X4-08": "<page box ID>",
+    "X4-09": "<embedding ID>"
+  }
+}
+```
+
+```sh
+scripts/validate-pdfx.sh --tool "$PDFTOOLBOX" --profile "$CHECK_PDFX4" \
+  --lock "$PDFX_LOCK" --out "$HOME/pdfx-review-$(date +%s)"
+```
+
+The default input is `testdata/m5/pdfx/*.pdf` when that directory exists. Otherwise the
+script generates the corpus in the new private output directory. It uses the production
+writer's A4 spot, transparency, embedded type and layer recipe in `pdfx_tests.rs` with
+3 mm bleed, compressed and uncompressed. Three same-length mutations each fail just one
+internal clause. To inspect these inputs first, use `--generate-only NEW_DIRECTORY`, then
+`--corpus DIRECTORY` on the independent run. Keep generated PDFs outside the committed seed
+pack. They embed Mac profiles and fonts.
+
+Exit 0 requires two clean reports and all three matching negative controls. Exit 1 means
+a mismatch. Exit 2 means unqualified, including generation alone, missing tools, failed
+licensing, changed pins and missing reports. Inspect `index.json` for input and report
+hashes, the pins, return codes and error IDs. Retain the original reports privately.
+The [JSON v2 reports](https://help.callassoftware.com/m/pdftoolbox/l/1799213-json-report-similar-to-xml-report)
+can contain license information and paths. Check any shared evidence for private data.
+See the [report options](https://help.callassoftware.com/m/pdftoolbox/l/660095-creating-a-report-using-profiles)
+and [profile return codes](https://help.callassoftware.com/m/pdftoolbox/l/658832-results-return-codes-error-codes-and-reason-codes).
+
 ## Alternatives considered
 
 - PDF/X-1a or PDF/X-3 — flatten transparency and drop optional content; the maps rely on both.
