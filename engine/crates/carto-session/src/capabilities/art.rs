@@ -369,8 +369,16 @@ pub(super) const ROWS: &[Capability] = &[
             "page_north_arrow_rows_refuse_bad_links_and_values_without_a_change",
         ],
         bindings: Bindings {
-            session: &["Session.remove_art", "Session.remove_art_with"],
-            ffi: &["Engine.art_remove", "Engine.art_remove_with"],
+            session: &[
+                "Session.remove_art",
+                "Session.remove_art_with",
+                "Session.art_clipboard_cut",
+            ],
+            ffi: &[
+                "Engine.art_remove",
+                "Engine.art_remove_with",
+                "Engine.art_clipboard_cut",
+            ],
             cli: &["art remove"],
             native: &["LayoutWorkspaceModel.deleteSelection"],
         },

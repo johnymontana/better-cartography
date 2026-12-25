@@ -61,7 +61,7 @@ pub(crate) struct AddLocator {
 
 /// The id of the layer `name_or_id` names: an id, or a name only one
 /// layer has.
-fn resolve_layer(s: &Session, name_or_id: &str) -> Result<String> {
+pub(crate) fn resolve_layer(s: &Session, name_or_id: &str) -> Result<String> {
     let layers = s.list_layers();
     let wanted = name_or_id.trim();
     if let Some(l) = layers.iter().find(|l| l.id == wanted) {

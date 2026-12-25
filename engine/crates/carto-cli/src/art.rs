@@ -579,6 +579,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             ..
         } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
+        ArtKind::SymbolInstance { symbol, .. } => format!("symbol {symbol}"),
         ArtKind::Legend { .. } => crate::page_legend::geometry(&node.kind),
         ArtKind::NorthArrow { .. } => crate::page_north_arrow::geometry(&node.kind),
     };

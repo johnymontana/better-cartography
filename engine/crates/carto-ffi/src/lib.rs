@@ -3633,6 +3633,9 @@ mod color;
 mod art_appearance;
 // Drop shadows and blurs (#885).
 mod art_effect;
+// Editable artwork clipboard (#908).
+mod art_clipboard;
+pub use art_clipboard::ArtworkPasteboardItem;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
 

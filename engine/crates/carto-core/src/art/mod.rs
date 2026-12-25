@@ -75,8 +75,10 @@ pub mod stroke_detail;
 pub mod surface_paint;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
+pub mod clipboard;
 pub mod effects;
 pub mod frame;
+pub mod symbols;
 // Graticules and projected grids of a map frame (#872).
 pub mod frame_grid;
 pub mod frame_overrides;
@@ -192,6 +194,10 @@ macro_rules! uuid_id {
     };
 }
 
+uuid_id!(
+    /// Stable identity of a symbol or graphic style in the document library.
+    DefinitionId
+);
 uuid_id!(
     /// A page's stable identity.
     PageId
@@ -333,6 +339,24 @@ pub struct Page {
     pub items: Vec<ArtNode>,
 }
 
+/// A historical source, never a live link. The snapshot identifies the
+/// reviewed rendering. A feature's key is its table feature id, shared by
+/// its marks and labels. The outer group's frame binding applies only while
+/// it and the frame are siblings, so either can be detached by regrouping.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrozenSource {
+    pub layer: crate::LayerId,
+    pub snapshot: String,
+    pub key: String,
+    pub frame: ArtId,
+    #[serde(default)]
+    pub bound: bool,
+    /// Captured once on each layer group, independent of a later refresh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<String>,
+}
+
 /// One artwork object on a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -348,6 +372,11 @@ pub struct ArtNode {
     /// documentation).
     pub transform: [f64; 6],
     pub appearance: Appearance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Box<FrozenSource>>,
+    /// Materialised appearance follows this shared style until detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphic_style: Option<DefinitionId>,
     pub kind: ArtKind,
 }
 
@@ -355,6 +384,14 @@ pub struct ArtNode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ArtKind {
+    /// A reference in the document library. The checked local bounds let
+    /// hit testing and transforms work without duplicating the definition.
+    SymbolInstance {
+        symbol: DefinitionId,
+        #[serde(default)]
+        overrides: symbols::InstanceOverrides,
+        bounds_pt: [f64; 4],
+    },
     /// A rectangle spanning `(0, 0)–(w, h)` in the node's space, its corners
     /// rounded by `corner` points.
     Rect {
@@ -1024,7 +1061,13 @@ impl ArtNode {
     }
 
     pub(crate) fn required_reader(&self) -> u32 {
+        if self.graphic_style.is_some() || matches!(self.kind, ArtKind::SymbolInstance { .. }) {
+            return crate::project::LIBRARY_SCHEMA_VERSION;
+        }
         let mut own = self.appearance.required_reader();
+        if self.provenance.is_some() {
+            own = own.max(crate::project::FREEZE_SCHEMA_VERSION);
+        }
         if matches!(&self.kind, ArtKind::Image { link: Some(_), .. }) {
             own = own.max(crate::project::LINKED_IMAGE_SCHEMA_VERSION);
         }
@@ -1048,6 +1091,8 @@ impl ArtNode {
             locked: false,
             transform: IDENTITY,
             appearance: Appearance::none(),
+            provenance: None,
+            graphic_style: None,
             kind,
         }
     }
@@ -1060,6 +1105,19 @@ impl ArtNode {
     /// [`ArtField::Transform`].
     pub fn validate(&self) -> Result<(), ArtError> {
         check_name("artwork", &self.name)?;
+        if let Some(source) = &self.provenance
+            && (source.snapshot.len() != 64
+                || !source.snapshot.bytes().all(|b| b.is_ascii_hexdigit())
+                || source.key.is_empty()
+                || source.key.len() > 256
+                || source.credits.iter().map(String::len).sum::<usize>() > 65536
+                || (source.bound && !matches!(self.kind, ArtKind::Group { .. })))
+        {
+            return Err(ArtError::new(
+                ArtField::Items,
+                "invalid frozen artwork provenance",
+            ));
+        }
         let name = &self.name;
         check_transform(name, &self.transform)?;
         let context = |e: ArtError| ArtError {
@@ -1151,9 +1209,10 @@ impl ArtNode {
                 None => group::bounds(children, t),
             },
             ArtKind::Attribution { anchor, .. } => transformed_box(t, attribution::bounds(*anchor)),
-            ArtKind::ScaleBar { .. } | ArtKind::Legend { .. } | ArtKind::NorthArrow { .. } => {
-                transformed_box(t, self.kind.local_bounds())
-            }
+            ArtKind::SymbolInstance { .. }
+            | ArtKind::ScaleBar { .. }
+            | ArtKind::Legend { .. }
+            | ArtKind::NorthArrow { .. } => transformed_box(t, self.kind.local_bounds()),
         };
         for slot in self
             .appearance
@@ -1244,6 +1303,7 @@ impl ArtKind {
             ArtKind::ScaleBar { .. } => "scale_bar",
             ArtKind::NorthArrow { .. } => "north_arrow",
             ArtKind::Legend { .. } => "legend",
+            ArtKind::SymbolInstance { .. } => "symbol_instance",
         }
     }
 
@@ -1259,12 +1319,23 @@ impl ArtKind {
             ArtKind::Image { .. } => "image",
             ArtKind::ScaleBar { .. } => "scale bar",
             ArtKind::NorthArrow { .. } => "north arrow",
+            ArtKind::SymbolInstance { .. } => "symbol instance",
             ArtKind::Legend { .. } => "legend",
         }
     }
 
     pub fn validate(&self) -> Result<(), ArtError> {
         match self {
+            ArtKind::SymbolInstance {
+                bounds_pt: [l, t, r, b],
+                ..
+            } => {
+                if [*l, *t, *r, *b].iter().all(|n| n.is_finite()) && l <= r && t <= b {
+                    Ok(())
+                } else {
+                    Err(ArtError::new(ArtField::Transform, "Invalid symbol bounds"))
+                }
+            }
             ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
             ArtKind::Path { subpaths, .. } => path::validate_subpaths(subpaths),
             ArtKind::Text {
@@ -1401,7 +1472,7 @@ impl ArtKind {
             }
             // An attribution block is point text (#884).
             ArtKind::Attribution { .. } => attribution::check_appearance(appearance),
-            ArtKind::Group { .. } => {
+            ArtKind::Group { .. } | ArtKind::SymbolInstance { .. } => {
                 let field = match (appearance.fill_paint(), appearance.stroke()) {
                     (None, None) => return Ok(()),
                     (Some(_), _) => ArtField::Fill,
@@ -1437,6 +1508,7 @@ impl ArtKind {
             } => furniture::bounds(*length_hint_pt, label_format),
             ArtKind::NorthArrow { size_pt, .. } => north_arrow::bounds(*size_pt),
             ArtKind::Legend { .. } => legend::bounds(),
+            ArtKind::SymbolInstance { bounds_pt, .. } => *bounds_pt,
         }
     }
 
@@ -1548,7 +1620,7 @@ impl ArtKind {
             ArtKind::ScaleBar { .. } => Vec::new(),
             // Its entries take the project's layers and the shaper:
             // `carto_render::page::legend` draws it.
-            ArtKind::Legend { .. } => Vec::new(),
+            ArtKind::Legend { .. } | ArtKind::SymbolInstance { .. } => Vec::new(),
             // Its direction takes the linked frame's convergence, which
             // needs PROJ: `carto_render::page::north_arrow` draws it.
             ArtKind::NorthArrow { .. } => Vec::new(),
@@ -1569,6 +1641,7 @@ impl ArtKind {
             | ArtKind::Frame { .. }
             | ArtKind::Group { .. }
             | ArtKind::Image { .. }
+            | ArtKind::SymbolInstance { .. }
             | ArtKind::Attribution { .. } => None,
         }
     }

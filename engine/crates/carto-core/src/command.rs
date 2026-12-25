@@ -3672,7 +3672,9 @@ mod art_appearance;
 pub use art_appearance::SetArtAppearance;
 // Groups of page artwork (#855): group, ungroup and move into or out of one.
 mod art_group;
-pub use art_group::{GroupArt, ReparentArt, UngroupArt};
+pub use art_group::{FreezeArt, GroupArt, ReparentArt, UngroupArt};
+mod art_clipboard;
+pub use art_clipboard::PasteArtwork;
 // Per-frame layer overrides (#859): one layer's visibility and labels in
 // one map frame, one exact, revertible step.
 mod frame_override;
@@ -3703,3 +3705,7 @@ pub use feature_override::SetFeatureOverride;
 // Keep, relink or reset a feature override a refresh held back (#883).
 mod feature_override_conflict;
 pub use feature_override_conflict::{ConflictResolution, ResolveFeatureOverrideConflict};
+
+// Reusable artwork and graphic styles (#890).
+mod library;
+pub use library::{EditLibrary, LibraryEdit, LibraryResult, library_users};

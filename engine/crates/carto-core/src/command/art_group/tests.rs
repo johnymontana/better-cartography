@@ -221,3 +221,89 @@ fn groups_nest_at_most_max_group_depth() {
     let json = p.to_json().unwrap();
     assert_eq!(Project::from_json(&json).unwrap(), p);
 }
+
+#[test]
+fn frozen_art_follows_only_the_box_and_undo_restores_binding_visibility_and_reader() {
+    use crate::art::{FrameView, FrozenSource};
+    use crate::command::{ArtPatch, SetArt};
+    let (mut p, page, ids) = project();
+    let frame = ids[0];
+    let layer = crate::LayerId::new();
+    p.art_mut(frame).unwrap().kind = ArtKind::Frame {
+        w: 200.,
+        h: 100.,
+        view: FrameView::fixed([0., 0.], 25000.),
+        clip: true,
+    };
+    let original = p.page(page).unwrap().clone();
+    let mut node = ArtNode::new(
+        "Frozen",
+        ArtKind::Group {
+            children: vec![rect("Source geometry", 0., 0.)],
+            clip: None,
+            mask: None,
+        },
+    );
+    node.provenance = Some(Box::new(FrozenSource {
+        frame,
+        layer,
+        snapshot: "0".repeat(64),
+        key: "group".into(),
+        bound: true,
+        credits: vec![],
+    }));
+    node.transform = p.art(frame).unwrap().transform;
+    let id = node.id;
+    let mut h = History::new();
+    h.execute(
+        &mut p,
+        Box::new(FreezeArt::new(frame, node.clone(), vec![layer])),
+    )
+    .unwrap();
+    assert_eq!(p.schema_version, 17);
+    assert_eq!(p.page(page).unwrap().items[1], node);
+    let ArtKind::Frame { view, .. } = &p.art(frame).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(view.overrides[&layer].visible, Some(false));
+    let (copy, remap) = p
+        .page(page)
+        .unwrap()
+        .duplicate_with_links("Copy".into())
+        .unwrap();
+    assert_eq!(
+        copy.art(remap[&id])
+            .unwrap()
+            .provenance
+            .as_ref()
+            .unwrap()
+            .frame,
+        remap[&frame]
+    );
+    let json = p.to_json().unwrap();
+    let reopened = Project::from_json(&json).unwrap();
+    assert_eq!(reopened, p);
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old["schema_version"] = 16.into();
+    assert!(Project::from_json(&old.to_string()).is_err());
+    let moved = [0., 1., -1., 0., 200., 100.];
+    h.execute(
+        &mut p,
+        Box::new(SetArt::new(
+            frame,
+            ArtPatch {
+                transform: Some(moved),
+                ..Default::default()
+            },
+        )),
+    )
+    .unwrap();
+    assert_eq!(p.art(id).unwrap().transform, moved);
+    h.undo(&mut p).unwrap();
+    assert_eq!(p.art(id).unwrap(), &node);
+    h.undo(&mut p).unwrap();
+    assert_eq!(p.page(page), Some(&original));
+    assert_eq!(p.schema_version, crate::BASE_SCHEMA_VERSION);
+    h.redo(&mut p).unwrap();
+    assert_eq!(p.art(id).unwrap(), &node);
+}

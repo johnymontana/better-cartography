@@ -25,6 +25,7 @@ mod art_offset_tests;
 mod art_clip;
 #[cfg(test)]
 mod art_clip_tests;
+mod art_clipboard;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
 #[cfg(test)]
@@ -57,6 +58,7 @@ mod art_select;
 #[cfg(test)]
 mod art_select_tests;
 // Editable SVG import (#907).
+mod art_freeze;
 mod art_svg;
 #[cfg(test)]
 mod art_svg_tests;
@@ -184,6 +186,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    art_clipboard::HANDLERS,
     fonts::HANDLERS,
     art_boolean::HANDLERS,
     art_offset::HANDLERS,
@@ -198,6 +201,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_effect::HANDLERS,
     art_mask::HANDLERS,
     art_svg::HANDLERS,
+    art_freeze::HANDLERS,
     page_frame_grid::HANDLERS,
     page_legend::HANDLERS,
     measurement::HANDLERS,

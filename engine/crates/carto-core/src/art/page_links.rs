@@ -140,6 +140,16 @@ impl Page {
         &self,
         name: String,
     ) -> Result<(Page, BTreeMap<ArtId, ArtId>), String> {
+        self.duplicate_with_targets(name, None)
+    }
+
+    /// A clipboard selection may reference a frame or path left on the
+    /// destination page. Only references inside the selection get new IDs.
+    pub(crate) fn duplicate_with_targets(
+        &self,
+        name: String,
+        destination: Option<&Page>,
+    ) -> Result<(Page, BTreeMap<ArtId, ArtId>), String> {
         let original: BTreeMap<_, _> = group::all_nodes(&self.items)
             .into_iter()
             .map(|n| (n.id, n))
@@ -148,6 +158,8 @@ impl Page {
             if let Some((kind, target)) = n.kind.page_link()
                 && !original
                     .get(&target)
+                    .copied()
+                    .or_else(|| destination?.art(target))
                     .is_some_and(|node| kind.accepts(&node.kind))
             {
                 return Err(format!(
@@ -159,8 +171,17 @@ impl Page {
         let ids = original.keys().map(|id| (*id, ArtId::new())).collect();
         fn rewrite(node: &mut ArtNode, ids: &BTreeMap<ArtId, ArtId>) {
             node.id = ids[&node.id];
-            if let Some(link) = node.kind.page_link_mut() {
-                *link = ids[link];
+            // A copied snapshot follows the copy of its frame, when present.
+            // Layer id, snapshot digest and source key remain historical.
+            if let Some(source) = &mut node.provenance
+                && let Some(frame) = ids.get(&source.frame)
+            {
+                source.frame = *frame;
+            }
+            if let Some(link) = node.kind.page_link_mut()
+                && let Some(replacement) = ids.get(link)
+            {
+                *link = *replacement;
             }
             if let ArtKind::Group {
                 children,

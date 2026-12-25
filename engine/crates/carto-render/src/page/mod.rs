@@ -188,7 +188,27 @@ pub fn compile_page_with(
     opts: &PageCompileOptions,
     scene: &SceneOptions,
 ) -> Result<DisplayList, PageCompileError> {
-    compile_page_observing(project, db, page, opts, scene, None)
+    compile_page_observing(project, db, page, opts, scene, None, None)
+}
+
+/// Draw selected roots alone, resolving path text and frame links against
+/// the whole source page. The roots already have page-space transforms.
+pub fn compile_selection_with(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    roots: &[ArtNode],
+    scene: &SceneOptions,
+) -> Result<DisplayList, PageCompileError> {
+    compile_page_observing(
+        project,
+        db,
+        page,
+        &PageCompileOptions::default(),
+        scene,
+        None,
+        Some(roots),
+    )
 }
 
 type ArtworkSpots = std::collections::BTreeMap<ArtId, Vec<carto_core::color::ColorValue>>;
@@ -214,6 +234,7 @@ pub fn artwork_spot_inks(
         &PageCompileOptions::default(),
         &scene,
         Some(&spots),
+        None,
     )?;
     Ok(spots.into_inner())
 }
@@ -225,6 +246,7 @@ fn compile_page_observing(
     opts: &PageCompileOptions,
     scene: &SceneOptions,
     spots: Option<&RefCell<ArtworkSpots>>,
+    roots: Option<&[ArtNode]>,
 ) -> Result<DisplayList, PageCompileError> {
     let page = project
         .page(page)
@@ -236,12 +258,26 @@ fn compile_page_observing(
         &scene.assets,
     ));
     let grid_labels = RefCell::new(Vec::new());
+    // The programmatic API also accepts projects built outside the reader.
+    // Check graph depth and expanded node limits before resolving references.
+    if !project.symbols.is_empty()
+        && let Some(first) = page.items.first()
+    {
+        project
+            .validate_library()
+            .map_err(|message| PageCompileError::Art {
+                id: first.id,
+                name: first.name.clone(),
+                field: "symbol",
+                message,
+            })?;
+    }
     let mut root = Group::named(page.name.clone());
     if opts.include_bleed && page.bleed_pt > 0.0 {
         let b = page.bleed_pt as f32;
         root.transform = [1.0, 0.0, 0.0, 1.0, b, b];
     }
-    for node in page.items.iter().filter(|n| n.visible) {
+    for node in roots.unwrap_or(&page.items).iter().filter(|n| n.visible) {
         // Each top-level node is checked whole, its children with it.
         validate(node)?;
         let context = Context {
@@ -310,7 +346,9 @@ fn compile_drawing(
     if !matches!(node.kind, ArtKind::Group { .. })
         && let Some(g) = &mut group
     {
-        context.colors.borrow_mut().manage(g, node);
+        if !matches!(node.kind, ArtKind::SymbolInstance { .. }) {
+            context.colors.borrow_mut().manage(g, node);
+        }
         if let Some(by_id) = context.spots {
             let inks = crate::pdf::drawn_spot_inks(g);
             if !inks.is_empty() {
@@ -329,6 +367,34 @@ fn compile_kind(
     warnings: &mut Vec<String>,
 ) -> Result<Option<Group>, PageCompileError> {
     Ok(match &node.kind {
+        ArtKind::SymbolInstance {
+            symbol, overrides, ..
+        } => {
+            let fail = |message| PageCompileError::Art {
+                id: node.id,
+                name: node.name.clone(),
+                field: "symbol",
+                message,
+            };
+            let source = context
+                .project
+                .symbol(*symbol)
+                .ok_or_else(|| fail("Missing definition.".into()))?;
+            let children = source.resolve(overrides, false).map_err(fail)?;
+            let mut resolved = node.clone();
+            resolved.kind = ArtKind::Group {
+                children,
+                clip: None,
+                mask: None,
+            };
+            // Child paints are already managed. Attribute any spot inks
+            // once to the placed instance instead of its shared children.
+            let local = Context {
+                spots: None,
+                ..*context
+            };
+            compile_kind(&resolved, parent, &local, warnings)?
+        }
         ArtKind::Frame { w, h, view, clip } => {
             let f = frame::FrameNode {
                 node,
