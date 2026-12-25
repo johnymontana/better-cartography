@@ -22,6 +22,10 @@ class M5Controls(unittest.TestCase):
             self.assertEqual(mock["script"][0], [{"tool": "read_skill", "arguments": {"id": "export"}}])
             self.assertEqual(mock["script"][1][0]["tool"], "switch_phase")
 
+    def test_label_pin_starts_with_the_style_skill(self):
+        mock = CHECKS["read"](ROOT / "evals/mocks/m5-proposal-pinned.mock.json")
+        self.assertEqual(mock["script"][0], [{"tool": "read_skill", "arguments": {"id": "style-labels"}}])
+
     def test_every_control_changes_exactly_one_real_operation(self):
         evals = ROOT / "evals"
         wrong = self.root / "wrong"
