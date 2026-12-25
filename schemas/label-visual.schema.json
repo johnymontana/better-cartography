@@ -465,6 +465,21 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "alternative_steps": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          }
+        },
+        "chosen_variant": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
