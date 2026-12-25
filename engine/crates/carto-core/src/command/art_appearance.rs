@@ -54,6 +54,10 @@ impl Command for SetArtAppearance {
                 "Detach the graphic style before changing this appearance.".into(),
             ));
         }
+        for paint in self.after.paints() {
+            crate::color::validate_stop_links(paint, &node.name, &project.swatches)
+                .map_err(CommandError::Other)?;
+        }
         if node.appearance != self.before {
             return Err(CommandError::Other(format!(
                 "the appearance of “{}” changed",

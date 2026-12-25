@@ -696,6 +696,28 @@ pub fn validate_swatches(swatches: &[Swatch]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn validate_stop_links(
+    paint: &crate::art::Paint,
+    name: &str,
+    swatches: &[Swatch],
+) -> Result<(), String> {
+    if let Some(g) = paint.gradient() {
+        for stop in &g.stops {
+            let Some(id) = stop.swatch else { continue };
+            if !swatches
+                .iter()
+                .any(|s| s.id == id && s.global && s.value == stop.color)
+            {
+                return Err(format!(
+                    "artwork “{}” has a gradient stop that no longer matches global swatch {id}",
+                    name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Check that every paint linked to a swatch names one of `swatches` that
 /// is global.
 pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String> {
@@ -705,20 +727,7 @@ pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String>
         .flat_map(|p| crate::art::group::all_nodes(&p.items))
     {
         for paint in node.appearance.paints() {
-            if let Some(g) = paint.gradient() {
-                for stop in &g.stops {
-                    let Some(id) = stop.swatch else { continue };
-                    if !swatches
-                        .iter()
-                        .any(|s| s.id == id && s.global && s.value == stop.color)
-                    {
-                        return Err(format!(
-                            "artwork “{}” has a gradient stop that no longer matches global swatch {id}",
-                            node.name
-                        ));
-                    }
-                }
-            }
+            validate_stop_links(paint, &node.name, swatches)?;
             let Some(id) = paint.swatch() else { continue };
             match swatches.iter().find(|s| s.id == id) {
                 Some(s) if s.global => {}
