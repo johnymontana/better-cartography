@@ -38,10 +38,14 @@ final class LayoutWorkspaceController {
     /// assistant's context names (#911).
     func activate() {
         model.clearError()
+        model.document.proof.show(in: model.document.windowForSheet)
         model.isShown = true
     }
 
     /// Leaving the workspace: nothing to stop; the page state is the
     /// engine's. No page is active elsewhere (#911).
-    func deactivate() { model.isShown = false }
+    func deactivate() {
+        model.document.proof.hide()
+        model.isShown = false
+    }
 }

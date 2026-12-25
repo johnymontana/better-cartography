@@ -1122,6 +1122,11 @@
           "description": "A raster or vector tile source's own attribution.",
           "type": "string",
           "const": "tile_source"
+        },
+        {
+          "description": "The saved credit of frozen artwork.",
+          "type": "string",
+          "const": "frozen"
         }
       ]
     },
@@ -5024,6 +5029,11 @@
       },
       "additionalProperties": false
     },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
     "FontSpec": {
       "description": "The requested face and size of a text node.",
       "type": "object",
@@ -5294,11 +5304,6 @@
         "decimal_degrees",
         "dms"
       ]
-    },
-    "Color": {
-      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
-      "type": "string",
-      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "GridInterval": {
       "description": "How far apart a grid's lines are: chosen from what the frame shows\n(`\"auto\"`, 3 to 12 lines an axis where the frame's aspect allows), or a\nfixed value (`{\"value\": 30}`): degrees for a graticule, grid-CRS units\nfor a projected grid.",
