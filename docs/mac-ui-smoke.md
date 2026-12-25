@@ -30,6 +30,11 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
+Reopening rebuilds both relief surfaces. Each checked render and export has a
+five-minute deadline. While waiting for a frame, the test logs the terrain state,
+label count and number of settled draws every 15 seconds. A preview, a stale
+frame or a timeout fails the check.
+
 Download `mac-ui-smoke-<run>-<attempt>` from the run for up to three days.
 AppKit content captures can omit Metal surfaces. The separate `*-metal.png` files are
 read directly from this app's settled drawables before presentation. The artifact also
