@@ -66,6 +66,7 @@ enum MainMenu {
         m.addItem(withTitle: "Add Tile Layer…", action: #selector(MapDocument.addTileLayer(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add from URL…", action: #selector(MapDocument.addRasterURL(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Import Symbol…", action: #selector(MapDocument.importSymbol(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Import Editable SVG…", action: #selector(MapWindowController.importEditableSVG(_:)), keyEquivalent: "")
         // #874: ⇧⌘P is Place… while the Layout workspace is shown and Map ›
         // Projection… on the map; each is disabled where the other applies.
         m.addItem(withTitle: "Linked Images…", action: #selector(MapWindowController.manageLinkedImages(_:)), keyEquivalent: "")

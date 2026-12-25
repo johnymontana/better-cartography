@@ -1,6 +1,19 @@
-//! Editable SVG import (#907): an SVG file's paths and groups become art
-//! nodes on a page (`ArtKind::Path` and `ArtKind::Group`), with a report of
-//! what was imported as it is, what was simplified and what was left out.
+//! Editable SVG import (#907, #909) produces one page group and a
+//! per-element compatibility report. File → Import Editable SVG… reviews
+//! a prepared import before committing it. File → Import Symbol… stores
+//! an asset for use by a style.
+//!
+//! # Supported subset
+//!
+//! | SVG input | Result and limits |
+//! | --- | --- |
+//! | Paths, shapes, groups and transforms | Editable cubic paths with fill rules and stroke slots. Gradient paints use a reported average. |
+//! | `text`, `tspan` | Editable point text with UTF-8 runs for named family, weight, italic, size, tracking and solid fill. Absolute chunks become separate nodes. Missing fonts retain the request with a warning. Complex character placement and paint can be approximate. |
+//! | `textPath` on a local shape | Editable path text on a fresh unpainted baseline, with start offset. Mixed path styles use the first style and produce a warning. |
+//! | `clipPath` | One shape becomes a clip. Multiple plain shapes form an alpha mask so overlapping shapes still form a union. Chained clips and a multi-shape clip with another mask are reported. |
+//! | `mask` | Luminance or alpha group with editable children. A finite region clips the mask. Includes the writer's alpha-to-white matrix. Chained masks and other filter effects are reported. |
+//! | `pattern` | A full PNG tile or plain solid-filled vector paths become a managed tile with editable page scale, origin and rotation. Unsupported content or shear uses the reported average. Vector tiles share the 16 megapixel decoding budget with images. |
+//! | `image` | Embedded 8-bit PNG and JPEG data become managed, croppable images. Links require explicit embedding by the user. Nested SVG, other formats and bad pixel data are skipped. |
 //!
 //! # Reading the file
 //!
@@ -22,16 +35,17 @@
 //!    referenced element's size memoized. It reports every `href` and
 //!    `url()` that is not a fragment (`#…`) or a `data:` URL as an external
 //!    reference that is never resolved, and scripts, `on…` handlers,
-//!    `foreignObject`, animation, text and images as skipped.
+//!    `foreignObject` and animation as skipped. Text bytes cost eight
+//!    expansion units. An image costs 1,024 units plus one per 64 bytes.
 //! 5. Each element without an `id` is given one (`bc-import-<n>`) in a copy
 //!    of the text, which is parsed again, so every path and group usvg
 //!    returns can be traced to its element, tag and line for the report.
-//! 6. usvg converts that tree (`Tree::from_xmltree`) with no fonts, no
-//!    resources directory and an image resolver that resolves nothing, on a
-//!    thread of its own with a large stack (its conversion recurses).
+//! 6. usvg converts the tree with local system fonts and no resource
+//!    directory, on a worker with a bounded stack. Only PNG and JPEG data
+//!    URLs reach the raster decoder. The import budgets 16,777,216 source
+//!    pixels in total and 1 MiB per generated SVG tile.
 //!
-//! Nothing in this module opens a socket or reads any file but the one
-//! given.
+//! No link or stylesheet in the SVG can open a file or socket.
 //!
 //! # The art tree
 //!
@@ -45,8 +59,11 @@
 //! `convert` has the mapping of paint, clips, masks, filters and opacity.
 //!
 //! [`Session::import_svg`] inserts the whole tree with one `AddArt`: one
-//! undo step, and a refused import changes nothing.
+//! undo step, and a refused import changes nothing. Staged bytes attach
+//! only after successful admission. Undo retains them for Redo in memory
+//! and removes unreferenced imported assets from subsequent saves.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use carto_core::art::{
@@ -103,7 +120,7 @@ pub struct SvgImportSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SvgStatus {
-    /// Imported as an editable path or group that draws as the SVG does.
+    /// Imported as editable artwork using the supported SVG subset.
     Editable,
     /// Imported, but drawn differently: the message says how (a gradient in
     /// its average colour, an opacity moved onto the paths' slots, a clip or
@@ -124,12 +141,9 @@ pub struct SvgReportEntry {
     /// The 1-based line of the element's start tag, when known.
     pub line: Option<u32>,
     pub status: SvgStatus,
-    /// What the entry is about: `path`, `group` or `clipping_group` for what
-    /// was imported; `gradient`, `pattern`, `mask`, `clip_path`, `filter`,
-    /// `group_opacity`, `stroke_dash_offset`, `stroke_miter_limit`,
-    /// `stroke_miter_clip`, `stroke_dash`, `degenerate_subpath`,
-    /// `out_of_range`, `script`, `event_handler`, `foreign_object`,
-    /// `animation`, `text`, `image` or `truncated` for what was not.
+    /// Feature or diagnostic code, such as `text`, `missing_font`,
+    /// `masked_group`, `clip_path`, `pattern` or `image`. Status indicates
+    /// whether the feature was editable, partial or skipped.
     pub code: String,
     pub message: String,
     /// The issue that will import it, when one is planned.
@@ -170,7 +184,7 @@ pub struct SvgImportReport {
     pub view_box: Option<[f64; 4]>,
     /// The unit of the root's `width` (`px` when it has none or no width).
     pub unit: String,
-    /// The paths and groups imported, each `editable` or `partial`.
+    /// The artwork imported, each entry `editable` or `partial`.
     pub supported: Vec<SvgReportEntry>,
     /// What was imported differently (`partial`) or not at all (`skipped`).
     pub unsupported: Vec<SvgReportEntry>,
@@ -197,6 +211,7 @@ pub struct SvgImportResult {
 #[derive(Debug, Clone)]
 pub struct PreparedSvg {
     node: ArtNode,
+    assets: BTreeMap<String, Vec<u8>>,
     report: SvgImportReport,
     index: Option<usize>,
 }
@@ -247,11 +262,21 @@ fn read_file(path: &str) -> Result<(String, Vec<u8>), SessionError> {
         return Err(problem("/path", "range", "an SVG's path must be absolute"));
     }
     let io = |e: std::io::Error| problem("/path", "io", format!("reading {path}: {e}"));
-    let size = std::fs::metadata(file).map_err(io)?.len();
+    let metadata = std::fs::metadata(file).map_err(io)?;
+    if !metadata.is_file() {
+        return Err(problem("/path", "io", "Choose a regular SVG file."));
+    }
+    let size = metadata.len();
     if size > MAX_SVG_BYTES as u64 {
         return Err(too_big(path, size));
     }
-    let bytes = std::fs::read(file).map_err(io)?;
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(size as usize);
+    std::fs::File::open(file)
+        .map_err(io)?
+        .take(MAX_SVG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
     let name = file
         .file_name()
         .and_then(|n| n.to_str())
@@ -315,7 +340,7 @@ impl PreparedSvg {
                 format!("at_pt must be two finite numbers within ±{MAX_ART_EXTENT_PT} pt"),
             ));
         }
-        let (node, mut report) = convert::import(bytes, &name, at).map_err(|e| {
+        let (node, mut report, assets) = convert::import(bytes, &name, at).map_err(|e| {
             problem(
                 if e.at_name { "/name" } else { "/path" },
                 e.code,
@@ -326,6 +351,7 @@ impl PreparedSvg {
         report.sha256 = sha256_hex(bytes);
         Ok(PreparedSvg {
             node,
+            assets,
             report,
             index: spec.index,
         })
@@ -418,7 +444,7 @@ impl Session {
                 "/path",
                 "unsupported",
                 format!(
-                    "{} has no path or group that can be imported; its report lists what it holds",
+                    "{} has no artwork that can be imported. See the compatibility report.",
                     prepared.report.file_name
                 ),
             ));
@@ -455,11 +481,26 @@ impl Session {
             node: prepared.node,
             index: prepared.index,
         };
+        // Resolve names against the *current* package. These cheap clones
+        // own staged bytes only, never write through to the package, and are
+        // dropped if any check or history admission fails.
+        let mut assets = self.assets.clone();
+        if !prepared.assets.is_empty() {
+            let mut names = BTreeMap::new();
+            for (name, bytes) in prepared.assets {
+                let installed = assets
+                    .embed_artwork_asset(&name, bytes)
+                    .map_err(|e| problem("/path", "asset", e.to_string()))?;
+                names.insert(name, installed);
+            }
+            bind_assets(&mut command.node, &names);
+        }
         // SVG bytes and item count cannot predict the size of expanded paths.
         // Check the actual destination at insertion, even for a prepared import.
         // The candidate is dropped before we touch history or notify observers.
         let mut candidate = self.project.clone();
         command.apply(&mut candidate)?;
+        crate::art::image_links::check_package_images(&candidate, &assets)?;
         if !crate::package_io::fits_after_import(candidate)? {
             return Err(problem(
                 "/path",
@@ -468,10 +509,37 @@ impl Session {
             ));
         }
         self.execute_art_command(Box::new(command))?;
+        self.assets = assets;
         Ok(SvgImportResult {
             page_id: page,
             art_id: id,
             report: prepared.report,
         })
+    }
+}
+
+fn bind_assets(node: &mut ArtNode, names: &BTreeMap<String, String>) {
+    use carto_core::art::{Paint, surface_paint::SurfacePaint};
+    match &mut node.kind {
+        ArtKind::Group { children, .. } => {
+            for child in children {
+                bind_assets(child, names);
+            }
+        }
+        ArtKind::Image { asset, .. } => *asset = names[asset].clone(),
+        _ => {}
+    }
+    let slots = node
+        .appearance
+        .slots()
+        .iter()
+        .filter_map(|slot| {
+            let mut pattern = slot.paint.pattern()?.clone();
+            pattern.asset = names[&pattern.asset].clone();
+            Some((slot.id, Paint::from_surface(SurfacePaint::Pattern(pattern))))
+        })
+        .collect::<Vec<_>>();
+    for (id, paint) in slots {
+        node.appearance.set_slot_paint(id, paint);
     }
 }

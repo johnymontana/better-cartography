@@ -1,0 +1,1 @@
+In Layout, choose File → Import Editable SVG… to review an SVG’s compatibility and import text, paths, masks, simple patterns and embedded images as editable artwork in one undo step. External links remain unopened.

@@ -17,6 +17,7 @@ final class LayoutWorkspaceModel {
     var appearanceGestureGeneration = 0
     var artworkDialog: LayoutArtworkDialog?
     @ObservationIgnored var clipboardTask: Task<Bool, Never>?
+    @ObservationIgnored var svgImportTask: Task<Bool, Never>?
     let document: MapDocument
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).

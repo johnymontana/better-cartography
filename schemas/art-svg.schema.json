@@ -106,7 +106,7 @@
           "type": "string"
         },
         "supported": {
-          "description": "The paths and groups imported, each `editable` or `partial`.",
+          "description": "The artwork imported, each entry `editable` or `partial`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SvgReportEntry"
@@ -179,7 +179,7 @@
           "$ref": "#/$defs/SvgStatus"
         },
         "code": {
-          "description": "What the entry is about: `path`, `group` or `clipping_group` for what\nwas imported; `gradient`, `pattern`, `mask`, `clip_path`, `filter`,\n`group_opacity`, `stroke_dash_offset`, `stroke_miter_limit`,\n`stroke_miter_clip`, `stroke_dash`, `degenerate_subpath`,\n`out_of_range`, `script`, `event_handler`, `foreign_object`,\n`animation`, `text`, `image` or `truncated` for what was not.",
+          "description": "Feature or diagnostic code, such as `text`, `missing_font`,\n`masked_group`, `clip_path`, `pattern` or `image`. Status indicates\nwhether the feature was editable, partial or skipped.",
           "type": "string"
         },
         "message": {
@@ -211,7 +211,7 @@
       "description": "How an element came through the import.",
       "oneOf": [
         {
-          "description": "Imported as an editable path or group that draws as the SVG does.",
+          "description": "Imported as editable artwork using the supported SVG subset.",
           "type": "string",
           "const": "editable"
         },

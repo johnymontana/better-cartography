@@ -84,6 +84,57 @@ struct LayoutSelectionTests {
         if commit { step(f) { _ = f.model.commitDrag() } }
     }
 
+    @Test func reviewedSVGCanBeCancelledAndAppliedWithoutRereadingTheFile() async throws {
+        let f = try fixture("svg-review")
+        defer { f.document.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".svg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">
+              <text id="title" x="2" y="18" font-family="Helvetica">Atlas</text>
+              <image href="https://example.invalid/map" width="10" height="10"/>
+            </svg>
+            """
+        try Data(svg.utf8).write(to: file)
+        let origin = try #require(f.model.gestureOrigin())
+        let cancel = f.model.importSVG(file, origin: origin) { report in
+            #expect(report.supported.contains { $0.tag == "text" })
+            #expect(report.externalRefs.count == 1)
+            return false
+        }
+        let declined = await cancel?.value
+        #expect(declined == false)
+        #expect(f.document.engine.revision() == origin.revision)
+        #expect(f.model.pageItems.isEmpty)
+
+        let apply = f.model.importSVG(file, origin: origin) { _ in
+            try? Data("no longer an SVG".utf8).write(to: file)
+            return true
+        }
+        f.manager.beginUndoGrouping()
+        let applied = await apply?.value
+        f.manager.endUndoGrouping()
+        #expect(applied == true)
+        #expect(f.model.selection.items.count == 1)
+        let records = try f.document.engine.artList(pageId: f.page.id)
+        #expect(records.contains("Atlas"))
+        f.manager.undo()
+        #expect(f.model.pageItems.isEmpty)
+        f.manager.redo()
+        #expect(!f.model.pageItems.isEmpty)
+
+        try Data(svg.utf8).write(to: file)
+        let current = try #require(f.model.gestureOrigin())
+        let count = f.model.pageItems.count
+        let stale = f.model.importSVG(file, origin: current) { _ in
+            _ = try? self.rect(f, "Added while reviewing", at: [40, 60], size: [20, 20])
+            return true
+        }
+        let changed = await stale?.value
+        #expect(changed == false)
+        #expect(f.model.pageItems.count == count + 1)
+    }
+
     // MARK: Selection
 
     @Test func aClickSelectsTheTopmostItemAndShiftTogglesIt() throws {
