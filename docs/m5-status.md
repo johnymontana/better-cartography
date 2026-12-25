@@ -1,10 +1,11 @@
 # M5 Illustration and layout — execution status
 
-**2026-11-01 checkpoint: M5 is the active milestone.** On 2026-10-25 the owner re-sliced
+**2026-12-25 checkpoint · M5 is the active milestone.** On 2026-10-25 the owner re-sliced
 [milestone 6](https://github.com/johnymontana/better-cartography/milestone/6) into 79
 "A tester can …" issues, #837–#915, labelled `m5-slice`; the original M5 issues are their
-parents, labelled `type:epic`, and the loop picks slices only. On 2026-11-01 (main
-`529515c4`) **47 slices are merged and 32 are open.** The plan and the owner's decisions
+parents, labelled `type:epic`, and the loop picks slices only. At `7fc18747`, **64 slices are closed
+and 15 remain open**. The open count includes #913, implemented in #1025 with a second-account
+offline test still outstanding. The plan and the owner's decisions
 D-1 to D-8 are recorded on the acceptance epic
 [#68](https://github.com/johnymontana/better-cartography/issues/68). Read
 [AGENTS.md](../AGENTS.md) and [the M1 handoff](m1-status.md) first; the coordinate contract
@@ -13,7 +14,7 @@ is [ADR 0015](adr/0015-page-and-artwork-coordinates.md).
 M3.1 and M4 are implemented and wait only for their owner acceptance epics #50 and #58
 ([M3.1](m3.1-status.md), [M4](m4-status.md)). After M5 come M5.1 Studio production,
 M3.5 Terrain v2, M5.5, M6 and M7. Milestone 18, "Map 1 - Fire tower viewshed reference
-map" (27 open issues on 2026-11-01), exists; the owner has not placed it in the sequence.
+map" (23 open tasks and their parent at this checkpoint), exists; the owner has not placed it in the sequence.
 
 ## Owner decisions (2026-10-25, on #68)
 
@@ -28,19 +29,19 @@ map" (27 open issues on 2026-11-01), exists; the owner has not placed it in the 
 | D-7 | The Layout workspace is off by default in Release builds until #849; since #849 merged it is on unless the tester turns off Settings › Show Layout workspace (always on in Debug). |
 | D-8 | Four implementer lanes when more than 140 GB is free (superseded by the scheduler's control file, below). |
 
-## What has merged (47 slices)
+## Closed slices (64)
 
 | Area | Slices |
 |---|---|
-| Pages and the Layout workspace | #837 #838 #839 #841 #843 #846 #849 #855 |
-| Map frames | #844 #847 #850 #852 #859 #895 |
-| Map furniture | #853 scale bar, #856 legend, #865 north arrow, #872 graticules and grids, #884 attribution block |
-| Vector artwork | #842 #858 #861 #866 #873 #879 #889 #907 |
-| Text and fonts | #845 #851 #862 #867 |
+| Pages and the Layout workspace | #837 #838 #839 #841 #843 #846 #849 #855, #869 guides and snapping, #878 page management |
+| Map frames | #844 #847 #850 #852 #859 #895, #898 rotated GeoTIFF |
+| Map furniture | #853 scale bar, #856 legend, #865 north arrow, #872 graticules and grids, #884 attribution block, #881 grid labels, #886 legend overrides |
+| Vector artwork | #842 #858 #861 #866 #873 #879 #889 #907, #877 gradients and patterns, #894 advanced strokes |
+| Text and fonts | #845 #851 #862 #867, #864 text editing, #870 typography inspector |
 | Colour | #854 CMYK and spot fills, #860 document colour profiles |
-| Masks, effects and images | #874 placed images, #882 opacity and luminance masks, #885 drop shadow and blur |
-| Source-linked edits | #876 feature overrides, #883 refresh with override conflicts |
-| Export | #840 page PNG/SVG, #848 PDF, #857 PDF text, #863 multipage PDF with layers, #868 process and Separation colour, #875 transparency, gradients and patterns, #899 PDF/X-4 output intent and page boxes, #901 the app's page export sheet |
+| Masks, effects and images | #874 placed images, #882 opacity and luminance masks, #885 drop shadow and blur, #891 glows and inner shadow, #897 knockouts |
+| Source-linked edits | #876 feature overrides, #883 refresh with override conflicts, #902 representation geometry, #904 direct anchors |
+| Export | #840 page PNG/SVG, #848 PDF, #857 PDF text, #863 multipage PDF with layers, #868 process and Separation colour, #875 transparency, gradients and patterns, #899 PDF/X-4 output intent and page boxes, #901 the app's page export sheet, #893 preflight, #896 native findings and remedies, #900 PDF compositing, #903 reviewed export |
 | Assistant | #911 page and selection context grounded in object IDs |
 
 Each merged slice has a `changelog.d/` entry; the issue and its pull request carry the click
@@ -48,33 +49,16 @@ path.
 
 ## What remains
 
-### Open slices (32)
+### Open slices (15)
 
 | Issue | Slice |
 |---|---|
-| #864 | A tester can click with the text tool, type a title and edit it on the page, including IME |
-| #869 | A tester can drag guides from the rulers and snap items to guides, grid and other items |
-| #870 | A tester can format selected text in a typography inspector and apply named styles |
 | #871 | A tester can draw rectangles, ellipses, polygons, stars and lines with shape tools |
-| #877 | A tester can edit linear and radial gradients and pattern fills in the appearance inspector |
-| #878 | A tester can duplicate, reorder and delete pages without breaking frame links |
 | #880 | A tester can manage document swatches including spots and update every use at once |
-| #881 | A tester can label grid and graticule lines at the frame edges |
-| #886 | A tester can rename, reorder and hide legend entries and keep those edits through style changes |
 | #887 | A tester can see the main frame's live footprint on the locator frame |
 | #888 | A tester can turn on Proof Colors for a CMYK profile and see that colour values are unchanged |
 | #890 | A tester can make a symbol from artwork, place instances on several pages and edit them all at once |
-| #891 | A tester can add inner shadow, outer glow and inner glow effects |
 | #892 | A tester can hide individual plates and preview overprint on the page |
-| #893 | A tester can run preflight from the CLI and get structured findings with object targets |
-| #894 | A tester can give strokes arrowheads, variable width profiles and inside or outside alignment |
-| #896 | A tester can open the Preflight tab, locate each finding and fix it with an undoable remedy |
-| #897 | A tester can make a road band knock out the water and labels beneath it |
-| #898 | A tester can export a rotated single-frame map as a GeoTIFF that GIS tools place correctly |
-| #900 | A tester can export masks, effects and knockouts to PDF without silently rasterising |
-| #902 | A tester can edit a representation's nodes and keep the edit linked to the source feature |
-| #903 | A tester can export with a PDF/X-4 preset that is blocked while a preflight error stands |
-| #904 | A tester can drag a feature's anchors on the map and see the source line it came from |
 | #905 | A tester can freeze a live layer into editable artwork from the CLI |
 | #906 | A tester can freeze a layer to artwork from the app after reading the scope and loss report |
 | #908 | A tester can copy, cut, paste and paste in place artwork within a document |
@@ -85,38 +69,52 @@ path.
 | #914 | The owner can see independent PDF/X-4 validation reports for the fixture corpus |
 | #915 | A tester can run the deterministic M5 agent task suite headlessly |
 
+### Development order
+
+Fix save integrity (#1043), rotated grids (#1044) and grid profile conversion (#1045).
+Use #1046 for an opt-in launch and export check on a hosted Mac. For the next features,
+run these independent checks alongside the work on the remaining tools.
+
+- Verify canvas-only proofing (#888) before plate visibility and overprint (#892).
+  Compare exported bytes and independently rendered plates. Prepare the #914 corpus in parallel.
+- Freeze live layers from the CLI (#905) before adding the native loss preview (#906).
+  Keep source geometry and editable artwork separate through refresh and Undo.
+- Start with same-document paste (#908). Include symbol instances (#890) when verifying
+  cross-document transfers (#910).
+- Exercise deterministic assistant tasks and negative controls (#915). Record real-model
+  qualification separately.
+
 ### Human-gated and acceptance issues
+
+- [#913](https://github.com/johnymontana/better-cartography/issues/913) still needs an
+  offline open and export in a second account. The originating account passed.
 
 - [#914](https://github.com/johnymontana/better-cartography/issues/914) is a slice, but its
   acceptance is independent PDF/X-4 validation reports from the owner-chosen validator (D-2),
   which only the owner's Mac has.
 - [#390](https://github.com/johnymontana/better-cartography/issues/390) integrated
   qualification (persistence, refresh, fidelity, recovery, performance) depends on the slice
-  list.
+  list and precedes customer acceptance.
 - [#391](https://github.com/johnymontana/better-cartography/issues/391) one-tool customer
   and print-shop acceptance evidence needs real customers and a print shop; PLAN §5 allows a
   controlled M6 artifact to collect it.
 - [#68](https://github.com/johnymontana/better-cartography/issues/68) is the M5 acceptance
-  epic.
-
-33 open issues are labelled `type:epic`: #68 and the 32 parents of the slices (#59–#67,
-#171, #211, #365–#383, #388, #389). The loop does not pick them.
+  epic. It requires both #390 and #391. Parent epics are excluded from the implementation queue.
 
 ## Retained limitations
 
 Findings posted on triage issue [#731](https://github.com/johnymontana/better-cartography/issues/731)
-since 2026-10-30 that touch M5. They are recorded, not fixed by this document; the owner
-triages them.
+since 2026-10-30 that touch M5. Check the linked issues for the current disposition.
 
-- **Artwork size:** an SVG import of about 40,000 small paths succeeds in the session, but the
+- **Artwork size (#1043)** — an SVG import of about 40,000 small paths succeeds in the session, but the
   package then cannot be saved ("project metadata exceeds 32 MiB") until Undo (#974).
 - **Text:** path text takes no style runs, leading, paragraph spacing or indent yet (#982).
   Text with style runs is drawn as segments, so the font report and `art.text_outline.add`
   may skip styled text (#862 against #867).
-- **Colour:** frame grid stroke paints are not converted by a document colour-profile
+- **Colour (#1045)** — frame grid stroke paints are not converted by a document colour-profile
   convert or assign, so a CMYK grid keeps its old values (#983).
-- **Rotation:** graticules and grids in a frame whose view is turned (#895) are placed
-  without the turn and probably misalign with the map; no test covers grids with rotation.
+- **Rotation (#1044)** — a turned view (#895) misplaces grid lines, ticks and labels.
+  Check projected grids and graticules at 0°, 30° and 90°.
 - **Layout app:** the image inspector's Crop Image button can enter crop mode while the pen
   tool is chosen, and the crop handles then cannot be dragged (#948).
 - **Assistant routing:** the `feature.override.*` rows are listed under the control phase,
