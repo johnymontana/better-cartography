@@ -1,5 +1,5 @@
 name: Native dependencies
-description: Install a matching GDAL and audited PROJ with its grids on GitHub macOS 27.
+description: Install GDAL and the audited PROJ with its grids on GitHub macOS 27.
 inputs:
   app:
     description: Also install XcodeGen
@@ -7,28 +7,31 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install pinned Homebrew bottles
+    - name: Install GDAL and pin the grid runtime
       shell: bash
       env:
-        # Use the checked-out formulae instead of Homebrew's rolling JSON API.
-        HOMEBREW_NO_INSTALL_FROM_API: "1"
-        HOMEBREW_NO_AUTO_UPDATE: "1"
         INSTALL_XCODEGEN: ${{ inputs.app }}
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
       run: |
-        # Last core snapshot before PROJ 9.9. The 9.8.1 grid cache is the
-        # audited implementation in ADR 0009. Both formulae have arm64
-        # Golden Gate bottles here. Do not mix a new GDAL with an old proj.db.
-        snapshot=36e430da883229baaffbd86cef5a6615a365394f
-        core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
-        if [ ! -d "$core/.git" ]; then
-          git init -q "$core"
-          git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
-        fi
-        git -C "$core" fetch --no-tags --depth=1 origin "$snapshot"
-        git -C "$core" checkout -q --detach "$snapshot"
         packages=(gdal pkgconf)
         if [ "$INSTALL_XCODEGEN" = true ]; then packages+=(xcodegen); fi
         brew install "${packages[@]}"
+
+        # ADR 0009 audits PROJ 9.8.1's external-grid memory use. Use the
+        # arm64 Golden Gate bottle with its matching database and grids.
+        # https://github.com/Homebrew/homebrew-core/blob/36e430da883229baaffbd86cef5a6615a365394f/Formula/p/proj.rb
+        if [ "$(pkg-config --modversion proj)" != 9.8.1 ]; then
+          sha=fe393be948092045070ac7cda6e4df21a9c97bf09869868b28e5f8555ab141d8
+          bottle="$RUNNER_TEMP/proj--9.8.1.arm64_golden_gate.bottle.tar.gz"
+          # Anonymous pull of a public Homebrew bottle from GitHub's registry.
+          curl -fsSL --retry 3 -H 'Authorization: Bearer QQ==' \
+            "https://ghcr.io/v2/homebrew/core/proj/blobs/sha256:$sha" -o "$bottle"
+          printf '%s  %s\n' "$sha" "$bottle" | shasum -a 256 -c -
+          # Homebrew relocates the bottle for the runner's prefix. Do this
+          # after the final install so dependency resolution cannot upgrade it.
+          brew unlink proj
+          brew install "$bottle"
+        fi
         brew list --versions gdal proj
         gdalinfo --build
         test "$(pkg-config --modversion proj)" = 9.8.1

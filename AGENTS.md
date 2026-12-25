@@ -164,7 +164,7 @@ repository. Cache and artifact storage remain limited.
   affected. After Guard passes, `Engine (Rust)` and, for app-affecting changes, `App (Xcode)`
   run in parallel on separate `xcode-27` runners. Cold builds have 90 minutes for Engine
   and 120 minutes for App. Manual runs always include App.
-  `.github/actions/native-dependencies` pins Homebrew core for the audited PROJ 9.8.1
+  `.github/actions/native-dependencies` pins the Homebrew bottle for the audited PROJ 9.8.1
   grid implementation (ADR 0009). Check both `pkg-config --modversion proj` and
   `gdalinfo --build` when updating that pin.
 - For pushes and pull requests both workflows ignore `docs/`, `changelog.d/`, `website/`,
