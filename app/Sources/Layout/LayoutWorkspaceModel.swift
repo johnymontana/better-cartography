@@ -114,6 +114,8 @@ final class LayoutWorkspaceModel {
     var textDraft: LayoutTextDraft?
     var textSelectionBytes: [Int]?
     var typographyDraftPending = false
+    var inspectorTab = LayoutInspectorTab.layout
+    var inspectorTabRefusal: String?
     var showTypeLibrary = false
     var showSymbolLibrary = false
     @ObservationIgnored var cachedTypography: (key: String, target: TypographyTarget)?

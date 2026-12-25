@@ -128,6 +128,7 @@ struct LayoutPenToolTests {
         #expect(model.chooseTool(.star))
         model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x: 90, y: 90)), shift: false)
         model.canvasMouseDragged(to: f.geometry.viewPoint(CGPoint(x: 170, y: 160)), shift: false)
+        #expect(!model.preflightCanChangeSelection)
         step(f) {
             #expect(!model.pasteArtwork(inPlace: true, from: board))
             #expect(!model.applyLibraryEdit(make, "New Symbol", snapshot: library))

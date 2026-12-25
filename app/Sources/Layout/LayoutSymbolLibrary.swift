@@ -45,7 +45,7 @@ extension MapWindowController {
         showLayout()
         guard isLayoutVisible, let layoutWorkspace else { return }
         presentLayoutInspector()
-        layoutWorkspace.model.showSymbolLibrary = true
+        layoutWorkspace.model.openLayoutLibrary(symbols: true)
     }
 }
 
