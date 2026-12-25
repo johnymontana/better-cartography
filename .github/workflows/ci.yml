@@ -47,7 +47,7 @@ concurrency:
   group: >-
     ${{ github.event_name == 'pull_request' && github.event.action == 'labeled'
         && github.event.label.name != 'approved' && format('ci-skip-{0}', github.run_id)
-        || github.event_name == 'workflow_dispatch' && format('ci-manual-{0}', github.ref)
+        || github.event_name == 'workflow_dispatch' && format('ci-manual-{0}-{1}', github.ref, github.sha)
         || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 
@@ -132,8 +132,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Native dependencies
-        if: runner.environment == 'github-hosted'
-        run: brew install gdal pkgconf
+        uses: ./.github/actions/native-dependencies
       # rust-cache keys on the job, the installed rustc versions, Cargo.lock and the member
       # manifests, but not on the virtual root engine/Cargo.toml. A [profile] change there
       # would restore artifacts built with the old profile as a full match, rebuild every
@@ -149,7 +148,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
-          echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')-proj-$(pkg-config --modversion proj)" >> "$GITHUB_OUTPUT"
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
           # No incremental build survives the VM. Keep line numbers for
           # diagnostics without full debug info in every integration binary.
@@ -159,6 +158,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
           key: dev-lines-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Clippy
@@ -411,7 +411,7 @@ jobs:
     # Skipped when no path that can change what it builds or tests changed (the Guard
     # job's decision); a manual run always builds it.
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     # Build the XCFramework, sample and eval CLI in the release target directory.
     # Keep FFI separate so it does not acquire the CLI's offscreen feature.
     needs: guard
@@ -429,14 +429,15 @@ jobs:
             || xcodebuild -downloadComponent MetalToolchain
       - uses: dtolnay/rust-toolchain@stable
       - name: Native dependencies
-        if: runner.environment == 'github-hosted'
-        run: brew install gdal pkgconf xcodegen
+        uses: ./.github/actions/native-dependencies
+        with:
+          app: 'true'
       - name: Cargo profile key
         id: profile
         if: runner.environment == 'github-hosted'
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
-          echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')-proj-$(pkg-config --modversion proj)" >> "$GITHUB_OUTPUT"
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Release artifacts: a cache of its own, never mixed with the engine job's debug cache
       # (the job id already separates them; the key names it). The key's parts are the Engine
@@ -444,6 +445,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
           key: release-only-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings

@@ -42,7 +42,7 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
 # run, newer ones do not merge ahead of it. Otherwise every merge conflicts the oldest
 # one again (every M5 slice touches the same registration files), its repair and CI
 # take longer than the next merge, and it starves; #948 was repaired four times in a day.
-# The hold always ends: a run that never passes times out (90 min per native job once started,
+# The hold always ends: a run that never passes times out (up to 120 min per job once started,
 # about a day if it never leaves the queue), the pull request is labelled ci-failed and
 # holds nothing. A run that passed but lacks a required job does not hold either: it may
 # never resolve on its own. Slices that need no CI wait like the other slices.

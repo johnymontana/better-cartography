@@ -162,8 +162,11 @@ repository. Cache and artifact storage remain limited.
   Unrelated labels cannot cancel an active gate. `Guard (Linux)` on `ubuntu-latest` checks
   deployment targets, local-only inference and formatting, and decides whether the app is
   affected. After Guard passes, `Engine (Rust)` and, for app-affecting changes, `App (Xcode)`
-  run in parallel on separate `xcode-27` runners with a 90-minute limit each. Manual runs
-  always include App.
+  run in parallel on separate `xcode-27` runners. Cold builds have 90 minutes for Engine
+  and 120 minutes for App. Manual runs always include App.
+  `.github/actions/native-dependencies` pins Homebrew core for the audited PROJ 9.8.1
+  grid implementation (ADR 0009). Check both `pkg-config --modversion proj` and
+  `gdalinfo --build` when updating that pin.
 - For pushes and pull requests both workflows ignore `docs/`, `changelog.d/`, `website/`,
   root Markdown files and `.github/workflows/website.yml`. Three test inputs under `docs/`
   trigger both workflows under the usual approval rules. They are `docs/m3-status.md`,

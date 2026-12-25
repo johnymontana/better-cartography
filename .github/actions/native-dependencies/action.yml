@@ -1,0 +1,35 @@
+name: Native dependencies
+description: Install a matching GDAL and audited PROJ with its grids on GitHub macOS 27.
+inputs:
+  app:
+    description: Also install XcodeGen
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Homebrew bottles
+      shell: bash
+      env:
+        # Use the checked-out formulae instead of Homebrew's rolling JSON API.
+        HOMEBREW_NO_INSTALL_FROM_API: "1"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        INSTALL_XCODEGEN: ${{ inputs.app }}
+      run: |
+        # Last core snapshot before PROJ 9.9. The 9.8.1 grid cache is the
+        # audited implementation in ADR 0009. Both formulae have arm64
+        # Golden Gate bottles here. Do not mix a new GDAL with an old proj.db.
+        snapshot=36e430da883229baaffbd86cef5a6615a365394f
+        core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+        if [ ! -d "$core/.git" ]; then
+          git init -q "$core"
+          git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
+        fi
+        git -C "$core" fetch --no-tags --depth=1 origin "$snapshot"
+        git -C "$core" checkout -q --detach "$snapshot"
+        packages=(gdal pkgconf)
+        if [ "$INSTALL_XCODEGEN" = true ]; then packages+=(xcodegen); fi
+        brew install "${packages[@]}"
+        brew list --versions gdal proj
+        gdalinfo --build
+        test "$(pkg-config --modversion proj)" = 9.8.1
+        gdalinfo --build | grep -Fx 'PROJ_RUNTIME_VERSION=9.8.1'
