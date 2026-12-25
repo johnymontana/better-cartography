@@ -117,8 +117,23 @@ pub(crate) fn visit_mut(
 struct Metrics {
     bounds: [f64; 4],
     depth: usize,
+    group_depth: usize,
     count: usize,
     has_fill: bool,
+}
+
+// Each placed instance draws as one group. Account for ordinary groups
+// inside nested definitions too, independently of the page's own groups.
+fn expanded_depth(nodes: &[ArtNode], metrics: &HashMap<DefinitionId, Metrics>) -> usize {
+    nodes
+        .iter()
+        .map(|n| match &n.kind {
+            ArtKind::Group { children, .. } => 1 + expanded_depth(children, metrics),
+            ArtKind::SymbolInstance { symbol, .. } => metrics[symbol].group_depth,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 fn check_instance(
@@ -355,10 +370,19 @@ impl Project {
             if count > MAX_ITEMS_PER_PAGE {
                 return Err("The expanded symbol exceeds the page artwork limit.".into());
             }
+            let group_depth = 1 + expanded_depth(&s.items, &metrics);
+            if group_depth > group::MAX_GROUP_DEPTH {
+                return Err(format!(
+                    "“{}” would expand to more than {} nested groups.",
+                    s.name,
+                    group::MAX_GROUP_DEPTH
+                ));
+            }
             metrics.insert(
                 s.id,
                 Metrics {
                     depth,
+                    group_depth,
                     count,
                     has_fill,
                     bounds: group::bounds(&s.items, &IDENTITY),
@@ -372,10 +396,13 @@ impl Project {
             &self.text_styles,
         )?;
         for page in &self.pages {
+            // Page::validate already limits the stored nodes. Count only
+            // additional nodes drawn through references here, so a later
+            // ordinary shape edit can never invalidate this invariant.
             let mut count = 0usize;
             for node in group::all_nodes(&page.items) {
                 check_links(node)?;
-                count = count.saturating_add(1 + check_instance(node, &metrics)?);
+                count = count.saturating_add(check_instance(node, &metrics)?);
             }
             if count > MAX_ITEMS_PER_PAGE {
                 return Err(format!(
