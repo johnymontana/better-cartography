@@ -347,6 +347,18 @@ impl Session {
     /// locked node and for a node of another kind; invalid values change
     /// nothing.
     pub fn set_text(&mut self, art_id: &str, patch: TextPatch) -> Result<bool, SessionError> {
+        let Some(command) = self.prepare_set_text(art_id, patch)? else {
+            return Ok(false);
+        };
+        self.execute_art_command(Box::new(command))?;
+        Ok(true)
+    }
+
+    pub(crate) fn prepare_set_text(
+        &self,
+        art_id: &str,
+        patch: TextPatch,
+    ) -> Result<Option<SetArt>, SessionError> {
         let record = self.text_get(art_id)?;
         let id = record.record.node.id;
         self.check_art_unlocked(id)?;
@@ -362,15 +374,14 @@ impl Session {
             .apply_to(node, &self.project.swatches)
             .map_err(|e| refused("", e))?;
         if next == *node {
-            return Ok(false);
+            return Ok(None);
         }
         check_shaped_reach(
             &self.at_page(id, &next),
             self.page_items_of(id),
             "/font/size_pt",
         )?;
-        self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
-        Ok(true)
+        Ok(Some(SetArt::new(id, patch)))
     }
 
     /// One text's layout (#851): its lines, how many there are and how many

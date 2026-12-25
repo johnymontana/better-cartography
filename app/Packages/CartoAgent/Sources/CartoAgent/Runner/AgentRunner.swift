@@ -717,6 +717,10 @@ public actor AgentRunner {
         Proposal when the request is subjective (stand out, deeper, larger, clearer): read the current
         values, then stage one agent_proposal_begin; never edit directly or apply it yourself. A read tool
         that is not listed needs switch_phase with phase style_labels and its dotted id as the reason.
+        For two layout or title treatments, inspect art_tree_list. In agent_proposal_begin use steps for
+        A and alternative_steps for B, both on the same original page. Each step edits one field of an
+        inspected art_id, e.g. art.text.set with font {size_pt: 24} and art.node.set with fill "#194978"
+        in separate steps. Preserve pinned objects, wording and geography. Never apply a treatment.
         Example: style_simple_get returned {"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3} at revision 9,
         so the agent_proposal_begin arguments are
         {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}

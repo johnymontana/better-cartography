@@ -30,6 +30,45 @@ import Testing
         #expect(engine.listLayers().map(\.name) == ["Renamed", "Added"])
     }
 
+    @Test func scriptIDsResolveOnlyNamesInIdentityFieldsAndRejectAmbiguity() async throws {
+        let engine = Engine()
+        let directory = try TemporaryDirectory()
+        let bindings = HeadlessMockBindings(engine: engine, output: directory.url)
+        func add(_ operation: String, _ arguments: String) throws {
+            let args = try HeadlessMockBindings.scriptArguments(JSONValue.parse(arguments), engine: engine, output: directory.url)
+            let result = try engine.invoke(operationId: operation, argumentsJson: args.jsonText,
+                                           expectedRevision: engine.revision(), idempotencyKey: nil)
+            #expect(try JSONValue.parse(result)["outcome"] == .string("success"))
+        }
+        try add("page.tree.add", #"{"name":"Front","size":"A4"}"#)
+        let rect = #"{"page_id":"$page:Front","name":"Band","size_pt":[24,24],"at_pt":[0,0]}"#
+        try add("art.rect.add", rect)
+        let result = try JSONValue.parse(await bindings.resolve(#"{"page_id":"$page:Front","art_id":"$art:Band","content":"$art:Band","path":"$output:sheet.pdf"}"#))
+        let record = try #require(JSONValue.parse(engine.artList(pageId: nil)).arrayValue?.first)
+        #expect(result["page_id"] == record["page_id"])
+        #expect(result["art_id"] == record["node"]?["id"])
+        #expect(result["content"] == .string("$art:Band"))
+        let nested = try JSONValue.parse(await bindings.resolve(#"""
+        {"alternative_steps":[{"operation":"art.node.set","arguments":{"art_id":"$art:Band","name":"$art:Band"}}],
+         "record":{"kind":"pin_artwork","value":["$art:Band"]}}
+        """#))
+        let row = nested["alternative_steps"]?.arrayValue?.first?["arguments"]
+        #expect(row?["art_id"] == record["node"]?["id"])
+        #expect(row?["name"] == .string("$art:Band"))
+        #expect(nested["record"]?["value"]?.arrayValue?.first == row?["art_id"])
+        #expect(result["path"] == .string(directory.url.appendingPathComponent("sheet.pdf").path))
+        try add("art.rect.add", rect)
+        for bad in [#"{"art_id":"$art:Band"}"#, #"{"page_id":"$page:Missing"}"#,
+                    #"{"path":"$output:../other.pdf"}"#, #"{"plan":"$plan"}"#] {
+            await #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(bad) }
+        }
+        let plan = try JSONValue.parse(#"{"plan_id":"actual","dataset_id":"fixture.places"}"#)
+        await bindings.recordPlan(plan)
+        let replay = try JSONValue.parse(await bindings.resolve(#"{"plan":"$plan","plan_id":"$plan-id"}"#))
+        #expect(replay["plan"] == plan)
+        #expect(replay["plan_id"] == .string("actual"))
+    }
+
     @Test func unknownAmbiguousAndDeletedAliasesCannotRetarget() async throws {
         let directory = try TemporaryDirectory()
         let engine = Engine()

@@ -1,0 +1,51 @@
+schema_version: 1
+id: m5-14-area-type
+title: Fit text into a box with a centered baseline block
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.text.add"
+    arguments: {"page_id": "$page:Front", "name": "Title", "at_pt": [60, 72], "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24}}
+  - turn: "prompt"
+    text: "Set Title in a 300 by 90 pt area with a 4 pt inset and vertical centering. Keep all words."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/frame/inset"
+      expect: {"equals": {"value": 4.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/frame/w"
+      expect: {"equals": {"value": 300.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/frame/h"
+      expect: {"equals": {"value": 90.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/frame/valign"
+      expect: {"equals": {"value": "center"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/content"
+      expect: {"equals": {"value": "Larkspur Range"}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_text_frame_rows_match_session_and_one_history_step

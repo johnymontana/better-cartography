@@ -8,11 +8,14 @@ import Foundation
 actor HeadlessMockBindings {
     private let engine: Engine
     private let documentID: String
+    private let output: URL?
+    private(set) var plan: JSONValue?
     private var aliases: [String: String] = [:]
     private let ambiguous: Set<String>
 
-    init(engine: Engine) {
+    init(engine: Engine, output: URL? = nil) {
         self.engine = engine
+        self.output = output
         self.documentID = engine.documentId()
         let grouped = Dictionary(grouping: engine.listLayers(), by: \.name)
         self.ambiguous = Set(grouped.filter { $0.value.count != 1 }.keys)
@@ -24,8 +27,79 @@ actor HeadlessMockBindings {
         let layers = engine.listLayers()
         let liveIDs = Set(layers.map(\.id))
         let names = Dictionary(grouping: layers, by: \.name).mapValues { $0.map(\.id) }
-        let value = try JSONValue.parse(argumentsJSON)
-        return try replace(value, names: names, liveIDs: liveIDs).jsonText
+        let value = try replace(JSONValue.parse(argumentsJSON), names: names, liveIDs: liveIDs)
+        return try Self.scriptArguments(value, engine: engine, output: output, plan: plan).jsonText
+    }
+
+    /// Only a completed prompt's actual inspection result can supply a
+    /// revision-bound plan. The acquisition call still needs its own approval.
+    func recordPlan(_ result: JSONValue) {
+        plan = result["dataset_id"] == .string("fixture.places") ? result : nil
+    }
+
+    /// Resolve only known identity fields of trusted scripted turns.
+    /// Never rewrite user-authored labels or interpret JSON stored in strings.
+    static func scriptArguments(_ value: JSONValue, engine: Engine,
+                                output: URL?, plan: JSONValue? = nil) throws -> JSONValue {
+        guard var fields = value.objectValue else { return value }
+        for (key, argument) in fields {
+            guard let marker = argument.stringValue else { continue }
+            switch key {
+            case "page_id" where marker.hasPrefix("$page:"):
+                let pages = try JSONValue.parse(engine.pageList()).arrayValue ?? []
+                fields[key] = try identity(String(marker.dropFirst(6)), in: pages)
+            case "art_id" where marker.hasPrefix("$art:"), "frame" where marker.hasPrefix("$art:"):
+                let items = try JSONValue.parse(engine.artList(pageId: nil)).arrayValue ?? []
+                fields[key] = try identity(String(marker.dropFirst(5)), in: items.compactMap { $0["node"] })
+            case "path" where marker.hasPrefix("$output:"):
+                let file = String(marker.dropFirst(8))
+                guard let output, !file.isEmpty, !file.hasPrefix("."), file.utf8.count <= 128,
+                      file.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) })
+                else { throw BindingError.invalidReference }
+                fields[key] = .string(output.appendingPathComponent(file).path)
+            case "plan" where marker == "$plan", "plan_id" where marker == "$plan-id":
+                guard let plan, let id = plan["plan_id"], id.stringValue != nil else {
+                    throw BindingError.invalidReference
+                }
+                fields[key] = key == "plan" ? plan : id
+            default: break
+            }
+        }
+        // Two typed nested locations in explicit mocks. Do not walk arbitrary
+        // text or interpret nested plans, filenames or serialized arguments.
+        for key in ["steps", "alternative_steps"] {
+            guard let steps = fields[key]?.arrayValue else { continue }
+            fields[key] = .array(try steps.map { step in
+                guard var row = step.objectValue, let operation = row["operation"]?.stringValue,
+                      ["art.node.set", "art.text.set", "page.setup.set"].contains(operation),
+                      var args = row["arguments"]?.objectValue else { return step }
+                let field = operation == "page.setup.set" ? "page_id" : "art_id"
+                if let marker = args[field]?.stringValue, marker.hasPrefix(field == "page_id" ? "$page:" : "$art:") {
+                    let ref = try scriptArguments(.object([field: .string(marker)]), engine: engine, output: nil)
+                    args[field] = ref[field]
+                }
+                row["arguments"] = .object(args)
+                return .object(row)
+            })
+        }
+        if var pin = fields["record"]?.objectValue, pin["kind"] == .string("pin_artwork"),
+           let ids = pin["value"]?.arrayValue {
+            let items = try JSONValue.parse(engine.artList(pageId: nil)).arrayValue ?? []
+            pin["value"] = .array(try ids.map { id in
+                guard let marker = id.stringValue, marker.hasPrefix("$art:") else { return id }
+                return try identity(String(marker.dropFirst(5)), in: items.compactMap { $0["node"] })
+            })
+            fields["record"] = .object(pin)
+        }
+        return .object(fields)
+    }
+
+    private static func identity(_ name: String, in records: [JSONValue]) throws -> JSONValue {
+        let matches = records.filter { $0["name"] == .string(name) }
+        guard !name.isEmpty, matches.count == 1, let id = matches.first?["id"], id.stringValue != nil else {
+            throw BindingError.invalidReference
+        }
+        return id
     }
 
     private func replace(_ value: JSONValue, names: [String: [String]], liveIDs: Set<String>) throws -> JSONValue {
@@ -49,9 +123,10 @@ actor HeadlessMockBindings {
     }
 
     enum BindingError: Error, LocalizedError {
-        case documentChanged, missingLayer(String), ambiguousLayer(String)
+        case documentChanged, missingLayer(String), ambiguousLayer(String), invalidReference
         var errorDescription: String? {
             switch self {
+            case .invalidReference: "Invalid script reference. Use one unique page or artwork name, a filename, or a verified acquisition plan."
             case .documentChanged: "Explicit mock binding belongs to another document; start a fresh case."
             case .missingLayer(let name): "Explicit mock layer reference is missing or deleted: \(name.prefix(128))."
             case .ambiguousLayer(let name): "Explicit mock layer reference must name one unique layer: \(name.prefix(128))."

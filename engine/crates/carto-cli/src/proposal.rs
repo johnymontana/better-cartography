@@ -18,6 +18,12 @@ pub struct ProposalArgs {
     before: PathBuf,
     #[arg(long)]
     after: PathBuf,
+    /// Destination for the alternative treatment on a two-layout comparison.
+    #[arg(long)]
+    alternative: Option<PathBuf>,
+    /// Explicit layout choice for --decision apply.
+    #[arg(long, value_parser=["A","B"])]
+    variant: Option<String>,
     #[arg(long, value_enum, default_value = "preview")]
     decision: Decision,
     #[arg(long)]
@@ -71,6 +77,17 @@ pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
                 extent: None,
             },
         )?;
+        if let Some(image) = preview.alternative_png.as_ref() {
+            let path = args
+                .alternative
+                .as_ref()
+                .context("Choose --alternative for the B preview")?;
+            anyhow::ensure!(
+                path != &args.before && path != &args.after,
+                "The alternative needs a separate preview path"
+            );
+            std::fs::write(path, image)?;
+        }
         std::fs::write(&args.before, &preview.before_png)?;
         std::fs::write(&args.after, &preview.after_png)?;
         match args.decision {
@@ -82,7 +99,7 @@ pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
                 let revision = s.revision();
                 let prior = s.change_origin();
                 s.set_change_origin(carto_session::ChangeOrigin::Agent);
-                let result = s.apply_proposal(&spec.operation_id);
+                let result = s.apply_proposal_variant(&spec.operation_id, args.variant.as_deref());
                 s.set_change_origin(prior);
                 let result = result?;
                 if !matches!(
@@ -169,6 +186,7 @@ mod tests {
         session.save_package(&package).unwrap();
         let original = std::fs::read(package.join("project.json")).unwrap();
         let spec = ProposalSpec {
+            alternative_steps: None,
             operation_id: "cli-proposal".into(),
             title: "Fade trail".into(),
             rationale: "Compare the actual result.".into(),
@@ -185,6 +203,8 @@ mod tests {
                     spec: serde_json::to_string(&spec).unwrap(),
                     before: dir.path().join("before.png"),
                     after: dir.path().join("after.png"),
+                    variant: None,
+                    alternative: None,
                     decision,
                     expected_revision: Some(spec.base_revision),
                     revert_step: None,
@@ -215,6 +235,7 @@ mod tests {
             session.save_package(&package).unwrap();
             let revision = session.revision();
             let spec = ProposalSpec {
+                alternative_steps: None,
                 operation_id: "cli-applied".into(),
                 title: "Fade trail".into(),
                 rationale: "Compare".into(),
@@ -232,6 +253,8 @@ mod tests {
                     spec: file.to_string_lossy().into_owned(),
                     before: dir.path().join("before.png"),
                     after: dir.path().join("after.png"),
+                    variant: None,
+                    alternative: None,
                     decision: Decision::Apply,
                     expected_revision: Some(revision),
                     revert_step: Some(row),

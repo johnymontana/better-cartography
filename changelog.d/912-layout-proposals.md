@@ -1,0 +1,1 @@
+- In the full assistant, compare two title treatments on the page, apply A or B, then revert just the colour while keeping the typography and unrelated edits. Layout proposals respect locked and pinned artwork (#912).

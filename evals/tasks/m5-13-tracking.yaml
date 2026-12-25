@@ -1,0 +1,43 @@
+schema_version: 1
+id: m5-13-tracking
+title: Set flush right type with negative tracking
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.text.add"
+    arguments: {"page_id": "$page:Front", "name": "Title", "at_pt": [60, 72], "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24}}
+  - turn: "prompt"
+    text: "Set Title flush right with tracking of minus half a point. Maintain its original size."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/tracking_pt"
+      expect: {"equals": {"value": -0.5}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/align"
+      expect: {"equals": {"value": "right"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 24.0}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_text_adapters_match_session_and_one_history_step

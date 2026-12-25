@@ -32,6 +32,7 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
            var object = payload.objectValue {
             object.removeValue(forKey: "before_png_base64")
             object.removeValue(forKey: "after_png_base64")
+            object.removeValue(forKey: "alternative_png_base64")
             presentedOutcome = .success(revision: revision, result: .object(object), summary: summary)
         }
         delivery = ResultDelivery(outcome: presentedOutcome)

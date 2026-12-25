@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
+mod layout;
+#[cfg(test)]
+mod layout_tests;
 mod retry;
 mod source_proof;
 use retry::RetryReceipt;
@@ -59,6 +62,9 @@ proposal_steps! {
     LabelLayerOverridesRemove => "label.layer_overrides.remove",
     LayerStyleSetPatch => "layer.style.set_patch",
     LabelSimpleSet => "label.simple.set",
+    PageSetupSet => "page.setup.set",
+    ArtworkSet => "art.node.set",
+    TextSet => "art.text.set",
 }
 /// Step rows whose arguments `proposal.schema.json` spells out (#731), so a model
 /// sees `{layer_id, fill, ...}` for a `style.simple.set` step rather than any
@@ -144,6 +150,10 @@ pub struct ProposalSpec {
     pub base_revision: u64,
     #[schemars(with = "Vec<ProposalStep>")]
     pub steps: Vec<ChangeStep>,
+    /// Optional second complete layout treatment of the same page, starting from the same base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<ProposalStep>>")]
+    pub alternative_steps: Option<Vec<ChangeStep>>,
 }
 /// The [`ProposalSpec`] of an `agent.proposal.begin` call (#731). Its
 /// `operation_id` is optional on that row: an absent or empty one is the
@@ -189,6 +199,10 @@ pub struct ProposalRecord {
     pub state: ProposalState,
     pub steps: Vec<StepRecord>,
     pub committed_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternative_steps: Option<Vec<StepRecord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_variant: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -204,6 +218,8 @@ pub struct ProposalPreview {
     pub extent: Bbox,
     pub before_png: Vec<u8>,
     pub after_png: Vec<u8>,
+    pub alternative_png: Option<Vec<u8>>,
+    _alternative: Option<crate::map_export::MapPreview>,
     pub warnings: Vec<String>,
     _before: crate::map_export::MapPreview,
     _after: crate::map_export::MapPreview,
@@ -212,14 +228,20 @@ pub struct ProposalPreview {
 impl ProposalPreview {
     pub(crate) fn transport(self, revision: u64) -> Result<InvokeTransport, SessionError> {
         let grant = self.control.reserve_bytes(
-            ((self.before_png.len() + self.after_png.len()) as u64)
+            ((self.before_png.len()
+                + self.after_png.len()
+                + self.alternative_png.as_ref().map_or(0, Vec::len)) as u64)
                 .saturating_mul(6)
                 .saturating_add(65536),
         )?;
-        let result = json!({"record": self.record, "width":self.width,"height":self.height,"extent":self.extent,
+        let mut result = json!({"record": self.record, "width":self.width,"height":self.height,"extent":self.extent,
             "before_png_base64":base64::engine::general_purpose::STANDARD.encode(&self.before_png),
             "after_png_base64":base64::engine::general_purpose::STANDARD.encode(&self.after_png),"warnings":self.warnings});
-        // Both native reservations outlive base64/JSON construction.
+        if let Some(png) = self.alternative_png {
+            result["alternative_png_base64"] =
+                base64::engine::general_purpose::STANDARD.encode(png).into();
+        }
+        // Native reservations outlive base64/JSON construction.
         Ok(InvokeTransport::from_parts(
             Outcome::Success {
                 revision,
@@ -294,12 +316,12 @@ fn stage(
     spec: &ProposalSpec,
 ) -> Result<crate::ChangeSetRecord, ProposalError> {
     session
-        .begin_change_set(changeset(spec))
+        .prepare_change_set(changeset(spec), true)
         .map_err(|e| match e {
             ChangeSetError::Invalid(p) => ProposalError::Outcome(Outcome::validation(p)),
             ChangeSetError::Session(e) => e.into(),
         })?;
-    let result = session.commit_change_set(&spec.operation_id)?;
+    let result = session.commit_prepared_change_set(&spec.operation_id, true)?;
     match result {
         ChangeSetOutcome::Committed(r) | ChangeSetOutcome::Unchanged(r) => Ok(r),
         other => Err(ProposalError::Outcome(other.into_outcome())),
@@ -309,6 +331,9 @@ fn stage(
 pub struct ProposalSession {
     pub(crate) before: Session,
     pub(crate) after: Session,
+    alternative: Option<Box<Session>>,
+    page: Option<carto_core::art::PageId>,
+    alternative_pixels: Option<Vec<u8>>,
     document: AgentDocumentControl,
     source: MapPreviewSource,
     data: Option<DataVersion>,
@@ -369,6 +394,9 @@ impl Session {
         let fork = ProposalSession {
             before,
             after,
+            alternative: None,
+            alternative_pixels: None,
+            page: None,
             document: self.agent_document_control(),
             source: self.map_output_source(&control)?,
             data: self.proposal_data(),
@@ -483,6 +511,7 @@ impl Session {
                 "Proposal operation ID was retired",
             ));
         }
+        spec.layout_page(self)?;
         if self.change_set(&spec.operation_id).is_some() {
             return Err(invalid(
                 "/operation_id",
@@ -606,14 +635,16 @@ impl Session {
             extent: Some(extent),
             ..crate::RasterExportOptions::default().into()
         };
-        let before = p
-            .before
-            .capture_map_preview(map, &p.control)?
-            .with_url_resolver(crate::terrain::local_only_url_resolver());
-        let after = p
-            .after
-            .capture_map_preview(map, &p.control)?
-            .with_url_resolver(crate::terrain::local_only_url_resolver());
+        let maps = if p.page.is_some() {
+            None
+        } else {
+            let capture = |s: &Session| {
+                s.capture_map_preview(map, &p.control).map(|capture| {
+                    capture.with_url_resolver(crate::terrain::local_only_url_resolver())
+                })
+            };
+            Some(Box::new((capture(&p.before)?, capture(&p.after)?)))
+        };
         let agent = self.active_agent_run();
         let cancel = agent
             .as_ref()
@@ -622,8 +653,7 @@ impl Session {
         drop(p);
         Ok(ProposalPreviewInvocation {
             active,
-            before,
-            after,
+            maps,
             options,
             extent,
             agent,
@@ -644,7 +674,16 @@ impl Session {
         &mut self,
         operation_id: &str,
     ) -> Result<ChangeSetOutcome, ProposalError> {
-        if let Some((_, _, Some(result), document)) = self
+        self.apply_proposal_variant(operation_id, None)
+    }
+
+    /// Accept only the reviewed treatment. A two-way comparison has no implicit default.
+    pub fn apply_proposal_variant(
+        &mut self,
+        operation_id: &str,
+        variant: Option<&str>,
+    ) -> Result<ChangeSetOutcome, ProposalError> {
+        if let Some((_, record, Some(result), document)) = self
             .proposals
             .terminal
             .iter()
@@ -652,6 +691,12 @@ impl Session {
         {
             if document.is_closed() || !document.same_document(&self.agent_document_control()) {
                 return Err(denied("host.document_closed_or_replaced"));
+            }
+            if record.chosen_variant.as_deref() != variant {
+                return Err(invalid(
+                    "/variant",
+                    "A different treatment has already been applied",
+                ));
             }
             return Ok(ChangeSetOutcome::AlreadyCommitted(result.clone()));
         }
@@ -676,19 +721,43 @@ impl Session {
             ));
         }
         let (preview_options, preview_pixels) = p.previewed.as_ref().expect("preview checked");
+        let mut expected = p.record.clone().expect("staged record");
+        let mut choice = spec.clone();
+        let preview_pixels = match (
+            variant,
+            choice.alternative_steps.take(),
+            expected.alternative_steps.take(),
+        ) {
+            (None, None, None) | (Some("A"), Some(_), Some(_)) => preview_pixels,
+            (Some("B"), Some(steps), Some(rows)) => {
+                choice.steps = steps;
+                expected.steps = rows;
+                p.alternative_pixels
+                    .as_ref()
+                    .ok_or_else(|| invalid("/variant", "Render B before applying it"))?
+            }
+            _ => {
+                return Err(invalid(
+                    "/variant",
+                    "Choose A or B for a two-treatment proposal only",
+                ));
+            }
+        };
+        expected.chosen_variant = variant.map(str::to_owned);
         let mut current = self.proposal_shadow();
         if let Some(db) = &p.before.db {
             current.data.set(db.try_clone()?);
             current.db = Some(db.try_clone()?);
         }
-        let verified = stage(&mut current, &spec)?;
-        let expected = p.record.clone().expect("staged record");
-        if verified.steps.iter().zip(&expected.steps).any(|(a, b)| {
-            a.path != b.path
-                || a.before != b.before
-                || a.after != b.after
-                || a.arguments != b.arguments
-        }) {
+        let verified = stage(&mut current, &choice)?;
+        if verified.steps.len() != expected.steps.len()
+            || verified.steps.iter().zip(&expected.steps).any(|(a, b)| {
+                a.path != b.path
+                    || a.before != b.before
+                    || a.after != b.after
+                    || a.arguments != b.arguments
+            })
+        {
             return Err(invalid(
                 "/steps",
                 "Prepared writes changed; discard and propose again",
@@ -705,14 +774,24 @@ impl Session {
             extent: preview_options.extent,
             ..crate::RasterExportOptions::default().into()
         };
-        let image = current
-            .finish_map_preview(
-                current
-                    .capture_map_preview(map, &p.control)?
-                    .with_url_resolver(crate::terrain::local_only_url_resolver())
-                    .prepare()?,
+        let image = if let Some(page) = p.page {
+            crate::map_export::MapPreview::layout_page(
+                &current,
+                page,
+                preview_options.width,
+                preview_options.height,
+                p.control.terrain(),
             )?
-            .render_preview()?;
+        } else {
+            current
+                .finish_map_preview(
+                    current
+                        .capture_map_preview(map, &p.control)?
+                        .with_url_resolver(crate::terrain::local_only_url_resolver())
+                        .prepare()?,
+                )?
+                .render_preview()?
+        };
         if image.png() != Some(preview_pixels.as_slice()) {
             return Err(invalid(
                 "/steps",
@@ -721,18 +800,16 @@ impl Session {
         }
         // Re-run the shared preparers against actual current constraints/locks.
         // A document-only read plus check() refuses every moved base.
-        self.begin_change_set(changeset(&spec))
+        self.prepare_change_set(changeset(&choice), true)
             .map_err(|e| match e {
                 ChangeSetError::Invalid(p) => ProposalError::Outcome(Outcome::validation(p)),
                 ChangeSetError::Session(e) => e.into(),
             })?;
-        let expected = p.record.clone().expect("staged record");
         let prepared = self.change_set(operation_id).expect("prepared change-set");
-        if prepared
-            .steps
-            .iter()
-            .zip(&expected.steps)
-            .any(|(a, b)| a.path != b.path || a.before != b.before || a.arguments != b.arguments)
+        if prepared.steps.len() != expected.steps.len()
+            || prepared.steps.iter().zip(&expected.steps).any(|(a, b)| {
+                a.path != b.path || a.before != b.before || a.arguments != b.arguments
+            })
         {
             return Err(invalid(
                 "/steps",
@@ -740,7 +817,7 @@ impl Session {
             ));
         }
         drop(p);
-        let result = self.commit_change_set(operation_id)?;
+        let result = self.commit_prepared_change_set(operation_id, true)?;
         if matches!(
             result,
             ChangeSetOutcome::Committed(_) | ChangeSetOutcome::Unchanged(_)
@@ -862,6 +939,12 @@ impl Session {
             extent: completed.extent,
             before_png: completed.before.png().unwrap_or_default().to_vec(),
             after_png: completed.after.png().unwrap_or_default().to_vec(),
+            alternative_png: completed
+                .alternative
+                .as_ref()
+                .and_then(|image| image.png())
+                .map(<[u8]>::to_vec),
+            _alternative: completed.alternative,
             warnings,
             control: p.control.terrain().clone(),
             _before: completed.before,
@@ -872,10 +955,10 @@ impl Session {
             .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let memory = p
-            .control
-            .terrain()
-            .reserve_bytes(preview.after_png.len() as u64)?;
+        let memory = p.control.terrain().reserve_bytes(
+            (preview.after_png.len() + preview.alternative_png.as_ref().map_or(0, Vec::len)) as u64,
+        )?;
+        let alternative = preview.alternative_png.clone();
         let pixels = preview.after_png.clone();
         let document = p.document.clone();
         let revision = p.before.revision();
@@ -885,6 +968,7 @@ impl Session {
             || {
                 Ok((
                     p.previewed.replace((completed.options, pixels)),
+                    std::mem::replace(&mut p.alternative_pixels, alternative),
                     p.preview_memory.replace(memory),
                 ))
             },
@@ -933,6 +1017,17 @@ impl ProposalSession {
                 "Document data changed; discard and propose again",
             ));
         }
+        if self.page.is_some()
+            && self
+                .dependencies
+                .as_ref()
+                .is_some_and(|deps| !deps.globals_match(live))
+        {
+            return Err(invalid(
+                "/steps",
+                "Layout constraints changed. Review the current page again.",
+            ));
+        }
         self.source.check(live)?;
         self.control.terrain().check_cancelled()?;
         Ok(())
@@ -941,8 +1036,7 @@ impl ProposalSession {
 /// Immutable pair of captures; SQL and encoding run outside Engine.session.
 pub struct ProposalPreviewInvocation {
     active: Arc<Mutex<ProposalSession>>,
-    before: MapExportCapture,
-    after: MapExportCapture,
+    maps: Option<Box<(MapExportCapture, MapExportCapture)>>,
     options: ProposalPreviewOptions,
     extent: Bbox,
     agent: Option<AgentRunControl>,
@@ -952,6 +1046,7 @@ pub struct CompletedProposalPreview {
     active: Arc<Mutex<ProposalSession>>,
     before: crate::map_export::MapPreview,
     after: crate::map_export::MapPreview,
+    alternative: Option<crate::map_export::MapPreview>,
     options: ProposalPreviewOptions,
     extent: Bbox,
     agent: Option<AgentRunControl>,
@@ -959,22 +1054,36 @@ pub struct CompletedProposalPreview {
 }
 impl ProposalPreviewInvocation {
     pub fn run(self) -> Result<CompletedProposalPreview, ProposalError> {
-        let before = self.before.prepare()?;
-        let after = self.after.prepare()?;
-        let (before, after) = {
-            let p = self
-                .active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (
-                p.before.finish_map_preview(before)?,
-                p.after.finish_map_preview(after)?,
-            )
+        let (before, after, alternative) = if let Some(maps) = self.maps {
+            let (before, after) = *maps;
+            let before = before.prepare()?;
+            let after = after.prepare()?;
+            let (before, after) = {
+                let p = self
+                    .active
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (
+                    p.before.finish_map_preview(before)?,
+                    p.after.finish_map_preview(after)?,
+                )
+            };
+            (before.render_preview()?, after.render_preview()?, None)
+        } else {
+            let comparison = {
+                let p = self
+                    .active
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                layout::PageComparison::capture(&p)?
+            };
+            comparison.render(&self.options)?
         };
         Ok(CompletedProposalPreview {
             active: self.active,
-            before: before.render_preview()?,
-            after: after.render_preview()?,
+            before,
+            after,
+            alternative,
             options: self.options,
             extent: self.extent,
             agent: self.agent,
@@ -1021,7 +1130,29 @@ pub struct CompletedProposalBegin {
 impl ProposalBeginInvocation {
     pub fn run(self) -> Result<CompletedProposalBegin, ProposalError> {
         let mut fork = self.fork.freeze(self.database)?;
+        fork.page = self.spec.layout_page(&fork.before)?;
         let staged = stage(&mut fork.after, &self.spec)?;
+        let alternative_steps = if let Some(alternative) = &self.spec.alternative_steps {
+            let mut session = layout::shadow(&fork.before)?;
+            let second = stage(
+                &mut session,
+                &ProposalSpec {
+                    steps: alternative.clone(),
+                    alternative_steps: None,
+                    ..self.spec.clone()
+                },
+            )?;
+            if session.project.pages == fork.after.project.pages {
+                return Err(invalid(
+                    "/alternative_steps",
+                    "The two proposals must differ.",
+                ));
+            }
+            fork.alternative = Some(Box::new(session));
+            Some(second.steps)
+        } else {
+            None
+        };
         for step in &staged.steps {
             if matches!(
                 step.operation.as_str(),
@@ -1053,11 +1184,20 @@ impl ProposalBeginInvocation {
             base_revision: self.spec.base_revision,
             state: ProposalState::Previewing,
             steps: staged.steps,
+            alternative_steps,
+            chosen_variant: None,
             committed_revision: None,
         });
+        let record = fork.record.as_ref().expect("staged record");
+        let dependencies: Vec<_> = record
+            .steps
+            .iter()
+            .chain(record.alternative_steps.iter().flatten())
+            .cloned()
+            .collect();
         fork.dependencies = Some(ProposalDependencies::capture(
             &fork.before,
-            &fork.record.as_ref().expect("staged record").steps,
+            &dependencies,
             fork.data,
         ));
         fork.spec = Some(self.spec);
