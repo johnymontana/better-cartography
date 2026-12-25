@@ -88,6 +88,17 @@ extension LayoutWorkspaceModel {
         return setFrame(artID, .scale(n), actionName: "Change Frame Scale")
     }
 
+    /// ADR 0015 keeps the signed angle as entered. The engine resolves
+    /// the turn modulo 360 and refits a fitted view to its unchanged box.
+    @discardableResult
+    func commitFrameRotation(_ artID: String, text: String) -> Bool {
+        guard let degrees = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), degrees.isFinite else {
+            refuse("Enter the map rotation in degrees, such as 30 or -15.")
+            return false
+        }
+        return setFrame(artID, LayoutFramePatch(rotationDeg: degrees), actionName: "Rotate Map Contents")
+    }
+
     /// The Centre X or Y field (CRS units): the other coordinate is kept
     /// ("Change Frame Centre").
     @discardableResult
@@ -255,6 +266,7 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
 struct LayoutFramePatch: Equatable, Sendable {
     var center: [Double]?
     var scaleDenominator: Double?
+    var rotationDeg: Double?
     var clip: Bool?
 
     static func scale(_ n: Double) -> LayoutFramePatch { LayoutFramePatch(scaleDenominator: n) }
@@ -266,6 +278,7 @@ struct LayoutFramePatch: Equatable, Sendable {
         var object: [String: Any] = [:]
         if let center { object["center"] = center }
         if let scaleDenominator { object["scale_denominator"] = scaleDenominator }
+        if let rotationDeg { object["rotation_deg"] = rotationDeg }
         if let clip { object["clip"] = clip }
         guard !object.isEmpty,
               let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
