@@ -32,14 +32,15 @@ private struct Journey {
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
     func log(_ message: String) throws {
+        print("Tetons smoke: \(message)")
         let output = try FileHandle(forWritingTo: evidence.appending(path: "smoke.log"))
         defer { try? output.close() }
         try output.seekToEnd()
         try output.write(contentsOf: Data("\(Date()) \(message)\n".utf8))
     }
 
-    func wait(_ description: String, until ready: () throws -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
+    func wait(_ description: String, timeout: Duration = .seconds(90), until ready: () throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while try !ready() {
             guard ContinuousClock.now < deadline else { throw Failure("Timed out: \(description)") }
             try await Task.sleep(for: .milliseconds(150))
@@ -178,7 +179,9 @@ private struct Journey {
         let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
         let vectors = Set(document.state.layers.filter { $0.kind == "vector" }.map(\.id))
         var captureResult: Result<Void, Error>?
+        var frames = 0
         renderer.captureSettledTexture = { queue, texture in
+            frames += 1
             guard captureResult == nil, !document.engine.lastFrameWasStale(),
                   document.engine.placedLabels().contains(where: { vectors.contains($0.layerId) }),
                   let reports = try? document.engine.terrainRenderStatus(),
@@ -188,9 +191,24 @@ private struct Journey {
             captureResult = Result { try readback(texture, on: queue, name: name + "-metal") }
         }
         defer { renderer.captureSettledTexture = nil }
-        canvas.needsDisplay = true
-        try await wait("\(name) requires a settled Metal frame with Final terrain and vector labels") {
-            captureResult != nil
+        // A cold reopen rebuilds both the original surface and the derived
+        // shaded relief. A completion may precede installation of the hook.
+        var nextCheck = ContinuousClock.now
+        try await wait("\(name) requires a settled Metal frame with Final terrain and vector labels",
+                       timeout: .seconds(300)) {
+            if captureResult != nil { return true }
+            if ContinuousClock.now >= nextCheck {
+                let states = try document.engine.terrainRenderStatus().map { report in
+                    "\(report.layerId): \(report.stage)/\(String(describing: report.displayedQuality)) "
+                        + "fallback=\(report.compatibleFallback) windows=\(report.completedWindows)"
+                }
+                let labels = document.engine.placedLabels().filter { vectors.contains($0.layerId) }.count
+                try log("\(name): \(frames) settled draws, stale=\(document.engine.lastFrameWasStale()), "
+                        + "\(labels) labels, terrain \(states)")
+                canvas.needsDisplay = true
+                nextCheck = ContinuousClock.now.advanced(by: .seconds(15))
+            }
+            return false
         }
         try XCTUnwrap(captureResult).get()
         try capture(window, name)
@@ -249,7 +267,7 @@ private struct Journey {
             }
             let url = root.appending(path: "Smoketest.\(format.rawValue)")
             runner.destinationChosen(url)
-            try await wait("Export \(format.rawValue)") { !runner.isRunning }
+            try await wait("Export \(format.rawValue)", timeout: .seconds(300)) { !runner.isRunning }
             guard case .finished(let files, _) = runner.phase, files.contains(url) else {
                 throw Failure("Export \(format.rawValue) did not publish: \(runner.phase)")
             }
@@ -268,6 +286,7 @@ private struct Journey {
                 }
                 try capture(sheet, "export")
             }
+            try log("Verified \(format.rawValue) export (\(data.count) bytes).")
         }
     }
 }

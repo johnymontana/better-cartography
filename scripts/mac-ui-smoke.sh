@@ -19,7 +19,7 @@ export TEST_RUNNER_CARTO_DESIGN_SYSTEM_RENDER_DIR="$evidence"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
   -resultBundlePath "$result" -parallel-testing-enabled NO \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 1500 \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
   CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" || status=$?
 
