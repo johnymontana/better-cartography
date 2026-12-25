@@ -11,7 +11,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 use carto_core::art::{ArtId, ArtKind, ArtNode, PageId, frame, group};
 use carto_core::assets::Assets;
-use carto_core::command::FreezeArt;
+use carto_core::command::{Command, FreezeArt};
 use carto_core::{DocumentId, Layer, LayerId, LayerKind, RasterSource, VectorSource};
 use carto_render::export_admission::ExportSceneAdmission;
 use carto_render::page::frame::{frame_turn, frame_viewport, page_rotation_deg};
@@ -105,7 +105,7 @@ fn failure(e: impl std::fmt::Display) -> SessionError {
 }
 
 struct Staged {
-    group: ArtNode,
+    command: FreezeArt,
     assets: Assets,
     report: FreezeReport,
     admission: Arc<ExportSceneAdmission>,
@@ -157,7 +157,7 @@ impl Session {
             return Err(stale());
         }
         let Staged {
-            group,
+            command,
             report,
             assets,
             admission,
@@ -168,14 +168,9 @@ impl Session {
         if !report.unavailable.is_empty() {
             return Err(refuse("/report", report.unavailable.join("\n")));
         }
-        let id = group.id;
-        let hide = if report.request.hide_original {
-            report.request.layers.clone()
-        } else {
-            Vec::new()
-        };
+        let id = command.group.id;
         admission.check().map_err(failure)?;
-        self.execute_art_command(Box::new(FreezeArt::new(report.request.frame, group, hide)))?;
+        self.execute_art_command(Box::new(command))?;
         // The command now owns all references. Unreferenced bytes survive
         // only as redo leases and Assets::for_package filters them on save.
         self.assets = assets;
@@ -371,12 +366,28 @@ impl Session {
         serde_json::to_writer(&mut hash, &(&report, &group)).map_err(failure)?;
         report.snapshot = format!("{:x}", hash.finalize());
         convert::stamp(&mut group, &report.snapshot);
+        let hide = if report.request.hide_original {
+            report.request.layers.clone()
+        } else {
+            Vec::new()
+        };
+        let mut command = FreezeArt::new(report.request.frame, group, hide);
         if report.unavailable.is_empty() {
-            group.validate().map_err(failure)?;
+            // Exercise the real destination (including nested group transforms,
+            // visibility overrides and metadata growth) before offering Apply.
+            let mut candidate = self.project.clone();
+            command.apply(&mut candidate)?;
+            crate::art::image_links::check_package_images(&candidate, &assets)?;
+            if !crate::package_io::fits_after_import(candidate)? {
+                return Err(refuse(
+                    "/layers",
+                    "This snapshot would exceed the 32 MiB project metadata limit. Select fewer layers or a smaller extent.",
+                ));
+            }
         }
         admission.check().map_err(failure)?;
         Ok(Staged {
-            group,
+            command,
             report,
             assets,
             admission,

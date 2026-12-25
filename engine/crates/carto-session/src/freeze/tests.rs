@@ -114,7 +114,7 @@ fn freeze_is_editable_durable_and_one_undo_without_touching_source() {
     .unwrap();
     let fresh = s.stage_freeze(request.clone(), Arc::default()).unwrap();
     assert!(
-        group::all_nodes(&[fresh.group])
+        group::all_nodes(&[fresh.command.group])
             .iter()
             .any(|n| matches!(&n.kind,ArtKind::Text{content,..} if content=="refreshed"))
     );
