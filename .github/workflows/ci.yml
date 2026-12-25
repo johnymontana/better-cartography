@@ -161,6 +161,15 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
           key: dev-lines-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+      # Marker construction moved from carto-render into carto-core. Give it
+      # the same optimization on the hosted Mac for all Engine builds, including
+      # both sides of the scene comparison. Cargo reads this checkout-local
+      # config from engine/ and it survives the comparison's revision switch.
+      - name: Optimize scene marker construction
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p .cargo
+          printf '\n[profile.dev.package.carto-core]\nopt-level = 2\n' >> .cargo/config.toml
       - name: Clippy
         working-directory: engine
         run: cargo clippy --workspace --all-targets -- -D warnings
