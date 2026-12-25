@@ -5221,11 +5221,6 @@
       },
       "additionalProperties": false
     },
-    "Color": {
-      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
-      "type": "string",
-      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
-    },
     "FontSpec": {
       "description": "The requested face and size of a text node.",
       "type": "object",
