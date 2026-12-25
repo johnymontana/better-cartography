@@ -4,28 +4,33 @@ import SwiftUI
 @MainActor
 struct LayoutInspectorTabs: View {
     let model: LayoutWorkspaceModel
-    @State private var showingPreflight = false
+    private enum Tab { case layout, preflight, proof }
+    @State private var tab = Tab.layout
     @State private var tabRefusal: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Layout inspector", selection: Binding(get: { showingPreflight }, set: { requested in
+            Picker("Layout inspector", selection: Binding(get: { tab }, set: { requested in
                 guard !model.hasPreflightGesture, model.finishTextEditing(), model.preflightCanChangeSelection else {
                     tabRefusal = "Finish or cancel the current edit before switching inspector tabs."
                     return
                 }
                 tabRefusal = nil
-                showingPreflight = requested
+                tab = requested
             })) {
-                Text("Layout").tag(false)
-                Text("Preflight").tag(true)
+                Text("Layout").tag(Tab.layout)
+                Text("Preflight").tag(Tab.preflight)
+                Text("Proof").tag(Tab.proof)
             }
             .pickerStyle(.segmented).labelsHidden().padding(8)
             if let tabRefusal { Text(tabRefusal).font(.callout).padding(.horizontal, 8) }
             Divider()
-            if showingPreflight {
+            switch tab {
+            case .proof:
+                LayoutProofInspector(proof: model.document.proof)
+            case .preflight:
                 LayoutPreflightInspector(model: model, review: model.document.printReview)
-            } else {
+            case .layout:
                 LayoutPageInspector(model: model)
             }
         }
