@@ -14,7 +14,9 @@ struct LayoutPageInspector: View {
 
     var body: some View {
         Form {
-            if let page = model.selectedPage {
+            if model.showSymbolLibrary {
+                LayoutSymbolLibrary(model: model)
+            } else if let page = model.selectedPage {
                 if model.selectedText != nil || model.typographyDraftPending {
                     if let target = model.typographyTarget(), let library = model.typeLibrary(),
                        library.revision == target.record.revision {

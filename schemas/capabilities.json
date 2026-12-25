@@ -4130,6 +4130,140 @@
       }
     },
     {
+      "id": "art.library.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Create a symbol from selected roots, place or override instances, link or copy a graphic style, rename, duplicate, relink, redefine, detach or delete with replacement. One undo step. Nest up to eight symbols.",
+      "arguments": [
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-library.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Definition or instance edit. Place at [x,y] in page points, y down. Deleting a used definition requires replacement or detach."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/LibraryResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_apply"
+        ],
+        "ffi": [
+          "Engine.art_library_apply"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.applyLibraryEdit"
+        ]
+      }
+    },
+    {
+      "id": "art.library.list",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "List reusable symbols and graphic styles in the open document with their versions, linked instances, affected pages and dependent definitions.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/ArtworkLibrary"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_list"
+        ],
+        "ffi": [
+          "Engine.art_library_list"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.artworkLibrary",
+          "MapWindowController.showSymbols",
+          "LayoutSymbolLibrary"
+        ]
+      }
+    },
+    {
+      "id": "art.library.preview",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Validate a proposed artwork library edit and report the affected pages at this revision. No document changes.",
+      "arguments": [
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-library.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "The proposed definition, style or instance edit. Positions are page points, y down."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/LibraryPreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_preview"
+        ],
+        "ffi": [
+          "Engine.art_library_preview"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.previewLibraryEdit"
+        ]
+      }
+    },
+    {
       "id": "art.lock.set",
       "version": 1,
       "domain": "art",

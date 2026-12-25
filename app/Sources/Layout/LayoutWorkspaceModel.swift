@@ -111,6 +111,7 @@ final class LayoutWorkspaceModel {
     var textSelectionBytes: [Int]?
     var typographyDraftPending = false
     var showTypeLibrary = false
+    var showSymbolLibrary = false
     @ObservationIgnored var cachedTypography: (key: String, target: TypographyTarget)?
     @ObservationIgnored var cachedTypeLibrary: (key: String, record: TypographyLibrary)?
     @ObservationIgnored var focusPageCanvas: (() -> Void)?
