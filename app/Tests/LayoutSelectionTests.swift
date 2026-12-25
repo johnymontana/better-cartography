@@ -418,6 +418,69 @@ struct LayoutSelectionTests {
         #expect(f.model.pageItems.map(\.id) == [id])
     }
 
+    @Test func sharedSymbolPlacementEditAndUndoKeepTwoPagesAndInstanceOverridesInSync() throws {
+        let f = try fixture("symbols")
+        defer { f.document.close() }
+        let hut = try rect(f, "Cabin", at: [15, 20], size: [22, 14])
+        f.model.selectItems([hut])
+        let empty = try #require(f.model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_symbol", "name": "Hut", "art_ids": [hut]]
+        step(f) { #expect(f.model.applyLibraryEdit(make, "New Symbol", snapshot: empty)) }
+        let first = try #require(f.model.selection.items.first)
+        let id = try #require(first.symbolID)
+        #expect(first.kind == .symbolInstance)
+        let newPage = try #require(step(f) { f.model.addPage(.a4, landscape: false) })
+        let catalog = try #require(f.model.artworkLibrary())
+        let entry = try #require(catalog.symbols.first)
+        let drag = catalog.drag(entry)
+        let point = CGPoint(x: 40, y: 60)
+        step(f) { #expect(f.model.placeSymbol(drag, on: newPage.id, at: point)) }
+        let second = try #require(f.model.selection.items.first)
+        #expect(second.symbolID == id)
+        #expect(second.bounds.origin == point)
+        #expect(second.id != first.id)
+        #expect(!f.model.placeSymbol(drag, on: newPage.id, at: point))
+        let live = try #require(f.model.artworkLibrary())
+        let edit: [String: Any] = ["type": "set_fill", "id": id, "fill": "#b04329"]
+        let review = try #require(f.model.previewLibraryEdit(edit, snapshot: live))
+        #expect(review.affectedPages == [f.page.id, newPage.id])
+        step(f) { #expect(f.model.applyLibraryEdit(edit, "Edit Definition", snapshot: live)) }
+        let revised = try #require(f.model.artworkLibrary())
+        #expect(revised.symbols.first?.version == 2)
+        let custom: [String: Any] = ["type": "override", "art_id": second.id, "overrides": ["fill": "#28475e"]]
+        step(f) { #expect(f.model.applyLibraryEdit(custom, "Override Symbol", snapshot: revised)) }
+        let json = try f.document.engine.artGet(artId: second.id)
+        #expect(json.lowercased().contains("#28475e"))
+        #expect(f.manager.undoActionName == "Override Symbol")
+        f.manager.undo(); f.document.consumeNativeHistory()
+        let restored = try f.document.engine.artGet(artId: second.id)
+        #expect(!restored.lowercased().contains("#28475e"))
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(f.model.artworkLibrary()?.symbols.first?.version == 1)
+    }
+
+    @Test func graphicStyleApplicationMakesLinkingExplicit() throws {
+        let f = try fixture("graphic-style")
+        defer { f.document.close() }
+        let card = try rect(f, "Card", at: [20, 20], size: [10, 15])
+        let panel = try rect(f, "Panel", at: [50, 60], size: [10, 20])
+        let empty = try #require(f.model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_style", "name": "Ink", "art_id": card]
+        step(f) { #expect(f.model.applyLibraryEdit(make, "New Graphic Style", snapshot: empty)) }
+        let library = try #require(f.model.artworkLibrary())
+        let id = try #require(library.graphicStyles.first?.id)
+        let link: [String: Any] = ["type": "apply_style", "id": id, "art_ids": [panel], "linked": true]
+        step(f) { #expect(f.model.applyLibraryEdit(link, "Apply Graphic Style", snapshot: library)) }
+        let linked = try item(f, panel)
+        #expect(linked.graphicStyle == id)
+        let fresh = try #require(f.model.artworkLibrary())
+        let copy: [String: Any] = ["type": "apply_style", "id": id, "art_ids": [panel], "linked": false]
+        step(f) { #expect(f.model.applyLibraryEdit(copy, "Copy Graphic Style", snapshot: fresh)) }
+        let copied = try item(f, panel)
+        #expect(copied.graphicStyle == nil)
+        #expect(f.model.artworkLibrary()?.graphicStyles.first?.users == [card])
+    }
+
     // MARK: Release availability (D-7)
 
     @Test func releaseBuildsOfferTheLayoutUnlessTurnedOff() throws {

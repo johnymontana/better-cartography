@@ -120,7 +120,9 @@ final class LayoutColorModel {
     private(set) var slots = [ArtworkAppearanceRecord.Slot]()
     private(set) var artID: String?
     private(set) var review: Review?
-    var selected = "", slotID = "", stop = 0
+    var selected = ""
+    var slotID = ""
+    var stop = 0
     var name = ""
     var global = true
     var ink = LayoutInk()

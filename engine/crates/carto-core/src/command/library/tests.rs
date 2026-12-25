@@ -326,3 +326,86 @@ fn linked_and_copied_appearances_share_swatch_resources_without_sharing_edits() 
     assert_eq!(p.symbols[0].items[0].graphic_style, replacement);
     assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
 }
+
+#[test]
+fn expansion_budget_is_independent_of_later_page_edits() {
+    use crate::command::AddArt;
+    let (mut p, mut h, a, _) = sample();
+    let leaf = || {
+        let mut rect = p.art(a).unwrap().clone();
+        rect.id = ArtId::new();
+        rect
+    };
+    let small = SymbolDefinition {
+        id: DefinitionId::new(),
+        version: 1,
+        name: "Small".into(),
+        items: (0..100).map(|_| leaf()).collect(),
+    };
+    let large = SymbolDefinition {
+        id: DefinitionId::new(),
+        version: 1,
+        name: "Large".into(),
+        items: (0..99).map(|_| instance(&small, [0., 0.])).collect(),
+    };
+    let id = large.id;
+    let page = p.pages[1].id;
+    let ordinary = leaf();
+    // 10 × (99 + 99 × 100) extra nodes, plus ten stored instances.
+    p.pages[1].items = (0..10).map(|_| instance(&large, [0., 0.])).collect();
+    p.symbols = vec![small, large];
+    p.refresh_schema_version();
+    p.validate_terrain_storage().unwrap();
+    h.execute(
+        &mut p,
+        Box::new(AddArt {
+            page,
+            node: ordinary,
+            index: None,
+        }),
+    )
+    .unwrap();
+    assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+    let too_many = LibraryEdit::Place {
+        id,
+        page_id: page,
+        at_pt: [1., 1.],
+    };
+    assert!(
+        EditLibrary::prepare(&p, too_many)
+            .unwrap_err()
+            .contains("limit")
+    );
+}
+
+#[test]
+fn ordinary_groups_across_nested_definitions_share_a_depth_limit() {
+    fn wrap(mut node: ArtNode) -> ArtNode {
+        for _ in 0..10 {
+            node = ArtNode::new(
+                "Group",
+                ArtKind::Group {
+                    children: vec![node],
+                    clip: None,
+                    mask: None,
+                },
+            );
+        }
+        node
+    }
+    let (mut p, _, a, _) = sample();
+    let mut node = p.pages[0].items.remove(0);
+    assert_eq!(node.id, a);
+    for i in 1..=6 {
+        let symbol = SymbolDefinition {
+            id: DefinitionId::new(),
+            version: 1,
+            name: format!("Wrapper {i}"),
+            items: vec![wrap(node)],
+        };
+        node = instance(&symbol, [0., 0.]);
+        p.symbols.push(symbol);
+    }
+    p.refresh_schema_version();
+    assert!(p.validate_library().unwrap_err().contains("nested groups"));
+}

@@ -15,7 +15,9 @@ struct LayoutPageInspector: View {
 
     var body: some View {
         Form {
-            if let page = model.selectedPage {
+            if model.showSymbolLibrary {
+                LayoutSymbolLibrary(model: model)
+            } else if let page = model.selectedPage {
                 Button("Swatches & Color Settings…", systemImage: "swatchpalette") { showingSwatches = true }
                     .disabled(model.textDraft != nil || model.typographyDraftPending || model.penDraft != nil)
                     .sheet(isPresented: $showingSwatches) { LayoutSwatches(layout: model) }
