@@ -256,6 +256,53 @@ fn importing_twice_collides_with_nothing_and_saving_keeps_the_nodes() {
 }
 
 #[test]
+fn expanded_import_cannot_strand_edits_above_the_package_limit() {
+    let (mut s, page) = session();
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original.bcarto");
+    s.save_package(&original).unwrap();
+    let file = original.join("project.json");
+    let saved = std::fs::read(&file).unwrap();
+    let accepted = import(&mut s, &page, ICON);
+    s.undo().unwrap();
+    s.take_change_events();
+    let before = s.project_json().unwrap();
+    let undo = s.undo_label().map(str::to_owned);
+    let redo = s.redo_label().map(str::to_owned);
+
+    // The source is small and the item count legal, but every imported path
+    // expands into a tree of editable nodes and appearance slots.
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">{}</svg>"#,
+        r#"<path d="M0 0 L1 0 L1 1 L0 1 Z"/>"#.repeat(40_000)
+    );
+    assert!(svg.len() < MAX_SVG_BYTES);
+    let (path, code, message) =
+        refusal(s.import_svg_bytes(&page, "large.svg", svg.as_bytes(), spec([0.0, 0.0])));
+    assert_eq!((path.as_str(), code.as_str()), ("/path", "range"));
+    assert!(message.contains("32 MiB"), "{message}");
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert_eq!(s.redo_label(), redo.as_deref());
+    assert!(s.take_change_events().is_empty());
+
+    // The previously accepted edit can still be redone and saved as a copy.
+    s.redo().unwrap();
+    let copy = s
+        .complete_package_write(s.snapshot_package_write().unwrap().prepare().unwrap())
+        .unwrap()
+        .with_new_document_identity()
+        .unwrap();
+    let destination = dir.path().join("copy.bcarto");
+    copy.write_atomic_new(&destination).unwrap();
+    let reopened = Session::open_package(&destination).unwrap();
+    assert_ne!(reopened.document_id(), s.document_id());
+    assert!(reopened.project.art(accepted.art_id).is_some());
+    assert_eq!(pages_json(&reopened), pages_json(&s));
+    assert_eq!(std::fs::read(file).unwrap(), saved);
+}
+
+#[test]
 fn malformed_oversized_and_expanding_files_are_refused_without_a_change() {
     let (mut s, page) = session();
     import(&mut s, &page, ICON);
