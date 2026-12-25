@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FreezeSchemas",
+  "type": "object",
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/FreezeRequest"
+    },
+    "report": {
+      "$ref": "#/$defs/FreezeReport"
+    },
+    "result": {
+      "$ref": "#/$defs/FreezeResult"
+    }
+  },
+  "required": [
+    "request",
+    "report",
+    "result"
+  ],
+  "$defs": {
+    "FreezeRequest": {
+      "type": "object",
+      "properties": {
+        "layers": {
+          "description": "Leaf layers, by id. Their order in the map determines paint order.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "frame": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "clip": {
+          "description": "Keep crossing geometry editable under a rectangular clipping path.",
+          "type": "boolean"
+        },
+        "hide_original": {
+          "description": "Hide the originals in this frame only, on the same undo step.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layers",
+        "frame",
+        "clip"
+      ]
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "FreezeReport": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/FreezeRequest"
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "page": {
+          "$ref": "#/$defs/PageId"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "scale_denominator": {
+          "type": "number",
+          "format": "double"
+        },
+        "extent": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "rotation_deg": {
+          "type": "number",
+          "format": "double"
+        },
+        "feature_count": {
+          "description": "Distinct source features with at least one included mark or label.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "excluded_features": {
+          "description": "Table rows outside the frame, filtered or without a drawable mark.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "clipped_features": {
+          "description": "Included features with mark bounds crossing the clip.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "paths": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "labels": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "images": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "losses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unavailable": {
+          "description": "Missing inputs or unsupported rendering operations block apply.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "snapshot": {
+          "description": "SHA-256 of the reviewed document, selection, report and conversion.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "document_id",
+        "revision",
+        "page",
+        "crs",
+        "scale_denominator",
+        "extent",
+        "rotation_deg",
+        "feature_count",
+        "excluded_features",
+        "clipped_features",
+        "paths",
+        "labels",
+        "images",
+        "losses",
+        "unavailable",
+        "snapshot"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "PageId": {
+      "description": "A page's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "FreezeResult": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "report": {
+          "$ref": "#/$defs/FreezeReport"
+        }
+      },
+      "required": [
+        "group",
+        "report"
+      ]
+    }
+  }
+}

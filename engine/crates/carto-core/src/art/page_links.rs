@@ -159,6 +159,13 @@ impl Page {
         let ids = original.keys().map(|id| (*id, ArtId::new())).collect();
         fn rewrite(node: &mut ArtNode, ids: &BTreeMap<ArtId, ArtId>) {
             node.id = ids[&node.id];
+            // A copied snapshot follows the copy of its frame, when present.
+            // Layer id, snapshot digest and source key remain historical.
+            if let Some(source) = &mut node.provenance
+                && let Some(frame) = ids.get(&source.frame)
+            {
+                source.frame = *frame;
+            }
             if let Some(link) = node.kind.page_link_mut() {
                 *link = ids[link];
             }

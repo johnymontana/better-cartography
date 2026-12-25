@@ -3580,6 +3580,101 @@
       }
     },
     {
+      "id": "art.freeze.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Recheck a reviewed freeze report and add editable paths, text and embedded images directly above the frame. The group follows movement of its sibling frame but stays independent of map view edits and source refreshes. Optionally hide the originals only in that frame. One undo step. Unavailable inputs and stale reports are refused.",
+      "arguments": [
+        {
+          "name": "report",
+          "type": "json",
+          "schema": "art-freeze.schema.json#/$defs/FreezeReport",
+          "unit": "none",
+          "required": true,
+          "doc": "The complete reviewed result of art.freeze.preview."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-freeze.schema.json#/$defs/FreezeResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#905",
+      "tests": [
+        "freeze_preview_and_apply_through_the_registry",
+        "freeze_is_editable_durable_and_one_undo_without_touching_source",
+        "freeze_rejects_cancelled_stale_and_unavailable_copies"
+      ],
+      "bindings": {
+        "session": [
+          "Session.freeze_apply",
+          "Session.freeze_apply_with_cancel"
+        ],
+        "ffi": [],
+        "cli": [
+          "freeze apply"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.freeze.preview",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Review a map frame's selected vector tables or managed rasters at final quality. Returns the document revision, extent, scale, clipping, placed labels, feature counts, unavailable sources, expected losses and a snapshot digest. Nothing is inserted. Discard this report to cancel.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "art-freeze.schema.json#/$defs/FreezeRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Layer UUIDs, frame UUID, whether to clip and whether to hide the originals in this frame on apply."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-freeze.schema.json#/$defs/FreezeReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#905",
+      "tests": [
+        "freeze_preview_and_apply_through_the_registry",
+        "freeze_is_editable_durable_and_one_undo_without_touching_source",
+        "freeze_rejects_cancelled_stale_and_unavailable_copies"
+      ],
+      "bindings": {
+        "session": [
+          "Session.freeze_prepare",
+          "Session.freeze_prepare_with_cancel"
+        ],
+        "ffi": [],
+        "cli": [
+          "freeze prepare",
+          "freeze cancel"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.hit.query",
       "version": 1,
       "domain": "art",

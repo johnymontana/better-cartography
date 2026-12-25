@@ -62,7 +62,7 @@ pub use effects::{
 };
 
 // Attribution blocks (#884).
-mod attribution;
+pub(crate) mod attribution;
 /// The attribution tests' synthetic sessions and source records (D-3), for
 /// the `page.attribution.*` conformance tests.
 #[cfg(test)]

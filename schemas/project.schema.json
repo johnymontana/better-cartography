@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 16
+      "maximum": 17
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -119,6 +119,88 @@
     "terrain_presets",
     "pages"
   ],
+  "if": {
+    "type": "object",
+    "properties": {
+      "pages": {
+        "type": "array",
+        "contains": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "contains": {
+                "$anchor": "frozenNode",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "provenance": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "provenance"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "object",
+                        "properties": {
+                          "children": {
+                            "type": "array",
+                            "contains": {
+                              "$ref": "#frozenNode"
+                            }
+                          }
+                        },
+                        "required": [
+                          "children"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        }
+      }
+    },
+    "required": [
+      "pages"
+    ]
+  },
+  "then": {
+    "type": "object",
+    "properties": {
+      "schema_version": {
+        "const": 17
+      }
+    },
+    "required": [
+      "schema_version"
+    ]
+  },
+  "else": {
+    "type": "object",
+    "properties": {
+      "schema_version": {
+        "maximum": 16
+      }
+    },
+    "required": [
+      "schema_version"
+    ]
+  },
   "oneOf": [
     {
       "properties": {
@@ -1259,6 +1341,13 @@
       "required": [
         "export_presets"
       ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 17
+        }
+      }
     }
   ],
   "$defs": {
@@ -6450,6 +6539,16 @@
         "appearance": {
           "$ref": "#/$defs/Appearance"
         },
+        "provenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrozenSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/ArtKind"
         }
@@ -6881,6 +6980,43 @@
       "required": [
         "shape",
         "size_pt"
+      ]
+    },
+    "FrozenSource": {
+      "description": "A historical source, never a live link. The snapshot identifies the\nreviewed rendering. A feature's key is its table feature id, shared by\nits marks and labels. The outer group's frame binding applies only while\nit and the frame are siblings, so either can be detached by regrouping.",
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "frame": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "bound": {
+          "type": "boolean",
+          "default": false
+        },
+        "credits": {
+          "description": "Captured once on each layer group, independent of a later refresh.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "snapshot",
+        "key",
+        "frame"
       ]
     },
     "ArtKind": {
