@@ -6,6 +6,13 @@ import XCTest
 
 final class LayoutSmokeTests: XCTestCase {
     @MainActor
+    func testParametricShapes() async throws {
+        let scene = try LayoutCapture()
+        defer { scene.close() }
+        try await scene.shapes()
+    }
+
+    @MainActor
     func testRotatedGridAndLocator() async throws {
         let scene = try LayoutCapture()
         defer { scene.close() }

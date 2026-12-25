@@ -40,12 +40,12 @@ import sys
 
 evidence = Path(sys.argv[1])
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 10
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 11
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected all ten Mac smoke tests to pass, with no failures or skips")
+    sys.exit("Expected all eleven Mac smoke tests to pass, with no failures or skips")
 screens = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "export",
            "swatches", "freeze-artwork", "proposal-variants", "clipboard-payload"]
-for name in ("rotated-grid", "locator", "proof-plates", "symbols", "clipboard-transfer", "svg-import", "clipboard"):
+for name in ("shapes", "expanded-shape", "rotated-grid", "locator", "proof-plates", "symbols", "clipboard-transfer", "svg-import", "clipboard"):
     screens.extend([name, name + "-metal"])
 for name in screens:
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
