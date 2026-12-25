@@ -1,0 +1,1 @@
+SVG imports check the expanded artwork against the map’s 32 MiB metadata limit before adding it. If the import would make the map too large to save, the app keeps the document and Undo history intact.
