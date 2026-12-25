@@ -68,7 +68,7 @@ struct LayoutPageCanvas: View {
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawPaper(&context, geometry: geometry)
                         }
-                        LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen)
+                        LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen || model.tool.isShape)
                         Canvas { context, size in
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawGuides(&context, page: page, geometry: geometry)
@@ -83,6 +83,11 @@ struct LayoutPageCanvas: View {
                             ? (pasteboard.geometry(page, in: proxy.size).map(model.overlayDrawing) ?? LayoutSelectionDrawing())
                             : LayoutSelectionDrawing())
                             .allowsHitTesting(false)
+                        if let draft = model.shapeDrag, let geometry = pasteboard.geometry(page, in: proxy.size) {
+                            draft.preview(in: geometry)
+                                .stroke(Color.accentColor, lineWidth: 1.5)
+                                .allowsHitTesting(false)
+                        }
                         // The pen's draft path (#858).
                         LayoutPenOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
                             .map(model.penDrawing) ?? LayoutPenDrawing())
@@ -203,6 +208,7 @@ struct LayoutPageCanvas: View {
                                 Button { model.addRectangle() } label: {
                                     Label("Add Rectangle", systemImage: "rectangle")
                                 }
+                                .labelStyle(.iconOnly)
                                 .help("Add a 50 × 30 mm rectangle at the centre of the page")
                                 .buttonStyle(.bordered)
                             }
@@ -211,7 +217,7 @@ struct LayoutPageCanvas: View {
                     }
                     // The anchor tool's path bar (#861, board 07).
                     .overlay(alignment: .top) {
-                        if model.tool == .anchor, model.activeFrameContents == nil { LayoutPathBar(model: model).padding(.top, 16) }
+                        if model.tool == .anchor, model.activeFrameContents == nil { LayoutPathBar(model: model).padding(.top, 72) }
                     }
                 }
             } else if let message = model.pageListError {

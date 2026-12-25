@@ -528,7 +528,12 @@ fn compile_kind(
         ArtKind::NorthArrow { .. } => {
             north_arrow::north_arrow_group(context.project, node, parent, context.items, warnings)
         }
-        ArtKind::Rect { .. } | ArtKind::Path { .. } => {
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. }
+        | ArtKind::Rect { .. }
+        | ArtKind::Path { .. } => {
             let placed = compose(parent, &node.transform);
             shape_group(node, &placed, &context.scene.assets, warnings)
         }

@@ -96,6 +96,7 @@ pub mod path;
 // Node editing of paths: move, modes, insert, delete, split, join (#861).
 pub mod path_edit;
 mod rect;
+pub mod shape;
 pub mod text;
 // Paragraph and character styles and style runs (#867).
 pub mod text_style;
@@ -400,6 +401,19 @@ pub enum ArtKind {
         #[serde(default)]
         corner: f64,
     },
+    /// Ellipse inscribed in a box of w × h points.
+    Ellipse { w: f64, h: f64 },
+    /// Polygon fitted to the box, with one vertex at the top.
+    Polygon { w: f64, h: f64, sides: u16 },
+    /// Star fitted to the box. Inner is a fraction of the outer radius.
+    Star {
+        w: f64,
+        h: f64,
+        points: u16,
+        inner: f64,
+    },
+    /// Line from (0, 0) to the signed endpoint (w, h) in points.
+    Line { w: f64, h: f64 },
     /// Open and closed subpaths of Bézier nodes and the rule that decides
     /// what their fill covers ([`path`]).
     Path {
@@ -602,6 +616,9 @@ pub enum ArtField {
     Items,
     Transform,
     CornerPt,
+    Sides,
+    Points,
+    Inner,
     StrokeWidthPt,
     /// A path's nodes (#842).
     Subpaths,
@@ -779,6 +796,9 @@ impl ArtField {
             ArtField::Items => "items",
             ArtField::Transform => "transform",
             ArtField::CornerPt => "corner_pt",
+            ArtField::Sides => "sides",
+            ArtField::Points => "points",
+            ArtField::Inner => "inner",
             ArtField::StrokeWidthPt => "stroke_width_pt",
             ArtField::Subpaths => "subpaths",
             ArtField::SvgD => "svg_d",
@@ -1061,6 +1081,15 @@ impl ArtNode {
     }
 
     pub(crate) fn required_reader(&self) -> u32 {
+        if matches!(
+            self.kind,
+            ArtKind::Ellipse { .. }
+                | ArtKind::Polygon { .. }
+                | ArtKind::Star { .. }
+                | ArtKind::Line { .. }
+        ) {
+            return crate::project::SHAPE_SCHEMA_VERSION;
+        }
         if self.graphic_style.is_some() || matches!(self.kind, ArtKind::SymbolInstance { .. }) {
             return crate::project::LIBRARY_SCHEMA_VERSION;
         }
@@ -1202,6 +1231,10 @@ impl ArtNode {
             ArtKind::Rect { w, h, .. }
             | ArtKind::Frame { w, h, .. }
             | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => path::bounds(&[shape::outline(&self.kind)], t),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, t),
             ArtKind::Text { anchor, frame, .. } => transformed_box(t, text::bounds(*anchor, frame)),
             ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
@@ -1294,6 +1327,10 @@ impl ArtKind {
     pub fn kind_name(&self) -> &'static str {
         match self {
             ArtKind::Rect { .. } => "rect",
+            ArtKind::Ellipse { .. } => "ellipse",
+            ArtKind::Polygon { .. } => "polygon",
+            ArtKind::Star { .. } => "star",
+            ArtKind::Line { .. } => "line",
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "frame",
@@ -1311,6 +1348,10 @@ impl ArtKind {
     pub fn noun(&self) -> &'static str {
         match self {
             ArtKind::Rect { .. } => "rectangle",
+            ArtKind::Ellipse { .. } => "ellipse",
+            ArtKind::Polygon { .. } => "polygon",
+            ArtKind::Star { .. } => "star",
+            ArtKind::Line { .. } => "line",
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "map frame",
@@ -1337,6 +1378,10 @@ impl ArtKind {
                 }
             }
             ArtKind::Rect { w, h, corner } => rect::validate(*w, *h, *corner),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => shape::validate(self),
             ArtKind::Path { subpaths, .. } => path::validate_subpaths(subpaths),
             ArtKind::Text {
                 content,
@@ -1434,18 +1479,19 @@ impl ArtKind {
                 ArtError::in_slot(
                     i,
                     ArtField::SlotKind,
-                    "Detailed strokes require a path or rectangle",
+                    "Detailed strokes require a path or shape",
                 )
             })?;
             stroke_detail::outline(&paths, rule, slot)
                 .map_err(|e| ArtError { slot: Some(i), ..e })?;
         }
         if appearance.contains_surface_paint()
-            && !matches!(self, ArtKind::Rect { .. } | ArtKind::Path { .. })
+            && !self.is_parametric_shape()
+            && !matches!(self, ArtKind::Path { .. })
         {
             return Err(ArtError::new(
                 ArtField::SlotPaint,
-                "gradient and pattern paints require a rectangle or path",
+                "gradient and pattern paints require a shape or path",
             ));
         }
         if appearance.slots().iter().any(|s| {
@@ -1463,7 +1509,11 @@ impl ArtKind {
         }
 
         match self {
-            ArtKind::Rect { .. }
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
+            | ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Frame { .. }
             | ArtKind::Image { .. } => Ok(()),
@@ -1492,6 +1542,10 @@ impl ArtKind {
     pub fn local_bounds(&self) -> [f64; 4] {
         match self {
             ArtKind::Rect { w, h, .. } => rect::bounds(*w, *h),
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => path::bounds(&[shape::outline(self)], &IDENTITY),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
             ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
@@ -1535,6 +1589,15 @@ impl ArtKind {
         paint: &mut dyn FnMut(&AppearanceSlot) -> crate::display_list::Paint,
     ) -> Vec<crate::display_list::Item> {
         match self {
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. } => path::to_items_with(
+                &[shape::outline(self)],
+                FillRule::Nonzero,
+                appearance,
+                paint,
+            ),
             ArtKind::Rect { w, h, corner } => {
                 rect::to_items_with(*w, *h, *corner, appearance, paint)
             }
@@ -1635,7 +1698,11 @@ impl ArtKind {
             ArtKind::ScaleBar { frame, .. }
             | ArtKind::Legend { frame, .. }
             | ArtKind::NorthArrow { frame, .. } => Some(*frame),
-            ArtKind::Rect { .. }
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
+            | ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
             | ArtKind::Frame { .. }

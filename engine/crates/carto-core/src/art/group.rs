@@ -188,7 +188,11 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                 })?
             }
             ArtKind::Group { children, .. } => check_nested(children, &world)?,
-            ArtKind::Rect { .. }
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
+            | ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
             | ArtKind::Image { .. }
