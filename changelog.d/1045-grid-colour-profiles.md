@@ -1,0 +1,1 @@
+- Colour profile assignment and conversion now include map frame grid strokes and spot inks’ CMYK alternates. One Undo restores the previous profile and all affected colours (#1045).
