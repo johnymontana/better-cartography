@@ -812,6 +812,11 @@
           "const": "preserve_manual_labels"
         },
         {
+          "description": "Layout objects (one to 128 artwork UUIDs) that proposals must leave alone.",
+          "type": "string",
+          "const": "pin_artwork"
+        },
+        {
           "description": "`value: {\"unit\": \"metres\"}`.",
           "type": "string",
           "const": "units"

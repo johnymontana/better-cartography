@@ -231,7 +231,9 @@ final class AgentChatModel {
     func reprepareProposal(_ context: ProposalRequestContext) {
         guard canReprepareProposal, backend.documentID == context.documentID,
               backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
-        let goal = "Re-prepare this original user request using current reads and ONLY these original layer IDs: \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Stage a fresh unapplied proposal. Original user request: \(context.humanRequest)"
+        let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
+        let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
+        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Stage a fresh unapplied proposal. Original user request: \(context.humanRequest)"
         beginAction(goal: goal, recovery: nil, proposalContext: context)
     }
 

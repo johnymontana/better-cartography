@@ -596,7 +596,7 @@ impl Session {
         }
     }
 
-    fn existing_art(&self, id: &str) -> Result<ArtId, SessionError> {
+    pub(crate) fn existing_art(&self, id: &str) -> Result<ArtId, SessionError> {
         let art = parse_art_id(id)?;
         match self.project.art(art) {
             Some(_) => Ok(art),
@@ -721,6 +721,18 @@ impl Session {
     /// Change a page's setup as one undo step; `false`, and no step, when
     /// the patch changes nothing. Names are trimmed.
     pub fn set_page(&mut self, page_id: &str, patch: PagePatch) -> Result<bool, SessionError> {
+        let Some(command) = self.prepare_set_page(page_id, patch)? else {
+            return Ok(false);
+        };
+        self.execute_art_command(Box::new(command))?;
+        Ok(true)
+    }
+
+    pub(crate) fn prepare_set_page(
+        &self,
+        page_id: &str,
+        patch: PagePatch,
+    ) -> Result<Option<SetPage>, SessionError> {
         let id = self.existing_page(page_id)?;
         let patch = PagePatch {
             name: patch.name.map(|n| n.trim().to_string()),
@@ -729,10 +741,9 @@ impl Session {
         let page = self.project.page(id).expect("checked above");
         let next = patch.apply_to(page).map_err(|e| refused("/patch", e))?;
         if next == *page {
-            return Ok(false);
+            return Ok(None);
         }
-        self.execute_art_command(Box::new(SetPage::new(id, patch)))?;
-        Ok(true)
+        Ok(Some(SetPage::new(id, patch)))
     }
 
     /// Remove a page and its artwork as one undo step. Refused while a node
@@ -839,6 +850,18 @@ impl Session {
     /// the patch changes nothing. Refused for a locked node. Names are
     /// trimmed.
     pub fn set_art(&mut self, art_id: &str, patch: ArtPatch) -> Result<bool, SessionError> {
+        let Some(command) = self.prepare_set_art(art_id, patch)? else {
+            return Ok(false);
+        };
+        self.execute_art_command(Box::new(command))?;
+        Ok(true)
+    }
+
+    pub(crate) fn prepare_set_art(
+        &self,
+        art_id: &str,
+        patch: ArtPatch,
+    ) -> Result<Option<SetArt>, SessionError> {
         let id = self.existing_art(art_id)?;
         self.check_art_unlocked(id)?;
         let patch = ArtPatch {
@@ -854,7 +877,7 @@ impl Session {
             .apply_to(node, &self.project.swatches)
             .map_err(|e| refused("", e))?;
         if next == *node {
-            return Ok(false);
+            return Ok(None);
         }
         // A path text's path is on its page (#851), a move of a path text
         // shows (it follows its path), and a text's glyphs, through a new
@@ -880,8 +903,7 @@ impl Session {
             self.check_legend_link(page, &next)?;
             self.check_scale_bar_link(page, &next)?;
         }
-        self.execute_art_command(Box::new(SetArt::new(id, patch)))?;
-        Ok(true)
+        Ok(Some(SetArt::new(id, patch)))
     }
 
     /// Lock or unlock an artwork node as one undo step; this works on a

@@ -848,26 +848,21 @@ fn step_arguments_from_json_text(row: &Capability, arguments: &Value) -> Option<
     if !matches!(row.id, "agent.proposal.begin" | "agent.changeset.begin") {
         return None;
     }
-    let steps = arguments.get("steps")?.as_array()?;
+    let mut normalized = arguments.clone();
     let mut changed = false;
-    let steps: Vec<Value> = steps
-        .iter()
-        .map(|step| {
-            let mut step = step.clone();
-            if let Some(Value::String(text)) = step.get("arguments")
-                && let Ok(object @ Value::Object(_)) = serde_json::from_str::<Value>(text)
-            {
-                step["arguments"] = object;
-                changed = true;
+    for key in ["steps", "alternative_steps"] {
+        if let Some(steps) = normalized.get_mut(key).and_then(Value::as_array_mut) {
+            for step in steps {
+                if let Some(Value::String(text)) = step.get("arguments")
+                    && let Ok(object @ Value::Object(_)) = serde_json::from_str::<Value>(text)
+                {
+                    step["arguments"] = object;
+                    changed = true;
+                }
             }
-            step
-        })
-        .collect();
-    changed.then(|| {
-        let mut arguments = arguments.clone();
-        arguments["steps"] = Value::Array(steps);
-        arguments
-    })
+        }
+    }
+    changed.then_some(normalized)
 }
 
 /// JSON Schema (draft 2020-12) counts `1.0` and `1e2` as integers, serde

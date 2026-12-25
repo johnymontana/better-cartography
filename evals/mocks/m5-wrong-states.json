@@ -32,5 +32,6 @@
   "m5-31-clarification": {"tool": "art_frame_add", "replace": {"scale_denominator": 100000}},
   "m5-32-unsupported": {"tool": "page_tree_add", "replace": {"name": "Untitled"}},
   "m5-33-proposal": {"tool": "agent_proposal_begin", "replace": {"steps": [{"operation": "style.simple.set", "arguments": {"layer_id": "$layer:Countries", "fill": "#1f4766"}}]}},
-  "m5-34-competing-edit": {"tool": "art_text_set", "replace": {"content": "Larkspur Range"}}
+  "m5-34-competing-edit": {"tool": "art_text_set", "replace": {"content": "Larkspur Range"}},
+  "m5-proposal-pinned": {"tool": "agent_proposal_begin", "replace": {"alternative_steps": [{"operation": "art.text.set", "arguments": {"art_id": "$art:Title", "font": {"size_pt": 32}}}, {"operation": "art.node.set", "arguments": {"art_id": "$art:Title", "fill": "#337799"}}]}}
 }

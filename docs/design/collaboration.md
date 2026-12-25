@@ -43,6 +43,20 @@ Microcopy examples: “This layer changed after the preview. Review an updated p
 
 M3 Interactive Agent Preview allows only its immutable supported tool subset. It must not display working proposal/apply, catalog or full-vector flows that bypass dispatch controls. Design/prototype those future states with clear fixture labels; implement only when corresponding milestone contracts are ready. No cloud language/vision fallback. Download/model installation belongs outside inference.
 
+## Layout comparisons
+
+In the full assistant, ask “Try two title treatments.” Inspect the original page and both thumbnails, select A or B and review that choice's field changes. Apply commits one history entry. Revert on the fill row restores the previous colour in a new entry and leaves typography intact. If someone edited the same field after Apply, review that conflict manually.
+
+Both treatments start at the same revision of a single page. The proposal uses `steps` for A and `alternative_steps` for B. Give each reversible property a separate step.
+
+| Operation | Supported properties |
+|---|---|
+| `page.setup.set` | One of name, size, margins or bleed in `patch` |
+| `art.node.set` | Name, visibility or solid fill of a text object, rectangle or path, or a text or rectangle transform |
+| `art.text.set` | Font, alignment or tracking |
+
+Lock a label in Layout to protect it. An active `pin_artwork` constraint also protects the artwork IDs in its `value` array, including descendants of pinned groups. Both treatments must pass these checks before the assistant can stage either one. Apply requires a current preview and an explicit variant. In the CLI supply `--before original.png --after a.png --alternative b.png` for the previews and add `--decision apply --variant B` to choose B.
+
 ## Review scenarios
 
 Direct edit without a redundant confirmation; broad proposal and user correction; protected labels; relevant manual change before Apply; unrelated edit preserved; Stop mid-run; failed second operation after a first committed operation; conflict-aware revert; model unavailable; two documents including same-UUID replacement; reopen without automatic mutation resumption. Record focus/VoiceOver and evidence separately for each.

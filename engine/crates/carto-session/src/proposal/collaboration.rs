@@ -114,6 +114,13 @@ impl ProposalDependencies {
             }
         }
         for step in steps {
+            if crate::changeset::layout::supports(&step.operation) {
+                targets.push(WriteTarget {
+                    layer_id: None,
+                    path: step.path.clone(),
+                });
+                continue;
+            }
             let target = step
                 .layer_id
                 .as_deref()
@@ -160,7 +167,7 @@ impl ProposalDependencies {
     pub(super) fn source_layers(&self) -> impl Iterator<Item = LayerId> + '_ {
         self.sources.keys().copied()
     }
-    fn globals_match(&self, live: &Session) -> bool {
+    pub(super) fn globals_match(&self, live: &Session) -> bool {
         self.data == live.proposal_data()
             && self.crs == live.project.crs
             && self.constraints == constraints(live)
@@ -196,7 +203,11 @@ pub(super) struct CompensationReceipt {
 }
 fn row_target(step: &StepRecord) -> Option<WriteTarget> {
     Some(WriteTarget {
-        layer_id: Some(step.layer_id.as_ref()?.parse().ok()?),
+        layer_id: if crate::changeset::layout::supports(&step.operation) {
+            None
+        } else {
+            Some(step.layer_id.as_ref()?.parse().ok()?)
+        },
         path: step.path.clone(),
     })
 }

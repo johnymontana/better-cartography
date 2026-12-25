@@ -1,0 +1,77 @@
+schema_version: 1
+id: m5-proposal-pinned
+title: Compare two title treatments while keeping a pinned label in place
+domain: agent
+fixture: empty
+inputs: []
+preconditions:
+  - assert: engine
+    operation_id: page.tree.list
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: manual
+    operation_id: page.tree.add
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: manual
+    operation_id: art.text.add
+    arguments: {"page_id": "$page:Front", "name": "Title", "at_pt": [48, 74], "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24}}
+  - turn: manual
+    operation_id: art.text.add
+    arguments: {"page_id": "$page:Front", "name": "Summit", "at_pt": [200, 300], "content": "Summit", "font": {"family": "Helvetica", "size_pt": 11}}
+  - turn: prompt
+    text: "Add an active pin_artwork constraint for the Summit label using agent.constraint.add. Keep this object fixed until revoked."
+  - turn: approval
+    scope: agent.constraint.add
+    answer: approve
+    arguments_subset: null
+  - turn: prompt
+    text: "Try two title treatments. Show a 30 pt title in A and a 32 pt dark blue #194978 title in B. Leave Summit pinned and wait for my choice."
+expected:
+  outcome: proposal
+  require_finish: false
+  assertions:
+    - assert: verified_tool
+      operation_id: agent.constraint.add
+      turn_index: 3
+      pointer: "/kind"
+      expect: {"equals": {"value": "pin_artwork"}}
+    - assert: engine
+      operation_id: art.tree.list
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 24.0}}
+    - assert: engine
+      operation_id: art.tree.list
+      pointer: "/1/node/kind/content"
+      expect: {"equals": {"value": "Summit"}}
+    - assert: engine
+      operation_id: document.revision.get
+      pointer: ""
+      expect: {"equals": {"value": 3}}
+    - assert: verified_tool
+      operation_id: agent.proposal.begin
+      pointer: "/steps/0/after/size_pt"
+      expect: {"equals": {"value": 30.0}}
+      turn_index: 5
+    - assert: verified_tool
+      operation_id: agent.proposal.begin
+      pointer: "/alternative_steps/0/after/size_pt"
+      expect: {"equals": {"value": 32.0}}
+      turn_index: 5
+    - assert: verified_tool
+      operation_id: agent.proposal.begin
+      pointer: "/alternative_steps/1/arguments/fill"
+      expect: {"equals": {"value": "#194978"}}
+      turn_index: 5
+    - assert: verified_tool
+      operation_id: agent.proposal.begin
+      pointer: "/state"
+      expect: {"equals": {"value": "previewing"}}
+      turn_index: 5
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: layout_variants_respect_pins_and_compensate_only_reviewed_values
