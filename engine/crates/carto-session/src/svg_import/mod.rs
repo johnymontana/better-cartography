@@ -52,7 +52,7 @@ use std::path::Path;
 use carto_core::art::{
     ArtId, ArtKind, ArtNode, MAX_ART_EXTENT_PT, MAX_ITEMS_PER_PAGE, PageId, group,
 };
-use carto_core::command::AddArt;
+use carto_core::command::{AddArt, Command};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -401,8 +401,8 @@ impl Session {
 
     /// Insert a prepared import onto a page with one `AddArt`: one undo
     /// step. Refused, with nothing changed, when the page is missing, would
-    /// hold more than its items allow, or an id of the import is already in
-    /// the document.
+    /// hold more than its items allow, an id is already used, or the resulting
+    /// project metadata would exceed the package limit.
     pub fn insert_svg(
         &mut self,
         page_id: &str,
@@ -450,11 +450,24 @@ impl Session {
             ));
         }
         let id = prepared.node.id;
-        self.execute_art_command(Box::new(AddArt {
+        let mut command = AddArt {
             page,
             node: prepared.node,
             index: prepared.index,
-        }))?;
+        };
+        // SVG bytes and item count cannot predict the size of expanded paths.
+        // Check the actual destination at insertion, even for a prepared import.
+        // The candidate is dropped before we touch history or notify observers.
+        let mut candidate = self.project.clone();
+        command.apply(&mut candidate)?;
+        if !crate::package_io::fits_after_import(candidate)? {
+            return Err(problem(
+                "/path",
+                "range",
+                "This SVG would exceed the 32 MiB project metadata limit. Simplify the artwork or import fewer paths.",
+            ));
+        }
+        self.execute_art_command(Box::new(command))?;
         Ok(SvgImportResult {
             page_id: page,
             art_id: id,
