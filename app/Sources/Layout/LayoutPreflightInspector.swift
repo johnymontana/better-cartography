@@ -1,31 +1,51 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import SwiftUI
 
+enum LayoutInspectorTab { case layout, preflight, proof }
+
+extension LayoutWorkspaceModel {
+    /// A library command can arrive from any tab. Switching the visible
+    /// inspector must leave an unfinished field in its original view.
+    @discardableResult
+    func selectInspectorTab(_ requested: LayoutInspectorTab) -> Bool {
+        guard !hasPreflightGesture, finishTextEditing(), preflightCanChangeSelection else {
+            inspectorTabRefusal = "Finish or cancel the current edit before switching inspector tabs."
+            return false
+        }
+        inspectorTabRefusal = nil
+        inspectorTab = requested
+        return true
+    }
+
+    func openLayoutLibrary(symbols: Bool) {
+        guard selectInspectorTab(.layout) else { return }
+        showSymbolLibrary = symbols
+        showTypeLibrary = !symbols
+    }
+}
+
 @MainActor
 struct LayoutInspectorTabs: View {
     let model: LayoutWorkspaceModel
-    @State private var showingPreflight = false
-    @State private var tabRefusal: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Layout inspector", selection: Binding(get: { showingPreflight }, set: { requested in
-                guard !model.hasPreflightGesture, model.finishTextEditing(), model.preflightCanChangeSelection else {
-                    tabRefusal = "Finish or cancel the current edit before switching inspector tabs."
-                    return
-                }
-                tabRefusal = nil
-                showingPreflight = requested
+            Picker("Layout inspector", selection: Binding(get: { model.inspectorTab }, set: { requested in
+                model.selectInspectorTab(requested)
             })) {
-                Text("Layout").tag(false)
-                Text("Preflight").tag(true)
+                Text("Layout").tag(LayoutInspectorTab.layout)
+                Text("Preflight").tag(LayoutInspectorTab.preflight)
+                Text("Proof").tag(LayoutInspectorTab.proof)
             }
             .pickerStyle(.segmented).labelsHidden().padding(8)
-            if let tabRefusal { Text(tabRefusal).font(.callout).padding(.horizontal, 8) }
+            if let tabRefusal = model.inspectorTabRefusal { Text(tabRefusal).font(.callout).padding(.horizontal, 8) }
             Divider()
-            if showingPreflight {
+            switch model.inspectorTab {
+            case .proof:
+                LayoutProofInspector(proof: model.document.proof)
+            case .preflight:
                 LayoutPreflightInspector(model: model, review: model.document.printReview)
-            } else {
+            case .layout:
                 LayoutPageInspector(model: model)
             }
         }
@@ -182,7 +202,7 @@ extension LayoutWorkspaceModel {
     /// Running canvas gestures have not entered document history yet. Preserve
     /// them until their owner commits or cancels, including when focus changes.
     var hasPreflightGesture: Bool {
-        drag != nil || nodeDrag != nil || penDraft != nil || textPress != nil
+        drag != nil || nodeDrag != nil || shapeDrag != nil || penDraft != nil || textPress != nil
             || crop?.gesture != nil || frameContents?.gesture != nil
     }
 

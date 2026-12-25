@@ -11,6 +11,18 @@ use crate::{Engine, EngineError};
 
 #[uniffi::export]
 impl Engine {
+    /// A 33³ RGBA float32 cube, native byte order, red varying fastest.
+    /// For the final canvas composite only. ICC data stays local.
+    pub fn page_proof_cube(
+        &self,
+        profile: Vec<u8>,
+        intent: String,
+        paper: bool,
+        black: bool,
+    ) -> Result<Vec<u8>, EngineError> {
+        self.with(|s| s.page_proof_cube(&profile, &intent, paper, black))
+    }
+
     /// What the Layout canvas draws of page `page_id`, as `PageScene` JSON:
     /// the nodes and paths drawn and their bounds in page points.
     pub fn page_scene(&self, page_id: String) -> Result<String, EngineError> {
