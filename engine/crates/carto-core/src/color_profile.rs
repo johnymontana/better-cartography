@@ -555,7 +555,7 @@ pub fn map_node_cmyk(
                 .set_slot_paint(slot.id, paint);
         }
     }
-    for (i, grid) in grids.iter().enumerate() {
+    for (i, grid) in grids_of(node).iter().enumerate() {
         for slot in grid.style.slots() {
             if let Some(value) = map_cmyk(slot.paint.value(), &mut |v| f(node, v))
                 && let ArtKind::Frame { view, .. } =
