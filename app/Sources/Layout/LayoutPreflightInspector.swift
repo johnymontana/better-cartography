@@ -182,7 +182,7 @@ extension LayoutWorkspaceModel {
     /// Running canvas gestures have not entered document history yet. Preserve
     /// them until their owner commits or cancels, including when focus changes.
     var hasPreflightGesture: Bool {
-        drag != nil || nodeDrag != nil || penDraft != nil || textPress != nil
+        drag != nil || nodeDrag != nil || shapeDrag != nil || penDraft != nil || textPress != nil
             || crop?.gesture != nil || frameContents?.gesture != nil
     }
 
