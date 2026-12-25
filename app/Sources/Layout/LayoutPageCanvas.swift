@@ -174,6 +174,10 @@ struct LayoutPageCanvas: View {
                             FrameContentsControls(model: model, contents: contents).padding(.top, 16)
                         }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        LayoutProofBadge(proof: model.document.proof)
+                            .padding(.trailing, 16).padding(.top, 76).allowsHitTesting(false)
+                    }
                     .overlay(alignment: .bottomLeading) {
                         if let feedback = model.snapFeedback {
                             let status = feedback.status(unit: model.unit)

@@ -84,6 +84,22 @@ fn refuse(path: &str, message: impl Into<String>) -> SessionError {
 }
 
 impl Session {
+    /// Build the display lookup table for a packaged or installed proof profile.
+    /// The profile belongs to the viewer. Neither it nor the simulation is an edit.
+    pub fn page_proof_cube(
+        &self,
+        profile: &[u8],
+        intent: &str,
+        paper: bool,
+        black: bool,
+    ) -> Result<Vec<u8>, SessionError> {
+        let intent = intent
+            .parse()
+            .map_err(|message: String| refuse("/proof/intent", message))?;
+        carto_render::color_profile::proof::cube(profile, intent, paper, black)
+            .map_err(|message| refuse("/proof/profile", message))
+    }
+
     /// The page's display list as the canvas draws it: the trim box at the
     /// origin, as [`prepare_page_export`](Self::prepare_page_export)
     /// compiles it without bleed.
