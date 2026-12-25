@@ -54,6 +54,11 @@ struct LayoutPageGeometry: Equatable {
 @MainActor
 struct LayoutPageCanvas: View {
     @Bindable var model: LayoutWorkspaceModel
+    #if CARTO_MAC_UI_SMOKE
+    // NSView.cacheDisplay omits Metal. The test host supplies a readback
+    // of this same draw request, below the normal guides and selection.
+    var capturedMetal: NSImage? = nil
+    #endif
     @State private var addingCustom = false
     @State private var showingGuides = false
 
@@ -68,7 +73,15 @@ struct LayoutPageCanvas: View {
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawPaper(&context, geometry: geometry)
                         }
+                        #if CARTO_MAC_UI_SMOKE
+                        if let capturedMetal {
+                            Image(nsImage: capturedMetal).resizable().allowsHitTesting(false)
+                        } else {
+                            LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen)
+                        }
+                        #else
                         LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen)
+                        #endif
                         Canvas { context, size in
                             guard let geometry = pasteboard.geometry(page, in: size) else { return }
                             Self.drawGuides(&context, page: page, geometry: geometry)

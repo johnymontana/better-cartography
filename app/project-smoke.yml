@@ -17,13 +17,17 @@ targets:
   MacSmokeTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [MacSmokeTests]
+    sources:
+      - path: MacSmokeTests
+      - path: Tests/FreezeArtworkTests.swift
+      - path: Tests/AgentLayoutProposalTests.swift
     dependencies:
       - target: BetterCartography
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.smoke.tests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CARTO_MAC_UI_SMOKE"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Better Cartography.app/Contents/MacOS/Better Cartography"
         BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:

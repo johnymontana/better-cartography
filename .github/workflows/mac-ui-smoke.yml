@@ -1,4 +1,4 @@
-name: Mac app smoke
+name: Mac app and Layout integration smoke
 
 # Using a dedicated prefix allows a maintainer to exercise a new workflow before
 # it exists on the default branch. No PR, label or ordinary push starts this job.
@@ -64,11 +64,11 @@ jobs:
         with:
           path: app/build/SourcePackages/repositories
           key: swiftpm-${{ steps.profile.outputs.os }}-${{ hashFiles('app/project.yml', 'app/Packages/*/Package.swift', 'app/**/Package.resolved') }}
-      - name: Launch the app and exercise Tetons
+      - name: Launch the app and exercise Tetons and Layout
         id: smoke
         timeout-minutes: 60
         run: scripts/mac-ui-smoke.sh
-      - name: Keep only the test's window captures, canvas pixels and logs
+      - name: Keep the private test windows, canvas readbacks and logs
         if: ${{ always() && steps.smoke.outputs.evidence != '' }}
         uses: actions/upload-artifact@v6
         with:

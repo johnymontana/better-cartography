@@ -3,6 +3,9 @@ import AppKit
 import CartoEngine
 import SwiftUI
 import Testing
+#if CARTO_MAC_UI_SMOKE
+@testable import BetterCartography
+#endif
 
 @MainActor @Suite(.serialized)
 struct FreezeArtworkTests {
@@ -154,13 +157,23 @@ struct FreezeArtworkTests {
         let window = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
+        #if CARTO_MAC_UI_SMOKE
+        window.center()
+        window.orderFront(nil)
+        #endif
         defer { window.close() }
         host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         #expect(host.bounds.width >= 450 && host.bounds.height >= 500)
-        if let directory = ProcessInfo.processInfo.environment["CARTO_DESIGN_SYSTEM_RENDER_DIR"] {
+        #if CARTO_MAC_UI_SMOKE
+        let rootPath = Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String
+        let fallback = rootPath.map { $0 + "/evidence" }
+        #else
+        let fallback: String? = nil
+        #endif
+        if let directory = ProcessInfo.processInfo.environment["CARTO_DESIGN_SYSTEM_RENDER_DIR"] ?? fallback {
             let root = URL(fileURLWithPath: directory, isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let data = try #require(bitmap.representation(using: .png, properties: [:]))

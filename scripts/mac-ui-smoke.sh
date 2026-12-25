@@ -14,6 +14,7 @@ fi
 
 xcodegen generate --spec project-smoke.yml
 result="$root/Smoke.xcresult"
+export TEST_RUNNER_CARTO_DESIGN_SYSTEM_RENDER_DIR="$evidence"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
   -resultBundlePath "$result" -parallel-testing-enabled NO \
@@ -39,10 +40,14 @@ import sys
 
 evidence = Path(sys.argv[1])
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 1
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 10
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly one passed Mac smoke test, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "export"):
+    sys.exit("Expected all ten Mac smoke tests to pass, with no failures or skips")
+screens = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "export",
+           "swatches", "freeze-artwork", "proposal-variants", "clipboard-payload"]
+for name in ("rotated-grid", "locator", "proof-plates", "symbols", "clipboard-transfer", "svg-import", "clipboard"):
+    screens.extend([name, name + "-metal"])
+for name in screens:
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

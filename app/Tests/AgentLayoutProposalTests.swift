@@ -4,6 +4,9 @@ import CartoAgent
 import CartoEngine
 import SwiftUI
 import Testing
+#if CARTO_MAC_UI_SMOKE
+@testable import BetterCartography
+#endif
 
 @MainActor @Suite(.serialized)
 struct AgentLayoutProposalTests {
@@ -74,7 +77,13 @@ struct AgentLayoutProposalTests {
     }
 
     private func render(_ model: AgentProposalModel) throws {
-        guard let folder = ProcessInfo.processInfo.environment["CARTO_DESIGN_SYSTEM_RENDER_DIR"] else { return }
+        #if CARTO_MAC_UI_SMOKE
+        let rootPath = Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String
+        let fallback = rootPath.map { $0 + "/evidence" }
+        #else
+        let fallback: String? = nil
+        #endif
+        guard let folder = ProcessInfo.processInfo.environment["CARTO_DESIGN_SYSTEM_RENDER_DIR"] ?? fallback else { return }
         _ = NSApplication.shared
         let host = NSHostingView(rootView: AgentProposalOverlay(model: model).frame(width: 1250, height: 800)
             .background(Color(nsColor: .windowBackgroundColor)))
@@ -83,6 +92,10 @@ struct AgentLayoutProposalTests {
         let window = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
+        #if CARTO_MAC_UI_SMOKE
+        window.center()
+        window.orderFront(nil)
+        #endif
         defer { window.close() }
         host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
