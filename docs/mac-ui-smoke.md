@@ -30,7 +30,8 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-Reopening rebuilds both relief surfaces. Each checked render and export has a
+Reopening rebuilds both relief surfaces. Both the original and the new shaded
+relief must have reached Final quality. Each checked render and export has a
 five-minute deadline. While waiting for a frame, the test logs the terrain state,
 label count and number of settled draws every 15 seconds. A preview, a stale
 frame or a timeout fails the check.
