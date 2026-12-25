@@ -121,18 +121,21 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// SwiftUI guides, text handles and inspector chrome untouched.
     private func proof(_ source: any MTLTexture, into destination: any MTLTexture,
                        on queue: any MTLCommandQueue, trim: CGRect, cube: Data) throws {
-        guard let image = CIImage(mtlTexture: source, options: [.colorSpace: NSNull()]),
+        // The lookup table consumes and produces encoded sRGB. Keep the
+        // image, working space and Metal destination in that same space.
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let image = CIImage(mtlTexture: source, options: [.colorSpace: sRGB]),
               let commands = queue.makeCommandBuffer(), cube.count == 33 * 33 * 33 * 16 else {
             throw ProofFailure.composition
         }
         let context = proofContext ?? CIContext(mtlCommandQueue: queue, options: [
-            .workingColorSpace: NSNull(), .cacheIntermediates: false
+            .workingColorSpace: sRGB, .cacheIntermediates: false
         ])
         proofContext = context
         let paper = CIImage(color: .white).cropped(to: trim)
         let preview = image.composited(over: paper).cropped(to: image.extent)
             .applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
-        context.render(preview, to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: nil)
+        context.render(preview, to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: sRGB)
         commands.commit()
     }
 
