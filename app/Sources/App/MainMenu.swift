@@ -86,6 +86,8 @@ enum MainMenu {
         let copySvg = m.addItem(withTitle: "Copy as SVG", action: #selector(MapDocument.copyAsSVG(_:)), keyEquivalent: "c")
         copySvg.keyEquivalentModifierMask = [.command, .option]
         m.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        let inPlace = m.addItem(withTitle: "Paste in Place", action: #selector(MapWindowController.pasteArtworkInPlace(_:)), keyEquivalent: "v")
+        inPlace.keyEquivalentModifierMask = [.command, .shift]
         // `delete:` goes to the focused view: text fields delete the
         // selected text, the layer list the selected layers.
         m.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")

@@ -75,6 +75,7 @@ pub mod stroke_detail;
 pub mod surface_paint;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
+pub mod clipboard;
 pub mod effects;
 pub mod frame;
 // Graticules and projected grids of a map frame (#872).
@@ -333,6 +334,24 @@ pub struct Page {
     pub items: Vec<ArtNode>,
 }
 
+/// A historical source, never a live link. The snapshot identifies the
+/// reviewed rendering. A feature's key is its table feature id, shared by
+/// its marks and labels. The outer group's frame binding applies only while
+/// it and the frame are siblings, so either can be detached by regrouping.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrozenSource {
+    pub layer: crate::LayerId,
+    pub snapshot: String,
+    pub key: String,
+    pub frame: ArtId,
+    #[serde(default)]
+    pub bound: bool,
+    /// Captured once on each layer group, independent of a later refresh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<String>,
+}
+
 /// One artwork object on a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -348,6 +367,8 @@ pub struct ArtNode {
     /// documentation).
     pub transform: [f64; 6],
     pub appearance: Appearance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Box<FrozenSource>>,
     pub kind: ArtKind,
 }
 
@@ -1025,6 +1046,9 @@ impl ArtNode {
 
     pub(crate) fn required_reader(&self) -> u32 {
         let mut own = self.appearance.required_reader();
+        if self.provenance.is_some() {
+            own = own.max(crate::project::FREEZE_SCHEMA_VERSION);
+        }
         if matches!(&self.kind, ArtKind::Image { link: Some(_), .. }) {
             own = own.max(crate::project::LINKED_IMAGE_SCHEMA_VERSION);
         }
@@ -1048,6 +1072,7 @@ impl ArtNode {
             locked: false,
             transform: IDENTITY,
             appearance: Appearance::none(),
+            provenance: None,
             kind,
         }
     }
@@ -1060,6 +1085,19 @@ impl ArtNode {
     /// [`ArtField::Transform`].
     pub fn validate(&self) -> Result<(), ArtError> {
         check_name("artwork", &self.name)?;
+        if let Some(source) = &self.provenance
+            && (source.snapshot.len() != 64
+                || !source.snapshot.bytes().all(|b| b.is_ascii_hexdigit())
+                || source.key.is_empty()
+                || source.key.len() > 256
+                || source.credits.iter().map(String::len).sum::<usize>() > 65536
+                || (source.bound && !matches!(self.kind, ArtKind::Group { .. })))
+        {
+            return Err(ArtError::new(
+                ArtField::Items,
+                "invalid frozen artwork provenance",
+            ));
+        }
         let name = &self.name;
         check_transform(name, &self.transform)?;
         let context = |e: ArtError| ArtError {

@@ -1678,6 +1678,8 @@ pub struct Session {
     /// The Layout canvas's last compiled page (#844), reused while nothing
     /// it was built from changed (`page_canvas`).
     page_canvas: RefCell<Option<page_canvas::CompiledPage>>,
+    /// Recent locally prepared clipboard digests, never arbitrary pasteboard data.
+    clipboard_copies: RefCell<std::collections::VecDeque<[u8; 32]>>,
     /// The labels of the last canvas frame; see
     /// [`placed_labels`](Self::placed_labels).
     canvas_labels: CanvasLabels,
@@ -1784,6 +1786,7 @@ impl Session {
             assets: Assets::new(),
             last_warnings: RefCell::default(),
             page_canvas: RefCell::default(),
+            clipboard_copies: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             data: DataLink::default(),
             preparing_data_link: None,
@@ -12045,6 +12048,7 @@ pub use art::{
     PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout, TextLine, TextPatch,
     TextRecord, TextSpec,
 };
+pub use art::{ArtworkCopy, LayoutFrame, PageDependencies, PageDisposition, VAlign};
 pub use art::{
     DEFAULT_IMAGE_PPI, ImageDetails, ImagePatch, ImageRecord, ImageSpec, MAX_IMAGE_FILE_BYTES,
 };
@@ -12054,7 +12058,6 @@ pub use art::{
 pub use art::{
     ImageLinkInventory, ImageLinkRow, ImageUser, LinkObservation, LinkStatus, LinkedFile,
 };
-pub use art::{LayoutFrame, PageDependencies, PageDisposition, VAlign};
 pub use art::{LinkedArt, ScaleBarPatch, ScaleBarRecord, ScaleBarSpec};
 pub use art::{NorthArrowPatch, NorthArrowRecord, NorthArrowSpec, NorthReferenceSpec};
 pub use preflight::{
@@ -12161,6 +12164,8 @@ pub use color_profile::{
 mod art_mask;
 
 // Editable SVG import: paths, groups and a compatibility report (#907).
+mod freeze;
+pub use freeze::{FreezeCapture, FreezeReport, FreezeRequest, FreezeResult, PreparedFreeze};
 mod svg_import;
 pub use svg_import::{
     MAX_SVG_BYTES, PreparedSvg, SvgExternalRef, SvgImportReport, SvgImportResult, SvgImportSpec,
