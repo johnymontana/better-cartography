@@ -11743,7 +11743,7 @@
       ]
     },
     "ArtworkClipboard": {
-      "description": "Editable artwork from one open document. Images refer to existing\nresources. No file contents, paths or access grants are imported.",
+      "description": "Editable artwork captured by a session. File grants are never transferred.",
       "type": "object",
       "properties": {
         "version": {
@@ -11810,6 +11810,20 @@
         },
         "assets": {
           "description": "Referenced package assets by name and SHA-256.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "bundle": {
+          "description": "Base64 image and pattern bytes, stored once per SHA-256.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "profile_hashes": {
+          "description": "SHA-256 of the ICC resources interpreting these colours. Profile\nfiles themselves never leave the source document.",
           "type": "object",
           "additionalProperties": {
             "type": "string"

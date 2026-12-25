@@ -54,6 +54,11 @@ struct LayoutSVGReport: Decodable, Sendable {
     }
 }
 
+enum LayoutSVGInput: Sendable {
+    case file(URL)
+    case clipboard(Data, inPlace: Bool)
+}
+
 extension LayoutWorkspaceModel {
     var canImportSVG: Bool {
         artworkInsertionReady && clipboardTask == nil && svgImportTask == nil && !document.isLocked
@@ -68,7 +73,13 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func importSVG(_ url: URL, origin: LayoutGestureOrigin,
                    confirm: @escaping @MainActor (LayoutSVGReport) -> Bool) -> Task<Bool, Never>? {
-        guard url.isFileURL, canImportSVG, svgTargetIsCurrent(origin) else { return nil }
+        guard url.isFileURL else { return nil }
+        return reviewSVG(.file(url), origin: origin, confirm: confirm)
+    }
+
+    func reviewSVG(_ input: LayoutSVGInput, origin: LayoutGestureOrigin,
+                   confirm: @escaping @MainActor (LayoutSVGReport) -> Bool) -> Task<Bool, Never>? {
+        guard canImportSVG, svgTargetIsCurrent(origin) else { return nil }
         let task = Task { [weak self, engine = document.engine] in
             defer { self?.svgImportTask = nil }
             do {
@@ -76,10 +87,17 @@ extension LayoutWorkspaceModel {
                 let revision = origin.revision
                 let pageID = origin.pageID
                 let (review, report) = try await Task.detached(priority: .userInitiated) {
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    let review = try engine.artSvgPrepare(incarnation: incarnation, revision: revision,
+                    let review: PreparedSvgReview
+                    switch input {
+                    case .file(let url):
+                        let access = url.startAccessingSecurityScopedResource()
+                        defer { if access { url.stopAccessingSecurityScopedResource() } }
+                        review = try engine.artSvgPrepare(incarnation: incarnation, revision: revision,
                                                          pageId: pageID, path: url.path)
+                    case .clipboard(let bytes, let inPlace):
+                        review = try engine.artSvgPreparePaste(incarnation: incarnation, revision: revision,
+                                                              pageId: pageID, bytes: bytes, inPlace: inPlace)
+                    }
                     return (review, try LayoutSVGReport.read(review.reportJson()))
                 }.value
                 guard let self, !Task.isCancelled, !origin.history.isClosed() else { return false }

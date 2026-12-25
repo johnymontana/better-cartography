@@ -170,7 +170,7 @@ fn check_instance(
 /// Check the dependency graph before traversing any instances. Accumulate
 /// expanded counts in dependency order so a tiny branching file cannot
 /// force exponential allocation or an unbounded renderer recursion.
-fn dependency_order(symbols: &[SymbolDefinition]) -> Result<Vec<usize>, String> {
+pub(crate) fn dependency_order(symbols: &[SymbolDefinition]) -> Result<Vec<usize>, String> {
     let indices: HashMap<_, _> = symbols.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
     fn visit(
         i: usize,

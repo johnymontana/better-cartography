@@ -9,15 +9,18 @@ const TESTS: &[&str] = &[
     "clipboard_adapters_copy_and_paste_an_editable_selection",
     "clipboard_formats_cut_and_paste_preserve_the_document",
     "clipboard_rejects_stale_locked_foreign_and_damaged_input",
+    "clipboard_transfers_a_symbol_with_embedded_pixels_and_reuses_the_assets_after_undo",
+    "clipboard_embeds_only_verified_permitted_links_and_does_not_grant_file_access",
+    "clipboard_matches_referenced_cmyk_profiles_by_bytes_without_blocking_rgb",
 ];
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
         id: "art.clipboard.get",
-        version: 1,
+        version: 2,
         domain: Domain::Art,
         kind: Kind::Inspect,
-        summary: "Copy artwork on one page into a versioned editable payload for this open document. Includes page coordinates, linked definitions and asset references. No system clipboard access.",
+        summary: "Copy artwork on one page into a versioned editable payload. Returns page coordinates, shared definitions and asset hashes. Only explicit native copies bundle image bytes for transfer. No system clipboard access.",
         arguments: &[arg(
             "art_ids",
             ValueType::Array {
@@ -43,10 +46,10 @@ pub(super) const ROWS: &[Capability] = &[
     },
     Capability {
         id: "art.clipboard.apply",
-        version: 1,
+        version: 2,
         domain: Domain::Art,
         kind: Kind::Action,
-        summary: "Paste a recent art.clipboard.get payload on top of a page in this document as one undo step. Fresh IDs preserve internal links. Returns the new root IDs in drawing order. No system clipboard access.",
+        summary: "Paste a recent editable payload issued by this app as one undo step. Cross-document paste merges symbols, styles and swatches, requires matching CMYK profiles and needs a bundle for referenced images. Returns fresh root IDs in drawing order. No system clipboard access.",
         arguments: &[
             arg(
                 "page_id",
@@ -58,7 +61,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "payload",
                 PAYLOAD,
                 Unit::None,
-                "Unmodified payload from art.clipboard.get in this open document.",
+                "Unmodified payload from art.clipboard.get or native Copy, up to 16 MiB.",
             ),
             opt(
                 "in_place",

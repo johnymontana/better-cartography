@@ -32,6 +32,26 @@ fn failed(e: serde_json::Error) -> EngineError {
     EngineError::from(SessionError::from(e))
 }
 
+impl Engine {
+    fn review_svg(
+        &self,
+        incarnation: String,
+        revision: u64,
+        page_id: String,
+        prepared: PreparedSvg,
+    ) -> Result<Arc<PreparedSvgReview>, EngineError> {
+        let report = serde_json::to_string(prepared.report()).map_err(failed)?;
+        self.with(|s| s.check_page_snapshot(&incarnation, revision))?;
+        Ok(Arc::new(PreparedSvgReview {
+            page_id,
+            incarnation,
+            revision,
+            report,
+            prepared: Mutex::new(Some(prepared)),
+        }))
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     /// Called off the UI thread for one user-selected file.
@@ -49,15 +69,31 @@ impl Engine {
             name: None,
             index: None,
         })?;
-        let report = serde_json::to_string(prepared.report()).map_err(failed)?;
+        self.review_svg(incarnation, revision, page_id, prepared)
+    }
+
+    /// The same bounded, single-use review for a native Paste action.
+    /// The input is the selected clipboard representation, never a URL.
+    pub fn art_svg_prepare_paste(
+        &self,
+        incarnation: String,
+        revision: u64,
+        page_id: String,
+        bytes: Vec<u8>,
+        in_place: bool,
+    ) -> Result<Arc<PreparedSvgReview>, EngineError> {
         self.with(|s| s.check_page_snapshot(&incarnation, revision))?;
-        Ok(Arc::new(PreparedSvgReview {
-            page_id,
-            incarnation,
-            revision,
-            report,
-            prepared: Mutex::new(Some(prepared)),
-        }))
+        let prepared = PreparedSvg::from_bytes(
+            "Clipboard.svg",
+            &bytes,
+            &SvgImportSpec {
+                path: String::new(),
+                at_pt: Some(if in_place { [0., 0.] } else { [12., 12.] }),
+                name: Some("Pasted SVG".into()),
+                index: None,
+            },
+        )?;
+        self.review_svg(incarnation, revision, page_id, prepared)
     }
 
     pub fn art_svg_apply(

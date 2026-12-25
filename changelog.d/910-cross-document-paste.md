@@ -1,0 +1,1 @@
+Copy editable artwork between Layout documents, including symbols, graphic styles, swatches and embedded images. Paste in Place keeps page coordinates and physical size. Pasting an external SVG opens a compatibility report before importing.
