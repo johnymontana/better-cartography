@@ -48,10 +48,9 @@ policy of its time. Read `docs/m1-status.md` and the active milestone's record,
 M3.5 Terrain v2 → M5.5 → M6 → M7**. M5 was re-sliced on 2026-10-25 into 79 "A tester can …"
 issues (#837–#915, label `m5-slice`); the original M5 issues are their parents, labelled `type:epic`,
 and the loop picks slices only. The plan and the owner's decisions D-1 to D-8 are recorded on #68.
-Milestone 18, "Map 1 - Fire tower viewshed reference map" (27 open issues on 2026-11-01),
+Milestone 18, "Map 1 - Fire tower viewshed reference map" (23 open tasks plus their parent on 2026-12-25),
 exists; the owner has not placed it in the sequence.
-M5 is being implemented now: on 2026-11-01, 47 of the 79 slices were merged
-(`docs/m5-status.md`). M2 Terrain v1
+M5 is active. See `docs/m5-status.md` for closed slices, remaining work and acceptance gates. M2 Terrain v1
 ([#40](https://github.com/johnymontana/better-cartography/issues/40)) and the M3 Interactive
 Agent Preview ([#670](https://github.com/johnymontana/better-cartography/issues/670)) are done.
 M3.1 and M4 are implemented; only their owner acceptance epics remain open, both
