@@ -168,6 +168,15 @@ impl Paint {
         }
     }
 
+    /// Linked solid or gradient-stop colours in paint order.
+    pub fn swatch_links(&self) -> impl Iterator<Item = SwatchId> + '_ {
+        self.swatch().into_iter().chain(
+            self.gradient()
+                .into_iter()
+                .flat_map(|g| g.stops.iter().filter_map(|s| s.swatch)),
+        )
+    }
+
     /// Whether the colour is CMYK or a spot ink.
     pub fn is_tagged(&self) -> bool {
         self.value().is_tagged()

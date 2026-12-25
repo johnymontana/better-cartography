@@ -17,6 +17,7 @@ final class LayoutWorkspaceModel {
     var appearanceGestureGeneration = 0
     var artworkDialog: LayoutArtworkDialog?
     @ObservationIgnored var clipboardTask: Task<Bool, Never>?
+    @ObservationIgnored var svgImportTask: Task<Bool, Never>?
     let document: MapDocument
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).
@@ -111,6 +112,7 @@ final class LayoutWorkspaceModel {
     var textSelectionBytes: [Int]?
     var typographyDraftPending = false
     var showTypeLibrary = false
+    var showSymbolLibrary = false
     @ObservationIgnored var cachedTypography: (key: String, target: TypographyTarget)?
     @ObservationIgnored var cachedTypeLibrary: (key: String, record: TypographyLibrary)?
     @ObservationIgnored var focusPageCanvas: (() -> Void)?

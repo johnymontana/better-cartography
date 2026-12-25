@@ -95,6 +95,11 @@ struct LayoutPageCanvas: View {
                             .allowsHitTesting(false)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                    .dropDestination(for: LayoutSymbolDrag.self) { items, point in
+                        guard items.count == 1, let source = items.first,
+                              let geometry = pasteboard.geometry(page, in: proxy.size) else { return false }
+                        return model.placeSymbol(source, on: page.id, at: geometry.pagePoint(point))
+                    }
                     .accessibilityElement()
                     // The page's own name ("Page 1", "Poster"), never "Page Page 1".
                     .accessibilityLabel(page.name)

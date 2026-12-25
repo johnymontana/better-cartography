@@ -3699,6 +3699,17 @@
             }
           ]
         },
+        "graphic_style": {
+          "description": "Materialised appearance follows this shared style until detached.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/ArtKind"
         }
@@ -3922,6 +3933,17 @@
         },
         "color": {
           "$ref": "#/$defs/ColorValue"
+        },
+        "swatch": {
+          "description": "A global sRGB swatch. The resolved colour travels with the stop.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwatchId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -4448,9 +4470,46 @@
         "frame"
       ]
     },
+    "DefinitionId": {
+      "description": "Stable identity of a symbol or graphic style in the document library.",
+      "type": "string",
+      "format": "uuid"
+    },
     "ArtKind": {
       "description": "What an artwork node is: its geometry in its own space.",
       "oneOf": [
+        {
+          "description": "A reference in the document library. The checked local bounds let\nhit testing and transforms work without duplicating the definition.",
+          "type": "object",
+          "properties": {
+            "symbol": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "overrides": {
+              "$ref": "#/$defs/InstanceOverrides",
+              "default": {}
+            },
+            "bounds_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "type": {
+              "type": "string",
+              "const": "symbol_instance"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "symbol",
+            "bounds_pt"
+          ]
+        },
         {
           "description": "A rectangle spanning `(0, 0)–(w, h)` in the node's space, its corners\nrounded by `corner` points.",
           "type": "object",
@@ -4947,6 +5006,23 @@
           ]
         }
       ]
+    },
+    "InstanceOverrides": {
+      "type": "object",
+      "properties": {
+        "fill": {
+          "description": "Replace the first existing fill of each painted object, including\nnested symbols. Strokes, images, effects, clips and masks are kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "FontSpec": {
       "description": "The requested face and size of a text node.",
@@ -8688,7 +8764,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
+          "description": "`swatch`, `fill`, `stroke`, `grid stroke`, `text style`, `text run` or an effect kind.",
           "type": "string"
         },
         "name": {
@@ -8713,7 +8789,7 @@
       ]
     },
     "ColorLocation": {
-      "description": "Where a colour value of the document is: a swatch's value, the paint\nof one appearance slot (a fill or a stroke, #866) of an artwork node,\ninside a group or not (#855), or the colour of one of a node's effects\n(a drop shadow's, #885).",
+      "description": "Where a document colour lives in a swatch, artwork, frame grid, effect,\ntext style or text run.",
       "oneOf": [
         {
           "type": "object",
@@ -8750,6 +8826,34 @@
           "required": [
             "kind",
             "art",
+            "slot"
+          ]
+        },
+        {
+          "description": "A stroke of grid `grid` (zero-based, bottom first) on frame `art`.\nSlot IDs are local to each grid's style.",
+          "type": "object",
+          "properties": {
+            "art": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "grid": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "slot": {
+              "$ref": "#/$defs/SlotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "grid_paint"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "art",
+            "grid",
             "slot"
           ]
         },
@@ -8826,7 +8930,7 @@
           "$ref": "#/$defs/ColorLocation"
         },
         "what": {
-          "description": "`swatch`, `fill`, `stroke` or a coloured artwork effect kind (#885).",
+          "description": "`swatch`, `fill`, `stroke`, `grid stroke`, `text style`, `text run` or an effect kind.",
           "type": "string"
         },
         "name": {
@@ -11641,6 +11745,18 @@
             "$ref": "#/$defs/TextStyle"
           }
         },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SymbolDefinition"
+          }
+        },
+        "graphic_styles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphicStyle"
+          }
+        },
         "assets": {
           "description": "Referenced package assets by name and SHA-256.",
           "type": "object",
@@ -11662,6 +11778,61 @@
         "swatches",
         "text_styles",
         "assets"
+      ]
+    },
+    "SymbolDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DefinitionId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtNode"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "items"
+      ]
+    },
+    "GraphicStyle": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DefinitionId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "appearance": {
+          "$ref": "#/$defs/Appearance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "appearance"
       ]
     }
   }

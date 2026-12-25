@@ -339,8 +339,8 @@ fn needs_fonts(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b]) || bytes.windows(5).any(|w| w == b"<text")
 }
 
-/// The system's fonts, loaded once, for `<text>` in symbols.
-fn system_fonts() -> Arc<usvg::fontdb::Database> {
+/// Shared local font catalogue for SVG markers and editable SVG import.
+pub fn system_fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     FONTS
         .get_or_init(|| {

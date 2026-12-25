@@ -49,6 +49,48 @@ struct LayoutSelectionTests {
         return try body()
     }
 
+    @Test func globalSpotTitleUpdatesOnceAndRejectsAnOutdatedEdit() throws {
+        let f = try fixture("swatches")
+        let engine = f.document.engine
+        let spec = #"{"name":"Title","at_pt":[40,60],"content":"Larkspur Range","font":{"family":"Helvetica","size_pt":24}}"#
+        var id: String?
+        step(f) {
+            #expect(f.document.performEngineEdit("Add Title") { engine in
+                let record = try engine.artAddText(pageId: f.page.id, specJson: spec)
+                let root = try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any]
+                id = (root?["node"] as? [String: Any])?["id"] as? String
+                return true
+            })
+        }
+        let title = try #require(id)
+        f.model.setSelection([title])
+        let sheet = LayoutColorModel(layout: f.model)
+        sheet.select(nil)
+        sheet.name = "Reflex Blue"
+        sheet.ink.mode = "Spot"
+        sheet.ink.hex = "#001489"
+        step(f) { sheet.save() }
+        let blue = try #require(sheet.current)
+        #expect(blue.global && engine.swatchList().contains(blue.id))
+        step(f) { sheet.apply() }
+        #expect(sheet.error == nil)
+        #expect(sheet.linked == ["Title"])
+        let before = try engine.artAppearanceGet(artId: title)
+        #expect(before.contains(blue.id))
+        sheet.ink.hex = "#190d76"
+        step(f) { sheet.save() }
+        #expect(try engine.artAppearanceGet(artId: title).lowercased().contains("#190d76"))
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(try engine.artAppearanceGet(artId: title) == before)
+        sheet.name = "Old review"
+        let revision = engine.revision()
+        step(f) { sheet.save() }
+        #expect(sheet.error != nil)
+        #expect(engine.revision() == revision)
+        #expect(!engine.swatchList().contains("Old review"))
+    }
+
     /// A named rectangle at `at` (page points), `size` points large.
     @discardableResult
     private func rect(_ f: Fixture, _ name: String, at: [Double], size: [Double]) throws -> String {
@@ -82,6 +124,57 @@ struct LayoutSelectionTests {
             f.model.updateDrag(to: f.geometry.viewPoint(p), constrained: shift)
         }
         if commit { step(f) { _ = f.model.commitDrag() } }
+    }
+
+    @Test func reviewedSVGCanBeCancelledAndAppliedWithoutRereadingTheFile() async throws {
+        let f = try fixture("svg-review")
+        defer { f.document.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".svg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">
+              <text id="title" x="2" y="18" font-family="Helvetica">Atlas</text>
+              <image href="https://example.invalid/map" width="10" height="10"/>
+            </svg>
+            """
+        try Data(svg.utf8).write(to: file)
+        let origin = try #require(f.model.gestureOrigin())
+        let cancel = f.model.importSVG(file, origin: origin) { report in
+            #expect(report.supported.contains { $0.tag == "text" })
+            #expect(report.externalRefs.count == 1)
+            return false
+        }
+        let declined = await cancel?.value
+        #expect(declined == false)
+        #expect(f.document.engine.revision() == origin.revision)
+        #expect(f.model.pageItems.isEmpty)
+
+        let apply = f.model.importSVG(file, origin: origin) { _ in
+            try? Data("no longer an SVG".utf8).write(to: file)
+            return true
+        }
+        f.manager.beginUndoGrouping()
+        let applied = await apply?.value
+        f.manager.endUndoGrouping()
+        #expect(applied == true)
+        #expect(f.model.selection.items.count == 1)
+        let records = try f.document.engine.artList(pageId: f.page.id)
+        #expect(records.contains("Atlas"))
+        f.manager.undo()
+        #expect(f.model.pageItems.isEmpty)
+        f.manager.redo()
+        #expect(!f.model.pageItems.isEmpty)
+
+        try Data(svg.utf8).write(to: file)
+        let current = try #require(f.model.gestureOrigin())
+        let count = f.model.pageItems.count
+        let stale = f.model.importSVG(file, origin: current) { _ in
+            _ = try? self.rect(f, "Added while reviewing", at: [40, 60], size: [20, 20])
+            return true
+        }
+        let changed = await stale?.value
+        #expect(changed == false)
+        #expect(f.model.pageItems.count == count + 1)
     }
 
     // MARK: Selection
@@ -374,6 +467,69 @@ struct LayoutSelectionTests {
         #expect(f.manager.undoActionName == "Cut Artwork")
         f.manager.undo(); f.document.consumeNativeHistory()
         #expect(f.model.pageItems.map(\.id) == [id])
+    }
+
+    @Test func sharedSymbolPlacementEditAndUndoKeepTwoPagesAndInstanceOverridesInSync() throws {
+        let f = try fixture("symbols")
+        defer { f.document.close() }
+        let hut = try rect(f, "Cabin", at: [15, 20], size: [22, 14])
+        f.model.selectItems([hut])
+        let empty = try #require(f.model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_symbol", "name": "Hut", "art_ids": [hut]]
+        step(f) { #expect(f.model.applyLibraryEdit(make, "New Symbol", snapshot: empty)) }
+        let first = try #require(f.model.selection.items.first)
+        let id = try #require(first.symbolID)
+        #expect(first.kind == .symbolInstance)
+        let newPage = try #require(step(f) { f.model.addPage(.a4, landscape: false) })
+        let catalog = try #require(f.model.artworkLibrary())
+        let entry = try #require(catalog.symbols.first)
+        let drag = catalog.drag(entry)
+        let point = CGPoint(x: 40, y: 60)
+        step(f) { #expect(f.model.placeSymbol(drag, on: newPage.id, at: point)) }
+        let second = try #require(f.model.selection.items.first)
+        #expect(second.symbolID == id)
+        #expect(second.bounds.origin == point)
+        #expect(second.id != first.id)
+        #expect(!f.model.placeSymbol(drag, on: newPage.id, at: point))
+        let live = try #require(f.model.artworkLibrary())
+        let edit: [String: Any] = ["type": "set_fill", "id": id, "fill": "#b04329"]
+        let review = try #require(f.model.previewLibraryEdit(edit, snapshot: live))
+        #expect(review.affectedPages == [f.page.id, newPage.id])
+        step(f) { #expect(f.model.applyLibraryEdit(edit, "Edit Definition", snapshot: live)) }
+        let revised = try #require(f.model.artworkLibrary())
+        #expect(revised.symbols.first?.version == 2)
+        let custom: [String: Any] = ["type": "override", "art_id": second.id, "overrides": ["fill": "#28475e"]]
+        step(f) { #expect(f.model.applyLibraryEdit(custom, "Override Symbol", snapshot: revised)) }
+        let json = try f.document.engine.artGet(artId: second.id)
+        #expect(json.lowercased().contains("#28475e"))
+        #expect(f.manager.undoActionName == "Override Symbol")
+        f.manager.undo(); f.document.consumeNativeHistory()
+        let restored = try f.document.engine.artGet(artId: second.id)
+        #expect(!restored.lowercased().contains("#28475e"))
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(f.model.artworkLibrary()?.symbols.first?.version == 1)
+    }
+
+    @Test func graphicStyleApplicationMakesLinkingExplicit() throws {
+        let f = try fixture("graphic-style")
+        defer { f.document.close() }
+        let card = try rect(f, "Card", at: [20, 20], size: [10, 15])
+        let panel = try rect(f, "Panel", at: [50, 60], size: [10, 20])
+        let empty = try #require(f.model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_style", "name": "Ink", "art_id": card]
+        step(f) { #expect(f.model.applyLibraryEdit(make, "New Graphic Style", snapshot: empty)) }
+        let library = try #require(f.model.artworkLibrary())
+        let id = try #require(library.graphicStyles.first?.id)
+        let link: [String: Any] = ["type": "apply_style", "id": id, "art_ids": [panel], "linked": true]
+        step(f) { #expect(f.model.applyLibraryEdit(link, "Apply Graphic Style", snapshot: library)) }
+        let linked = try item(f, panel)
+        #expect(linked.graphicStyle == id)
+        let fresh = try #require(f.model.artworkLibrary())
+        let copy: [String: Any] = ["type": "apply_style", "id": id, "art_ids": [panel], "linked": false]
+        step(f) { #expect(f.model.applyLibraryEdit(copy, "Copy Graphic Style", snapshot: fresh)) }
+        let copied = try item(f, panel)
+        #expect(copied.graphicStyle == nil)
+        #expect(f.model.artworkLibrary()?.graphicStyles.first?.users == [card])
     }
 
     // MARK: Release availability (D-7)
