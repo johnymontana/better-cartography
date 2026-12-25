@@ -143,6 +143,9 @@ pub struct ArtPatch {
     /// given, used modulo 360.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation_deg: Option<f64>,
+    /// Replace the locator footprints of a frame, in drawing order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent_indicators: Option<Vec<crate::art::frame::ExtentIndicator>>,
     /// Whether a map frame clips its map to its box (#844).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
@@ -411,6 +414,7 @@ impl ArtPatch {
             (self.center.is_some(), ArtField::Center),
             (self.scale_denominator.is_some(), ArtField::ScaleDenominator),
             (self.rotation_deg.is_some(), ArtField::RotationDeg),
+            (self.extent_indicators.is_some(), ArtField::LinkedFrame),
             (self.clip.is_some(), ArtField::Clip),
             (self.crs.is_some(), ArtField::Crs),
             (self.fit_extent.is_some(), ArtField::FitExtent),
@@ -670,6 +674,9 @@ impl ArtPatch {
                 }
                 if let Some(rotation) = self.rotation_deg {
                     view.rotation_deg = rotation;
+                }
+                if let Some(indicators) = &self.extent_indicators {
+                    view.extent_indicators.clone_from(indicators);
                 }
                 if let Some(c) = self.clip {
                     *clip = c;
@@ -1251,7 +1258,8 @@ impl Command for SetArt {
             .apply_to(node, &project.swatches)
             .map_err(other)?;
         text_style::check_tree_links(&next, &project.text_styles).map_err(other)?;
-        if next.kind.page_link() != node.kind.page_link() {
+        if next.kind.page_link() != node.kind.page_link() || self.patch.extent_indicators.is_some()
+        {
             let (page_id, _) = project
                 .locate_art(self.id)
                 .ok_or_else(|| art_not_found(self.id))?;
@@ -1269,8 +1277,8 @@ impl Command for SetArt {
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
-        let reader_changed =
-            node.appearance.contains_surface_paint() != next.appearance.contains_surface_paint();
+        let reader_changed = self.patch.extent_indicators.is_some()
+            || node.appearance.contains_surface_paint() != next.appearance.contains_surface_paint();
         let previous = std::mem::replace(node, next);
         // In a group, or a group: what is in the outermost group stays
         // within the bounds on the page (`art::group::check_nested`).
@@ -1300,8 +1308,9 @@ impl Command for SetArt {
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
-        let reader_changed = node.appearance.contains_surface_paint()
-            != previous.appearance.contains_surface_paint();
+        let reader_changed = self.patch.extent_indicators.is_some()
+            || node.appearance.contains_surface_paint()
+                != previous.appearance.contains_surface_paint();
         *node = previous;
         self.restore_bound(project);
         if reader_changed {
@@ -1659,6 +1668,7 @@ mod tests {
             center: None,
             scale_denominator: None,
             rotation_deg: None,
+            extent_indicators: None,
             clip: None,
             crs: None,
             fit_extent: None,

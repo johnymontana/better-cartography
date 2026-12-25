@@ -75,6 +75,7 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         center: None,
         scale_denominator: None,
         rotation_deg: None,
+        extent_indicators: a.opt("extent_indicators")?,
         clip: None,
         // A frame's CRS and fit extent too (#850).
         crs: None,

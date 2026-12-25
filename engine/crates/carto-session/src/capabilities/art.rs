@@ -274,6 +274,16 @@ pub(super) const ROWS: &[Capability] = &[
                 "A rectangle's corner radius.",
             ),
             opt(
+                "extent_indicators",
+                ValueType::Array {
+                    of: &ValueType::Object {
+                        doc: "An ExtentIndicator with of and optional style fields in art.schema.json.",
+                    },
+                },
+                Unit::None,
+                "Locator outlines on a map frame. Each has of (a frame ID on this page) and optional style with color and width_pt. An empty array clears them.",
+            ),
+            opt(
                 "fill_rule",
                 ValueType::Enum {
                     values: &["nonzero", "evenodd"],
@@ -294,7 +304,10 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_art"],
             ffi: &["Engine.art_set"],
             cli: &["art set"],
-            native: &["LayoutWorkspaceModel.setFrameBox"],
+            native: &[
+                "LayoutWorkspaceModel.setFrameBox",
+                "LayoutWorkspaceModel.setIndicators",
+            ],
         },
     },
     Capability {
