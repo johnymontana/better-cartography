@@ -111,6 +111,34 @@ struct LayoutPenToolTests {
         #expect(model.pageItems.isEmpty)
     }
 
+    @Test func pasteAndLibraryEditsWaitForShapeMouseUp() async throws {
+        let f = try fixture("shape-interruption")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); f.document.close() }
+        let model = f.model
+        #expect(model.chooseTool(.rect))
+        press(f, CGPoint(x: 30, y: 30), dragTo: CGPoint(x: 70, y: 80))
+        let id = try #require(model.selection.items.first?.id)
+        let copy = try #require(model.copyArtwork(cut: false, to: board))
+        let copied = await copy.value
+        try #require(copied)
+        let library = try #require(model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_symbol", "name": "Box", "art_ids": [id]]
+        let before = f.document.engine.revision()
+        #expect(model.chooseTool(.star))
+        model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x: 90, y: 90)), shift: false)
+        model.canvasMouseDragged(to: f.geometry.viewPoint(CGPoint(x: 170, y: 160)), shift: false)
+        step(f) {
+            #expect(!model.pasteArtwork(inPlace: true, from: board))
+            #expect(!model.applyLibraryEdit(make, "New Symbol", snapshot: library))
+        }
+        #expect(f.document.engine.revision() == before)
+        step(f) { model.canvasMouseUp() }
+        #expect(f.document.engine.revision() == before + 1)
+        #expect(model.selection.items.first?.shape?.points == 5)
+        step(f) { #expect(model.pasteArtwork(inPlace: true, from: board)) }
+    }
+
     @Test func shapeDraftCancelsAndLinesKeepTheirDirection() throws {
         let f = try fixture("shape-cancel")
         defer { f.document.close() }
