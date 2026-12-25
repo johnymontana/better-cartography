@@ -1122,6 +1122,11 @@
           "description": "A raster or vector tile source's own attribution.",
           "type": "string",
           "const": "tile_source"
+        },
+        {
+          "description": "The saved credit of frozen artwork.",
+          "type": "string",
+          "const": "frozen"
         }
       ]
     },
