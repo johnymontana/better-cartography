@@ -83,7 +83,8 @@ extension LayoutWorkspaceModel {
             refuse("Unlock the document and review the current library before editing.")
             return false
         }
-        guard drag == nil, nodeDrag == nil, penDraft == nil, textDraft == nil, !typographyDraftPending,
+        guard drag == nil, nodeDrag == nil, shapeDrag == nil, penDraft == nil,
+              textDraft == nil, !typographyDraftPending,
               crop == nil, frameContents == nil, frameAnchorEditor == nil else {
             refuse("Finish the current artwork edit first.")
             return false
