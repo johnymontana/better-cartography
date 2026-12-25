@@ -244,6 +244,14 @@ impl Session {
                 for scope in scopes {
                     h.execute(p, Box::new(scope))?;
                 }
+                // Compact clipboard bytes cannot predict the size of the
+                // destination's pretty JSON. Include all frame edits before
+                // letting history publish this step or clear the redo stack.
+                if !crate::package_io::fits_after_import(p.clone())? {
+                    return Err(refused(
+                        "Pasting would exceed the 32 MiB project metadata limit. Copy fewer items or simplify the artwork.",
+                    ));
+                }
                 Ok::<_, SessionError>(())
             })?;
         Ok(ids)

@@ -120,6 +120,62 @@ fn clipboard_rejects_stale_locked_foreign_and_damaged_input() {
 }
 
 #[test]
+fn clipboard_rejects_an_unsaveable_paste_without_discarding_redo() {
+    use carto_core::art::{Appearance, ArtKind, ArtNode, Paint};
+    use carto_core::command::AddArt;
+
+    // This group fits on the clipboard and its source page fits in a
+    // package. Two copies exceed the limit for the pretty project JSON.
+    let (mut s, _, to, ids) = fixture();
+    let children = (0..25_000)
+        .map(|_| {
+            let mut rect = ArtNode::new(
+                "Card",
+                ArtKind::Rect {
+                    w: 30.,
+                    h: 15.,
+                    corner: 0.,
+                },
+            );
+            rect.appearance = Appearance::fill(Paint::solid(Color::BLACK));
+            rect
+        })
+        .collect();
+    let node = ArtNode::new(
+        "Group",
+        ArtKind::Group {
+            children,
+            clip: None,
+            mask: None,
+        },
+    );
+    let id = node.id.to_string();
+    s.execute_art_command(Box::new(AddArt {
+        page: s.project.pages[0].id,
+        node,
+        index: None,
+    }))
+    .unwrap();
+    s.set_art_locked(&ids[0], true).unwrap();
+    s.undo().unwrap();
+    s.take_change_events();
+    let before = s.project.clone();
+    let undo = s.undo_label().map(str::to_owned);
+    let redo = s.redo_label().map(str::to_owned);
+    assert!(crate::package_io::fits_after_import(before.clone()).unwrap());
+    let payload = serde_json::to_string(&s.art_clipboard_copy(&[id]).unwrap()).unwrap();
+    assert!(payload.len() < super::MAX_BYTES);
+    let error = s.art_clipboard_paste(&to, &payload, true).unwrap_err();
+    assert!(error.to_string().contains("32 MiB"), "{error}");
+    assert_eq!(s.project, before);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert_eq!(s.redo_label(), redo.as_deref());
+    assert!(s.take_change_events().is_empty());
+    s.redo().unwrap();
+    assert!(s.art_get(&ids[0]).unwrap().node.locked);
+}
+
+#[test]
 fn clipboard_adapters_copy_and_paste_an_editable_selection() {
     let (mut s, _, to, ids) = fixture();
     let direct = result_json(&s.art_clipboard_copy(&ids).unwrap()).unwrap();
