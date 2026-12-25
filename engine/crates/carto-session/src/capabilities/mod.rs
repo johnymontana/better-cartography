@@ -46,6 +46,7 @@ mod art_offset;
 // Clipping groups of page artwork (#879).
 mod art_clip;
 mod art_clipboard;
+mod art_library;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
 // Opacity and luminance masks of page artwork (#882).
@@ -60,6 +61,7 @@ mod art_path;
 mod art_path_edit;
 mod art_select;
 // Editable SVG import with a compatibility report (#907).
+mod art_freeze;
 mod art_svg;
 mod art_text;
 // Paragraph and character styles (#867).
@@ -615,6 +617,7 @@ pub fn manifest() -> &'static [Capability] {
             art_frame_override::ROWS,
             art_clip::ROWS,
             art_clipboard::ROWS,
+            art_library::ROWS,
             feature_override::ROWS,
             feature_override_conflict::ROWS,
             fonts::ROWS,
@@ -629,6 +632,7 @@ pub fn manifest() -> &'static [Capability] {
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,
+            art_freeze::ROWS,
             page_frame_grid::ROWS,
             art_path_edit::ROWS,
             art_offset::ROWS,
@@ -1037,7 +1041,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 16] {
+pub fn files() -> [(&'static str, String); 18] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1081,10 +1085,18 @@ pub fn files() -> [(&'static str, String); 16] {
         ("catalog.schema.json", carto_catalog::schema_file_contents()),
         // Pages and artwork as the page.* and art.* rows use them (#837).
         ("art.schema.json", crate::art::schema_file_contents()),
+        (
+            "art-library.schema.json",
+            crate::art_library::schema_file_contents(),
+        ),
         // Hit tests, transforms, alignment and stacking order (#846).
         (
             "art-select.schema.json",
             crate::art_select::schema_file_contents(),
+        ),
+        (
+            "art-freeze.schema.json",
+            crate::freeze::schema_file_contents(),
         ),
         // SVG import's spec, report and result (#907).
         (

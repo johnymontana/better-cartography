@@ -39,7 +39,10 @@ impl Session {
         data: &ArtworkClipboard,
     ) -> Result<BTreeMap<String, String>, SessionError> {
         let mut refs = BTreeMap::new();
-        for node in group::all_nodes(&data.items) {
+        for node in group::all_nodes(&data.items)
+            .into_iter()
+            .chain(data.symbols.iter().flat_map(|s| group::all_nodes(&s.items)))
+        {
             if let ArtKind::Image {
                 asset,
                 sha256,

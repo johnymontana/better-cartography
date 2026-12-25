@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# Embed a frozen raster window losslessly as an editable image.
+png = "0.18"
 carto-core = { workspace = true }
 # Bundled dataset descriptors and the provider contract (#51); pure data, no network client.
 carto-catalog = { workspace = true }
@@ -58,7 +60,6 @@ carto-testkit = { workspace = true, features = ["catalog", "pdfx"] }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }
-png = "0.18"
 skia-safe = "0.153"
 # Independent SVG re-rendering for streamed relief tile/alpha acceptance.
 resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "raster-images"] }

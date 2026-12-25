@@ -14,6 +14,52 @@ fn failed(e: serde_json::Error) -> EngineError {
 
 #[uniffi::export]
 impl Engine {
+    /// All uses are computed against one revision, including hidden slots
+    /// in a symbol or a style. Repeated stops count as one affected slot.
+    pub fn swatch_usage(&self, expected_revision: u64) -> Result<String, EngineError> {
+        self.with(|s| {
+            s.check_revision(Some(expected_revision))?;
+            let project = s.project();
+            Ok(serde_json::to_string(&project.swatch_usage())?)
+        })
+    }
+
+    /// The review and the write must refer to the same live history.
+    pub fn color_edit_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        action: String,
+        swatch_id: String,
+        arguments: String,
+    ) -> Result<bool, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            match action.as_str() {
+                "add" => s
+                    .swatch_add(serde_json::from_str(&arguments)?)
+                    .map(|_| true),
+                "edit" => s.swatch_set(&swatch_id, serde_json::from_str(&arguments)?),
+                "remove" => {
+                    let replacement: Option<String> = serde_json::from_str(&arguments)?;
+                    if let Some(id) = replacement {
+                        s.swatch_replace(&swatch_id, &id)?;
+                    } else {
+                        s.swatch_remove(&swatch_id)?;
+                    }
+                    Ok(true)
+                }
+                "assign" => s
+                    .color_profile_assign(serde_json::from_str(&arguments)?, false)
+                    .map(|r| r.applied),
+                "convert" => s
+                    .color_profile_convert(serde_json::from_str(&arguments)?, false)
+                    .map(|r| r.applied),
+                _ => Err(SessionError::Constraint("Unknown colour edit.".into())),
+            }
+        })
+    }
+
     /// The document's swatches as a JSON array of `Swatch`, in order.
     pub fn swatch_list(&self) -> String {
         self.with_infallible(|s| serde_json::to_string(&s.swatch_list()))

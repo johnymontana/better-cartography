@@ -106,6 +106,24 @@ impl Session {
         Ok(())
     }
 
+    // A single global color can expand thousands of stored paints.
+    // Check the actual rewritten project before committing history.
+    fn commit_swatch(
+        &mut self,
+        build: impl Fn() -> Box<dyn carto_core::command::Command>,
+    ) -> Result<(), SessionError> {
+        let mut candidate = self.project.clone();
+        build().apply(&mut candidate)?;
+        candidate.refresh_schema_version();
+        if !crate::package_io::fits_after_import(candidate)? {
+            return Err(SessionError::Other(
+                "This swatch edit would exceed the document metadata limit.".into(),
+            ));
+        }
+        self.history.execute(&mut self.project, build())?;
+        Ok(())
+    }
+
     /// Add a swatch as one undo step ("Add swatch") and return it. The name
     /// is trimmed.
     pub fn swatch_add(&mut self, spec: SwatchSpec) -> Result<Swatch, SessionError> {
@@ -116,12 +134,11 @@ impl Session {
             global: spec.global,
         };
         self.check_swatch(&swatch, None)?;
-        self.history.execute(
-            &mut self.project,
+        self.commit_swatch(|| {
             Box::new(AddSwatch {
                 swatch: swatch.clone(),
-            }),
-        )?;
+            })
+        })?;
         Ok(swatch)
     }
 
@@ -145,9 +162,20 @@ impl Session {
             return Ok(false);
         }
         self.check_swatch(&next, Some(id))?;
-        self.history
-            .execute(&mut self.project, Box::new(SetSwatch::new(id, patch)))?;
+        self.commit_swatch(|| Box::new(SetSwatch::new(id, patch.clone())))?;
         Ok(true)
+    }
+
+    /// Replace the uses of a swatch and remove it in one history step.
+    pub fn swatch_replace(
+        &mut self,
+        swatch_id: &str,
+        replacement: &str,
+    ) -> Result<(), SessionError> {
+        let id = self.existing_swatch(swatch_id)?;
+        let next = self.existing_swatch(replacement)?;
+        self.commit_swatch(|| Box::new(RemoveSwatch::replacing(id, next)))?;
+        Ok(())
     }
 
     /// Remove a swatch as one undo step ("Remove swatch"). The paints

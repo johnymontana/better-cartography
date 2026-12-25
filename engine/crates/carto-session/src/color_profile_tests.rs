@@ -291,6 +291,95 @@ fn convert_rewrites_values_and_one_undo_restores_the_exact_values() {
 }
 
 #[test]
+fn profile_changes_include_the_frame_and_each_grid_stroke() {
+    use carto_core::art::{Appearance, FrameGrid, GridInterval, Paint, SlotId, Stroke};
+    use carto_core::color_profile::value_at;
+
+    let Some(bytes) = generic_cmyk() else { return };
+    let (mut s, _, frame) = crate::art::frame_grid_tests::utm_frame();
+    with_profiles(&mut s, &bytes);
+    s.set_art(
+        &frame,
+        crate::ArtPatch {
+            stroke: Some(Some(navy().into())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let own = ColorValue::Cmyk {
+        c: 1.0,
+        m: 2.0,
+        y: 3.0,
+        k: 4.0,
+        profile: Some("asset:press-a.icc".into()),
+    };
+    let rgb = ColorValue::rgb(Color::BLACK);
+    let spot = |alt| ColorValue::spot("Grid Ink", 40.0, alt);
+    let grid = |value| FrameGrid {
+        style: Appearance::none().with_stroke(Some(Stroke::new(Paint::from_value(value), 0.5))),
+        ..FrameGrid::projected(None, GridInterval::Auto)
+    };
+    s.set_frame_grids(
+        &frame,
+        vec![
+            grid(navy()),
+            grid(spot(navy())),
+            grid(spot(own.clone())),
+            grid(rgb.clone()),
+        ],
+    )
+    .unwrap();
+    let art = s.art_get(&frame).unwrap().node.id;
+    let slot = SlotId::LEGACY_STROKE;
+    let neatline = ColorLocation::Paint { art, slot };
+    let at = |grid| ColorLocation::GridPaint { art, grid, slot };
+    let info = s.color_profile_inspect();
+    assert_eq!((info.working_cmyk_values, info.own_profile_values), (3, 1));
+
+    let pages = s.project().pages.clone();
+    let report = s
+        .color_profile_assign(request("asset:press-a.icc"), false)
+        .unwrap();
+    assert_eq!(s.project().pages, pages);
+    assert!(report.values.iter().all(|v| v.before == v.after));
+    assert_eq!(
+        report.values.iter().map(|v| v.location).collect::<Vec<_>>(),
+        [neatline, at(0), at(1)]
+    );
+    assert_eq!(report.values[1].what, "grid stroke");
+    assert_eq!(report.values[1].name, "Map");
+    let assigned = content(&s);
+    let preview = s
+        .color_profile_convert(request("asset:press-b.icc"), true)
+        .unwrap();
+    assert_eq!(content(&s), assigned);
+    let report = s
+        .color_profile_convert(request("asset:press-b.icc"), false)
+        .unwrap();
+    assert_eq!(report.values, preview.values);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].location, at(2));
+    let converted = ColorValue::cmyk(96.03, 69.73, 4.1, 7.89);
+    assert_eq!(value_at(s.project(), neatline), Some(&converted));
+    assert_eq!(value_at(s.project(), at(0)), Some(&converted));
+    assert_eq!(value_at(s.project(), at(1)), Some(&spot(converted)));
+    assert_eq!(value_at(s.project(), at(2)), Some(&spot(own)));
+    assert_eq!(value_at(s.project(), at(3)), Some(&rgb));
+    let converted = content(&s);
+    s.undo().unwrap();
+    assert_eq!(content(&s), assigned);
+    s.redo().unwrap();
+    assert_eq!(content(&s), converted);
+
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("grids.bcarto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(reopened.project().pages, s.project().pages);
+    assert_eq!(reopened.project().color, s.project().color);
+}
+
+#[test]
 fn settings_survive_saving_and_reopening() {
     let Some(bytes) = generic_cmyk() else { return };
     let (mut s, ..) = session();

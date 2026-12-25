@@ -1,0 +1,485 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LibrarySchemas",
+  "type": "object",
+  "properties": {
+    "library": {
+      "$ref": "#/$defs/ArtworkLibrary"
+    },
+    "edit": {
+      "$ref": "#/$defs/LibraryEdit"
+    },
+    "preview": {
+      "$ref": "#/$defs/LibraryPreview"
+    },
+    "result": {
+      "$ref": "#/$defs/LibraryResult"
+    }
+  },
+  "required": [
+    "library",
+    "edit",
+    "preview",
+    "result"
+  ],
+  "$defs": {
+    "ArtworkLibrary": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "incarnation": {
+          "type": "string"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryEntry"
+          }
+        },
+        "graphic_styles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryEntry"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "incarnation",
+        "symbols",
+        "graphic_styles"
+      ]
+    },
+    "LibraryEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DefinitionId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "users": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtId"
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageId"
+          }
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionId"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "users",
+        "pages",
+        "used_by"
+      ]
+    },
+    "DefinitionId": {
+      "description": "Stable identity of a symbol or graphic style in the document library.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ArtId": {
+      "description": "An artwork node's stable identity, unique across every page.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "PageId": {
+      "description": "A page's stable identity.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "LibraryEdit": {
+      "oneOf": [
+        {
+          "description": "Replace consecutive selected roots with a single placed instance.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "art_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtId"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "new_symbol"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "art_ids"
+          ]
+        },
+        {
+          "description": "Place by the definition's origin in page points, positive y down.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "page_id": {
+              "$ref": "#/$defs/PageId"
+            },
+            "at_pt": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "place"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "page_id",
+            "at_pt"
+          ]
+        },
+        {
+          "description": "Replace drawing content from a selection, keeping the definition ID.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "art_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtId"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "redefine"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "art_ids"
+          ]
+        },
+        {
+          "description": "Edit all instances while preserving their declared overrides.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_fill"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "fill"
+          ]
+        },
+        {
+          "description": "Replace the local override set. An empty object resets the instance.",
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "overrides": {
+              "$ref": "#/$defs/InstanceOverrides"
+            },
+            "type": {
+              "type": "string",
+              "const": "override"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "art_id",
+            "overrides"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "relink"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "art_id",
+            "id"
+          ]
+        },
+        {
+          "description": "Expand a symbol into editable children or break a graphic style link.",
+          "type": "object",
+          "properties": {
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "detach"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "art_id"
+          ]
+        },
+        {
+          "description": "Link the original to a new named appearance.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "art_id": {
+              "$ref": "#/$defs/ArtId"
+            },
+            "type": {
+              "type": "string",
+              "const": "new_style"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "art_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "art_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtId"
+              }
+            },
+            "linked": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "apply_style"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "art_ids",
+            "linked"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "rename"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "duplicate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "name"
+          ]
+        },
+        {
+          "description": "With users, supply exactly one of replacement or detach. Omitting\nboth refuses deletion and leaves the document unchanged.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            "replacement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DefinitionId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detach": {
+              "type": "boolean",
+              "default": false
+            },
+            "type": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "InstanceOverrides": {
+      "type": "object",
+      "properties": {
+        "fill": {
+          "description": "Replace the first existing fill of each painted object, including\nnested symbols. Strokes, images, effects, clips and masks are kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LibraryPreview": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        },
+        "affected_pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageId"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "title",
+        "affected_pages"
+      ]
+    },
+    "LibraryResult": {
+      "type": "object",
+      "properties": {
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefinitionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selection": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtId"
+          }
+        },
+        "affected_pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageId"
+          }
+        }
+      },
+      "required": [
+        "selection",
+        "affected_pages"
+      ]
+    }
+  }
+}

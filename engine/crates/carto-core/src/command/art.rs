@@ -358,6 +358,12 @@ impl ArtPatch {
             stroke = Some(Stroke::new(current.paint().clone(), width));
         }
         next.appearance = appearance.with_stroke(stroke);
+        if node.graphic_style.is_some() && next.appearance != node.appearance {
+            return Err(ArtError::new(
+                ArtField::Fill,
+                "Detach the graphic style before changing this appearance.",
+            ));
+        }
         let not_for = |field: ArtField| {
             Err(ArtError::new(
                 field,
@@ -589,7 +595,7 @@ impl ArtPatch {
             }
             // A group has no geometry of its own (#855); its fill and stroke
             // are refused by its validation: its items carry their own.
-            ArtKind::Group { .. } => {
+            ArtKind::Group { .. } | ArtKind::SymbolInstance { .. } => {
                 for (given, field) in [
                     (self.size_pt.is_some(), ArtField::SizePt),
                     (self.corner_pt.is_some(), ArtField::CornerPt),
@@ -1158,6 +1164,8 @@ pub struct SetArt {
     pub id: ArtId,
     pub patch: ArtPatch,
     previous: Option<ArtNode>,
+    // Keep exact matrices for undo, avoiding a second inverse/rounding.
+    bound: Vec<(ArtId, [f64; 6])>,
 }
 
 impl SetArt {
@@ -1166,6 +1174,54 @@ impl SetArt {
             id,
             patch,
             previous: None,
+            bound: Vec::new(),
+        }
+    }
+
+    /// A snapshot moves with the frame box, never with its live view.
+    /// Ancestor transforms already affect both siblings equally.
+    fn follow_frame(
+        &mut self,
+        project: &mut Project,
+        old: [f64; 6],
+        new: [f64; 6],
+    ) -> Result<(), CommandError> {
+        use crate::art::transform::{compose, invert};
+        let place = project
+            .art_location(self.id)
+            .ok_or_else(|| art_not_found(self.id))?;
+        let siblings = project
+            .page_mut(place.page)
+            .expect("located page")
+            .siblings_mut(place.parent())
+            .expect("located siblings");
+        let delta = compose(&new, &invert(&old).expect("validated rigid frame"));
+        let mut changes = Vec::new();
+        for (index, sibling) in siblings.iter().enumerate() {
+            if sibling
+                .provenance
+                .as_ref()
+                .is_some_and(|p| p.bound && p.frame == self.id)
+            {
+                if let Some(locked_node) = crate::art::group::find_locked(sibling) {
+                    return Err(locked(locked_node));
+                }
+                let mut moved = sibling.clone();
+                moved.transform = compose(&delta, &sibling.transform);
+                moved.validate().map_err(other)?;
+                changes.push((index, moved.transform));
+            }
+        }
+        for (i, transform) in changes {
+            self.bound.push((siblings[i].id, siblings[i].transform));
+            siblings[i].transform = transform;
+        }
+        Ok(())
+    }
+
+    fn restore_bound(&mut self, project: &mut Project) {
+        for (id, before) in self.bound.drain(..) {
+            project.art_mut(id).expect("bound sibling").transform = before;
         }
     }
 }
@@ -1205,6 +1261,11 @@ impl Command for SetArt {
                 .check_new_links(&next)
                 .map_err(CommandError::Other)?;
         }
+        if let ArtKind::Frame { .. } = &node.kind
+            && node.transform != next.transform
+        {
+            self.follow_frame(project, node.transform, next.transform)?;
+        }
         let node = project
             .art_mut(self.id)
             .ok_or_else(|| art_not_found(self.id))?;
@@ -1218,6 +1279,7 @@ impl Command for SetArt {
             nested.then(|| chain[0].validate())
         });
         if let Some(Err(error)) = outermost {
+            self.restore_bound(project);
             if let Some(node) = project.art_mut(self.id) {
                 *node = previous;
             }
@@ -1241,6 +1303,7 @@ impl Command for SetArt {
         let reader_changed = node.appearance.contains_surface_paint()
             != previous.appearance.contains_surface_paint();
         *node = previous;
+        self.restore_bound(project);
         if reader_changed {
             project.refresh_schema_version();
         }

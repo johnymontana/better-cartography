@@ -399,6 +399,14 @@ const TABLE: &[(&str, Template)] = &[
         let graticule = carto_core::art::FrameGrid::graticule(carto_core::art::GridInterval::Auto);
         json!({"art_id": i.frame, "grids": [graticule]})
     }),
+    (
+        "art.freeze.preview",
+        |i| json!({"request": {"frame":i.frame, "layers":[i.layer], "clip":true}}),
+    ),
+    (
+        "art.freeze.apply",
+        |i| json!({"request": {"frame":i.frame, "layers":[i.layer], "clip":true}}),
+    ),
     ("art.svg.preview", |i| json!({"path": i.svg})),
     (
         "art.svg.import",
@@ -436,6 +444,15 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.credits, "prefix": "Data: "}),
     ),
     ("page.attribution.apply", |i| json!({"art_id": i.credits})),
+    ("art.library.list", |_| json!({})),
+    (
+        "art.library.preview",
+        |i| json!({"edit":{"type":"new_symbol","name":"Card","art_ids":[i.card]}}),
+    ),
+    (
+        "art.library.apply",
+        |i| json!({"edit":{"type":"new_style","name":"Card","art_id":i.card}}),
+    ),
     ("art.clipboard.get", |i| json!({"art_ids": [i.card]})),
     (
         "art.clipboard.apply",
@@ -680,7 +697,15 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
         let row = manifest().iter().find(|r| r.id == *id).unwrap();
         assert_eq!(row.availability, Availability::Implemented, "{id}");
         let (mut s, _dir, ids) = fixture();
-        let outcome = invoke_approved(&mut s, InvokeRequest::new(*id, template(&ids)));
+        let mut args = template(&ids);
+        if *id == "art.freeze.apply" {
+            let preview = ok(invoke_approved(
+                &mut s,
+                InvokeRequest::new("art.freeze.preview", args),
+            ));
+            args = json!({"report":preview});
+        }
+        let outcome = invoke_approved(&mut s, InvokeRequest::new(*id, args));
         let text = outcome.to_json().to_string();
         let unreachable = match &outcome {
             Outcome::Unavailable { .. } => true,

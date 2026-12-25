@@ -31,9 +31,10 @@ impl LabelPass {
         true
     }
     pub(crate) fn finish_export(
-        self,
+        mut self,
         root: &Group,
         vp: &Viewport,
+        turn: Option<&SceneTurn>,
         warnings: &mut Vec<String>,
     ) -> Result<Option<Group>, RenderError> {
         self.export_result()?;
@@ -55,13 +56,27 @@ impl LabelPass {
             .enumerate()
             .map(|(i, l)| (l.id, i))
             .collect();
-        let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
+        let view = match turn {
+            Some(t) => [0.0, 0.0, t.box_pt[0] as f32, t.box_pt[1] as f32],
+            None => [0.0, 0.0, vp.width_px as f32, vp.height_px as f32],
+        };
+        let to_box = turn.map(|t| &t.transform);
+        if let Some(t) = to_box {
+            for request in &mut self.requests {
+                admission.check()?;
+                request.geometry.map_points(|p| apply(t, p));
+                request.anchor_px = request.anchor_px.map(|p| apply(t, p));
+            }
+        }
+        let page_deg = turn.map_or(0.0, |t| t.page_deg);
+        let angle_of = |r: &LabelRequest| text_angle(r, page_deg);
         let mut obstacles = Vec::new();
         let mut markers: HashMap<FeatureRef, f32> = HashMap::new();
         self.collect_obstacles_export(
             root,
             &layer_index,
             &view,
+            to_box,
             &mut obstacles,
             &mut markers,
             &admission,
@@ -83,7 +98,7 @@ impl LabelPass {
             let Some(extent) = extent_of(request) else {
                 continue;
             };
-            let rotation = rotation_of(request);
+            let rotation = angle_of(request);
             if let Some(anchor) = request.anchor_px {
                 admission.charge(1024, "fixed label")?;
                 let position = turned(extent, anchor, rotation.unwrap_or(0.0));
@@ -94,8 +109,9 @@ impl LabelPass {
                 continue;
             }
             let radius = markers.get(&request.feature).copied().unwrap_or(0.0);
-            for group in positions_export(request, extent, radius, &view, &mut admit)
-                .map_err(RenderError::Build)?
+            for group in
+                positions_export(request, extent, radius, &view, page_deg as f32, &mut admit)
+                    .map_err(RenderError::Build)?
             {
                 // Owner, converted candidates, rotated boxes, and final path copies.
                 // Selected text/font output is admitted separately before draw.
@@ -187,7 +203,7 @@ impl LabelPass {
                     &request.geometry,
                     extent,
                     anchor,
-                    rotation_of(request).unwrap_or(0.0),
+                    angle_of(request).unwrap_or(0.0),
                 ),
                 _ => None,
             };
@@ -228,11 +244,13 @@ impl LabelPass {
         Ok((!group.is_empty()).then_some(group))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn collect_obstacles_export(
         &self,
         group: &Group,
         layer_index: &HashMap<LayerId, usize>,
         view: &[f32; 4],
+        to_box: Option<&[f64; 6]>,
         obstacles: &mut Vec<Obstacle>,
         markers: &mut HashMap<FeatureRef, f32>,
         admission: &ExportSceneAdmission,
@@ -250,6 +268,7 @@ impl LabelPass {
                         g,
                         layer_index,
                         view,
+                        to_box,
                         obstacles,
                         markers,
                         admission,
@@ -274,7 +293,16 @@ impl LabelPass {
                     b[3] + half_stroke,
                 ]
             };
-            let Some(bounds) = p.path.bounds().map(grown) else {
+            let moved;
+            let path = match to_box {
+                Some(t) => {
+                    admission.charge(p.path.commands.len() as u64 * 32, "turned obstacle")?;
+                    moved = map_path(&p.path, |q| apply(t, q));
+                    &moved
+                }
+                None => &p.path,
+            };
+            let Some(bounds) = path.bounds().map(grown) else {
                 continue;
             };
             if self.points.contains(&feature) {
@@ -301,7 +329,7 @@ impl LabelPass {
                     .saturating_add(256),
                 "label obstacle clipping",
             )?;
-            let subpaths = polylines(&p.path);
+            let subpaths = polylines(path);
             let filled =
                 obstacle.blocks_fills() && p.fill.is_some() && !self.points.contains(&feature);
             if filled {
@@ -469,6 +497,7 @@ fn positions_export(
     extent: [f32; 4],
     radius: f32,
     view: &[f32; 4],
+    up_deg: f32,
     admit: &mut Admission<'_>,
 ) -> Result<Vec<Vec<Position>>, String> {
     admit(0)?;
@@ -511,9 +540,13 @@ fn positions_export(
         Some(Placement::Line { repeat, upright }) => LineOptions {
             repeat: repeat.map(|v| v as f32),
             upright,
+            up_deg,
             ..LineOptions::default()
         },
-        _ => LineOptions::default(),
+        _ => LineOptions {
+            up_deg,
+            ..LineOptions::default()
+        },
     };
     let inside =
         |p: &[f32; 2]| p[0] >= view[0] && p[0] <= view[2] && p[1] >= view[1] && p[1] <= view[3];
@@ -562,7 +595,7 @@ fn positions_export(
                 &parts,
                 PolygonOptions {
                     follow_shape,
-                    ..Default::default()
+                    up_deg,
                 },
                 admit,
             )?]),
@@ -706,7 +739,7 @@ mod tests {
             request.placement = placement;
             let ordinary = positions(&request, extent, 0., &view, 0.);
             let a = admission(2 << 20);
-            let bounded = positions_export(&request, extent, 0., &view, &mut |bytes| {
+            let bounded = positions_export(&request, extent, 0., &view, 0., &mut |bytes| {
                 a.charge(bytes, "test").map_err(|e| e.to_string())
             })
             .unwrap();
@@ -717,7 +750,7 @@ mod tests {
             vec![vec![vec![[10., 10.], [90., 10.], [90., 90.], [10., 90.]]]];
         let points = request.geometry.lines.iter().map(Vec::len).sum::<usize>() + 4;
         let mut first_charge = None;
-        let error = positions_export(&request, extent, 0., &view, &mut |bytes| {
+        let error = positions_export(&request, extent, 0., &view, 0., &mut |bytes| {
             if bytes > 0 {
                 first_charge = Some(bytes);
                 return Err("polygon precharge retained".into());
@@ -737,7 +770,7 @@ mod tests {
         let a = admission(2 << 20);
         let ordinary = positions(&request, extent, 0., &view, 0.);
         assert!(!ordinary.is_empty());
-        let bounded = positions_export(&request, extent, 0., &view, &mut |bytes| {
+        let bounded = positions_export(&request, extent, 0., &view, 0., &mut |bytes| {
             a.charge(bytes, "test").map_err(|e| e.to_string())
         })
         .unwrap();
@@ -773,17 +806,30 @@ mod tests {
             let a = admission(2 << 20);
             let mut warnings = Vec::new();
             let output = make(Some(a.clone()))
-                .finish_export(&root, &vp, &mut warnings)
+                .finish_export(&root, &vp, None, &mut warnings)
                 .unwrap();
             assert_eq!(output, ordinary);
             assert_eq!(warnings, normal_warnings);
+            // A rotated frame must use exactly the same upright choices
+            // and box coordinates on the canvas and in a freeze (#905).
+            let turn = SceneTurn {
+                transform: [0., 1., -1., 0., 200., 0.],
+                box_pt: [200., 400.],
+                view_deg: 90.,
+                page_deg: 105.,
+            };
+            let rotated = make(None).finish(&root, &vp, Some(&turn), &mut Vec::new());
+            let frozen = make(Some(admission(2 << 20)))
+                .finish_export(&root, &vp, Some(&turn), &mut Vec::new())
+                .unwrap();
+            assert_eq!(rotated, frozen);
             let full = a.used();
             // "120" + terminator, unchanged512 bytes each +1024: exactly
             // one selected output, independent of how many candidates exist.
             const OUTPUT_CHARGE: u64 = 4 * 512 + 1024;
             let short = admission(full - 1);
             let error = make(Some(short.clone()))
-                .finish_export(&root, &vp, &mut Vec::new())
+                .finish_export(&root, &vp, None, &mut Vec::new())
                 .unwrap_err();
             assert!(error.to_string().contains("label shaping and output"));
             assert_eq!(short.used() + OUTPUT_CHARGE, full);

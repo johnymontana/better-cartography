@@ -406,6 +406,12 @@ fn schema_file(file: &str) -> Option<Value> {
         "visibility.schema.json" => {
             return serde_json::from_str(&crate::visibility::schema_file_contents()).ok();
         }
+        "art-freeze.schema.json" => {
+            return serde_json::from_str(&crate::freeze::schema_file_contents()).ok();
+        }
+        "art-library.schema.json" => {
+            return serde_json::from_str(&crate::art_library::schema_file_contents()).ok();
+        }
         "art.schema.json" => {
             return serde_json::from_str(&crate::art::schema_file_contents()).ok();
         }

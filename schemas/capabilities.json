@@ -3696,6 +3696,101 @@
       }
     },
     {
+      "id": "art.freeze.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Recheck a reviewed freeze report and add editable paths, text and embedded images directly above the frame. The group follows movement of its sibling frame but stays independent of map view edits and source refreshes. Optionally hide the originals only in that frame. One undo step. Unavailable inputs and stale reports are refused.",
+      "arguments": [
+        {
+          "name": "report",
+          "type": "json",
+          "schema": "art-freeze.schema.json#/$defs/FreezeReport",
+          "unit": "none",
+          "required": true,
+          "doc": "The complete reviewed result of art.freeze.preview."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-freeze.schema.json#/$defs/FreezeResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#905",
+      "tests": [
+        "freeze_preview_and_apply_through_the_registry",
+        "freeze_is_editable_durable_and_one_undo_without_touching_source",
+        "freeze_rejects_cancelled_stale_and_unavailable_copies"
+      ],
+      "bindings": {
+        "session": [
+          "Session.freeze_apply",
+          "Session.freeze_apply_with_cancel"
+        ],
+        "ffi": [],
+        "cli": [
+          "freeze apply"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "art.freeze.preview",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Review a map frame's selected vector tables or managed rasters at final quality. Returns the document revision, extent, scale, clipping, placed labels, feature counts, unavailable sources, expected losses and a snapshot digest. Nothing is inserted. Discard this report to cancel.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "art-freeze.schema.json#/$defs/FreezeRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Layer UUIDs, frame UUID, whether to clip and whether to hide the originals in this frame on apply."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-freeze.schema.json#/$defs/FreezeReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#905",
+      "tests": [
+        "freeze_preview_and_apply_through_the_registry",
+        "freeze_is_editable_durable_and_one_undo_without_touching_source",
+        "freeze_rejects_cancelled_stale_and_unavailable_copies"
+      ],
+      "bindings": {
+        "session": [
+          "Session.freeze_prepare",
+          "Session.freeze_prepare_with_cancel"
+        ],
+        "ffi": [],
+        "cli": [
+          "freeze prepare",
+          "freeze cancel"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "art.hit.query",
       "version": 1,
       "domain": "art",
@@ -4031,6 +4126,140 @@
           "LayoutWorkspaceModel.setCrop",
           "LayoutWorkspaceModel.commitCropDrag",
           "LayoutImageInspector"
+        ]
+      }
+    },
+    {
+      "id": "art.library.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Create a symbol from selected roots, place or override instances, link or copy a graphic style, rename, duplicate, relink, redefine, detach or delete with replacement. One undo step. Nest up to eight symbols.",
+      "arguments": [
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-library.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Definition or instance edit. Place at [x,y] in page points, y down. Deleting a used definition requires replacement or detach."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/LibraryResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_apply"
+        ],
+        "ffi": [
+          "Engine.art_library_apply"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.applyLibraryEdit"
+        ]
+      }
+    },
+    {
+      "id": "art.library.list",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "List reusable symbols and graphic styles in the open document with their versions, linked instances, affected pages and dependent definitions.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/ArtworkLibrary"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_list"
+        ],
+        "ffi": [
+          "Engine.art_library_list"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.artworkLibrary",
+          "MapWindowController.showSymbols",
+          "LayoutSymbolLibrary"
+        ]
+      }
+    },
+    {
+      "id": "art.library.preview",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Validate a proposed artwork library edit and report the affected pages at this revision. No document changes.",
+      "arguments": [
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-library.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "The proposed definition, style or instance edit. Positions are page points, y down."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/LibraryPreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_preview"
+        ],
+        "ffi": [
+          "Engine.art_library_preview"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.previewLibraryEdit"
         ]
       }
     },
@@ -10170,7 +10399,9 @@
         "cli": [
           "color profile show"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10242,7 +10473,9 @@
           "color profile assign",
           "color profile convert"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10296,12 +10529,15 @@
           "Session.color_profile_assign"
         ],
         "ffi": [
-          "Engine.color_profile_assign"
+          "Engine.color_profile_assign",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color profile assign"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10355,12 +10591,15 @@
           "Session.color_profile_convert"
         ],
         "ffi": [
-          "Engine.color_profile_convert"
+          "Engine.color_profile_convert",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color profile convert"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10416,12 +10655,15 @@
           "Session.swatch_add"
         ],
         "ffi": [
-          "Engine.swatch_add"
+          "Engine.swatch_add",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch add"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10456,12 +10698,15 @@
           "Session.swatch_list"
         ],
         "ffi": [
-          "Engine.swatch_list"
+          "Engine.swatch_list",
+          "Engine.swatch_usage"
         ],
         "cli": [
           "color swatch list"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10498,15 +10743,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.swatch_remove"
+          "Session.swatch_remove",
+          "Session.swatch_replace"
         ],
         "ffi": [
-          "Engine.swatch_remove"
+          "Engine.swatch_remove",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch remove"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10568,12 +10817,15 @@
           "Session.swatch_set"
         ],
         "ffi": [
-          "Engine.swatch_set"
+          "Engine.swatch_set",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch set"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
