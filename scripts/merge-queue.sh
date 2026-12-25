@@ -42,7 +42,7 @@ prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
 # run, newer ones do not merge ahead of it. Otherwise every merge conflicts the oldest
 # one again (every M5 slice touches the same registration files), its repair and CI
 # take longer than the next merge, and it starves; #948 was repaired four times in a day.
-# The hold always ends: a run that never passes times out (60 min per job once started,
+# The hold always ends: a run that never passes times out (up to 120 min per job once started,
 # about a day if it never leaves the queue), the pull request is labelled ci-failed and
 # holds nothing. A run that passed but lacks a required job does not hold either: it may
 # never resolve on its own. Slices that need no CI wait like the other slices.
@@ -59,10 +59,11 @@ for stamp in "$HELD"/*; do
   [ -e "$stamp" ] || continue
   grep -qx "${stamp##*/}" <<<"$prs" || rm -f "$stamp"
 done
+path_check() { jq -j '.[] + "\u0000"' <<<"$paths" | python3 "$PLAN_TOOL" "$1" --null; }
 hold=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
-    --json number,isDraft,mergeable,headRefOid,headRefName,labels,files,title)
+    --json number,isDraft,mergeable,headRefOid,headRefName,labels,files,changedFiles,updatedAt)
   # Only slices (issue-* branches) conflict with each other on the registration files: only
   # a slice sets the hold, and only a slice waits for it. Tooling and documentation pull
   # requests merge when green.
@@ -92,7 +93,32 @@ for pr in $prs; do
     *) say "#$pr: mergeability unknown yet; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue;;
   esac
 
-  if [ "$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" ci-needed)" = no ]; then
+  # GraphQL gives only rename destinations. Before granting either exemption,
+  # recover the source paths if the list is incomplete or may contain a rename
+  # (older gh versions omit changeType). Never mix pages from different heads.
+  paths=$(jq -c '[.files[].path]' <<<"$view")
+  ci_needed=$(path_check ci-needed)
+  app_needed=$(path_check app-needed)
+  if { [ "$ci_needed" = no ] || [ "$app_needed" = no ]; } &&
+     ! jq -e '.changedFiles > 0 and .changedFiles == (.files | length) and
+       all(.files[]; .changeType | IN("ADDED","MODIFIED","CHANGED","DELETED","COPIED"))' <<<"$view" >/dev/null; then
+    if ! paths=$(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" |
+      jq -sce --argjson count "$(jq .changedFiles <<<"$view")" '
+        add | select($count > 0 and length == $count and (unique_by(.filename) | length) == $count)
+        | [.[] | if .status == "renamed" then .filename, .previous_filename
+                 elif .status | IN("added","modified","changed","removed","copied") then .filename
+                 else null end]
+        | select(all(.[]; type == "string" and length > 0))') ||
+       ! gh pr view "$pr" --repo "$REPO" --json headRefOid,updatedAt |
+         jq -e --arg head "$head" --arg updated "$(jq -r .updatedAt <<<"$view")" \
+           '.headRefOid == $head and .updatedAt == $updated' >/dev/null; then
+      say "#$pr: path list incomplete or pull request changed; next pass"
+      [ -n "$slice" ] && hold=${hold:-$pr}; continue
+    fi
+    ci_needed=$(path_check ci-needed)
+    app_needed=$(path_check app-needed)
+  fi
+  if [ "$ci_needed" = no ]; then
     why="changes only paths hosted CI ignores"
   else
     # Check one coherent CI run, rather than collapsing check names across runs.
@@ -121,7 +147,6 @@ for pr in $prs; do
       continue
     fi
     ci=$(jq -c .jobs <<<"$run")
-    app_needed=$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" app-needed)
     failed=$(jq -r '.[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped") | "\(.name) \(.url)"' <<<"$ci")
     pending=$(jq -r '.[] | select(.status != "completed") | .name' <<<"$ci")
     passed=$(jq -r '.[] | select(.status == "completed" and .conclusion == "success") | .name' <<<"$ci")

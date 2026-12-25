@@ -1,5 +1,6 @@
 """Decisions made by scripts/local-ci.sh: app-job skipping and generated job scripts."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import selectors
@@ -66,29 +67,52 @@ class HostedCiNeeded(unittest.TestCase):
                      ".github/workflows/ci.yml", "scripts/merge-queue.sh"]:
             self.assertTrue(plan.ci_needed([path]), path)
 
-    def test_ci_yml_ignores_exactly_the_same_paths(self):
-        ci_yml = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text()
-        head = ci_yml.split("\njobs:", 1)[0]
-        globs = [line.strip()[3:-1] for line in head.splitlines()
-                 if line.strip().startswith("- '")]
-        self.assertEqual(len(globs), 10, "two trigger blocks of five patterns")
-        self.assertEqual(globs[:5], globs[5:], "push and pull_request ignore the same paths")
-        for glob in globs[:5]:
-            sample = glob.replace("**", "x/y").replace("*", "x")
-            self.assertFalse(plan.ci_needed([sample]), f"{glob!r} ignored by ci.yml but not CI_IGNORED")
-        # Nothing CI_IGNORED ignores escapes ci.yml's five patterns.
-        for sample in ["docs/x.md", "changelog.d/x.md", "website/x", "x.md",
-                       ".github/workflows/website.yml"]:
-            self.assertTrue(any(
-                (g.endswith("/**") and sample.startswith(g[:-2]))
-                or (g == "*.md" and "/" not in sample and sample.endswith(".md"))
-                or g == sample for g in globs[:5]), sample)
+    def test_both_workflows_match_the_merge_queue(self):
+        ignored = ["docs/**", "changelog.d/**", "website/**", "*.md", ".github/workflows/website.yml"]
+        inputs = ["docs/m3-status.md", "docs/qa/tetons-fixture/rivers-style.json",
+                  "docs/qa/tetons-fixture/terrain-import.json.in"]
+        expected = ["**", *["!" + glob for glob in ignored], *inputs]
+        for glob in ignored:
+            self.assertFalse(plan.ci_needed([glob.replace("**", "x/y").replace("*", "x")]))
+        for path in inputs:
+            self.assertTrue(plan.ci_needed([path]), path)
+            self.assertTrue(plan.app_job_needed([path]), path)
+        for file in ("ci.yml", "ci-fast.yml"):
+            path = Path(__file__).parents[2] / ".github/workflows" / file
+            # Ruby YAML 1.1 reads the unquoted key 'on' as true.
+            workflow = json.loads(subprocess.check_output([
+                "ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_file(ARGV[0]))", path]))
+            triggers = workflow.get("on", workflow.get("true"))
+            for event in ("push", "pull_request"):
+                self.assertEqual(triggers[event]["paths"], expected, (file, event))
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            jobs = workflow["jobs"]
+            if file == "ci.yml":
+                self.assertEqual({job["name"]: job["runs-on"] for job in jobs.values()},
+                                 {"Guard (Linux)": "ubuntu-latest", "Engine (Rust)": "xcode-27",
+                                  "App (Xcode)": "xcode-27"})
+                self.assertEqual(jobs["engine"]["needs"], "guard")
+                self.assertEqual(jobs["app"]["needs"], "guard")
+                self.assertEqual(set(triggers["pull_request"]["types"]), {"labeled", "synchronize"})
+                self.assertIn("contains(github.event.pull_request.labels.*.name, 'approved')", jobs["guard"]["if"])
+                self.assertIn("github.event.label.name == 'approved'", jobs["guard"]["if"])
+                self.assertEqual(jobs["app"]["if"], "needs.guard.outputs.app == 'yes'")
+                self.assertIn("github.event.label.name != 'approved'", workflow["concurrency"]["group"])
+                self.assertIn("github.run_id", workflow["concurrency"]["group"])
+            else:
+                self.assertEqual(set(triggers["pull_request"]["types"]), {"opened", "reopened", "synchronize"})
+                self.assertTrue(all(job["runs-on"] == "ubuntu-latest" and "needs" not in job
+                                    for job in jobs.values()))
 
 
 class AppJobNeeded(unittest.TestCase):
     def test_corpus_and_oracle_changes_run_the_production_bridge(self):
         for path in ["evals/regressions/fast-feedback/ff01-list.yaml", "evals/golden/001.png",
                      "evals/regressions/fast-feedback/mocks/ff01-list.mock.json",
+                     "engine/crates/carto-cli/Cargo.toml", "engine/crates/carto-cli/src/main.rs",
+                     "engine/crates/carto-cli/src/eval.rs", "engine/crates/carto-cli/src/eval/runner.rs",
+                     "engine/crates/carto-session/Cargo.toml", "engine/crates/carto-session/src/eval.rs",
+                     "engine/crates/carto-session/src/eval/assertions.rs",
                      "scripts/test-fast-feedback.py", "scripts/test-headless-runner.py",
                      "scripts/test-headless-assertions.py", "scripts/test-integrity.py",
                      "evals/integrity/int04-skill-injection.yaml",
@@ -98,7 +122,7 @@ class AppJobNeeded(unittest.TestCase):
 
     def test_engine_only_and_docs_changes_skip_the_app_job(self):
         self.assertFalse(plan.app_job_needed([
-            "engine/crates/carto-session/src/lib.rs", "docs/m3-status.md",
+            "engine/crates/carto-session/src/lib.rs", "docs/m5-status.md",
             "scripts/worktree-cache.py", "CHANGELOG.md", "testdata/README.md", ""]))
 
     def test_app_affecting_paths_need_it(self):
@@ -107,6 +131,10 @@ class AppJobNeeded(unittest.TestCase):
                      "engine/Cargo.lock", "engine/Cargo.toml", "engine/.cargo/config.toml",
                      "scripts/build-engine.sh", "Makefile", ".github/workflows/ci.yml",
                      "scripts/local-ci.sh", "deps/build.sh", "vendor/skia-bindings/build.rs",
+                     "scripts/model-catalog/bundle.py", "schemas/capabilities.json",
+                     "skills/export.md", "scripts/agent-offline/launch.py", "scripts/sandbox/confine.py",
+                     "scripts/check-terrain-kernel.py", "testdata/fetch.sh", "testdata/natural-earth.sha256",
+                     "testdata/catalog-fixtures/source.json",
                      "scripts/prepare-beta-sample.py", "testdata/tetons/lakes.geojson",
                      "testdata/tetons/sources.json", "testdata/terrain/fetch.py",
                      "engine/crates/carto-session/examples/tetons_map.rs",
@@ -316,6 +344,22 @@ class GeneratedSteps(unittest.TestCase):
         self.assertNotIn("cargo test", app)
         self.assertIn("LOCAL CI FAILED at step: engine: Test", engine)
 
+    def test_multi_command_steps_stop_at_the_first_failure(self):
+        self.ci.write_text(textwrap.dedent("""\
+            jobs:
+              app:
+                steps:
+                  - name: Build
+                    run: |
+                      false
+                      echo hidden
+            """))
+        _, scripts = self.scripts(nextest=False)
+        result = subprocess.run(["bash", "-c", scripts["app"]], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("LOCAL CI FAILED at step: app: Build", result.stdout)
+        self.assertNotIn("hidden", result.stdout)
+
     def test_timing_steps_wait_for_quiet_and_retry_once(self):
         _, scripts = self.scripts(nextest=False)
         engine = scripts["engine"]
@@ -393,42 +437,22 @@ class WholeTrainSceneBase(unittest.TestCase):
             self.assertFalse(receipt.exists())
 
 
-class AppTestResultBundle(unittest.TestCase):
-    """xcodebuild exits 64 when -resultBundlePath exists; a self-hosted runner can keep one."""
+class AppTestPlan(unittest.TestCase):
+    """Local CI must build the same products before the hosted test command."""
 
-    def test_app_unit_tests_step_survives_a_stale_result_bundle(self):
+    def test_local_plan_builds_products_and_runs_the_hosted_app_checks(self):
+        self.assertTrue(plan.app_job_needed(["scripts/ci-app-checks.py"]))
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "app").mkdir()
-            stale = root / "app-tests.xcresult"
-            (stale / "Data").mkdir(parents=True)
-            stub = root / "bin"
-            stub.mkdir()
-            xcodebuild = stub / "xcodebuild"
-            xcodebuild.write_text(textwrap.dedent("""\
-                #!/bin/bash
-                while [ $# -gt 0 ]; do
-                  if [ "$1" = -resultBundlePath ]; then
-                    [ -e "$2" ] && { echo "Existing file at -resultBundlePath $2" >&2; exit 64; }
-                    mkdir -p "$2"; exit 0
-                  fi
-                  shift
-                done
-                exit 1
-                """))
-            xcodebuild.chmod(0o755)
             workflow = Path(__file__).parents[2] / ".github/workflows/ci.yml"
-            out = root / "generated"
-            plan.generate_steps(workflow, out)
-            app_script = (out / "steps-app.sh").read_text()
-            start = 'echo "::group::app: App unit tests"'
-            end = 'echo "::endgroup:: app: App unit tests'
-            step = app_script.split(start, 1)[1].split(end, 1)[0]
-            env = {**os.environ, "RUNNER_TEMP": str(root), "PATH": f"{stub}:{os.environ['PATH']}"}
-            result = subprocess.run(["bash", "-c", f'set -euo pipefail\nROOT="{root}"\n' + step],
-                                    cwd=root, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse((stale / "Data").exists(), "the stale bundle was not cleared")
+            plan.generate_steps(workflow, temp)
+            app = (Path(temp) / "steps-app.sh").read_text()
+            self.assertEqual(app.count("scripts/ci-app-checks.py"), 1)
+            builds = app.split("scripts/ci-app-checks.py", 1)[0]
+            self.assertIn("-scheme BetterCartography", builds)
+            self.assertIn("build-for-testing", builds)
+            self.assertIn("-scheme CartoAgentRunner", builds)
+            self.assertIn("cargo build --workspace --release --bin carto", builds)
+            self.assertIn("scripts/ci-app-checks.py release", app)
 
 
 if __name__ == "__main__":

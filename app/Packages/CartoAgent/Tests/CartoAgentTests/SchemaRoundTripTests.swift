@@ -18,7 +18,11 @@ struct SchemaRoundTripTests {
 
         init() throws {
             (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
-            (catalog, turn) = try BridgeFixtures.catalog(invoker: engine)
+            (catalog, turn) = try BridgeFixtures.catalog(invoker: engine, operationIDs: [
+                "agent.history.export", "capability.registry.describe", "capability.registry.run",
+                "document.revision.check", "host.document.save", "layer.lock.set", "layer.tree.list",
+                "terrain.retouch.apply",
+            ])
         }
 
         func call(_ name: String, _ json: String) throws -> OutcomeRepresentation {
@@ -198,7 +202,8 @@ struct SchemaRoundTripTests {
     @Test func keysAndRevisionsReachTheInvoker() throws {
         let invoker = ScriptedInvoker(revision: 7)
         let run = UUID()
-        let (catalog, turn) = try BridgeFixtures.catalog(invoker: invoker, run: run)
+        let (catalog, turn) = try BridgeFixtures.catalog(invoker: invoker, run: run,
+                                                          operationIDs: ["layer.opacity.set", "layer.tree.list"])
         // A scripted action first (which moves no revision), then an inspection.
         _ = try #require(catalog.tool(named: "layer_opacity_set")).invoke(argumentsJSON: #"{"layer_id": "x", "opacity": 0.5}"#)
         _ = try #require(catalog.tool(named: "layer_tree_list")).invoke(argumentsJSON: "{}")

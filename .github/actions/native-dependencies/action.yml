@@ -1,0 +1,38 @@
+name: Native dependencies
+description: Install GDAL and the audited PROJ with its grids on GitHub macOS 27.
+inputs:
+  app:
+    description: Also install XcodeGen
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install GDAL and pin the grid runtime
+      shell: bash
+      env:
+        INSTALL_XCODEGEN: ${{ inputs.app }}
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+      run: |
+        packages=(gdal pkgconf)
+        if [ "$INSTALL_XCODEGEN" = true ]; then packages+=(xcodegen); fi
+        brew install "${packages[@]}"
+
+        # ADR 0009 audits PROJ 9.8.1's external-grid memory use. Use the
+        # arm64 Golden Gate bottle with its matching database and grids.
+        # https://github.com/Homebrew/homebrew-core/blob/36e430da883229baaffbd86cef5a6615a365394f/Formula/p/proj.rb
+        if [ "$(pkg-config --modversion proj)" != 9.8.1 ]; then
+          sha=fe393be948092045070ac7cda6e4df21a9c97bf09869868b28e5f8555ab141d8
+          bottle="$RUNNER_TEMP/proj--9.8.1.arm64_golden_gate.bottle.tar.gz"
+          # Anonymous pull of a public Homebrew bottle from GitHub's registry.
+          curl -fsSL --retry 3 -H 'Authorization: Bearer QQ==' \
+            "https://ghcr.io/v2/homebrew/core/proj/blobs/sha256:$sha" -o "$bottle"
+          printf '%s  %s\n' "$sha" "$bottle" | shasum -a 256 -c -
+          # Homebrew relocates the bottle for the runner's prefix. Do this
+          # after the final install so dependency resolution cannot upgrade it.
+          brew unlink proj
+          brew install "$bottle"
+        fi
+        brew list --versions gdal proj
+        gdalinfo --build
+        test "$(pkg-config --modversion proj)" = 9.8.1
+        gdalinfo --build | grep -Fx 'PROJ_RUNTIME_VERSION=9.8.1'

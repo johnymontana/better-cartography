@@ -7,43 +7,48 @@ name: CI
 # (scripts/local_ci_plan.py CI_IGNORED). scripts/local-ci.sh replays the `run:` steps of
 # every job below on a Mac when the hosted runners cannot be used.
 #
-# Where the macOS jobs run is a repository variable, so switching costs no commit:
-# CI_ENGINE_RUNNER and CI_APP_RUNNER are JSON label lists; unset, both jobs use GitHub's
-# `xcode-27` image. Since 2026-10-24 they name the two self-hosted runners on the owner's
-# Mac (~/actions-runner/{engine,app}, labels carto-engine and carto-app, one per job so
-# each keeps a warm build directory of its own and the two jobs run at the same time).
-# CI_GUARD_RUNNER does the same for the guard job (default `ubuntu-latest`). Self-hosted
-# minutes are free; the hosted macOS image bills at ten times Linux and a full run of both
-# jobs cost about three dollars. Steps that only make sense on an ephemeral
-# image (Homebrew, selecting Xcode, downloading Metal, rust-cache) are skipped on a
-# self-hosted runner, which has the tools installed and keeps engine/target between runs.
+# Use only standard GitHub-hosted images. The two Mac jobs have independent
+# ephemeral disks. Keep the hosted-only setup conditions on shell steps so
+# scripts/local_ci_plan.py can omit them when replaying CI on a configured Mac.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'changelog.d/**'
-      - 'website/**'
-      - '*.md'
-      - '.github/workflows/website.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!changelog.d/**'
+      - '!website/**'
+      - '!*.md'
+      - '!.github/workflows/website.yml'
+      - 'docs/m3-status.md'
+      - 'docs/qa/tetons-fixture/rivers-style.json'
+      - 'docs/qa/tetons-fixture/terrain-import.json.in'
   pull_request:
     types: [labeled, synchronize]
-    paths-ignore:
-      - 'docs/**'
-      - 'changelog.d/**'
-      - 'website/**'
-      - '*.md'
-      - '.github/workflows/website.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!changelog.d/**'
+      - '!website/**'
+      - '!*.md'
+      - '!.github/workflows/website.yml'
+      - 'docs/m3-status.md'
+      - 'docs/qa/tetons-fixture/rivers-style.json'
+      - 'docs/qa/tetons-fixture/terrain-import.json.in'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# macOS arm64 runners are billed by the minute and queue, so a newer run of the same ref
-# cancels the one it supersedes: a later push to a pull request, or the next merge of a
-# train on main. The last run on main still saves the Rust caches.
+# An unrelated label starts a skipped run. Give it a separate group so it
+# cannot cancel an approved run. Keep manual measurements separate from
+# automatic pushes to main. New commits still supersede old commits.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: >-
+    ${{ github.event_name == 'pull_request' && github.event.action == 'labeled'
+        && github.event.label.name != 'approved' && format('ci-skip-{0}', github.run_id)
+        || github.event_name == 'workflow_dispatch' && format('ci-manual-{0}-{1}', github.ref, github.sha)
+        || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 
 env:
@@ -66,27 +71,19 @@ jobs:
       github.event_name != 'pull_request'
       || (contains(github.event.pull_request.labels.*.name, 'approved')
           && (github.event.action != 'labeled' || github.event.label.name == 'approved'))
-    # CI_GUARD_RUNNER, like the macOS jobs' variables: on a self-hosted runner this job
-    # takes seconds and spends no budget at all (an exhausted budget refuses even a Linux
-    # job, and with it the whole run). Unset, the cheapest hosted image.
-    runs-on: ${{ fromJSON(vars.CI_GUARD_RUNNER || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       app: ${{ steps.changes.outputs.app }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       # The five copies of the minimum macOS agree (#175).
       - name: Deployment targets
         run: scripts/check-deployment-target.sh
       # Local models only (#41): no cloud provider or download in the agent's inference path.
       - name: Agent local-only guard
         run: scripts/check-agent-local-only.sh
-      # rustfmt needs no dependencies; the toolchain pinned in rust-toolchain.toml installs
-      # itself on first use.
-      - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
-        with:
-          components: rustfmt
+      - uses: ./.github/actions/linux-rust
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check
@@ -105,7 +102,7 @@ jobs:
           fi
           base=${CARTO_LOCAL_CI_BASE_SHA:-$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')}
           git fetch --no-tags --depth=1 origin "$base"
-          app=$(git diff --no-renames --name-only "$base" HEAD | python3 scripts/local_ci_plan.py app-needed)
+          app=$(git diff --no-renames --name-only -z "$base" HEAD | python3 scripts/local_ci_plan.py app-needed --null)
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "app job: $app (changes against $base)"
 
@@ -113,31 +110,14 @@ jobs:
     name: Engine (Rust)
     # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
     # ADR 0006), and test binaries built for 27 do not launch on macOS 26 (#148).
-    runs-on: ${{ fromJSON(vars.CI_ENGINE_RUNNER || '["xcode-27"]') }}
-    # A green run takes 5 to 10 minutes from cache; a cold Rust cache about twice that.
-    timeout-minutes: 60
+    runs-on: xcode-27
+    timeout-minutes: 90
     needs: guard
     steps:
-      - uses: actions/checkout@v4
-      # A self-hosted runner keeps one checkout per repository and this job's build
-      # directory beside it, so the second run compiles only what changed. (A hosted image
-      # starts empty and rust-cache restores the dependencies instead.)
-      - name: Persistent build directory
-        if: runner.environment == 'self-hosted'
-        run: |
-          keep="$RUNNER_TOOL_CACHE/carto/$GITHUB_JOB"
-          mkdir -p "$keep/engine-target"
-          rm -rf engine/target && ln -s "$keep/engine-target" engine/target
-          # Incremental state is per branch (one directory per crate per feature set) and
-          # grew to 22 GB within a day of pull requests; a run only reuses the entries of
-          # its own branch. Keep the newest set per crate and drop the rest; dependency
-          # artifacts in deps/ stay, which is what makes the second run fast.
-          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 1
-          df -h / | tail -1
-      - name: Build cache helper
+      - uses: actions/checkout@v6
+      - name: Script tests on macOS
         run: python3 -m unittest discover -s scripts/tests -v
       - uses: ./.github/actions/select-xcode
-        if: runner.environment == 'github-hosted'
       # carto-terrain's build script compiles its Metal shaders with Xcode's Metal compiler,
       # which Xcode 27 ships as a separate component the image does not preinstall (the App
       # job needs it for MLX too). Without it every cargo build of the workspace fails with
@@ -149,12 +129,10 @@ jobs:
             || xcodebuild -downloadComponent MetalToolchain
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
         with:
           components: rustfmt, clippy
       - name: Native dependencies
-        if: runner.environment == 'github-hosted'
-        run: brew install gdal pkgconf
+        uses: ./.github/actions/native-dependencies
       # rust-cache keys on the job, the installed rustc versions, Cargo.lock and the member
       # manifests, but not on the virtual root engine/Cargo.toml. A [profile] change there
       # would restore artifacts built with the old profile as a full match, rebuild every
@@ -170,14 +148,28 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
-          echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')-proj-$(pkg-config --modversion proj)" >> "$GITHUB_OUTPUT"
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
+          # No incremental build survives the VM. Keep line numbers for
+          # diagnostics without full debug info in every integration binary.
+          echo CARGO_PROFILE_DEV_DEBUG=line-tables-only >> "$GITHUB_ENV"
+          echo CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
         with:
           workspaces: engine
-          key: profile-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+          key: dev-lines-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+      # Marker construction moved from carto-render into carto-core. Give it
+      # the same optimization on the hosted Mac for all Engine builds, including
+      # both sides of the scene comparison. Cargo reads this checkout-local
+      # config from engine/ and it survives the comparison's revision switch.
+      - name: Optimize scene marker construction
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p .cargo
+          printf '\n[profile.dev.package.carto-core]\nopt-level = 2\n' >> .cargo/config.toml
       - name: Clippy
         working-directory: engine
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -188,23 +180,21 @@ jobs:
       - name: JSON schemas up to date
         working-directory: engine
         run: |
-          cargo run -p carto-core --example schemas -- --check
-          cargo run -p carto-session --example capabilities -- --check
+          # Resolve features once with the same workspace as the test build.
+          cargo build --workspace --example schemas --example capabilities --example duckdb_extensions
+          target/debug/examples/schemas --check
+          target/debug/examples/capabilities --check
       # Before the tests: tests that need the fixtures (the Natural Earth POP_EST ramp of
       # #8) print `skipped` and pass without them.
       - name: Fetch Natural Earth fixtures
         run: testdata/fetch.sh
-      # Every Session method, FFI export, CLI subcommand and app menu action has a row in
-      # the capability manifest, and every binding a row cites exists (#321, ADR 0012).
-      # `cargo test --workspace` runs these too; this step names the failure.
-      - name: Capability manifest complete
-        working-directory: engine
-        run: cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit
       # The Overture tests (#340) need DuckDB's httpfs, which the provider connection
       # loads but never installs; install it explicitly, then fail rather than skip them.
       - name: DuckDB extensions
         working-directory: engine
-        run: cargo run -p carto-data --example duckdb_extensions
+        run: target/debug/examples/duckdb_extensions
+      # Includes the capability manifest completeness tests for Session,
+      # FFI, CLI and app menu bindings (#321). Do not rebuild a subset first.
       - name: Test
         working-directory: engine
         env:
@@ -257,12 +247,13 @@ jobs:
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         # Artifact storage is part of the Actions budget; when it is exhausted the upload
         # fails although every build and test passed. The run's verdict is the tests'.
         continue-on-error: true
         with:
           name: golden-diffs
+          retention-days: 14
           path: engine/target/golden-diffs
           if-no-files-found: ignore
       # `--workspace --bin carto` resolves dependency features exactly like `cargo test
@@ -327,12 +318,13 @@ jobs:
           # The places are labelled on import (#27), and at world scale some find no room.
           if grep '^warning:' "$RUNNER_TEMP/ramp.err" | grep -qv 'found no room'; then exit 1; fi
       - name: Upload demo.png
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         # Artifact storage is part of the Actions budget; when it is exhausted the upload
         # fails although every build and test passed. The run's verdict is the tests'.
         continue-on-error: true
         with:
           name: demo-png
+          retention-days: 7
           path: |
             ${{ runner.temp }}/demo.png
             ${{ runner.temp }}/ramp.png
@@ -412,46 +404,31 @@ jobs:
             exit 1
           fi
       - name: Upload demo.svg
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         # Artifact storage is part of the Actions budget; when it is exhausted the upload
         # fails although every build and test passed. The run's verdict is the tests'.
         continue-on-error: true
         with:
           name: demo-svg
+          retention-days: 7
           path: ${{ runner.temp }}/demo.svg
           if-no-files-found: error
 
   app:
     name: App (Xcode)
-    # `macos-latest` (macOS 26) tops out at Xcode 26.6. Xcode 27 ships on the `xcode-27`
-    # image (macOS 27, public preview: actions/runner-images#14404) with 27.0 as
-    # /Applications/Xcode_27.app plus 27.1 and a 27.2 beta. Cold about 12 min, from cache
-    # about 4.5 (2.5 of them installing GDAL and xcodegen with Homebrew).
+    # Pin the standard Apple silicon image with the required macOS 27 runtime.
     # Skipped when no path that can change what it builds or tests changed (the Guard
     # job's decision); a manual run always builds it.
-    runs-on: ${{ fromJSON(vars.CI_APP_RUNNER || '["xcode-27"]') }}
-    timeout-minutes: 60
-    # Beside the Engine job, not after it: this job builds its own engine (release profile
-    # for the XCFramework, debug for the CLI its evals drive) and shares nothing with the
-    # Engine job's, so waiting only added the Engine job's time to every run (2026-10-24).
+    runs-on: xcode-27
+    timeout-minutes: 120
+    # Build the XCFramework, sample and eval CLI in the release target directory.
+    # Keep FFI separate so it does not acquire the CLI's offscreen feature.
     needs: guard
     if: needs.guard.outputs.app == 'yes'
     steps:
-      - uses: actions/checkout@v4
-      - name: Persistent build directories
-        if: runner.environment == 'self-hosted'
-        run: |
-          keep="$RUNNER_TOOL_CACHE/carto/$GITHUB_JOB"
-          mkdir -p "$keep/engine-target" "$keep/app-build" "$keep/downloads"
-          rm -rf engine/target app/build testdata/downloads
-          ln -s "$keep/engine-target" engine/target
-          ln -s "$keep/app-build" app/build
-          ln -s "$keep/downloads" testdata/downloads
-          python3 scripts/prune-incremental.py "$keep/engine-target" --keep 1
-          df -h / | tail -1
+      - uses: actions/checkout@v6
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).
       - uses: ./.github/actions/select-xcode
-        if: runner.environment == 'github-hosted'
       # MLX (the agent's on-device models, ADR 0004) compiles Metal shaders; Xcode 27 ships
       # the Metal toolchain as a separate component that the image does not preinstall.
       - name: Metal toolchain
@@ -460,27 +437,35 @@ jobs:
           xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
             || xcodebuild -downloadComponent MetalToolchain
       - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
       - name: Native dependencies
-        if: runner.environment == 'github-hosted'
-        run: brew install gdal pkgconf xcodegen
+        uses: ./.github/actions/native-dependencies
+        with:
+          app: 'true'
       - name: Cargo profile key
         id: profile
         if: runner.environment == 'github-hosted'
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
-          echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')-proj-$(pkg-config --modversion proj)" >> "$GITHUB_OUTPUT"
           echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Release artifacts: a cache of its own, never mixed with the engine job's debug cache
       # (the job id already separates them; the key names it). The key's parts are the Engine
       # job's.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
         with:
           workspaces: engine
-          key: release-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+          key: release-only-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
+      - name: Cache pinned fixture downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            testdata/natural-earth
+            testdata/downloads/tetons
+          key: inputs-${{ hashFiles('testdata/natural-earth.sha256', 'testdata/tetons/*.json', 'testdata/fetch.sh', 'scripts/prepare-beta-sample.py') }}
       - name: Prepare bundled sample and eval fixtures
         run: |
           # Jobs have independent checkouts: the evals also need the pinned
@@ -488,75 +473,36 @@ jobs:
           testdata/fetch.sh
           python3 scripts/prepare-beta-sample.py --fetch-inputs
           python3 scripts/prepare-beta-sample.py --profile release
-      - name: Generate and build the app
+      - name: Build release CLI for evals
+        working-directory: engine
+        run: cargo build --workspace --release --bin carto
+      # Reuse package repositories only. Let Xcode resolve the dependencies
+      # and generate the workspace state and build products on this runner.
+      - name: Cache Swift package repositories
+        uses: actions/cache@v6
+        with:
+          path: app/build/SourcePackages/repositories
+          key: swiftpm-${{ steps.profile.outputs.os }}-${{ hashFiles('app/project.yml', 'app/Packages/*/Package.swift', 'app/**/Package.resolved') }}
+      - name: Generate and build the app and hostless tests
         working-directory: app
         run: |
           xcodegen generate
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGNING_ALLOWED=NO build-for-testing
+          test -x 'build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography'
       - name: Build headless agent runner
         working-directory: app
         run: |
           xcodebuild -project BetterCartography.xcodeproj -scheme CartoAgentRunner \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO build
-      - name: Production headless eval bridge (explicit mock)
-        working-directory: engine
-        run: |
-          cargo run -p carto-cli -- eval run \
-            --root "$PWD/.." --task ../evals/smoke/headless-reproject.yaml \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --runner-arg=--configuration \
-            --runner-arg="$PWD/../evals/smoke/headless-reproject.mock.json"
-          python3 ../scripts/test-headless-runner.py \
-            --root "$PWD/.." --carto "$PWD/target/debug/carto" \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-          python3 ../scripts/test-headless-assertions.py \
-            --root "$PWD/.." --carto "$PWD/target/debug/carto" \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-      - name: Fast-feedback production oracles (explicit mocks)
-        working-directory: engine
-        run: |
-          cargo run -p carto-cli -- eval run ../evals/regressions/fast-feedback \
-            --root "$PWD/.." --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --mock-config-dir ../evals/regressions/fast-feedback/mocks \
-            --out "$RUNNER_TEMP/fast-feedback"
-          cargo run -p carto-cli -- eval run --task ../evals/tasks/001-import-and-style.yaml \
-            --root "$PWD/.." --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --runner-arg=--configuration --runner-arg="$PWD/../evals/mocks/001-import-and-style.mock.json" \
-            --out "$RUNNER_TEMP/fast-feedback-001"
-          python3 ../scripts/test-fast-feedback.py --root "$PWD/.." \
-            --carto "$PWD/target/debug/carto" \
-            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
-            --artifacts-dir "$RUNNER_TEMP/fast-feedback-controls"
-      # Critical integrity cases (#510): the fake provider only, so a pass is
-      # mock-only; the production-runner rerun with real models is #511.
-      - name: Critical integrity production suite (explicit mocks)
-        working-directory: engine
-        run: |
-          carto="$PWD/target/debug/carto"
-          runner="$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-          "$carto" eval run ../evals/integrity --root "$PWD/.." --runner "$runner" \
-            --mock-config-dir ../evals/integrity/mocks --out "$RUNNER_TEMP/integrity"
-          python3 ../scripts/test-integrity.py --root "$PWD/.." --carto "$carto" \
-            --runner "$runner" --out "$RUNNER_TEMP/integrity-controls"
-          python3 ../scripts/agent-offline/launch.py exec --binary "$carto" \
-            --out "$RUNNER_TEMP/integrity-confinement" --log-dir "$RUNNER_TEMP/integrity-private-logs" \
-            --execute -- eval run "$PWD/../evals/integrity" --root "$PWD/.." --runner "$runner" \
-            --mock-config-dir "$PWD/../evals/integrity/mocks" --out "$RUNNER_TEMP/integrity-confined-suite"
-      # Hostless: the test bundle compiles the app files it tests, no app is launched.
-      # xcodebuild refuses an existing -resultBundlePath (exit 64), and a self-hosted runner can
-      # keep $RUNNER_TEMP from an interrupted run, so clear the bundle first.
-      - name: App unit tests
-        working-directory: app
-        run: |
-          rm -rf "$RUNNER_TEMP/app-tests.xcresult"
-          xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
-            -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/app-tests.xcresult" test
-      # On a self-hosted runner the derived-data result bundles are overwritten by the next
-      # run, and artifact upload is budget-gated, so the failing tests must be in the log.
+      # One Xcode reader of prebuilt products alongside one sequential group of
+      # explicit mocks, negative controls and the sandboxed integrity rerun.
+      # The launcher refuses another running CLI. Real models remain #511.
+      - name: App unit tests and headless evaluations (explicit mocks)
+        run: python3 scripts/ci-app-checks.py release
+      # Keep the failure details available in the log after the VM is gone.
       - name: App test failures
         if: failure()
         run: |
@@ -565,7 +511,8 @@ jobs:
           xcrun xcresulttool get test-results summary --path "$bundle" | python3 -c '
           import json, sys
           d = json.load(sys.stdin)
-          print(f"result {d.get(\"result\")}: {d.get(\"failedTests\")} failed, {d.get(\"passedTests\")} passed, {d.get(\"skippedTests\")} skipped")
+          print("result {}: {} failed, {} passed, {} skipped".format(d.get("result"), d.get("failedTests"), d.get("passedTests"), d.get("skippedTests")))
           for f in d.get("testFailures", []):
-              print(f"::error title=App test failed::{f.get(\"targetName\")} {f.get(\"testName\")}: {(f.get(\"failureText\") or \"\").strip()[:500]}")
+              message = "{} {}: {}".format(f.get("targetName"), f.get("testName"), (f.get("failureText") or "").strip()[:500])
+              print("::error title=App test failed::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
           '

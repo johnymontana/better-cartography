@@ -25,7 +25,8 @@ def jobs(app="success"):
 
 
 class MergeQueueTests(unittest.TestCase):
-    def queue(self, runs, selected=None, app_needed=False, older=None, env=None, branch=None):
+    def queue(self, runs, selected=None, app_needed=False, older=None, env=None, branch=None,
+              files=None, pages=None, checked_head=HEAD):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
@@ -33,18 +34,16 @@ class MergeQueueTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
-            # The fake plan tool must drain its stdin: the queue pipes `jq` into it, and a
-            # fake that exits first gives jq a broken pipe, which pipefail turns into exit
-            # 141 for the whole script (seen on a loaded CI runner).
-            (scripts / "local_ci_plan.py").write_text(
-                "import sys\nsys.stdin.read()\nprint('yes' if sys.argv[1] == 'ci-needed' else "
-                + repr("yes" if app_needed else "no") + ")\n")
+            shutil.copy2(SCRIPT.with_name("local_ci_plan.py"), scripts / "local_ci_plan.py")
             binary = root / "bin"
             binary.mkdir()
             git = binary / "git"
             git.write_text("#!/usr/bin/env python3\nimport os\nprint(os.environ['QUEUE_TEST_ROOT'] + '/.git')\n")
             git.chmod(0o755)
-            fixture = {"runs": runs, "selected": selected, "older": older, "branch": branch}
+            if files is None:
+                files = [{"path": "app/New.swift" if app_needed else "engine/src/lib.rs", "changeType": "MODIFIED"}]
+            fixture = {"runs": runs, "selected": selected, "older": older, "branch": branch,
+                       "files": files, "pages": pages, "checked_head": checked_head}
             (root / "fixture.json").write_text(json.dumps(fixture))
             gh = binary / "gh"
             gh.write_text('''#!/usr/bin/env python3
@@ -62,10 +61,17 @@ elif args[:2] == ["pr", "view"]:
     if args[2] == "700":
         labels = [{"name": n} for n in (older.get("labels") or ["approved"])]
         print(json.dumps({"number":700,"isDraft":False,"mergeable":"MERGEABLE","headRefName":older.get("branch") or "issue-700-slice",
-            "headRefOid":"b"*40,"labels":labels,"files":[{"path":"engine/src/lib.rs"}]}))
+            "headRefOid":"b"*40,"labels":labels,"changedFiles":1,"files":[{"path":"engine/src/lib.rs","changeType":"MODIFIED"}]}))
+    elif args[-1] == "headRefOid,updatedAt":
+        print(json.dumps({"headRefOid":fixture["checked_head"], "updatedAt":"2026-11-01T00:00:00Z"}))
     else:
         print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE","headRefName":fixture.get("branch") or "issue-756-slice",
-            "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
+            "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":fixture["files"],
+            "changedFiles":len(fixture["files"]), "updatedAt":"2026-11-01T00:00:00Z"}))
+elif args[0] == "api":
+    assert "--paginate" in args and args[-1].endswith("/pulls/756/files?per_page=100")
+    for page in fixture["pages"]:
+        print(json.dumps(page))
 elif args[:2] == ["run", "list"]:
     if "--branch" in args:
         print("")
@@ -94,6 +100,39 @@ else:
             calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return calls
+
+    def test_app_rename_into_docs_cannot_bypass_ci_or_skip_app(self):
+        files = [{"path": "docs/retired.md", "changeType": "RENAMED"}]
+        pages = [[{"filename": "docs/retired.md", "previous_filename": "app/Old.swift", "status": "renamed"}]]
+        calls = self.queue([], files=files, pages=pages)
+        self.assert_not_merged(calls)
+        self.assertTrue(any("--commit" in call for call in calls))
+        for conclusion in ("skipped", "success"):
+            calls = self.queue([run_record(1)], {**run_record(1), "jobs": jobs(conclusion)}, files=files, pages=pages)
+            self.assertEqual(any(call[:2] == ["pr", "merge"] for call in calls), conclusion == "success")
+
+    def test_ordinary_docs_skip_without_an_api_call_and_only_docs_renames_still_skip(self):
+        files = [{"path": "docs/new.md", "changeType": "MODIFIED"}]
+        calls = self.queue([], files=files)
+        self.assertFalse(any(call[0] == "api" for call in calls))
+        self.assertTrue(any(call[:2] == ["pr", "merge"] for call in calls))
+        files = [{"path": "docs/new.md"}]  # older gh omits changeType
+        page = [{"filename": "docs/new.md", "previous_filename": "docs/old.md", "status": "renamed"}]
+        self.assertTrue(any(call[:2] == ["pr", "merge"] for call in self.queue([], files=files, pages=[page])))
+        self.assert_not_merged(self.queue([], files=files, pages=[page], checked_head="c"*40))
+        self.assert_not_merged(self.queue([], files=files, pages=[[]]))
+        self.assert_not_merged(self.queue([], files=files, pages=[[{"filename": "docs/new.md", "status": "renamed"}]]))
+
+    def test_rename_beyond_file_300_is_checked(self):
+        files = [{"path": f"docs/{i}.md", "changeType": "MODIFIED"} for i in range(300)]
+        pages = [[{"filename": f["path"], "status": "modified"} for f in files[i:i+100]] for i in range(0, 300, 100)]
+        files.append({"path": "docs/replaced.md", "changeType": "RENAMED"})
+        pages.append([{"filename": "docs/replaced.md", "previous_filename": "docs/m3-status.md", "status": "renamed"}])
+        calls = self.queue([], files=files, pages=pages)
+        self.assert_not_merged(calls)
+        self.assertTrue(any("--commit" in call for call in calls))
+        pages[-1][0]["previous_filename"] = "docs/old.md"
+        self.assertTrue(any(call[:2] == ["pr", "merge"] for call in self.queue([], files=files, pages=pages)))
 
     def test_a_tooling_pull_request_is_not_held_behind_slices(self):
         green = run_record(1); green["jobs"] = jobs()

@@ -137,10 +137,11 @@ the M5 scheduler. In short:
   (implement, one correctness review, fix) and adds the `approved` label when no must-fix
   finding remains. Its control file `.claude/plans/m5-control.json` sets slots, pause and the
   load ceiling without a restart.
-- `approved` starts hosted CI on the self-hosted runners. `scripts/merge-queue.sh`
-  merges green pull requests oldest first; newer slices wait while the oldest approved slice's
-  CI is pending, or for up to 90 minutes while it is `ci-failed` and being repaired. Tooling
-  and documentation pull requests neither wait nor hold.
+- `approved` starts the `ci.yml` gate on standard GitHub-hosted runners. `ci-fast.yml` gives
+  independent Linux feedback. `scripts/merge-queue.sh` merges green pull requests oldest
+  first. Newer slices wait while the oldest approved slice's CI is pending, or for up to
+  90 minutes while it is `ci-failed` and being repaired. Tooling and documentation pull
+  requests neither wait nor hold.
 - A red run on a pull request that merges cleanly has its failed jobs re-run once and its
   `ci-failed` label removed before any repair. Repairs of approved pull requests merge main
   and the heads of older approved slice pull requests (the train) into the branch; they never

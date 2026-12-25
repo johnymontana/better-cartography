@@ -67,21 +67,24 @@ explicitly to choose the batch yourself.
 
 ## After a round
 
-- Add the `approved` label to each approved pull request. That starts one hosted CI run, and
-  `scripts/merge-queue.sh` (on a timer) merges approved pull requests whose checks pass, oldest
-  first among slices: a newer green slice (`issue-*` branch) waits while the oldest slice's CI
-  result is not in, or for up to ninety minutes while it is labelled `ci-failed` and being
-  repaired; tooling and documentation pull requests neither wait nor hold.
-  Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
-  merge without a run.
-- A failed run adds `ci-failed` with the reason. If the pull request still merges cleanly the
-  failure is probably a load flake: re-run the failed jobs once (`gh run rerun <run> --failed`)
-  and remove the `ci-failed` label, since the queue skips a labelled pull request. Otherwise
-  repair it, push, and remove the label. A repair of an approved pull request merges
-  `origin/main` into the branch and pushes plainly, never rebasing or force-pushing; only a
-  loop's own fix round on its not-yet-approved branch rebases and pushes with
-  `--force-with-lease`. Adding any label while a run is in progress cancels that run
-  (AGENTS.md, *Build and test*); removing one does not.
+- Once correctness review has no must-fix findings, add `approved` if needed. This starts
+  the `ci.yml` gate on standard GitHub-hosted runners. `ci-fast.yml` gives independent Linux
+  feedback when pull requests open, reopen or receive pushes, and on pushes to main.
+  `scripts/merge-queue.sh` checks the `ci.yml` pull request run on the current head.
+  Changes limited to ignored paths merge without a run (see AGENTS.md, *Build and test*,
+  for the three tested inputs under `docs/`).
+- The queue merges approved slices oldest first. A newer green slice (`issue-*` branch)
+  waits for the oldest slice's CI result or up to ninety minutes while that slice is
+  labelled `ci-failed` and being repaired. Tooling and documentation pull requests
+  neither wait nor hold.
+- The queue marks a failed gate `ci-failed` with the reason. If the pull request still
+  merges cleanly, re-run the failed jobs once (`gh run rerun <run> --failed`) and remove
+  `ci-failed` after starting the retry. The queue skips a labelled pull request. If the
+  retry fails or the branch conflicts, repair it, push, and remove the label. Unrelated
+  labels leave the gate running.
+- When repairing an approved pull request, merge `origin/main` into the branch and push
+  plainly. Never rebase or force-push it. Only a loop's own fix round on its unapproved
+  branch rebases and pushes with `--force-with-lease`.
 - `scripts/local-ci.sh <pr> [<pr>...]` is the fallback when hosted runs cannot start, or the
   way to test a batch together as a train before it merges: merge the train in order by hand
   and check main's tree against the receipt.
@@ -117,8 +120,8 @@ specification of each role.
 Pipelined driver for M5: keeps up to `totalSlots` slices in flight (`appSlots` of them
 may build the app), launching a slice the moment every issue under its *Depends on* is
 merged and a slot of its lane type is free. Each slice runs `m4-round.js` as a child
-workflow (implement in a persistent worktree, review on disk, fix, label `approved`); the
-self-hosted CI and `scripts/merge-queue.sh` merge it. `m5-schedule.json` is the slice
+workflow (implement in a persistent worktree, review on disk, fix, label `approved`).
+`scripts/merge-queue.sh` merges it once the gate passes. `m5-schedule.json` is the slice
 table (number, round, lane, deps) generated from the slicing plan; `done` is refreshed
 from GitHub every tick. Pass `inFlightNow` for slices whose loops are already running
 outside the scheduler, and `maxRound` to stop early. Measured in round 2: serial rounds
@@ -133,9 +136,8 @@ nothing while any is out of bounds. Ready slices launch most-blocking first (the
 slices a slice transitively unblocks), then by round. A control file
 (`controlFile`, default `.claude/plans/m5-control.json`, `{"totalSlots": 8, "appSlots": 4,
 "paused": false, "loadCeiling": 48}`) is read every tick, so the slot counts and the load ceiling
-can be changed and launches paused without restarting the workflow (with the implementers' builds
-niced, CI alone keeps load5 near 80 on this Mac, so a ceiling below that holds every launch); the `totalSlots`/`appSlots` arguments are the initial
-values, and removing the file keeps the last values read rather than restoring them. A missing
+can be changed and launches paused without restarting the workflow. The `totalSlots`/`appSlots`
+arguments set the initial values. Removing the file keeps the last values read. A missing
 load or memory probe never holds launches or loses a tick. At most `maxLaunchesPerTick`
 (default 2) slices start per tick, so the load average can catch up after the slot count is
 raised. Implementers measure free disk with `df -h .` from their worktree, not `df -h /`.
@@ -145,9 +147,9 @@ The state probe attributes pull requests to issues only through GitHub's
 (a colour such as `#888` in a code sample once spawned a phantom repair). A finished loop whose
 pull request is still open stays in flight *parked*: it holds no slot, the slice cannot be
 relaunched, and the merge releases it; a pull request closed without merging frees the slice.
-A red run on a pull request that still merges cleanly is treated as a probable timing flake
-first: the scheduler re-runs its failed jobs once (`maxReruns`, default 1) and clears the
-`ci-failed` label; the queue re-labels it if the re-run fails, and only then does a repair run.
+For a failed gate on a pull request that still merges cleanly, the scheduler re-runs the
+failed jobs once (`maxReruns`, default 1) and clears `ci-failed`. If the retry fails, the
+queue restores the label and the scheduler starts a repair.
 A repair merges main into the pull request branch, then the heads of every older approved,
 non-draft, not `ci-failed` slice pull request (`issue-*` branches) in number order: the train.
 The queue merges oldest first, so once they land this branch already carries their
@@ -170,9 +172,9 @@ and at most `maxConcurrentRepairs` (default 1) repairs build at once, over the s
 and capability checks, the tests of the crates the merge touched) and lets the hosted CI run
 the rest; a repair after a red run reruns every gate. After
 `maxRepairs` (default 2) attempts on one pull request the scheduler logs that it needs a human.
-Every builder shares the Mac with the CI runners: `worktree-cache.py seed` writes a gitignored
-`.cargo/config.toml` capping cargo at 6 jobs per worktree (`CARTO_WORKTREE_CARGO_JOBS`), and the
-implementer, fix and repair prompts run builds under `nice -n 10`, so CI builds win the CPU.
+To limit local contention, `worktree-cache.py seed` writes a gitignored `.cargo/config.toml`
+capping cargo at 6 jobs per worktree (`CARTO_WORKTREE_CARGO_JOBS`). The implementer, fix and
+repair prompts run builds under `nice -n 10`.
 When a slice merges, the scheduler removes its worktree with a small agent: `scripts/merge-queue.sh`
 also tries, but it runs from launchd, which macOS keeps off the removable volume the worktrees
 live on, so its attempt fails and is logged (it checks registration with `git worktree list`,

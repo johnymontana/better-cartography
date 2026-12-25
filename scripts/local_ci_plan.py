@@ -15,36 +15,49 @@ import subprocess
 import sys
 from pathlib import Path
 
-# A change outside these paths cannot alter what the app job builds or tests: the
-# release XCFramework is carto-ffi and its dependency closure as pinned by the
-# workspace manifests, the Swift app and its packages, and the scripts that build
-# them. Engine-only source changes are compiled by the engine job's Clippy and test
-# steps (carto-ffi included, in the dev profile); release-only breakage is rare and
-# CARTO_LOCAL_CI_FULL=1 covers the doubt.
-APP_PATHS = re.compile(
-    r"^(app/|evals/|scripts/test-(integrity|fast-feedback|headless-runner|headless-assertions)\.py$|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
-    r"|engine/\.cargo/|engine/rust-toolchain\.toml$|rust-toolchain\.toml$|scripts/build-engine\.sh$"
-    r"|Makefile$|\.github/|scripts/local-ci\.sh$|scripts/local_ci_plan\.py$|deps/|vendor/)"
-    r"|^(scripts/prepare-beta-sample\.py$|testdata/tetons/|testdata/terrain/fetch\.py$"
-    r"|engine/crates/carto-session/examples/(tetons_map\.rs$|support/tetons_map\.rs$)"
-    r"|docs/qa/tetons-fixture/(rivers-style\.json$|terrain-import\.json\.in$))"
+# Both workflow triggers re-include these inputs under the ignored docs tree.
+DOC_INPUTS = {
+    "docs/m3-status.md",
+    "docs/qa/tetons-fixture/rivers-style.json",
+    "docs/qa/tetons-fixture/terrain-import.json.in",
+}
+
+# Run App for the native build, its direct fixtures and the production eval
+# bridge. Engine still tests the whole Rust workspace for every approved change.
+APP_PATHS = (
+    "app/", "evals/", "skills/", ".github/", "deps/", "vendor/",
+    "engine/.cargo/", "engine/crates/carto-ffi/", "engine/crates/uniffi-bindgen/",
+    "engine/crates/carto-cli/src/eval/", "engine/crates/carto-session/src/eval/",
+    "scripts/agent-offline/", "scripts/sandbox/", "testdata/catalog-fixtures/", "testdata/tetons/",
 )
+APP_FILES = DOC_INPUTS | {
+    "Makefile", "rust-toolchain.toml", "engine/rust-toolchain.toml",
+    "engine/Cargo.toml", "engine/Cargo.lock", "schemas/capabilities.json",
+    "engine/crates/carto-cli/Cargo.toml", "engine/crates/carto-cli/src/main.rs",
+    "engine/crates/carto-cli/src/eval.rs", "engine/crates/carto-session/Cargo.toml",
+    "engine/crates/carto-session/src/eval.rs",
+    "engine/crates/carto-session/examples/tetons_map.rs",
+    "engine/crates/carto-session/examples/support/tetons_map.rs",
+    "scripts/build-engine.sh", "scripts/check-terrain-kernel.py", "scripts/ci-app-checks.py",
+    "scripts/local-ci.sh", "scripts/local_ci_plan.py", "scripts/model-catalog/bundle.py",
+    "scripts/prepare-beta-sample.py", "scripts/test-integrity.py", "scripts/test-fast-feedback.py",
+    "scripts/test-headless-runner.py", "scripts/test-headless-assertions.py",
+    "testdata/fetch.sh", "testdata/natural-earth.sha256", "testdata/terrain/fetch.py",
+}
 
 
 def app_job_needed(paths):
-    return any(APP_PATHS.match(p.strip()) for p in paths if p.strip())
+    return any(path in APP_FILES or path.startswith(APP_PATHS) for path in paths)
 
 
-# The paths hosted CI ignores (`paths-ignore` in .github/workflows/ci.yml; the two lists
-# must agree, test_local_ci_plan checks it). A change that stays inside them gets no
-# hosted run and merges without one (docs/beta-0.5.md rule 6, scripts/merge-queue.sh).
+# The merge queue uses the same exclusions and exceptions as both workflows.
 CI_IGNORED = re.compile(
     r"^(docs/|changelog\.d/|website/|[^/]+\.md$|\.github/workflows/website\.yml$)"
 )
 
 
 def ci_needed(paths):
-    return any(not CI_IGNORED.match(p.strip()) for p in paths if p.strip())
+    return any(path in DOC_INPUTS or not CI_IGNORED.match(path) for path in paths if path)
 
 
 def scheduling_mode(paths, jobs, force_serial=False):
@@ -92,8 +105,7 @@ wf["jobs"].each do |jn, job|
     next unless s["run"]
     cond = s["if"].to_s
     next if cond.include?("failure()")
-    # Steps for one kind of runner only (Homebrew and Xcode on an ephemeral image, the
-    # persistent build directories of a self-hosted runner) have no local counterpart.
+    # Hosted image setup has no local counterpart.
     next if cond.include?("runner.environment")
     next if s["run"] =~ /\A\s*brew install/
     name = "#{jn}: #{s["name"]}"
@@ -114,7 +126,11 @@ wf["jobs"].each do |jn, job|
     out << "start=$SECONDS"
     senv = (s["env"] || {}).map { |k, v| "#{k}=#{v.to_s.inspect}" }.join(" ")
     wd = s["working-directory"] ? "cd \"$ROOT/#{s["working-directory"]}\"" : "cd \"$ROOT\""
-    body = ["( #{wd}; #{senv.empty? ? "" : "export #{senv};"}", run, ")"]
+    # A subshell used in an if/|| condition silently ignores errexit. Run a
+    # fresh shell so e.g. a failed sample build cannot be hidden by a later
+    # successful command. Quote the delimiter to preserve embedded heredocs.
+    body = ["( #{wd} && bash -euo pipefail <<'CARTO_CI_STEP'",
+            senv.empty? ? "" : "export #{senv}", run, "CARTO_CI_STEP", ")"]
     # Never fetch shallow here: the base is local already, and a --depth fetch writes the
     # shared .git/shallow, which other worktrees see mid-run (#246).
     if timed

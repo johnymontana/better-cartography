@@ -207,7 +207,7 @@ struct TerrainLineageBoundaryTests {
             let expected = try fixture.load(dataset: "Ordinary historical metadata", product: product)
             let before = try fixture.engine.projectJson()
             let revision = fixture.engine.revision()
-            let (catalog, _) = try BridgeFixtures.catalog(invoker: fixture.engine)
+            let (catalog, _) = try BridgeFixtures.catalog(invoker: fixture.engine, operationIDs: [Self.operation])
             let representation = try #require(catalog.tool(named: "terrain_vector_lineage_get"))
                 .invoke(argumentsJSON: JSONValue.object(["layer_id": .string(fixture.layerID)]).jsonText)
             guard case .success(_, let value, let summary) = representation.outcome else {
@@ -238,7 +238,7 @@ struct TerrainLineageBoundaryTests {
                 let before = try fixture.engine.projectJson()
                 let revision = fixture.engine.revision()
                 #expect(fixture.engine.jobList().isEmpty)
-                let (catalog, _) = try BridgeFixtures.catalog(invoker: fixture.engine)
+                let (catalog, _) = try BridgeFixtures.catalog(invoker: fixture.engine, operationIDs: [Self.operation])
                 let representation = try #require(catalog.tool(named: "terrain_vector_lineage_get"))
                     .invoke(argumentsJSON: JSONValue.object(["layer_id": .string(fixture.layerID)]).jsonText)
                 if number == UInt64(Int64.max) {
@@ -286,7 +286,7 @@ struct TerrainLineageBoundaryTests {
             let before = try fixture.engine.projectJson()
             let revision = fixture.engine.revision()
             #expect(fixture.engine.jobList().isEmpty)
-            let (catalog, _) = try BridgeFixtures.catalog(invoker: fixture.engine)
+            let (catalog, _) = try BridgeFixtures.catalog(invoker: fixture.engine, operationIDs: [Self.operation])
             let representation = try #require(catalog.tool(named: "terrain_vector_lineage_get"))
                 .invoke(argumentsJSON: JSONValue.object(["layer_id": .string(fixture.layerID)]).jsonText)
             if negative {
@@ -375,7 +375,7 @@ struct TerrainLineageBoundaryTests {
         let jobs = fixture.engine.jobList()
         let undo = fixture.engine.canUndo(), redo = fixture.engine.canRedo()
         let observer = try ObservingInvoker(engine: fixture.engine)
-        let (catalog, turn) = try BridgeFixtures.catalog(invoker: observer)
+        let (catalog, turn) = try BridgeFixtures.catalog(invoker: observer, operationIDs: [operation])
         turn.resync(to: 0)
         let arguments = JSONValue.object(["layer_id": .string(fixture.layerID)]).jsonText
         let shown = try #require(catalog.tool(named: "terrain_vector_lineage_get")).invoke(argumentsJSON: arguments)
@@ -412,7 +412,7 @@ struct TerrainLineageBoundaryTests {
         #expect(Untrusted<String>.defuse(rawValue.jsonText).utf8.count == 8193,
             "first refused actual model body, still a complete native read")
         let refusalObserver = try ObservingInvoker(engine: fixture.engine)
-        let (refusalCatalog, refusalTurn) = try BridgeFixtures.catalog(invoker: refusalObserver)
+        let (refusalCatalog, refusalTurn) = try BridgeFixtures.catalog(invoker: refusalObserver, operationIDs: [operation])
         refusalTurn.resync(to: 0)
         let withheld = try #require(refusalCatalog.tool(named: "terrain_vector_lineage_get")).invoke(argumentsJSON: arguments)
         #expect(withheld.outcome == raw, "presentation cannot erase factual native success")

@@ -19,3 +19,5 @@ runs:
         fi
         xcodebuild -version
         sw_vers
+        uname -m
+        df -h "$GITHUB_WORKSPACE"
