@@ -40,6 +40,7 @@ struct LayoutFrameInspectorTests {
 
     @Test func patchesAreTheEngineJSON() {
         #expect(LayoutFramePatch.scale(25_000).jsonText == #"{"scale_denominator":25000}"#)
+        #expect(LayoutFramePatch(rotationDeg: -15.5).jsonText == #"{"rotation_deg":-15.5}"#)
         #expect(LayoutFramePatch.clip(false).jsonText == #"{"clip":false}"#)
         #expect(LayoutFramePatch().jsonText == nil)
         #expect(LayoutFrameBoxPatch(origin: [10, 20]).jsonText == #"{"transform":[1,0,0,1,10,20]}"#)
@@ -48,11 +49,6 @@ struct LayoutFrameInspectorTests {
         // A box turned on the page (#895) keeps its turn when it moves.
         #expect(LayoutFrameBoxPatch(origin: [10, 20], linear: [0, 1, -1, 0]).jsonText
             == #"{"transform":[0,1,-1,0,10,20]}"#)
-    }
-
-    @Test func rotationIsShownButUnavailable() {
-        #expect(!LayoutFrameInspector.rotationAvailable)
-        #expect(LayoutFrameInspector.rotationHelp == "Rotation is not available yet (#171; frame rotation is #895)")
     }
 
     /// Layout ▸ Add Map Frame is in the main menu and goes with the
@@ -143,8 +139,25 @@ struct LayoutFrameInspectorTests {
         // A refused size changes nothing and shows the engine's words.
         #expect(!model.setFrameBox(id, LayoutFrameBoxPatch(origin: nil, size: [0, 10]), actionName: "Resize Map Frame"))
         #expect(model.errorMessage != nil)
-        // A box turned on the page (#895) keeps its turn when X or Y moves it.
+        // Rotation turns only the contents and preserves the original angle.
         let unturned = try #require(model.frameRecord(id))
+        let beforeRotation = document.engine.revision()
+        for invalid in ["", "NaN", "1e400", "bad"] {
+            #expect(!model.commitFrameRotation(id, text: invalid))
+        }
+        #expect(document.engine.revision() == beforeRotation)
+        step { #expect(model.commitFrameRotation(id, text: " 390 ")) }
+        #expect(document.engine.revision() == beforeRotation + 1)
+        #expect(manager.undoActionName == "Rotate Map Contents")
+        let rotated = try #require(model.frameRecord(id))
+        #expect(rotated.rotationDeg == 390 && rotated.transform == unturned.transform)
+        #expect(rotated.center == unturned.center && rotated.scaleDenominator == unturned.scaleDenominator)
+        manager.undo(); document.consumeNativeHistory()
+        #expect(model.frameRecord(id) == unturned)
+        manager.redo(); document.consumeNativeHistory()
+        #expect(model.frameRecord(id) == rotated)
+
+        // A box turned on the page (#895) keeps its turn when X or Y moves it.
         let quarter: [Double] = [0, 1, -1, 0]
         step {
             #expect(model.setFrameBox(id, LayoutFrameBoxPatch(origin: [unturned.x, unturned.y], linear: quarter),
@@ -174,6 +187,7 @@ struct LayoutFrameInspectorTests {
         let item = try #require(back.pageItems.first)
         #expect(item.kind == .frame && item.id == id)
         #expect(back.frameRecord(id)?.scaleDenominator == 25_000)
+        #expect(back.frameRecord(id)?.rotationDeg == 390 && back.frameRecord(id)?.linear == quarter)
         #expect(extent(reopened.engine.viewExtent()) == view)
     }
 
