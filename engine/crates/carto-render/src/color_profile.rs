@@ -23,6 +23,8 @@
 //! Little CMS is linked statically from the `lcms2-sys` crate's bundled
 //! source (`lcms2`'s `static` feature): no Homebrew `liblcms2.dylib`.
 
+pub mod proof;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 

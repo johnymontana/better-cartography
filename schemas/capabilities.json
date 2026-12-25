@@ -15250,11 +15250,13 @@
       "bindings": {
         "session": [
           "Session.page_scene",
-          "Session.render_page_into_texture"
+          "Session.render_page_into_texture",
+          "Session.page_proof_cube"
         ],
         "ffi": [
           "Engine.page_scene",
-          "Engine.render_page_into_texture"
+          "Engine.render_page_into_texture",
+          "Engine.page_proof_cube"
         ],
         "cli": [],
         "native": [
