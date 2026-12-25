@@ -1,0 +1,1 @@
+In Layout, use Rotation in a map frame’s Contents inspector to turn the map clockwise inside its box. Projected grids, graticules, edge ticks and labels follow the map on the canvas and in page exports. Panning and pinch zooming follow the rotated view.

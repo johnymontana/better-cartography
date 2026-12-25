@@ -350,6 +350,8 @@ struct LayoutFrameContents: Equatable, Sendable {
     let scaleDenominator: Double
     /// CRS units per box point (ADR 0015's m).
     let unitsPerPoint: Double
+    /// Inverse of the view turn in ADR 0015, for gesture offsets in the box.
+    private let inverseViewTurn: CGAffineTransform
     /// `fit_extent` frames are sent their shown scale with a new centre.
     let fitted: Bool
     let crs: String
@@ -376,6 +378,8 @@ struct LayoutFrameContents: Equatable, Sendable {
         center = frame.center
         scaleDenominator = frame.scaleDenominator
         unitsPerPoint = m
+        let degrees = frame.rotationDeg.truncatingRemainder(dividingBy: 360)
+        inverseViewTurn = CGAffineTransform(rotationAngle: CGFloat(-degrees * Double.pi / 180))
         fitted = frame.scalePolicy == "fit_extent"
         crs = frame.crs
     }
@@ -398,13 +402,15 @@ struct LayoutFrameContents: Equatable, Sendable {
 
     /// The map point (CRS units) under page point `p`.
     func mapPoint(_ p: CGPoint) -> [Double] {
-        [center[0] + (Double(p.x) - Double(box.midX)) * unitsPerPoint,
-         center[1] - (Double(p.y) - Double(box.midY)) * unitsPerPoint]
+        let d = CGPoint(x: p.x - box.midX, y: p.y - box.midY).applying(inverseViewTurn)
+        return [center[0] + Double(d.x) * unitsPerPoint, center[1] - Double(d.y) * unitsPerPoint]
     }
 
     /// The patch an arrow's pan sends.
     func panPatch(dxPt: Double, dyPt: Double) -> LayoutFramePatch {
-        var patch = LayoutFramePatch.center(Self.pannedCenter(center, dxPt: dxPt, dyPt: dyPt, unitsPerPoint: unitsPerPoint))
+        let d = CGPoint(x: dxPt, y: dyPt).applying(inverseViewTurn)
+        var patch = LayoutFramePatch.center(Self.pannedCenter(center, dxPt: Double(d.x), dyPt: Double(d.y),
+                                                             unitsPerPoint: unitsPerPoint))
         if fitted { patch.scaleDenominator = scaleDenominator }
         return patch
     }
