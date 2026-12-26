@@ -55,6 +55,7 @@ jobs:
       - name: Exercise the save limit, profile conversion, undo and page export
         working-directory: engine
         run: |
+          cargo run --locked -p carto-data --example duckdb_extensions
           export CARTO_POSTER_DIR="$RUNNER_TEMP/poster"
           cargo test --locked -p carto-session --lib one_poster_import_grid_and_print -- --ignored --nocapture
           for angle in 0 30 90; do
