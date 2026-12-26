@@ -3667,6 +3667,9 @@ mod page_scale_bar;
 mod art_mask;
 // Editable SVG import with a compatibility report, as JSON text (#907).
 mod art_svg;
+// Prepare and insert a layer as editable page artwork (#906).
+mod art_freeze;
+pub use art_freeze::FreezeOperation;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;
 mod visibility;

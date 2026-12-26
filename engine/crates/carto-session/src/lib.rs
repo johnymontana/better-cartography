@@ -12164,7 +12164,7 @@ mod art_mask;
 
 // Editable SVG import: paths, groups and a compatibility report (#907).
 mod freeze;
-pub use freeze::{FreezeReport, FreezeRequest, FreezeResult};
+pub use freeze::{FreezeCapture, FreezeReport, FreezeRequest, FreezeResult, PreparedFreeze};
 mod svg_import;
 pub use svg_import::{
     MAX_SVG_BYTES, PreparedSvg, SvgExternalRef, SvgImportReport, SvgImportResult, SvgImportSpec,
