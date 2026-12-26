@@ -709,6 +709,317 @@ pub(crate) mod tests {
         }
     }
 
+    /// Disposable macOS QA. Keep the source and saved projects private, and
+    /// expose only actual exports of the reopened copies for inspection.
+    #[test]
+    #[ignore = "requires macOS Generic CMYK, spatial, and a fresh CARTO_POSTER_DIR"]
+    fn one_poster_import_grid_and_print() {
+        use crate::{NorthArrowSpec, ProfileRequest, SvgImportSpec, SvgUnit};
+        use carto_core::art::frame_grid::{GridLabelFormat, GridLabels, GridSide};
+        use carto_core::art::{FontSpec, NorthMode, SlotId, SlotKind};
+        use carto_core::color_profile::{ColorLocation, value_at};
+        use carto_core::display_list::PathCmd;
+        use std::fs;
+
+        let output = std::path::PathBuf::from(
+            std::env::var_os("CARTO_POSTER_DIR").expect("set CARTO_POSTER_DIR"),
+        );
+        fs::create_dir_all(&output).unwrap();
+        assert!(
+            fs::read_dir(&output).unwrap().next().is_none(),
+            "use an empty CARTO_POSTER_DIR"
+        );
+        let output = output.canonicalize().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let icc = fs::read("/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
+            .expect("Generic CMYK is required for this test");
+        let (mut s, page) = session("EPSG:3857");
+        // As in profile_changes_include_the_frame_and_each_grid_stroke,
+        // exercise the known Little CMS round trip under two asset names.
+        for name in ["press-a.icc", "press-b.icc"] {
+            s.add_asset(name, icc.clone()).unwrap();
+        }
+        let point = dir.path().join("origin.geojson");
+        fs::write(
+            &point,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature",
+            "properties":{"name":"Origin"},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#,
+        )
+        .unwrap();
+        s.import_vector(&point, Some("Origin")).unwrap();
+        s.set_crs("EPSG:3857").unwrap();
+        let navy = ColorValue::cmyk(100.0, 72.0, 0.0, 6.0);
+        let spot = |value| ColorValue::spot("Grid Ink", 40.0, value);
+        let mut map = spec(
+            "Map",
+            [80.0, 80.0],
+            [300.0, 200.0],
+            [-40_000.0, 0.0],
+            1000.0 * 72.0 / 0.0254,
+        );
+        map.stroke = Some(navy.clone().into());
+        map.stroke_width_pt = Some(1.25);
+        let art = s.add_frame(&page, map).unwrap().node.id;
+        let frame = art.to_string();
+        let mut grid = FrameGrid::graticule(GridInterval::Value(10.0));
+        let slot = SlotId::LEGACY_STROKE;
+        let inner = SlotId::new();
+        grid.style = Appearance::from_slots(vec![
+            AppearanceSlot::new(
+                slot,
+                SlotKind::stroke(1.25),
+                Paint::from_value(navy.clone()),
+            ),
+            AppearanceSlot::new(
+                inner,
+                SlotKind::stroke(0.5),
+                Paint::from_value(spot(navy.clone())),
+            ),
+        ]);
+        grid.labels = Some(GridLabels {
+            sides: [GridSide::Top, GridSide::Right].into_iter().collect(),
+            format: GridLabelFormat::DecimalDegrees,
+            precision: 0,
+            inside: false,
+            offset_pt: 2.0,
+            font: FontSpec::new("Helvetica", 8.0),
+            color: Color::BLACK,
+        });
+        s.set_frame_grids(&frame, vec![grid]).unwrap();
+        let north = s
+            .add_north_arrow(
+                &page,
+                NorthArrowSpec {
+                    name: Some("Grid north".into()),
+                    frame: frame.clone(),
+                    at_pt: [440.0, 120.0],
+                    size_pt: Some(64.0),
+                    mode: Some(NorthMode::Grid),
+                    reference: None,
+                    style: None,
+                    font: None,
+                    fill: None,
+                    index: None,
+                },
+            )
+            .unwrap()
+            .record
+            .node
+            .id
+            .to_string();
+
+        let original = dir.path().join("source.bcarto");
+        s.save_package(&original).unwrap();
+        let file = original.join("project.json");
+        let saved = fs::read(&file).unwrap();
+        let svg = |name: &str, paths: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="64">{paths}</svg>"#)).unwrap();
+            SvgImportSpec {
+                path: path.to_str().unwrap().into(),
+                at_pt: Some([80.0, 330.0]),
+                name: None,
+                index: None,
+            }
+        };
+        let accepted = s
+            .import_svg(
+                &page,
+                svg(
+                    "ridge.svg",
+                    r##"<path fill="#df6337" d="M0 64 L46 6 L72 42 L116 0 L160 64 Z"/>"##,
+                ),
+            )
+            .unwrap();
+        assert!(accepted.report.unsupported.is_empty());
+        let with_svg = content(&s);
+        s.undo().unwrap();
+        assert!(s.project().art(accepted.art_id).is_none());
+        s.take_change_events();
+        let before = s.project_json().unwrap();
+        let undo = s.undo_label().map(str::to_owned);
+        let redo = s.redo_label().map(str::to_owned);
+        let large = svg(
+            "large.svg",
+            &r#"<path d="M0 0 L1 0 L1 1 L0 1 Z"/>"#.repeat(40_000),
+        );
+        let problem = refusal(s.import_svg(&page, large));
+        assert_eq!(
+            (problem.path.as_str(), problem.code.as_str()),
+            ("/path", "range")
+        );
+        assert!(problem.message.contains("32 MiB"), "{problem:?}");
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(s.undo_label(), undo.as_deref());
+        assert_eq!(s.redo_label(), redo.as_deref());
+        assert!(s.take_change_events().is_empty());
+        s.redo().unwrap();
+        assert_eq!(content(&s), with_svg);
+
+        let profile = |to: &str| ProfileRequest {
+            to: to.into(),
+            intent: None,
+        };
+        let locations = [
+            ColorLocation::Paint { art, slot },
+            ColorLocation::GridPaint { art, grid: 0, slot },
+            ColorLocation::GridPaint {
+                art,
+                grid: 0,
+                slot: inner,
+            },
+        ];
+        let pages = s.project().pages.clone();
+        let report = s
+            .color_profile_assign(profile("asset:press-a.icc"), false)
+            .unwrap();
+        assert!(report.applied && report.values.iter().all(|v| v.before == v.after));
+        assert_eq!(
+            report.values.iter().map(|v| v.location).collect::<Vec<_>>(),
+            locations
+        );
+        assert_eq!(s.project().pages, pages);
+        let assigned = content(&s);
+        let preview = s
+            .color_profile_convert(profile("asset:press-b.icc"), true)
+            .unwrap();
+        assert_eq!(content(&s), assigned);
+        let report = s
+            .color_profile_convert(profile("asset:press-b.icc"), false)
+            .unwrap();
+        assert!(report.applied);
+        assert_eq!(report.values, preview.values);
+        let blue = ColorValue::cmyk(96.03, 69.73, 4.1, 7.89);
+        let paints = [blue.clone(), blue.clone(), spot(blue)];
+        for (location, paint) in locations.into_iter().zip(&paints) {
+            assert_eq!(value_at(s.project(), location), Some(paint));
+        }
+        let converted = content(&s);
+        s.undo().unwrap();
+        assert_eq!(content(&s), assigned);
+        s.redo().unwrap();
+        assert_eq!(content(&s), converted);
+
+        // The red point is a real layer at 0°E, 0°N. Measure its centre
+        // separately from the tick generated by the graticule.
+        fn marker(group: &Group) -> Option<[f32; 2]> {
+            let [x, y] = group.items.iter().find_map(|item| match item {
+                Item::Group(g) => marker(g),
+                Item::Path(p) if p.fill.is_some() => {
+                    let [x0, y0, x1, y1] = p.path.bounds()?;
+                    Some([(x0 + x1) / 2.0, (y0 + y1) / 2.0])
+                }
+                _ => None,
+            })?;
+            // Rotated views draw the layer inside a turned map group.
+            let [a, b, c, d, e, f] = group.transform;
+            Some([a * x + c * y + e, b * x + d * y + f])
+        }
+        for (turn, centre, start, end) in [
+            (0.0, [190.0, 100.0], [270.0, 80.0], [270.0, 77.0]),
+            (
+                30.0,
+                [184.641_02, 120.0],
+                [333.923_03, 80.0],
+                [333.923_03, 77.0],
+            ),
+            (90.0, [150.0, 140.0], [380.0, 220.0], [383.0, 220.0]),
+        ] {
+            let previous = content(&s);
+            let changed = s
+                .set_frame(
+                    &frame,
+                    FramePatch {
+                        rotation_deg: Some(turn),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(changed, turn != 0.0);
+            if changed {
+                s.undo().unwrap();
+                assert_eq!(content(&s), previous);
+                s.redo().unwrap();
+            }
+            let (_, before_save) = s.compile_canvas_page(&page).unwrap();
+            let copy = s
+                .complete_package_write(s.snapshot_package_write().unwrap().prepare().unwrap())
+                .unwrap()
+                .with_new_document_identity()
+                .unwrap();
+            let package = dir.path().join(format!("poster-{turn}.bcarto"));
+            copy.write_atomic_new(&package).unwrap();
+            let reopened = Session::open_package(&package).unwrap();
+            assert_ne!(s.document_id(), reopened.document_id());
+            assert_eq!(reopened.project().pages, s.project().pages);
+            assert_eq!(reopened.project().color, s.project().color);
+            assert!(reopened.project().art(accepted.art_id).is_some());
+            assert_eq!(fs::read(&file).unwrap(), saved);
+            let arrow = reopened.north_arrow_get(&north).unwrap().measured.unwrap();
+            assert!((arrow.drawn_deg - turn).abs() < 0.001);
+            let (_, canvas) = reopened.compile_canvas_page(&page).unwrap();
+            assert_eq!(canvas, before_save);
+            let map = frames(&canvas)[0];
+            let Item::Group(layer) = &map.items[0] else {
+                panic!("missing map layer")
+            };
+            let point = marker(layer).expect("the reference point was drawn");
+            let labels = map
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Group(g) if g.name.as_deref() == Some("grid-labels") => Some(g),
+                    _ => None,
+                })
+                .expect("missing grid labels");
+            let (tick, caption) = labels
+                .items
+                .chunks_exact(2)
+                .find_map(|pair| match pair {
+                    [Item::Path(tick), Item::Text(text)] if text.text == "0°E" => {
+                        Some((tick, text))
+                    }
+                    _ => None,
+                })
+                .expect("missing prime meridian label");
+            let [PathCmd::MoveTo(from), PathCmd::LineTo(to)] = tick.path.commands.as_slice() else {
+                panic!("expected a single tick");
+            };
+            for (actual, expected) in [(point, centre), (*from, start), (*to, end)] {
+                assert!(
+                    (actual[0] - expected[0]).hypot(actual[1] - expected[1]) < 0.001,
+                    "{turn}°: {actual:?} vs {expected:?}"
+                );
+            }
+            assert!(if turn == 90.0 {
+                caption.origin[0] > end[0]
+            } else {
+                caption.origin[1] < end[1]
+            });
+            for format in [
+                PageExportFormat::Png,
+                PageExportFormat::Svg,
+                PageExportFormat::Pdf,
+            ] {
+                let path = output.join(format!("poster-{turn}.{}", format.name()));
+                let options = PageExportOptions {
+                    format,
+                    dpi: 288.0,
+                    svg_unit: SvgUnit::Pt,
+                    ..Default::default()
+                };
+                let job = reopened.prepare_page_export(&page, &options).unwrap();
+                assert_eq!(job.display_list(), canvas.as_ref(), "{turn}° {format:?}");
+                let result = job
+                    .run_registered(&reopened.jobs, JobRequest::default(), &path, &mut |_| true)
+                    .unwrap();
+                assert!(matches!(result, crate::Started::New(_)));
+                assert!(fs::metadata(&path).unwrap().len() > 100);
+                println!("Wrote {}", path.display());
+            }
+        }
+    }
+
     fn pixels(group: &Group) -> Vec<u8> {
         let dl = DisplayList {
             root: Group {
