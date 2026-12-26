@@ -1,20 +1,20 @@
 # M5 Illustration and layout — execution status
 
-**2026-12-25 checkpoint · M5 is the active milestone.** On 2026-10-25 the owner re-sliced
+**2026-12-26 checkpoint · M5 is the active milestone.** On 2026-10-25 the owner re-sliced
 [milestone 6](https://github.com/johnymontana/better-cartography/milestone/6) into 79
-"A tester can …" issues, #837–#915, labelled `m5-slice`; the original M5 issues are their
-parents, labelled `type:epic`, and the loop picks slices only. At `7fc18747`, **64 slices are closed
-and 15 remain open**. The open count includes #913, implemented in #1025 with a second-account
-offline test still outstanding. The plan and the owner's decisions
+"A tester can …" issues, #837–#915, labelled `m5-slice`. The original M5 issues are their
+parents, labelled `type:epic`, and the scheduler picks slices only. At `2e931695`, **77 slices are closed
+and two remain open**. Portable packages need an offline check in a second account (#913).
+PDF/X-4 needs independent validation reports (#914). The plan and the owner's decisions
 D-1 to D-8 are recorded on the acceptance epic
 [#68](https://github.com/johnymontana/better-cartography/issues/68). Read
-[AGENTS.md](../AGENTS.md) and [the M1 handoff](m1-status.md) first; the coordinate contract
+[AGENTS.md](../AGENTS.md) and [the M1 handoff](m1-status.md) first. The coordinate contract
 is [ADR 0015](adr/0015-page-and-artwork-coordinates.md).
 
 M3.1 and M4 are implemented and wait only for their owner acceptance epics #50 and #58
 ([M3.1](m3.1-status.md), [M4](m4-status.md)). After M5 come M5.1 Studio production,
 M3.5 Terrain v2, M5.5, M6 and M7. Milestone 18, "Map 1 - Fire tower viewshed reference
-map" (23 open tasks and their parent at this checkpoint), exists; the owner has not placed it in the sequence.
+map", still awaits a place in the execution sequence.
 
 ## Owner decisions (2026-10-25, on #68)
 
@@ -29,96 +29,105 @@ map" (23 open tasks and their parent at this checkpoint), exists; the owner has 
 | D-7 | The Layout workspace is off by default in Release builds until #849; since #849 merged it is on unless the tester turns off Settings › Show Layout workspace (always on in Debug). |
 | D-8 | Four implementer lanes when more than 140 GB is free (superseded by the scheduler's control file, below). |
 
-## Closed slices (64)
+## Closed slices (77)
 
 | Area | Slices |
 |---|---|
 | Pages and the Layout workspace | #837 #838 #839 #841 #843 #846 #849 #855, #869 guides and snapping, #878 page management |
-| Map frames | #844 #847 #850 #852 #859 #895, #898 rotated GeoTIFF |
+| Map frames | #844 #847 #850 #852 #859 #895, #898 rotated GeoTIFF, #887 live locator footprints |
 | Map furniture | #853 scale bar, #856 legend, #865 north arrow, #872 graticules and grids, #884 attribution block, #881 grid labels, #886 legend overrides |
-| Vector artwork | #842 #858 #861 #866 #873 #879 #889 #907, #877 gradients and patterns, #894 advanced strokes |
+| Vector artwork | #842 #858 #861 #866 #873 #879 #889 #907, #877 gradients and patterns, #894 advanced strokes, #871 shape tools and path expansion, #890 reusable symbols and graphic styles |
 | Text and fonts | #845 #851 #862 #867, #864 text editing, #870 typography inspector |
-| Colour | #854 CMYK and spot fills, #860 document colour profiles |
+| Colour | #854 CMYK and spot fills, #860 document colour profiles, #880 document swatches, #888 Proof Colors, #892 plate visibility and overprint preview |
 | Masks, effects and images | #874 placed images, #882 opacity and luminance masks, #885 drop shadow and blur, #891 glows and inner shadow, #897 knockouts |
-| Source-linked edits | #876 feature overrides, #883 refresh with override conflicts, #902 representation geometry, #904 direct anchors |
+| Source-linked edits | #876 feature overrides, #883 refresh with override conflicts, #902 representation geometry, #904 direct anchors, #905 CLI Freeze, #906 Freeze with a loss preview in the app |
 | Export | #840 page PNG/SVG, #848 PDF, #857 PDF text, #863 multipage PDF with layers, #868 process and Separation colour, #875 transparency, gradients and patterns, #899 PDF/X-4 output intent and page boxes, #901 the app's page export sheet, #893 preflight, #896 native findings and remedies, #900 PDF compositing, #903 reviewed export |
-| Assistant | #911 page and selection context grounded in object IDs |
+| Import and clipboard | #908 copy and paste within a document, #909 editable SVG text, masks and patterns, #910 transfer artwork and assets across documents |
+| Assistant | #911 page and selection context grounded in object IDs, #912 two layout variants with pins and selective revert, #915 deterministic tasks |
 
-Each merged slice has a `changelog.d/` entry; the issue and its pull request carry the click
-path.
+The issues and pull requests carry the click paths. The corresponding changelog entries
+live in `changelog.d/`.
+
+## Save, alignment and export fixes
+
+- #1043 checks the expanded SVG against the 32 MiB package metadata limit before
+  insertion. Refusing the edit leaves the open document and Undo history intact.
+- #1044 enables Rotation in the frame's Contents inspector. Grids, graticules and
+  edge labels now use the map transform on the canvas and in exports.
+- #1045 includes grid strokes and spot alternates in profile assignment, conversion
+  and Undo.
+- #1046 reserves memory as terrain SVG output grows so the Tetons sample can
+  export at its default size within the existing memory limit.
+
+## Integration checks
+
+The runs below used standard GitHub-hosted Macs. The combined application, poster and
+plate checks used dedicated test branches. The Tetons smoke test is available on main.
+
+- The [poster check](https://github.com/johnymontana/better-cartography/actions/runs/51871933865)
+  exercised #1043–#1045 together. It refused a 40,000-path SVG that exceeded the save
+  limit, preserved the original package, and checked Undo, Save As and reopen. It covered
+  profile assignment and conversion for the frame, grid and spot alternate using two
+  copies of Generic CMYK. Across PNG, SVG and PDF at 0°, 30° and 90°, the maximum
+  measured errors were 0.070 pt for the marker and 0.015 pt for the tick.
+- The [combined Mac run](https://github.com/johnymontana/better-cartography/actions/runs/51938494239)
+  passed 12 app-hosted cases without skips. It used native controls and Metal readback.
+  To repeat the Tetons portion, run [Mac app smoke](mac-ui-smoke.md) on demand (#1046).
+  It covers Final relief, contours, saving, reopening, PNG and full-size SVG export.
+- The [five-plate check](https://github.com/johnymontana/better-cartography/actions/runs/51938711742)
+  compared preview coverage against Ghostscript separations. The largest difference
+  was 0.29 percentage points on Black. Proof and overprint previews are indicative.
+- The [assistant checks](https://github.com/johnymontana/better-cartography/actions/runs/51918323932)
+  passed 35 scripted tasks and rejected 35 wrong results through the production runner.
+  These use explicit mocks. Real-model acceptance remains separate.
 
 ## What remains
 
-### Open slices (15)
+### Open slices (2)
 
-| Issue | Slice |
-|---|---|
-| #871 | A tester can draw rectangles, ellipses, polygons, stars and lines with shape tools |
-| #880 | A tester can manage document swatches including spots and update every use at once |
-| #887 | A tester can see the main frame's live footprint on the locator frame |
-| #888 | A tester can turn on Proof Colors for a CMYK profile and see that colour values are unchanged |
-| #890 | A tester can make a symbol from artwork, place instances on several pages and edit them all at once |
-| #892 | A tester can hide individual plates and preview overprint on the page |
-| #905 | A tester can freeze a live layer into editable artwork from the CLI |
-| #906 | A tester can freeze a layer to artwork from the app after reading the scope and loss report |
-| #908 | A tester can copy, cut, paste and paste in place artwork within a document |
-| #909 | A tester can import SVG text, masks and patterns as editable objects |
-| #910 | A tester can copy artwork from one document and paste it into another with its assets |
-| #912 | A tester can ask for two layout variants and apply one while pinned labels stay put |
-| #913 | A tester can relink a missing or changed image and Save As a portable package |
-| #914 | The owner can see independent PDF/X-4 validation reports for the fixture corpus |
-| #915 | A tester can run the deterministic M5 agent task suite headlessly |
+- [#913](https://github.com/johnymontana/better-cartography/issues/913) — #1025 implemented
+  relinking and portable packages. The original account passed. Open and export offline
+  in a second account to verify the package has all permitted assets.
+- [#914](https://github.com/johnymontana/better-cartography/issues/914) — #1053 added
+  the production PDF fixtures and the validation script.
+  The [corpus check](https://github.com/johnymontana/better-cartography/actions/runs/51981008122)
+  verified two clean inputs and the expected failure for each of three negative controls.
+  Follow [ADR 0016](adr/0016-pdf-x-4-production-profile.md#independent-report-workflow)
+  on the owner's Mac with the pinned callas pdfToolbox profile. Generating the corpus
+  alone reports `UNQUALIFIED`. Keep the independent reports private.
 
-### Development order
+### Acceptance order
 
-Fix save integrity (#1043), rotated grids (#1044) and grid profile conversion (#1045).
-Use #1046 for an opt-in launch and export check on a hosted Mac. For the next features,
-run these independent checks alongside the work on the remaining tools.
-
-- Verify canvas-only proofing (#888) before plate visibility and overprint (#892).
-  Compare exported bytes and independently rendered plates. Prepare the #914 corpus in parallel.
-- Freeze live layers from the CLI (#905) before adding the native loss preview (#906).
-  Keep source geometry and editable artwork separate through refresh and Undo.
-- Start with same-document paste (#908). Include symbol instances (#890) when verifying
-  cross-document transfers (#910).
-- Exercise deterministic assistant tasks and negative controls (#915). Record real-model
-  qualification separately.
-
-### Human-gated and acceptance issues
-
-- [#913](https://github.com/johnymontana/better-cartography/issues/913) still needs an
-  offline open and export in a second account. The originating account passed.
-
-- [#914](https://github.com/johnymontana/better-cartography/issues/914) is a slice, but its
-  acceptance is independent PDF/X-4 validation reports from the owner-chosen validator (D-2),
-  which only the owner's Mac has.
-- [#390](https://github.com/johnymontana/better-cartography/issues/390) integrated
-  qualification (persistence, refresh, fidelity, recovery, performance) depends on the slice
-  list and precedes customer acceptance.
-- [#391](https://github.com/johnymontana/better-cartography/issues/391) one-tool customer
-  and print-shop acceptance evidence needs real customers and a print shop; PLAN §5 allows a
+- [#390](https://github.com/johnymontana/better-cartography/issues/390) covers integrated
+  qualification of persistence, refresh, fidelity, recovery and performance. It follows
+  the two remaining slices and precedes customer acceptance.
+- [#391](https://github.com/johnymontana/better-cartography/issues/391) requires at least ten customers
+  to complete real projects in the app, plus print-shop acceptance. PLAN §5 allows a
   controlled M6 artifact to collect it.
 - [#68](https://github.com/johnymontana/better-cartography/issues/68) is the M5 acceptance
   epic. It requires both #390 and #391. Parent epics are excluded from the implementation queue.
 
 ## Retained limitations
 
-Findings posted on triage issue [#731](https://github.com/johnymontana/better-cartography/issues/731)
-since 2026-10-30 that touch M5. Check the linked issues for the current disposition.
+The [triage thread](https://github.com/johnymontana/better-cartography/issues/731)
+and the linked pull requests record the remaining limits.
 
-- **Artwork size (#1043)** — an SVG import of about 40,000 small paths succeeds in the session, but the
-  package then cannot be saved ("project metadata exceeds 32 MiB") until Undo (#974).
+- **Transfer and import** — native clipboard transfers require a recent copy in the
+  same running app and a payload within 16 MiB. Live maps and furniture are excluded.
+  The SVG compatibility sheet reports approximations and external references.
+- **Proofing** — the separations preview supports up to 32 plates, with a maximum of
+  1,440 pixels on the long edge. Blends and effects can be approximate.
+- **Assistant** — the two layout alternatives cover reversible changes on a single page.
+- **Performance** — hosted timings vary. The million-point frame test can pass with
+  a warning above the two-second target. Measure release performance on the hardware
+  specified by #390.
 - **Text:** path text takes no style runs, leading, paragraph spacing or indent yet (#982).
   Text with style runs is drawn as segments, so the font report and `art.text_outline.add`
   may skip styled text (#862 against #867).
-- **Colour (#1045)** — frame grid stroke paints are not converted by a document colour-profile
-  convert or assign, so a CMYK grid keeps its old values (#983).
-- **Rotation (#1044)** — a turned view (#895) misplaces grid lines, ticks and labels.
-  Check projected grids and graticules at 0°, 30° and 90°.
 - **Layout app:** the image inspector's Crop Image button can enter crop mode while the pen
   tool is chosen, and the crop handles then cannot be dragged (#948).
 - **Assistant routing:** the `feature.override.*` rows are listed under the control phase,
-  not the style phase; which phase they belong to is an owner decision (#954).
+  not the style phase. Which phase they belong to is an owner decision (#954).
 - **Conformance table:** #976 and #958 each added `page`/`art` rows and merged green side by
   side, which turned main red until the rows were added to `context_page_tests.rs`'s
   `TABLE`. AGENTS.md now carries the rule.
