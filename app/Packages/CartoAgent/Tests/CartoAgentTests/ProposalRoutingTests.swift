@@ -5,6 +5,28 @@ import Testing
 @testable import CartoAgent
 
 struct ProposalRoutingTests {
+    @Test func layoutInstructionsAreLimitedToLayoutProposals() {
+        func instructions(_ goal: String) -> String {
+            AgentRunner.instructions(documentID: "doc", revision: 3, skillHint: "", goal: goal,
+                                     constraints: "", priorFacts: "")
+        }
+        #expect(instructions("Try two title treatments.").contains("alternative_steps"))
+        #expect(!instructions("Run export.raster.run to export the terrain layer as the specified PNG.").contains("alternative_steps"))
+        #expect(!instructions("Make the Lakes layer stand out.").contains("alternative_steps"))
+        #expect(!instructions("List the page items.").contains("alternative_steps"))
+    }
+
+    @Test func twoTitleTreatmentsOfferOnlyInspectionsAndStaging() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Try two title treatments. Keep the pinned label. Use blue for B.")
+        #expect(PhaseRouter.collaborationRoute(for: request) == .proposal)
+        let names = bridge.generationTools(phase: .control, request: request).map(\.name)
+        #expect(names.contains("art_tree_list") && names.contains("page_tree_list"))
+        #expect(names.contains("agent_proposal_begin"))
+        #expect(!names.contains("art_node_set") && !names.contains("agent_proposal_apply"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+    }
+
     @Test func explicitCompoundValuesStayDirectAndSubjectiveDesignStages() {
         for text in ["Set Countries blue and Trail stroke width to 2 pt", "Rename Countries to Land and set opacity to 0.5", "List the layers", "Which layers are there?", "Describe this DEM source", "Make the river stroke thinner", "Rename Betterton to Alpine", "Hide 'Better labels'", "Hide “Polish rivers”", "Rename Trail to \"Make it nicer\"", "Show me 'Better labels'"] {
             #expect(PhaseRouter.collaborationRoute(for: .init(text: text)) == .direct, "\(text)")

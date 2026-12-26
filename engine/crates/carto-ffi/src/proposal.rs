@@ -30,14 +30,25 @@ impl Engine {
         admission: Arc<NativeEditAdmission>,
         operation_id: String,
     ) -> Result<String, EngineError> {
+        self.apply_proposal_variant(admission, operation_id, None)
+    }
+
+    pub fn apply_proposal_variant(
+        &self,
+        admission: Arc<NativeEditAdmission>,
+        operation_id: String,
+        variant: Option<String>,
+    ) -> Result<String, EngineError> {
         self.with(|s| {
             let prior = s.change_origin();
             s.set_change_origin(carto_session::ChangeOrigin::Agent);
             let result = s.with_native_edit(&admission.document, &admission.commit, |s| {
-                Ok(match s.apply_proposal(&operation_id) {
-                    Ok(result) => result.into_outcome(),
-                    Err(error) => error.into_outcome(),
-                })
+                Ok(
+                    match s.apply_proposal_variant(&operation_id, variant.as_deref()) {
+                        Ok(result) => result.into_outcome(),
+                        Err(error) => error.into_outcome(),
+                    },
+                )
             });
             self.queue_events(s);
             s.set_change_origin(prior);

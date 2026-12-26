@@ -69,7 +69,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
+        summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supports project-only layer/style/label/Terrain v1 change-set commands or one layout page. For two title treatments stage A in steps and B in alternative_steps. Both use the same current page and respect locks and pin_artwork constraints. The operations view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
         arguments: &[
             opt(
                 "operation_id",
@@ -105,6 +105,16 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "1..64 supported non-overlapping reversible project steps, each {\"operation\": <step row>, \"arguments\": <exactly that row's direct-tool arguments>}, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#2a6fb0\"}}; layer-wide label size, colour or halo is a label.simple.set step; layer.style.set_patch is the general path for any other style value. Read the current value first; the user Applies or Discards in the app.",
             ),
+            opt(
+                "alternative_steps",
+                ValueType::Array {
+                    of: &ValueType::Json {
+                        schema: "proposal.schema.json#/$defs/ProposalStep",
+                    },
+                },
+                Unit::None,
+                "B as a complete alternative to A, same base page. Use one field per step of art.text.set (font, align or tracking_pt), art.node.set (fill, name, visible or text/rectangle transform), or page.setup.set (one name, size_pt, margins_pt or bleed_pt in patch). Read IDs from art.tree.list. A and B are previewed together. The user must choose.",
+            ),
         ],
         result: RECORD,
         availability: Availability::Implemented,
@@ -116,6 +126,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "proposal_stage_discard_preserve_live_history",
             "proposal_apply_equals_preview_and_is_one_undo",
+            "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
             session: &["Session.begin_proposal", "Session.fork_for_proposal"],
@@ -129,7 +140,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "Render Before/After through shared immutable display-list IR including Final terrain; 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
+        summary: "Render before and after through the shared display list. Maps include Final terrain. Layouts use offline page thumbnails with optional treatment B. 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
         arguments: &[
             ID,
             arg("width", ValueType::Integer, Unit::Pixels, "Width 1..1024."),
@@ -149,7 +160,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "record,width,height,extent,before_png_base64,after_png_base64,warnings",
+            doc: "record,width,height,extent,before_png_base64,after_png_base64,optional alternative_png_base64,warnings",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,
@@ -160,6 +171,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "proposal_stage_discard_preserve_live_history",
             "proposal_apply_equals_preview_and_is_one_undo",
+            "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
             session: &["Session.preview_proposal"],
@@ -185,6 +197,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "proposal_stage_discard_preserve_live_history",
             "proposal_apply_equals_preview_and_is_one_undo",
+            "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
             session: &["Session.proposal"],
@@ -199,7 +212,15 @@ pub(super) const ROWS: &[Capability] = &[
         domain: Domain::Agent,
         kind: Kind::Action,
         summary: "Explicit user Apply only. Exact incarnation/base/data/source checks, original command replay, one Assistant Undo step. Model invocation cannot accept its own proposal.",
-        arguments: &[ID],
+        arguments: &[
+            ID,
+            opt(
+                "variant",
+                ValueType::String,
+                Unit::None,
+                "For comparisons, the explicit user choice A or B. Omit for single proposals.",
+            ),
+        ],
         result: ValueType::Json {
             schema: "changeset.schema.json#/$defs/ChangeSetRecord",
         },
@@ -212,10 +233,11 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "proposal_stage_discard_preserve_live_history",
             "proposal_apply_equals_preview_and_is_one_undo",
+            "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
-            session: &["Session.apply_proposal"],
-            ffi: &["Engine.apply_proposal"],
+            session: &["Session.apply_proposal", "Session.apply_proposal_variant"],
+            ffi: &["Engine.apply_proposal", "Engine.apply_proposal_variant"],
             cli: &["proposal"],
             native: &["AgentProposalModel"],
         },
@@ -237,6 +259,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "proposal_stage_discard_preserve_live_history",
             "proposal_apply_equals_preview_and_is_one_undo",
+            "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
             session: &["Session.cancel_proposal"],

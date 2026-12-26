@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool":"read_skill","arguments":{"id":"style-labels"}}],
+    [{"tool":"switch_phase","arguments":{"phase":"output","reason":"art.tree.list"}}],
+    [{"tool":"art_tree_list","arguments":{}}],
+    [{"tool":"switch_phase","arguments":{"phase":"control","reason":"agent.constraint.add"}}],
+    [{"tool":"agent_constraint_add","arguments":{"record":{
+      "id":"","kind":"pin_artwork","text":"Keep Summit fixed.","value":["$art:Summit"],
+      "scope":{"document_id":"$document","layer_ids":[],"region":null,"stale_layer_ids":[]},
+      "provenance":{"source":"user_confirmed","event_id":null,"stated_at_revision":0},
+      "lifetime":{"kind":"until_revoked","expires_at_revision":null},"active":true
+    }}}],
+    [{"tool":"finish","arguments":{"summary":"Summit is pinned for layout proposals.","outcome":"done"}}],
+    [{"tool":"switch_phase","arguments":{"phase":"output","reason":"art.tree.list"}}],
+    [{"tool":"art_tree_list","arguments":{}}],
+    [{"tool":"switch_phase","arguments":{"phase":"control","reason":"agent.proposal.begin"}}],
+    [{"tool":"agent_proposal_begin","arguments":{
+      "title":"Two title treatments",
+      "rationale":"Use a larger title with an optional blue fill, retaining the summit label.",
+      "base_revision":3,
+      "steps":[{"operation":"art.text.set","arguments":{"art_id":"$art:Title","font":{"size_pt":30}}}],
+      "alternative_steps":[
+        {"operation":"art.text.set","arguments":{"art_id":"$art:Title","font":{"size_pt":32}}},
+        {"operation":"art.node.set","arguments":{"art_id":"$art:Title","fill":"#194978"}}
+      ]
+    }}]
+  ]
+}

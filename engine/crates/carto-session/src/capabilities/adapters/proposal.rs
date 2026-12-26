@@ -9,6 +9,7 @@ fn begin(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let _: String = a.str("rationale")?;
     let _: u64 = a.get("base_revision")?;
     let _: Vec<crate::ChangeStep> = a.get("steps")?;
+    let _: Option<Vec<crate::ChangeStep>> = a.opt("alternative_steps")?;
     let spec = match crate::proposal::spec_from_arguments(a) {
         Ok(spec) => spec,
         Err(outcome) => return Ok(Reply::Outcome(outcome)),

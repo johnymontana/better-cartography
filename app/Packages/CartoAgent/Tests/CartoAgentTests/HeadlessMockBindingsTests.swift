@@ -48,6 +48,14 @@ import Testing
         #expect(result["page_id"] == record["page_id"])
         #expect(result["art_id"] == record["node"]?["id"])
         #expect(result["content"] == .string("$art:Band"))
+        let nested = try JSONValue.parse(await bindings.resolve(#"""
+        {"alternative_steps":[{"operation":"art.node.set","arguments":{"art_id":"$art:Band","name":"$art:Band"}}],
+         "record":{"kind":"pin_artwork","value":["$art:Band"]}}
+        """#))
+        let row = nested["alternative_steps"]?.arrayValue?.first?["arguments"]
+        #expect(row?["art_id"] == record["node"]?["id"])
+        #expect(row?["name"] == .string("$art:Band"))
+        #expect(nested["record"]?["value"]?.arrayValue?.first == row?["art_id"])
         #expect(result["path"] == .string(directory.url.appendingPathComponent("sheet.pdf").path))
         try add("art.rect.add", rect)
         for bad in [#"{"art_id":"$art:Band"}"#, #"{"page_id":"$page:Missing"}"#,

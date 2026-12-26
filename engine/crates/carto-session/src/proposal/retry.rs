@@ -112,7 +112,7 @@ impl Session {
             ));
         }
         if let Some(agent) = self.active_agent_run() {
-            for step in &replacement.steps {
+            for step in replacement.all_steps() {
                 self.check_agent_scope_for_control(&agent, &step.operation)
                     .map_err(ProposalError::Outcome)?;
             }
@@ -197,7 +197,7 @@ impl Session {
                 if let Some(agent) = &work.agent {
                     self.check_agent_control(agent, "agent.proposal.retry")
                         .map_err(ProposalError::Outcome)?;
-                    for step in &fork.spec.as_ref().expect("staged spec").steps {
+                    for step in fork.spec.as_ref().expect("staged spec").all_steps() {
                         self.check_agent_scope_for_control(agent, &step.operation)
                             .map_err(ProposalError::Outcome)?;
                     }
@@ -321,41 +321,51 @@ impl ProposalRetryInvocation {
                     extent: Some(extent),
                     ..spec.preview.clone()
                 };
-                let map = MapExportOptions {
-                    size: crate::ExportSize::Pixels {
-                        width: options.width,
-                        height: options.height,
-                        dpi: 72.,
-                    },
-                    extent: Some(extent),
-                    ..crate::RasterExportOptions::default().into()
+                let (before, after, alternative) = if fork.page.is_some() {
+                    layout::PageComparison::capture(&fork)?.render(&options)?
+                } else {
+                    let map = MapExportOptions {
+                        size: crate::ExportSize::Pixels {
+                            width: options.width,
+                            height: options.height,
+                            dpi: 72.,
+                        },
+                        extent: Some(extent),
+                        ..crate::RasterExportOptions::default().into()
+                    };
+                    let before = fork
+                        .before
+                        .finish_map_preview(
+                            fork.before
+                                .capture_map_preview(map, &fork.control)?
+                                .with_url_resolver(crate::terrain::local_only_url_resolver())
+                                .prepare()?,
+                        )?
+                        .render_preview()?;
+                    let after = fork
+                        .after
+                        .finish_map_preview(
+                            fork.after
+                                .capture_map_preview(map, &fork.control)?
+                                .with_url_resolver(crate::terrain::local_only_url_resolver())
+                                .prepare()?,
+                        )?
+                        .render_preview()?;
+                    (before, after, None)
                 };
-                let before = fork
-                    .before
-                    .finish_map_preview(
-                        fork.before
-                            .capture_map_preview(map, &fork.control)?
-                            .with_url_resolver(crate::terrain::local_only_url_resolver())
-                            .prepare()?,
-                    )?
-                    .render_preview()?;
-                let after = fork
-                    .after
-                    .finish_map_preview(
-                        fork.after
-                            .capture_map_preview(map, &fork.control)?
-                            .with_url_resolver(crate::terrain::local_only_url_resolver())
-                            .prepare()?,
-                    )?
-                    .render_preview()?;
                 let pixels = after
                     .png()
                     .ok_or_else(|| invalid("/preview", "After rendering returned no PNG"))?;
                 if before.png().is_none() {
                     return Err(invalid("/preview", "Before rendering returned no PNG"));
                 }
-                fork.preview_memory =
-                    Some(fork.control.terrain().reserve_bytes(pixels.len() as u64)?);
+                let second = alternative.as_ref().and_then(|image| image.png());
+                fork.preview_memory = Some(
+                    fork.control
+                        .terrain()
+                        .reserve_bytes((pixels.len() + second.map_or(0, <[u8]>::len)) as u64)?,
+                );
+                fork.alternative_pixels = second.map(<[u8]>::to_vec);
                 fork.previewed = Some((options, pixels.to_vec()));
                 drop((before, after));
                 #[cfg(test)]

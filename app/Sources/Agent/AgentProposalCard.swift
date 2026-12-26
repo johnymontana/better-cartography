@@ -11,10 +11,12 @@ struct AgentProposalOverlay: View {
         if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
                 if let image = model.image {
-                    Image(nsImage: image).resizable().scaledToFill().clipped()
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: model.record?.isLayout == true ? .fit : .fill).clipped()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle()).onTapGesture { model.showCard() }
-                        .accessibilityLabel(model.showingAfter ? "Proposed map, not applied" : "Map before proposal")
+                        .accessibilityLabel(model.record?.isLayout == true
+                            ? (model.showingAfter ? "Proposed page " + model.selectedVariant : "Original page")
+                            : (model.showingAfter ? "Proposed map, not applied" : "Map before proposal"))
                 }
                 VStack(alignment: .trailing, spacing: 8) {
                     Button(model.badge) { model.showCard() }
@@ -31,12 +33,19 @@ struct AgentProposalOverlay: View {
                                 Spacer()
                                 Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly)
                             }
+                            if model.hasComparison, model.comparesVariants,
+                               let a = model.afterImage, let b = model.alternativeImage {
+                                HStack(spacing: 10) {
+                                    treatment("A", a)
+                                    treatment("B", b)
+                                }.disabled(model.isBusy)
+                            }
                             ScrollView {
                                 if model.hasAppliedCard, let status = model.status {
                                     VStack(alignment: .leading, spacing: 8) {
                                         ForEach(status.rows) { row in
                                             VStack(alignment: .leading, spacing: 4) {
-                                                CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: row.path,
+                                                CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,
                                                     before: row.before.stringValue ?? row.before.jsonText,
                                                     after: row.after?.stringValue ?? row.after?.jsonText ?? "Unchanged")])
                                                 HStack {
@@ -49,7 +58,7 @@ struct AgentProposalOverlay: View {
                                         }
                                     }
                                 } else {
-                                    CartoProposalChangeTable(changes: record.displayChanges.map {
+                                    CartoProposalChangeTable(changes: model.shownChanges.map {
                                         CartoProposalChange(id: $0.id, label: $0.label, before: $0.before, after: $0.after)
                                     })
                                 }
@@ -64,7 +73,7 @@ struct AgentProposalOverlay: View {
                                         Button("Retry preview") { model.refreshStatus() }.disabled(model.isBusy)
                                     }
                                     Spacer()
-                                    Button("Apply") { Task { await model.apply() } }.buttonStyle(.borderedProminent)
+                                    Button(model.applyTitle) { Task { await model.apply() } }.buttonStyle(.borderedProminent)
                                         .disabled(!model.canApply)
                                 } else {
                                     Button("Refresh status") { model.refreshStatus() }.disabled(model.isBusy)
@@ -78,6 +87,26 @@ struct AgentProposalOverlay: View {
                 .coordinateSpace(name: "proposalOverlay")
                 .onPreferenceChange(ProposalInteractionBounds.self) { model.interactionBounds = $0 }
         }
+    }
+
+    private func treatment(_ id: String, _ image: NSImage) -> some View {
+        let selected = model.selectedVariant == id
+        return Button {
+            model.selectedVariant = id
+            model.showingAfter = true
+        } label: {
+            VStack(spacing: 5) {
+                Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).frame(height: 76)
+                Label("Treatment " + id, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.caption).foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            }
+            .padding(6)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: selected ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Review treatment " + id)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

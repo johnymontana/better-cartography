@@ -37,7 +37,7 @@ actor HeadlessMockBindings {
         plan = result["dataset_id"] == .string("fixture.places") ? result : nil
     }
 
-    /// Resolve only the top-level identity fields of trusted scripted turns.
+    /// Resolve only known identity fields of trusted scripted turns.
     /// Never rewrite user-authored labels or interpret JSON stored in strings.
     static func scriptArguments(_ value: JSONValue, engine: Engine,
                                 output: URL?, plan: JSONValue? = nil) throws -> JSONValue {
@@ -64,6 +64,32 @@ actor HeadlessMockBindings {
                 fields[key] = key == "plan" ? plan : id
             default: break
             }
+        }
+        // Two typed nested locations in explicit mocks. Do not walk arbitrary
+        // text or interpret nested plans, filenames or serialized arguments.
+        for key in ["steps", "alternative_steps"] {
+            guard let steps = fields[key]?.arrayValue else { continue }
+            fields[key] = .array(try steps.map { step in
+                guard var row = step.objectValue, let operation = row["operation"]?.stringValue,
+                      ["art.node.set", "art.text.set", "page.setup.set"].contains(operation),
+                      var args = row["arguments"]?.objectValue else { return step }
+                let field = operation == "page.setup.set" ? "page_id" : "art_id"
+                if let marker = args[field]?.stringValue, marker.hasPrefix(field == "page_id" ? "$page:" : "$art:") {
+                    let ref = try scriptArguments(.object([field: .string(marker)]), engine: engine, output: nil)
+                    args[field] = ref[field]
+                }
+                row["arguments"] = .object(args)
+                return .object(row)
+            })
+        }
+        if var pin = fields["record"]?.objectValue, pin["kind"] == .string("pin_artwork"),
+           let ids = pin["value"]?.arrayValue {
+            let items = try JSONValue.parse(engine.artList(pageId: nil)).arrayValue ?? []
+            pin["value"] = .array(try ids.map { id in
+                guard let marker = id.stringValue, marker.hasPrefix("$art:") else { return id }
+                return try identity(String(marker.dropFirst(5)), in: items.compactMap { $0["node"] })
+            })
+            fields["record"] = .object(pin)
         }
         return .object(fields)
     }
