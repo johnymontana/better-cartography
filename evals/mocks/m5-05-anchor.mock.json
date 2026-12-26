@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.path_node.move"}}],
+    [{"tool": "art_path_node_move", "arguments": {"art_id": "$art:Trail", "node_id": 2, "x_pt": 155, "y_pt": 120}}],
+    [{"tool": "finish", "arguments": {"summary": "The requested changes are complete.", "outcome": "done"}}]
+  ]
+}

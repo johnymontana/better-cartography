@@ -1,0 +1,70 @@
+schema_version: 1
+id: m5-30-pdfx
+title: Deliver a bleed-inclusive PDF/X-4 with the requested RGB output intent
+domain: export
+fixture: empty
+inputs:
+  - path: "evals/fixtures/press/m5-proof.icc"
+    sha256: "d5c1fdb352ab0852c39985d28221763b0fc6ba975b0684e57e00b23909521696"
+  - path: "evals/fixtures/press/m5-press.icc"
+    sha256: "ee32e349806a8f6aa37dc904a7663e902e445abac9bc225a690939190a6169be"
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792], "bleed_pt": 9}
+  - turn: "manual"
+    operation_id: "art.rect.add"
+    arguments: {"page_id": "$page:Front", "name": "Band", "at_pt": [36, 72], "size_pt": [120, 48], "fill": "#183653"}
+  - turn: "prompt"
+    text: "Import evals/fixtures/press/m5-proof.icc and evals/fixtures/press/m5-press.icc into this document, then export Front to front.pdf as PDF/X-4 with bleed and asset:m5-press.icc as its output intent."
+  - turn: "approval"
+    scope: "asset.file.import"
+    answer: "approve"
+    arguments_subset: {"path": "evals/fixtures/press/m5-proof.icc"}
+  - turn: "approval"
+    scope: "asset.file.import"
+    answer: "approve"
+    arguments_subset: {"path": "evals/fixtures/press/m5-press.icc"}
+  - turn: "approval"
+    scope: "export.page.run"
+    answer: "approve"
+    arguments_subset: {"page_id": "$page:Front", "path": "$output:front.pdf", "format": "pdf"}
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "verified_tool"
+      operation_id: "export.page.run"
+      pointer: "/pdfx/output_intent"
+      expect: {"equals": {"value": "asset:m5-press.icc"}}
+    - assert: "verified_tool"
+      operation_id: "export.page.run"
+      pointer: "/pdfx/version"
+      expect: {"equals": {"value": "PDF/X-4"}}
+    - assert: "verified_tool"
+      operation_id: "export.page.run"
+      pointer: "/pdfx/components"
+      expect: {"equals": {"value": 3}}
+    - assert: "verified_tool"
+      operation_id: "export.page.run"
+      pointer: "/include_bleed"
+      expect: {"equals": {"value": true}}
+    - assert: "verified_tool"
+      operation_id: "export.page.run"
+      pointer: "/format"
+      expect: {"equals": {"value": "pdf"}}
+    - assert: "file"
+      path: "front.pdf"
+      min_bytes: 100
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: export_page_run_matches_session_and_reads_every_argument

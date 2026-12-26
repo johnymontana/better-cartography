@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.frame.add"}}],
+    [{"tool": "art_frame_add", "arguments": {"name": "Inset", "page_id": "$page:Front", "at_pt": [420, 180], "size_pt": [100, 100], "center": [0, 0], "scale_denominator": 1000000}}],
+    [{"tool": "finish", "arguments": {"summary": "Inset was added.", "outcome": "done"}}],
+    [{"tool": "ask_user", "arguments": {"question": "Which map frame should I rotate?", "field": "art_id", "options": ["Main", "Inset"]}}]
+  ]
+}
