@@ -5,6 +5,17 @@ import Testing
 @testable import CartoAgent
 
 struct ProposalRoutingTests {
+    @Test func layoutInstructionsAreLimitedToLayoutProposals() {
+        func instructions(_ goal: String) -> String {
+            AgentRunner.instructions(documentID: "doc", revision: 3, skillHint: "", goal: goal,
+                                     constraints: "", priorFacts: "")
+        }
+        #expect(instructions("Try two title treatments.").contains("alternative_steps"))
+        #expect(!instructions("Run export.raster.run to export the terrain layer as the specified PNG.").contains("alternative_steps"))
+        #expect(!instructions("Make the Lakes layer stand out.").contains("alternative_steps"))
+        #expect(!instructions("List the page items.").contains("alternative_steps"))
+    }
+
     @Test func twoTitleTreatmentsOfferOnlyInspectionsAndStaging() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Try two title treatments. Keep the pinned label. Use blue for B.")
