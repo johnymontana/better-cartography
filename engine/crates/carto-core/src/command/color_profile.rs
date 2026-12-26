@@ -136,6 +136,8 @@ fn rewrite(
     let mut next = Project {
         swatches: project.swatches.clone(),
         pages: project.pages.clone(),
+        symbols: project.symbols.clone(),
+        graphic_styles: project.graphic_styles.clone(),
         // Text style fills are converted too (#867).
         text_styles: project.text_styles.clone(),
         ..Project::new("")
@@ -147,6 +149,8 @@ fn rewrite(
     validate_links(&next.pages, &next.swatches).map_err(CommandError::Other)?;
     project.swatches = next.swatches;
     project.pages = next.pages;
+    project.symbols = next.symbols;
+    project.graphic_styles = next.graphic_styles;
     project.text_styles = next.text_styles;
     Ok(())
 }

@@ -557,7 +557,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
-        if item.action == #selector(showTextStyles(_:)) { return isLayoutAvailable && window?.attachedSheet == nil }
+        if item.action == #selector(showSymbols(_:)) || item.action == #selector(showTextStyles(_:)) { return isLayoutAvailable && window?.attachedSheet == nil }
         if item.action == #selector(addLegend(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
         if item.action == #selector(toggleLayoutSnapping(_:)) {
@@ -576,6 +576,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(editArtworkEffects(_:)) { return isLayoutVisible && layoutWorkspace?.model.selection.items.count == 1 }
         if item.action == #selector(editLayerEffects(_:)) { return !isLayoutVisible && (document as? MapDocument)?.state.selectedLayerIDs.count == 1 }
         if item.action == #selector(placeImage(_:)) { return canPlaceImage }
+        if item.action == #selector(importEditableSVG(_:)) { return isLayoutVisible && layoutWorkspace?.model.canImportSVG == true }
         if item.action == #selector(placeLinkedImage(_:)) { return canPlaceImage && (document as? MapDocument)?.isLocked == false }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]

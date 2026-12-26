@@ -86,9 +86,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["color_swatch_list_matches_session"],
         bindings: Bindings {
             session: &["Session.swatch_list"],
-            ffi: &["Engine.swatch_list"],
+            ffi: &["Engine.swatch_list", "Engine.swatch_usage"],
             cli: &["color swatch list"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -122,9 +122,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.swatch_add"],
-            ffi: &["Engine.swatch_add"],
+            ffi: &["Engine.swatch_add", "Engine.color_edit_native"],
             cli: &["color swatch add"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -159,9 +159,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.swatch_set"],
-            ffi: &["Engine.swatch_set"],
+            ffi: &["Engine.swatch_set", "Engine.color_edit_native"],
             cli: &["color swatch set"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -180,10 +180,10 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#854",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.swatch_remove"],
-            ffi: &["Engine.swatch_remove"],
+            session: &["Session.swatch_remove", "Session.swatch_replace"],
+            ffi: &["Engine.swatch_remove", "Engine.color_edit_native"],
             cli: &["color swatch remove"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -207,7 +207,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.color_profile_inspect"],
             ffi: &["Engine.color_profile_inspect"],
             cli: &["color profile show"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -246,7 +246,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.color_profile_convert",
             ],
             cli: &["color profile assign", "color profile convert"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -266,9 +266,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: PROFILE_TESTS,
         bindings: Bindings {
             session: &["Session.color_profile_assign"],
-            ffi: &["Engine.color_profile_assign"],
+            ffi: &["Engine.color_profile_assign", "Engine.color_edit_native"],
             cli: &["color profile assign"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
     Capability {
@@ -288,9 +288,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: PROFILE_TESTS,
         bindings: Bindings {
             session: &["Session.color_profile_convert"],
-            ffi: &["Engine.color_profile_convert"],
+            ffi: &["Engine.color_profile_convert", "Engine.color_edit_native"],
             cli: &["color profile convert"],
-            native: &[],
+            native: &["LayoutSwatches"],
         },
     },
 ];
