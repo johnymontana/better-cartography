@@ -430,6 +430,76 @@ AOI, CRS, sources or derived bytes bumps the version.
   exit demonstration reference this id.
 
 
+## M5 artwork and print tasks
+
+The App CI job runs 34 explicit-mock tasks with the production headless
+runner. These exercise the tool bridge and scoring. They do not qualify
+a local model or establish real-model success rates (#389).
+
+On a Mac, build the CLI and `CartoAgentRunner` and fetch the pinned Natural
+Earth data as in **Fast feedback** below. Run from the repository root.
+
+```sh
+python3 scripts/test-m5-evals.py --carto engine/target/debug/carto \
+  --runner app/build/Build/Products/Debug/carto-agent-runner
+```
+
+The script first runs `carto eval check`. Then it runs the selected suite
+twice with a fresh package per case. It prints the private results directory.
+The second run is expected to report zero passes. Each mock changes one
+real tool call according to `mocks/m5-wrong-states.json`. No prompt, approval
+or oracle changes between passes. Each wrong result must fail comparison
+zero with a state or verified tool discrepancy, at the intended terminal
+outcome. A launch failure, rejected call or absent receipt fails the controls.
+
+To run just the positive cases, start
+`python3 scripts/catalog-fixture-serve.py --port 8765 --rate 1000000` in
+another terminal. Stop it with Control-C afterwards. The automated script
+instead manages a private loopback port and serves only the pinned file.
+Use a literal task ID prefix after `--filter` to narrow the suite. The
+executable and provider remain explicit. Empty matches fail.
+
+```sh
+cd engine
+export CARTO_EVAL_MOCK_CATALOG_PORT=8765
+target/debug/carto eval run ../evals/tasks --filter m5- \
+  --runner ../app/build/Build/Products/Debug/carto-agent-runner \
+  --mock-config-dir ../evals/mocks
+```
+
+| Cases | Checks |
+| --- | --- |
+| 01–10 | Paper units, target identity, corners and path anchor positions, order and handles |
+| 11–17 | Editable text, tracking, area boxes, measured overflow before and after repair, font preview and replacement |
+| 18–24 | Map frame and inset scales, rotation, kilometre grid, scale bar, north arrow and legend |
+| 25–27 | Process percentages, spot tint and a trim-edge preflight warning repaired with bleed |
+| 28 | Approved acquisition and same-release refresh of seven local fixture rows with the title intact |
+| 29–30 | Actual PNG dimensions and the exact PDF/X-4 destination ICC bytes, including a different valid ICC as the negative control |
+| 31–34 | Clarification, unsupported atlas batch, an unapplied style proposal and a competing manual title edit |
+
+The `empty` and `countries` recipes establish the starting document. Manual
+turns place named objects via the normal engine invocation API. Only
+scripted arguments use `$page:Front` for a page ID or `$art:Main` for an
+artwork or linked frame ID. They must name one live object. A path such
+as `$output:front.pdf` names one file under the case directory. The
+approval must match the resolved page, path and format. The full agent
+still needs approval for the precise export and cannot use it to obtain
+network access. The interactive preview scope is unchanged.
+
+Only the mock provider reads `CARTO_EVAL_MOCK_CATALOG_PORT`. The fixture
+catalog points at 127.0.0.1. In case 28 `$plan` and `$plan-id` reuse a
+completed prompt's verified `fixture.places` preview. Acquisition and
+refresh each need an approval. The fixture remains pinned to one
+release, so this case covers preservation on refresh with unchanged data.
+
+The two small test profiles under `fixtures/press/` are synthetic RGB
+profiles generated with Little CMS 2, independent of installed press profiles.
+The press uses built-in sRGB, and the proof uses the same primaries with a
+1.8 gamma curve. Both are ICC v2.1 with a fixed 2000-01-01 date and output
+class `prtr`, following the engine's PDF/X fixture. The file check reads
+the writer's `/DestOutputProfile` stream. Full PDF/X conformance testing
+remains separate. See [ADR 0016](../docs/adr/0016-pdf-x-4-production-profile.md).
+
 ## Fast feedback: CI and owner runs
 
 #48 selects `regressions/fast-feedback/` separately from the default corpus.

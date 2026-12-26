@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.frame_grid.set"}}],
+    [{"tool": "page_frame_grid_set", "arguments": {"art_id": "$art:Main", "grids": [{"kind": {"type": "projected"}, "interval": {"value": 5000}}]}}],
+    [{"tool": "finish", "arguments": {"summary": "The requested changes are complete.", "outcome": "done"}}]
+  ]
+}

@@ -7,6 +7,7 @@ const TESTS: &[&str] = &[
     "freeze_preview_and_apply_through_the_registry",
     "freeze_is_editable_durable_and_one_undo_without_touching_source",
     "freeze_rejects_cancelled_stale_and_unavailable_copies",
+    "native_freeze_is_detached_cancellable_and_revision_bound",
 ];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -38,10 +39,15 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.freeze_prepare",
                 "Session.freeze_prepare_with_cancel",
+                "Session.capture_freeze",
             ],
-            ffi: &[],
+            ffi: &[
+                "Engine.art_freeze_capture",
+                "FreezeOperation.prepare",
+                "FreezeOperation.cancel",
+            ],
             cli: &["freeze prepare", "freeze cancel"],
-            native: &[],
+            native: &["FreezeArtworkModel.prepare"],
         },
     },
     Capability {
@@ -69,10 +75,14 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#905",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.freeze_apply", "Session.freeze_apply_with_cancel"],
-            ffi: &[],
+            session: &[
+                "Session.freeze_apply",
+                "Session.freeze_apply_with_cancel",
+                "Session.insert_freeze",
+            ],
+            ffi: &["Engine.art_freeze_apply"],
             cli: &["freeze apply"],
-            native: &[],
+            native: &["FreezeArtworkModel.apply"],
         },
     },
 ];

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.text.set_family"}}],
+    [{"tool": "art_text_set_family", "arguments": {"from_family": "Aventa Next", "to_family": "Helvetica", "page_id": "$page:Front", "preview": true}}],
+    [{"tool": "finish", "arguments": {"summary": "The requested changes are complete.", "outcome": "done"}}]
+  ]
+}

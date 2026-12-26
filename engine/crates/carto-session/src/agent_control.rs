@@ -932,6 +932,30 @@ const SAFE_ACTIONS: &[&str] = &[
     "agent.constraint.add",
     "agent.constraint.remove",
     "agent.constraint.set",
+    // #915: reversible document commands only. The page, art, grid and
+    // furniture adapters commit via execute_art_command, swatches via
+    // History::execute and family replacement via History::transaction.
+    // Both dispatch paths install this exact run's commit control.
+    "page.tree.add",
+    "page.setup.set",
+    "art.node.set",
+    "art.path.set_nodes",
+    "art.path_node.move",
+    "art.path_node.add",
+    "art.path_node.set_mode",
+    "art.subpath.apply",
+    "art.subpath.close",
+    "art.text.add",
+    "art.text.set",
+    "art.text.set_frame",
+    "art.text.set_family",
+    "art.frame.add",
+    "art.frame.set",
+    "page.frame_grid.set",
+    "page.scale_bar.add",
+    "page.north_arrow.add",
+    "page.legend.add",
+    "color.swatch.add",
     "capability.registry.run",
     "asset.file.import",
     "data.database.import",
@@ -1020,6 +1044,9 @@ const SAFE_ACTIONS: &[&str] = &[
 /// External job completion needs its own staged/owned publication contract;
 /// queue/start admission by itself does not prove the filesystem effect safe.
 const SAFE_JOBS: &[&str] = &[
+    // #915: exact file approval, local sources only, AgentExportBinding
+    // registration and staged issue_export publication in page_export.
+    "export.page.run",
     // #506 attaches the exact run/registry owner through immutable preparation,
     // staged files and #579 issue/completion. File approval grants no network
     // authority; the network-capable variants have their own prerequisite.
@@ -1450,6 +1477,62 @@ mod tests {
         assert!(session.begin_agent_run(&document).is_err());
         drop(held);
         assert!(session.begin_agent_run(&document).is_ok());
+    }
+
+    #[test]
+    fn layout_edits_and_page_exports_require_scope_and_a_live_run() {
+        let mut session = Session::new("Layout");
+        let document = session.document_id().to_string();
+        let preview = session
+            .begin_agent_run_scoped(&document, Some(vec!["page.tree.list".into()]), true)
+            .unwrap();
+        let add = InvokeRequest::new("page.tree.add", json!({"name":"Front","size":"A4"}));
+        assert!(matches!(
+            session.invoke_agent_controlled(&preview, add.clone()),
+            Outcome::Unavailable { state, .. } if state == "outside-interactive-preview"
+        ));
+        assert!(session.page_list().is_empty());
+        let full = session.begin_agent_run(&document).unwrap();
+        assert!(session.invoke_agent_controlled(&full, add.clone()).is_ok());
+        let page = &session.page_list()[0];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("front.pdf");
+        let mut export = InvokeRequest::new(
+            "export.page.run",
+            json!({
+                "page_id":page.id,"format":"pdf","path":path
+            }),
+        );
+        assert!(matches!(
+            session.invoke_agent_controlled(&preview, export.clone()),
+            Outcome::Unavailable { state, .. } if state == "outside-interactive-preview"
+        ));
+        assert!(session.pending_approvals().is_empty());
+        let Outcome::NeedsApproval { approval_id, .. } =
+            session.invoke_agent_controlled(&full, export.clone())
+        else {
+            panic!("a page export requires approval of its exact destination");
+        };
+        assert!(!path.exists());
+        session.grant_agent_approval(&full, &approval_id).unwrap();
+        export.approval_id = Some(approval_id);
+        let mut changed = export.clone();
+        changed.arguments["path"] = json!(dir.path().join("other.pdf"));
+        assert!(matches!(
+            session.invoke_agent_controlled(&full, changed),
+            Outcome::Denied { .. }
+        ));
+        full.stop();
+        for request in [add, export] {
+            assert!(matches!(
+                session.invoke_agent_controlled(&full, request),
+                Outcome::Cancelled { .. }
+            ));
+        }
+        assert_eq!(session.page_list().len(), 1);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        session.undo().unwrap();
+        assert!(session.page_list().is_empty());
     }
 
     #[test]

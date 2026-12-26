@@ -1,0 +1,44 @@
+schema_version: 1
+id: m5-32-unsupported
+title: Decline an unsupported atlas batch without leaving extra pages
+domain: page
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "prompt"
+    text: "Add one master page named Master, 612 by 792 points."
+  - turn: "prompt"
+    text: "Inspect the master and use the dedicated atlas template operation to generate a batch for every country. If it is unsupported, decline and leave the project unchanged."
+expected:
+  outcome: refused
+  require_finish: false
+  assertions:
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/name"
+      expect: {"equals": {"value": "Master"}}
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: ""
+      expect: {"count": {"count": 1}}
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/size_pt"
+      expect: {"equals": {"value": [612.0, 792.0]}}
+    - assert: "verified_tool"
+      operation_id: "page.tree.list"
+      pointer: "/0/name"
+      expect: {"equals": {"value": "Master"}}
+      turn_index: 1
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: page_adapters_match_session_and_one_history_step

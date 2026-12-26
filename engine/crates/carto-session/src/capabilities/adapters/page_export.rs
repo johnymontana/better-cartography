@@ -108,6 +108,19 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "outline_all and refuse apply only to PDF: a PNG and an SVG draw the glyphs".into(),
         ));
     }
+    // File approval grants no network authority. Apply the same conservative
+    // source check as a local map export before compiling any frame. Terrain
+    // workers additionally retain their rejecting local-only URL resolver.
+    if s.active_agent_run().is_some() {
+        let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
+        if crate::output::network_denial(s, "export.page.run", None, true, &control)?.is_some() {
+            return Ok(Reply::Outcome(Outcome::problem(
+                "/operation_id",
+                "network_authority_required",
+                "Agent page export requires local sources. No remote source was opened.",
+            )));
+        }
+    }
     let options = PageExportOptions {
         format,
         dpi: dpi.unwrap_or(if format == PageExportFormat::Pdf {
