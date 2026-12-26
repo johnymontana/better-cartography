@@ -15489,7 +15489,11 @@
           "Engine.page_scene",
           "Engine.render_page_into_texture",
           "Engine.page_proof_cube",
-          "Engine.page_separations"
+          "Engine.page_separations",
+          "NativeSeparations.plates",
+          "NativeSeparations.warnings",
+          "NativeSeparations.preview",
+          "NativePlateCanvas.render_into_texture"
         ],
         "cli": [],
         "native": [
