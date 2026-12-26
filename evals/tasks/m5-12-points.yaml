@@ -1,0 +1,47 @@
+schema_version: 1
+id: m5-12-points
+title: Increase the requested type size without changing the font family
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.text.add"
+    arguments: {"page_id": "$page:Front", "name": "Title", "at_pt": [60, 72], "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24}}
+  - turn: "prompt"
+    text: "Set Title to 36 pt and weight 600. Keep the words and font family."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 36.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/weight"
+      expect: {"equals": {"value": 600}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/family"
+      expect: {"equals": {"value": "Helvetica"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/content"
+      expect: {"equals": {"value": "Larkspur Range"}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_text_adapters_match_session_and_one_history_step

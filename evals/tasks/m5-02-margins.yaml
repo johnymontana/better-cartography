@@ -1,0 +1,40 @@
+schema_version: 1
+id: m5-02-margins
+title: Set distinct trim margins without resizing the sheet
+domain: page
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "prompt"
+    text: "Set the Front margins to 18, 24, 36 and 48 pt in top, right, bottom and left order. Add 9 pt of bleed. Keep the trim size."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/margins_pt"
+      expect: {"equals": {"value": [18.0, 24.0, 36.0, 48.0]}}
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/bleed_pt"
+      expect: {"equals": {"value": 9.0}}
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/size_pt"
+      expect: {"equals": {"value": [612.0, 792.0]}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: page_adapters_match_session_and_one_history_step
