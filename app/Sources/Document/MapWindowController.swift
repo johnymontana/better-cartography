@@ -546,6 +546,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas?.presentPlaceSearch()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(NSText.copy(_:)) { return clipboardModel?.canCopyArtwork == true }
+        if item.action == #selector(NSText.cut(_:)) { return clipboardModel?.canCutArtwork == true }
+        if item.action == #selector(NSText.paste(_:)) || item.action == #selector(pasteArtworkInPlace(_:)) {
+            return clipboardModel?.canPasteArtwork == true
+        }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
         if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && !isLayoutVisible && !isProcessingVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }

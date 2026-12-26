@@ -1,0 +1,1 @@
+- Copy or cut editable artwork between pages of the same open document. Paste offsets the selection 12 pt, and Paste in Place (⇧⌘V) keeps its position. Copy also supplies SVG and PNG to other apps (#908).
