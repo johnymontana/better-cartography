@@ -358,6 +358,12 @@ impl ArtPatch {
             stroke = Some(Stroke::new(current.paint().clone(), width));
         }
         next.appearance = appearance.with_stroke(stroke);
+        if node.graphic_style.is_some() && next.appearance != node.appearance {
+            return Err(ArtError::new(
+                ArtField::Fill,
+                "Detach the graphic style before changing this appearance.",
+            ));
+        }
         let not_for = |field: ArtField| {
             Err(ArtError::new(
                 field,
@@ -589,7 +595,7 @@ impl ArtPatch {
             }
             // A group has no geometry of its own (#855); its fill and stroke
             // are refused by its validation: its items carry their own.
-            ArtKind::Group { .. } => {
+            ArtKind::Group { .. } | ArtKind::SymbolInstance { .. } => {
                 for (given, field) in [
                     (self.size_pt.is_some(), ArtField::SizePt),
                     (self.corner_pt.is_some(), ArtField::CornerPt),
