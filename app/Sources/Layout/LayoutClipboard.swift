@@ -44,7 +44,7 @@ extension LayoutWorkspaceModel {
 
     var canPasteArtwork: Bool {
         clipboardReady && clipboardTask == nil && !document.isLocked
-            && NSPasteboard.general.availableType(from: [LayoutClipboard.artwork]) != nil
+            && NSPasteboard.general.availableType(from: [LayoutClipboard.artwork, LayoutClipboard.svg]) != nil
     }
 
     /// Capture the selection and clipboard generation before rendering. A
@@ -88,7 +88,7 @@ extension LayoutWorkspaceModel {
                     else { return false }
                     selectItems([])
                 }
-                if let warning = warnings.first { refuse("Copied with a rendering warning. " + warning) }
+                if let warning = warnings.first { refuse("Copied. " + warning) }
                 else { clearError() }
                 return true
             } catch {
@@ -101,14 +101,28 @@ extension LayoutWorkspaceModel {
     }
 
     @discardableResult
-    func pasteArtwork(inPlace: Bool, from board: NSPasteboard = .general) -> Bool {
+    func pasteArtwork(inPlace: Bool, from board: NSPasteboard = .general,
+                      review: @escaping @MainActor (LayoutSVGReport) -> Bool = { $0.review() }) -> Bool {
         guard clipboardReady, clipboardTask == nil, !document.isLocked, let origin = gestureOrigin() else { return false }
+        let generation = board.changeCount
+        // Never fall back to an approximation when editable data is
+        // present but stale or corrupt. External SVG needs explicit review.
+        if board.availableType(from: [LayoutClipboard.artwork]) == nil {
+            guard let svg = board.data(forType: LayoutClipboard.svg), svg.count <= 16 * 1024 * 1024,
+                  board.changeCount == generation else {
+                refuse("Copy editable artwork or an SVG of at most 16 MiB before pasting.")
+                return false
+            }
+            return reviewSVG(.clipboard(svg, inPlace: inPlace), origin: origin) { report in
+                board.changeCount == generation && review(report) && board.changeCount == generation
+            } != nil
+        }
         guard let data = board.data(forType: LayoutClipboard.artwork), data.count <= 16 * 1024 * 1024,
-              let payload = String(data: data, encoding: .utf8) else {
-            refuse("Copy editable artwork from this document before pasting.")
+              board.changeCount == generation, let payload = String(data: data, encoding: .utf8) else {
+            refuse("Copy the artwork again before pasting.")
             return false
         }
-        guard selectedPage?.id == origin.pageID else { return false }
+        guard clipboardReady, clipboardTask == nil, !document.isLocked, selectedPage?.id == origin.pageID else { return false }
         var pasted: [String] = []
         let changed = document.performScopedEngineEdit(inPlace ? "Paste in Place" : "Paste Artwork",
             expectedHistory: origin.history, onError: fail) { engine, admission in

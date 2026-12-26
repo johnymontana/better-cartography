@@ -54,6 +54,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.art_svg_preview",
                 "Engine.art_svg_prepare",
+                "Engine.art_svg_prepare_paste",
                 "PreparedSvgReview.report_json",
             ],
             cli: &["art import-svg"],
@@ -116,6 +117,7 @@ pub(super) const ROWS: &[Capability] = &[
             native: &[
                 "MapWindowController.importEditableSVG",
                 "LayoutWorkspaceModel.importSVG",
+                "LayoutWorkspaceModel.reviewSVG",
             ],
         },
     },

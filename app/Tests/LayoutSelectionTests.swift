@@ -444,6 +444,51 @@ struct LayoutSelectionTests {
         #expect(f.model.selection.bounds == source.bounds.offsetBy(dx: 12, dy: 12))
     }
 
+    @Test func externalSVGClipboardReviewsBeforePasteAndRejectsAlteredNativeData() async throws {
+        let f = try fixture("external-svg")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); f.document.close() }
+        let svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">
+              <rect width="60" height="20" fill="blue"/>
+              <image href="https://example.invalid/map" width="10" height="10"/>
+            </svg>
+            """
+        board.clearContents()
+        #expect(board.setData(Data(svg.utf8), forType: LayoutClipboard.svg))
+        let revision = f.document.engine.revision()
+        let started = f.model.pasteArtwork(inPlace: true, from: board) { report in
+            #expect(report.externalRefs.count == 1)
+            #expect(report.artNodes == 2)
+            return false
+        }
+        #expect(started)
+        let declined = await f.model.svgImportTask?.value
+        #expect(declined == false)
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.model.pageItems.isEmpty)
+
+        f.manager.beginUndoGrouping()
+        let pasteStarted = f.model.pasteArtwork(inPlace: false, from: board) { _ in true }
+        #expect(pasteStarted)
+        let accepted = await f.model.svgImportTask?.value
+        f.manager.endUndoGrouping()
+        #expect(accepted == true)
+        let group = try #require(f.model.selection.items.first)
+        #expect(group.kind == .group)
+        #expect(group.bounds.origin == CGPoint(x: 12, y: 12))
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.isEmpty)
+
+        #expect(LayoutClipboard.publish("{}", svgData: Data(svg.utf8), png: Data([0]), to: board))
+        let before = f.document.engine.revision()
+        let alteredPasteStarted = f.model.pasteArtwork(inPlace: true, from: board) { _ in true }
+        #expect(!alteredPasteStarted)
+        #expect(f.model.svgImportTask == nil)
+        #expect(f.document.engine.revision() == before)
+    }
+
     @Test func lockedOrFailedCutKeepsTheOriginalAndSuccessfulCutUndoesOnce() async throws {
         let f = try fixture("cut")
         let board = NSPasteboard.withUniqueName()

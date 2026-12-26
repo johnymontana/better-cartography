@@ -111,12 +111,20 @@ fn clipboard_rejects_stale_locked_foreign_and_damaged_input() {
     assert_eq!(s.project_json().unwrap(), before);
     let (mut other, _, page, _) = fixture();
     let before = other.project_json().unwrap();
+    assert!(other.art_clipboard_cut(&item.payload).is_err());
     assert!(
         other
-            .art_clipboard_paste(&page, &item.payload, true)
+            .art_clipboard_paste(&page, &format!("{} ", item.payload), true)
             .is_err()
     );
     assert_eq!(other.project_json().unwrap(), before);
+    assert_eq!(
+        other
+            .art_clipboard_paste(&page, &item.payload, true)
+            .unwrap()
+            .len(),
+        ids.len()
+    );
 }
 
 #[test]
@@ -201,4 +209,201 @@ fn clipboard_adapters_copy_and_paste_an_editable_selection() {
     s.undo().unwrap();
     assert_eq!(s.project.pages, before);
     assert_reads_every_argument(&mut s, "art.clipboard.apply", args);
+}
+
+fn image_spec() -> crate::ImageSpec {
+    serde_json::from_value(json!({"path":"","at_pt":[30.,40.],"width_pt":80.})).unwrap()
+}
+
+#[test]
+fn clipboard_transfers_a_symbol_with_embedded_pixels_and_reuses_the_assets_after_undo() {
+    use carto_core::art::ArtKind;
+    use carto_core::command::LibraryEdit;
+    use carto_data::placed_image::test_images::quadrants;
+
+    let (mut source, page, _, _) = fixture();
+    let (mut target, _, to, _) = fixture();
+    let bytes = quadrants("PNG", 8, 4, &[]);
+    let image = source
+        .add_image_bytes(&page, "cabin.png", bytes.clone(), image_spec())
+        .unwrap()
+        .node;
+    let instance = source
+        .art_library_apply(LibraryEdit::NewSymbol {
+            name: "Cabin".into(),
+            art_ids: vec![image.id],
+        })
+        .unwrap()
+        .selection[0];
+    let selected = [instance.to_string()];
+    let copy = source.art_clipboard_render(&selected, false).unwrap();
+    let mut data: super::ArtworkClipboard = serde_json::from_str(&copy.payload).unwrap();
+    assert_eq!(data.bundle.len(), 1);
+    assert_eq!(data.assets.len(), 1);
+    // Inspect permission alone cannot retrieve original image bytes.
+    let inspect = source.art_clipboard_inspect(&selected).unwrap();
+    assert!(inspect.bundle.is_empty());
+    source.take_change_events();
+    assert_inspect_matches(
+        &mut source,
+        "art.clipboard.get",
+        json!({"art_ids":selected}),
+        result_json(&inspect).unwrap(),
+    );
+    drop(source);
+
+    // Filename alone must never substitute unrelated pixels.
+    let old = quadrants("PNG", 8, 6, &[]);
+    target.assets.insert("cabin.png", old.clone()).unwrap();
+    let before = target.project.clone();
+    let assets = target.assets.clone();
+    let revision = target.revision();
+    let mut corrupt = data.clone();
+    *corrupt.bundle.values_mut().next().unwrap() = "AAAA".into();
+    assert!(
+        target
+            .art_clipboard_paste(&to, &serde_json::to_string(&corrupt).unwrap(), true)
+            .is_err()
+    );
+    assert!(super::transfer::stage(&target, &mut corrupt).is_err());
+    data.bundle.clear();
+    assert!(super::transfer::stage(&target, &mut data).is_err());
+    assert!(
+        target
+            .art_clipboard_paste(&to, &serde_json::to_string(&inspect).unwrap(), true)
+            .is_err()
+    );
+    assert_eq!(target.project, before);
+    assert_eq!(target.assets, assets);
+    assert!(target.take_change_events().is_empty());
+
+    let placed = target
+        .art_clipboard_paste(&to, &copy.payload, true)
+        .unwrap()[0];
+    assert_eq!(target.revision(), revision + 1);
+    assert_ne!(placed, instance);
+    assert_eq!(
+        target.project.art(placed).unwrap().page_bounds(),
+        image.page_bounds()
+    );
+    let symbol = &target.project.symbols[0];
+    let ArtKind::Image {
+        asset,
+        link,
+        px,
+        w,
+        h,
+        ..
+    } = &symbol.items[0].kind
+    else {
+        panic!()
+    };
+    assert!(link.is_none());
+    assert_eq!((*px, *w, *h), ([8, 4], 80., 40.));
+    assert_ne!(asset, "cabin.png");
+    assert_eq!(target.assets.get(asset).unwrap().bytes.as_ref(), bytes);
+    assert_eq!(target.assets.get("cabin.png").unwrap().bytes.as_ref(), old);
+    let embedded = asset.clone();
+    let after = target.project.clone();
+    target.undo().unwrap();
+    assert_eq!(target.project.pages, before.pages);
+    assert_eq!(target.project.symbols, before.symbols);
+    assert!(
+        target
+            .assets
+            .for_package(&target.project)
+            .get(&embedded)
+            .is_none()
+    );
+    target.redo().unwrap();
+    assert_eq!(target.project.pages, after.pages);
+    assert_eq!(target.project.symbols, after.symbols);
+    target
+        .art_clipboard_paste(&to, &copy.payload, false)
+        .unwrap();
+    assert_eq!(target.project.symbols.len(), 1);
+    assert_eq!(target.assets.iter().count(), 2);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("symbols.bcarto");
+    target.save_package(&path).unwrap();
+    let mut reopened = Session::open_package(&path).unwrap();
+    assert_eq!(
+        reopened.assets.get(&embedded).unwrap().bytes.as_ref(),
+        bytes
+    );
+    reopened
+        .art_library_apply(LibraryEdit::Detach { art_id: placed })
+        .unwrap();
+    let ArtKind::Group { children, .. } = &reopened.project.art(placed).unwrap().kind else {
+        panic!()
+    };
+    assert!(matches!(children[0].kind, ArtKind::Image { .. }));
+}
+
+#[test]
+fn clipboard_embeds_only_verified_permitted_links_and_does_not_grant_file_access() {
+    use crate::LinkedFile;
+    use carto_core::art::{ArtKind, image::ImagePortability};
+    use carto_data::placed_image::test_images::quadrants;
+    let (mut source, page, _, _) = fixture();
+    let (mut target, _, to, _) = fixture();
+    let document = source.document_id().to_string();
+    for policy in [
+        ImagePortability::Restricted,
+        ImagePortability::Unknown,
+        ImagePortability::Permitted,
+    ] {
+        let token = uuid::Uuid::new_v4();
+        let file =
+            LinkedFile::prepare(token, "hut.png".into(), quadrants("PNG", 8, 4, &[]), policy)
+                .unwrap();
+        let id = source
+            .add_linked_image(&document, source.revision(), &page, image_spec(), file)
+            .unwrap()
+            .node
+            .id;
+        let copy = source.art_clipboard_copy(&[id.to_string()]);
+        if policy != ImagePortability::Permitted {
+            assert!(copy.is_err());
+            continue;
+        }
+        let payload = serde_json::to_string(&copy.unwrap()).unwrap();
+        let placed = target.art_clipboard_paste(&to, &payload, true).unwrap()[0];
+        assert!(matches!(
+            target.project.art(placed).unwrap().kind,
+            ArtKind::Image { link: None, .. }
+        ));
+        assert!(target.image_links().links.is_empty());
+        assert!(target.assets.observed_link(&token).is_none());
+        source.assets.observe_link(token, Some("different".into()));
+        assert!(source.art_clipboard_copy(&[id.to_string()]).is_err());
+    }
+}
+
+#[test]
+fn clipboard_matches_referenced_cmyk_profiles_by_bytes_without_blocking_rgb() {
+    use carto_core::{
+        art::{Appearance, Paint},
+        color::ColorValue,
+        color_profile::ProfileRef,
+    };
+    let (mut source, _, _, ids) = fixture();
+    let (mut target, _, to, _) = fixture();
+    let press = "press.icc";
+    source.project.color.working_cmyk = Some(ProfileRef::Asset(press.into()));
+    source.assets.insert(press, vec![1, 2, 3]).unwrap();
+    let id = source.project.pages[0].items[0].id;
+    source.project.art_mut(id).unwrap().appearance =
+        Appearance::fill(Paint::from_value(ColorValue::cmyk(100., 30., 0., 0.)));
+    let cmyk = serde_json::to_string(&source.art_clipboard_copy(&ids[..1]).unwrap()).unwrap();
+    let rgb = serde_json::to_string(&source.art_clipboard_copy(&ids[1..2]).unwrap()).unwrap();
+    assert!(target.art_clipboard_paste(&to, &cmyk, true).is_err());
+    target.art_clipboard_paste(&to, &rgb, true).unwrap();
+    target.project.color = source.project.color.clone();
+    target.assets.insert(press, vec![1, 2, 4]).unwrap();
+    let before = target.project.clone();
+    assert!(target.art_clipboard_paste(&to, &cmyk, true).is_err());
+    assert_eq!(target.project, before);
+    target.assets.insert(press, vec![1, 2, 3]).unwrap();
+    target.art_clipboard_paste(&to, &cmyk, true).unwrap();
 }
