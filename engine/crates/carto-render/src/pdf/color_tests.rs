@@ -979,6 +979,7 @@ fn ghostscript_tiffsep_writes_process_and_reflex_blue_plates() {
     for (plate, (data, _, _)) in preview.plates.iter().zip(planes.iter().chain([&spot])) {
         let mean =
             data.iter().map(|v| u64::from(*v)).sum::<u64>() as f64 / (255.0 * data.len() as f64);
+        eprintln!("\nCoverage {}: preview {:.6} reference {:.6}", plate.name, plate.coverage, mean);
         assert!(
             (plate.coverage - mean).abs() <= 0.01,
             "{}: {} vs {mean}",
