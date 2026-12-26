@@ -49,6 +49,48 @@ struct LayoutSelectionTests {
         return try body()
     }
 
+    @Test func globalSpotTitleUpdatesOnceAndRejectsAnOutdatedEdit() throws {
+        let f = try fixture("swatches")
+        let engine = f.document.engine
+        let spec = #"{"name":"Title","at_pt":[40,60],"content":"Larkspur Range","font":{"family":"Helvetica","size_pt":24}}"#
+        var id: String?
+        step(f) {
+            #expect(f.document.performEngineEdit("Add Title") { engine in
+                let record = try engine.artAddText(pageId: f.page.id, specJson: spec)
+                let root = try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any]
+                id = (root?["node"] as? [String: Any])?["id"] as? String
+                return true
+            })
+        }
+        let title = try #require(id)
+        f.model.setSelection([title])
+        let sheet = LayoutColorModel(layout: f.model)
+        sheet.select(nil)
+        sheet.name = "Reflex Blue"
+        sheet.ink.mode = "Spot"
+        sheet.ink.hex = "#001489"
+        step(f) { sheet.save() }
+        let blue = try #require(sheet.current)
+        #expect(blue.global && engine.swatchList().contains(blue.id))
+        step(f) { sheet.apply() }
+        #expect(sheet.error == nil)
+        #expect(sheet.linked == ["Title"])
+        let before = try engine.artAppearanceGet(artId: title)
+        #expect(before.contains(blue.id))
+        sheet.ink.hex = "#190d76"
+        step(f) { sheet.save() }
+        #expect(try engine.artAppearanceGet(artId: title).lowercased().contains("#190d76"))
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(try engine.artAppearanceGet(artId: title) == before)
+        sheet.name = "Old review"
+        let revision = engine.revision()
+        step(f) { sheet.save() }
+        #expect(sheet.error != nil)
+        #expect(engine.revision() == revision)
+        #expect(!engine.swatchList().contains("Old review"))
+    }
+
     /// A named rectangle at `at` (page points), `size` points large.
     @discardableResult
     private func rect(_ f: Fixture, _ name: String, at: [Double], size: [Double]) throws -> String {
