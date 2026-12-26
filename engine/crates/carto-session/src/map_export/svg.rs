@@ -43,11 +43,14 @@ impl MapExportJob {
                 prefix: format!("{}-image-", staged.generation()),
             };
         }
-        // Definitions, IDs and temporary XML copies have a separate retained
-        // allowance; per-image PNG/base64 scratch is leased at encoding time.
-        let _xml_memory = control.reserve_bytes(128 << 20)?;
+        // Back XML growth before allocation, as for scene-unit SVG. Keep the
+        // twofold grant through header/body publication even after the stream
+        // drops. Per-image PNG/base64 scratch still has a separate lease.
         let xml_admission = std::sync::Arc::new(
-            carto_render::export_admission::ExportSceneAdmission::new(control.clone(), 64 << 20),
+            carto_render::export_admission::ExportSceneAdmission::with_retained_memory(
+                control.clone(),
+                64 << 20,
+            )?,
         );
         let mut worker = ExportStrips::new(self, 8, None)?;
         let scene = std::mem::take(&mut worker.scene);
@@ -88,7 +91,7 @@ impl MapExportJob {
                 image: &mut image_sink,
                 terrain: &mut fragments,
                 check: &mut check,
-                admission: xml_admission,
+                admission: xml_admission.clone(),
                 control: control.clone(),
             },
         )?;
