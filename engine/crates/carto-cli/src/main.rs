@@ -41,6 +41,7 @@ mod art_path_edit;
 mod art_effect;
 // Editable SVG import with a compatibility report (#907).
 mod art_svg;
+mod freeze;
 // Offset path and outline stroke (#889).
 mod art_offset;
 mod capability;
@@ -380,6 +381,11 @@ enum Command {
     Art {
         #[command(subcommand)]
         action: art::ArtAction,
+    },
+    /// Prepare, apply or cancel a snapshot of live layers as editable page art.
+    Freeze {
+        #[command(subcommand)]
+        action: freeze::Action,
     },
     /// Tagged colour (#854): `carto color swatch add|list|set|remove`, the
     /// document's sRGB, CMYK and spot-ink swatches; `carto color profile
@@ -2443,6 +2449,7 @@ fn main() -> Result<()> {
         Command::Catalog { action } => catalog::run(action, events)?,
         Command::Page { action } => page::run(action, events)?,
         Command::Art { action } => art::run(action, events)?,
+        Command::Freeze { action } => freeze::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
         Command::Visibility { action } => visibility::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,

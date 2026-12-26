@@ -182,6 +182,19 @@ impl Assets {
         Some(name)
     }
 
+    /// Stage a snapshot image. As with an explicitly embedded link, only a
+    /// reference in the committed tree publishes it to the saved package.
+    pub fn stage_snapshot(&mut self, name: &str, bytes: Vec<u8>) -> Result<String, AssetError> {
+        if let Some(existing) = self.find_identical_where(&bytes, |name| Asset::kind(name) == "png")
+        {
+            return Ok(existing.to_owned());
+        }
+        let name = self.free_name(name);
+        self.insert(&name, bytes)?;
+        Arc::make_mut(&mut self.promoted).insert(name.clone());
+        Ok(name)
+    }
+
     /// Before writing, drop all transient pixels and retired explicit embeds.
     /// Retain their names so an atomic resave cannot recover them from its old package.
     pub fn for_package(&self, project: &crate::Project) -> Self {

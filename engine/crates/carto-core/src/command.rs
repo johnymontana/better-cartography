@@ -3672,7 +3672,7 @@ mod art_appearance;
 pub use art_appearance::SetArtAppearance;
 // Groups of page artwork (#855): group, ungroup and move into or out of one.
 mod art_group;
-pub use art_group::{GroupArt, ReparentArt, UngroupArt};
+pub use art_group::{FreezeArt, GroupArt, ReparentArt, UngroupArt};
 mod art_clipboard;
 pub use art_clipboard::PasteArtwork;
 // Per-frame layer overrides (#859): one layer's visibility and labels in

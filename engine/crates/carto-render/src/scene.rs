@@ -552,13 +552,7 @@ fn build_admitted_scene(
     legacy_tiles: bool,
 ) -> Result<DisplayList, RenderError> {
     vp.validate()?;
-    if options.turn.is_some() {
-        // Map frames build through `build_scene_with`; this path never
-        // turns, and says so rather than drawing a turned frame upright.
-        return Err(RenderError::Build(
-            "an admitted export scene cannot be turned in a map frame".into(),
-        ));
-    }
+    let turn = options.turn.as_ref();
     let mut fragments = HashMap::new();
     let mut assets = export_assets::ExportAssets::default();
     for layer in drawn_layers(project, vp) {
@@ -592,7 +586,7 @@ fn build_admitted_scene(
                     layer.name
                 )));
             }
-            _ => build_fragment_admitted(
+            _ => build_fragment_turned(
                 db.ok_or_else(|| {
                     RenderError::Build(
                         "vector export requires the captured project database".into(),
@@ -605,6 +599,8 @@ fn build_admitted_scene(
                 &options.assets,
                 options.package_dir.as_deref(),
                 Some((&admission, &mut assets)),
+                TileMode::Blocking(None),
+                turn.map(|t| -t.view_deg),
             )?,
         };
         admission.charge(1024, "layer fragment metadata")?;
@@ -632,21 +628,18 @@ fn build_admitted_scene(
             root.push(Item::Group(group));
         }
     }
+    let mut placed = None;
     if options.labels
-        && let Some(group) = labels.finish_export(&root, vp, &mut warnings)?
+        && let Some(group) = labels.finish_export(&root, vp, turn, &mut warnings)?
     {
-        let placed = if layers_use_knockouts(&project.layers) {
-            // Only layer metadata and small wrappers move. The placed glyphs,
-            // leaders and geometry retain their admitted backing allocations.
+        placed = if layers_use_knockouts(&project.layers) {
             admission.charge(group.items.len() as u64 * 2048, "knockout label groups")?;
-            place_labels_before_knockouts(&mut root, group, None)
+            place_labels_before_knockouts(&mut root, group, turn)
         } else {
             Some(group)
         };
-        if let Some(above) = placed {
-            root.push(Item::Group(above));
-        }
     }
+    finish_map(&mut root, turn, placed);
     Ok(DisplayList { root, warnings })
 }
 
@@ -732,6 +725,13 @@ pub(crate) fn assemble(
             Some(group)
         }
     });
+    finish_map(&mut root, turn, placed);
+    DisplayList { root, warnings }
+}
+
+// Both admitted Final output and canvas place text in box space and
+// turn only the underlying map.
+fn finish_map(root: &mut Group, turn: Option<&SceneTurn>, placed: Option<Group>) {
     if let Some(turn) = turn {
         let layers = std::mem::take(&mut root.items);
         root.push(Item::Group(Group {
@@ -744,7 +744,6 @@ pub(crate) fn assemble(
     if let Some(g) = placed {
         root.push(Item::Group(g));
     }
-    DisplayList { root, warnings }
 }
 
 // Check style metadata first so a normal map's label pass never has to

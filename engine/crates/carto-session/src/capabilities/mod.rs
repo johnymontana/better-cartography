@@ -60,6 +60,7 @@ mod art_path;
 mod art_path_edit;
 mod art_select;
 // Editable SVG import with a compatibility report (#907).
+mod art_freeze;
 mod art_svg;
 mod art_text;
 // Paragraph and character styles (#867).
@@ -629,6 +630,7 @@ pub fn manifest() -> &'static [Capability] {
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,
+            art_freeze::ROWS,
             page_frame_grid::ROWS,
             art_path_edit::ROWS,
             art_offset::ROWS,
@@ -1037,7 +1039,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 16] {
+pub fn files() -> [(&'static str, String); 17] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1085,6 +1087,10 @@ pub fn files() -> [(&'static str, String); 16] {
         (
             "art-select.schema.json",
             crate::art_select::schema_file_contents(),
+        ),
+        (
+            "art-freeze.schema.json",
+            crate::freeze::schema_file_contents(),
         ),
         // SVG import's spec, report and result (#907).
         (

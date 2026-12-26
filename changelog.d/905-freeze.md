@@ -1,0 +1,1 @@
+- Freeze imported vector layers or managed imagery into editable artwork with `carto freeze prepare`, then review the report and choose `apply` or `cancel`. The copy follows its frame when moved, keeps source credits and remains independent of later map changes. Hiding the originals in that frame is optional and shares the same undo step (#905).
