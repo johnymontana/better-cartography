@@ -461,7 +461,8 @@ struct LayoutSelectionTests {
         #expect(f.model.pageItems.isEmpty)
 
         f.manager.beginUndoGrouping()
-        #expect(f.model.pasteArtwork(inPlace: false, from: board, review: { _ in true }))
+        let pasteStarted = f.model.pasteArtwork(inPlace: false, from: board) { _ in true }
+        #expect(pasteStarted)
         let accepted = await f.model.svgImportTask?.value
         f.manager.endUndoGrouping()
         #expect(accepted == true)
@@ -474,7 +475,8 @@ struct LayoutSelectionTests {
 
         #expect(LayoutClipboard.publish("{}", svgData: Data(svg.utf8), png: Data([0]), to: board))
         let before = f.document.engine.revision()
-        #expect(!f.model.pasteArtwork(inPlace: true, from: board, review: { _ in true }))
+        let alteredPasteStarted = f.model.pasteArtwork(inPlace: true, from: board) { _ in true }
+        #expect(!alteredPasteStarted)
         #expect(f.model.svgImportTask == nil)
         #expect(f.document.engine.revision() == before)
     }
