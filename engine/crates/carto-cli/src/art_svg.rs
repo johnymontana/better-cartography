@@ -1,4 +1,4 @@
-//! `carto art import-svg` (#907): import an SVG file's paths and groups
+//! `carto art import-svg` (#907, #909) imports editable SVG artwork and assets
 //! onto a package's page as one group, one undo step, through
 //! `Session::import_svg`, and print the compatibility report: what was
 //! imported as it draws, what was simplified or left out, and the
@@ -149,15 +149,15 @@ mod tests {
             tag: "text".into(),
             svg_id: Some("title".into()),
             line: Some(9),
-            status: SvgStatus::Skipped,
-            code: "text".into(),
-            message: "text is not imported as editable text yet".into(),
-            owner: Some("#909".into()),
+            status: SvgStatus::Partial,
+            code: "path_style".into(),
+            message: "path text uses the first span's style".into(),
+            owner: Some("#731".into()),
             converted_from: None,
         };
         assert_eq!(
             entry_line(&e),
-            "  skipped text <text> #title line 9: text is not imported as editable text yet (#909)"
+            "  partial path_style <text> #title line 9: path text uses the first span's style (#731)"
         );
     }
 }

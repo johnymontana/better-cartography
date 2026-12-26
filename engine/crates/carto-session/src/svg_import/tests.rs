@@ -372,9 +372,9 @@ fn malformed_oversized_and_expanding_files_are_refused_without_a_change() {
         ),
         (
             "nothing to import",
-            br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>Hi</text></svg>"#
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>Hi</script></svg>"#
                 .to_vec(),
-            "unsupported", "no path or group",
+            "unsupported", "no artwork",
         ),
     ];
     for (what, bytes, code, needle) in cases {
@@ -496,19 +496,19 @@ fn external_references_are_reported_and_never_read() {
     ] {
         assert!(hrefs.contains(&expected), "{expected:?} not in {hrefs:?}");
     }
-    // The images are not imported (#909); the path is, unfilled.
+    // Linked images are never read. Only the path is imported.
     let images: Vec<_> = report
         .unsupported
         .iter()
         .filter(|e| e.code == "image")
         .collect();
     assert_eq!(images.len(), 2);
-    assert!(images.iter().all(|e| e.owner.as_deref() == Some("#909")));
+    assert!(images.iter().all(|e| e.message.contains("unresolved")));
     assert_eq!(report.art_nodes, 2);
 }
 
 #[test]
-fn filters_are_listed_by_primitive_and_scripts_foreign_content_and_text_skipped() {
+fn filters_and_active_content_are_reported_but_text_stays_editable() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
   <defs>
     <filter id="soft"><feGaussianBlur stdDeviation="2"/><feOffset dx="1" dy="1"/></filter>
@@ -531,7 +531,6 @@ fn filters_are_listed_by_primitive_and_scripts_foreign_content_and_text_skipped(
     for expected in [
         ("script", "script", SvgStatus::Skipped),
         ("foreignObject", "foreign_object", SvgStatus::Skipped),
-        ("text", "text", SvgStatus::Skipped),
         ("path", "event_handler", SvgStatus::Skipped),
         ("filter", "filter", SvgStatus::Skipped),
     ] {
@@ -548,12 +547,8 @@ fn filters_are_listed_by_primitive_and_scripts_foreign_content_and_text_skipped(
         "{}",
         filter.message
     );
-    let text = report
-        .unsupported
-        .iter()
-        .find(|e| e.code == "text")
-        .unwrap();
-    assert_eq!(text.owner.as_deref(), Some("#909"));
+    let text = report.supported.iter().find(|e| e.code == "text").unwrap();
+    assert_eq!(text.svg_id.as_deref(), Some("title"));
     // The filtered group is imported unfiltered and says so.
     let group = report
         .supported
@@ -571,16 +566,11 @@ fn filters_are_listed_by_primitive_and_scripts_foreign_content_and_text_skipped(
     assert_eq!(path.svg_id.as_deref(), Some("blurred"));
     assert_eq!(path.status, SvgStatus::Partial);
     assert!(path.message.contains("feGaussianBlur"), "{}", path.message);
-    // Text never becomes a path, even where fonts could flatten it: the
-    // import, the shadowed group, its rectangle and the clickable path.
-    assert_eq!(report.art_nodes, 4);
-    let names: Vec<String> = s
-        .art_list(Some(&page))
-        .unwrap()
-        .into_iter()
-        .map(|r| r.node.name)
-        .collect();
-    assert!(!names.iter().any(|n| n == "title"), "{names:?}");
+    assert_eq!(report.art_nodes, 5);
+    let records = s.art_list(Some(&page)).unwrap();
+    assert!(
+        matches!(&record_named(&records, "title").node.kind, ArtKind::Text { content, .. } if content == "Title")
+    );
 }
 
 #[test]
@@ -615,7 +605,7 @@ fn gradients_draw_in_their_average_colour_and_are_partial() {
 }
 
 #[test]
-fn a_one_shape_clip_path_makes_a_clipping_group_and_others_are_reported() {
+fn a_single_shape_clips_and_multiple_shapes_form_an_editable_union() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
   <clipPath id="round"><circle cx="50" cy="50" r="40"/></clipPath>
   <clipPath id="two"><rect width="10" height="10"/><rect x="20" width="10" height="10"/></clipPath>
@@ -649,12 +639,23 @@ fn a_one_shape_clip_path_makes_a_clipping_group_and_others_are_reported() {
     assert_eq!(entry.code, "clipping_group");
     let two = result
         .report
-        .unsupported
+        .supported
         .iter()
         .find(|e| e.code == "clip_path")
         .unwrap();
     assert_eq!(two.svg_id.as_deref(), Some("two"));
-    assert_eq!(two.owner.as_deref(), Some("#909"));
+    let twice = record_named(&records, "twice");
+    let ArtKind::Group {
+        children,
+        mask: Some(mask),
+        ..
+    } = &twice.node.kind
+    else {
+        panic!("missing mask")
+    };
+    assert_eq!(mask.kind, carto_core::art::MaskKind::Alpha);
+    assert!(children.iter().any(|n| n.id == mask.by
+        && matches!(&n.kind, ArtKind::Group {children,..} if children.len() == 2)));
 }
 
 #[test]
@@ -671,6 +672,233 @@ fn the_preview_reports_without_inserting() {
     let read = s.svg_import_preview(file.to_str().unwrap()).unwrap();
     assert_eq!(read, report);
     assert_eq!(s.project_json().unwrap(), before);
+}
+
+const POSTER: &[u8] = include_bytes!("fixtures/poster.svg");
+
+#[test]
+fn spans_keep_utf8_positions_and_report_substitution_and_mixed_path_styles() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160">
+      <defs><path id="road" d="M0 110H280"/></defs>
+      <text id="title" x="10" y="30" font-family="CartoMissingFamily" font-size="20">Café <tspan font-family="Helvetica" fill="#0093aa" font-weight="700" font-style="italic">Lake</tspan></text>
+      <text id="stream" font-family="Helvetica" font-size="14"><textPath href="#road" startOffset="8">Birch <tspan font-weight="700">Creek</tspan></textPath></text>
+    </svg>"##;
+    let (mut s, page) = session();
+    let result = import(&mut s, &page, svg);
+    let records = s.art_list(Some(&page)).unwrap();
+    let ArtKind::Text {
+        content,
+        font,
+        anchor,
+        runs,
+        ..
+    } = &record_named(&records, "title").node.kind
+    else {
+        panic!("missing editable title")
+    };
+    assert_eq!(content, "Café Lake");
+    assert_eq!(font.family, "CartoMissingFamily");
+    assert_eq!(*anchor, [10., 30.]);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].range, [6, 10]);
+    assert_eq!(runs[0].props.font.as_deref(), Some("Helvetica"));
+    assert_eq!(runs[0].props.weight, Some(700));
+    assert_eq!(runs[0].props.italic, Some(true));
+    assert_eq!(runs[0].props.fill, Some(Color::rgb(0, 147, 170).into()));
+    assert!(
+        result
+            .report
+            .unsupported
+            .iter()
+            .any(|e| e.code == "missing_font" && e.message.contains("CartoMissingFamily"))
+    );
+    assert!(
+        result
+            .report
+            .unsupported
+            .iter()
+            .any(|e| e.svg_id.as_deref() == Some("stream") && e.message.contains("Mixed runs"))
+    );
+}
+
+fn poster_semantics(s: &Session, page: &str) {
+    use carto_core::art::{MaskKind, TextFrame};
+    let records = s.art_list(Some(page)).unwrap();
+    let mut title = false;
+    let mut path_text = false;
+    let mut masks = Vec::new();
+    let mut patterns = 0;
+    let mut images = 0;
+    for record in &records {
+        let node = &record.node;
+        match &node.kind {
+            ArtKind::Text {
+                content,
+                font,
+                frame: TextFrame::Point,
+                ..
+            } if content == "Lake Atlas" => {
+                assert_eq!(font.family, "Helvetica");
+                assert!((font.size_pt - 18.).abs() < 0.01);
+                title = true;
+            }
+            ArtKind::Text {
+                content,
+                frame: TextFrame::OnPath { path, offset },
+                ..
+            } if content == "Birch Creek" => {
+                assert!((*offset - 8.).abs() < 0.01);
+                assert!(
+                    records
+                        .iter()
+                        .any(|r| r.node.id == *path && matches!(r.node.kind, ArtKind::Path { .. }))
+                );
+                path_text = true;
+            }
+            ArtKind::Group {
+                mask: Some(mask),
+                children,
+                ..
+            } => {
+                assert!(children.iter().any(|n| n.id == mask.by));
+                masks.push(mask.kind);
+            }
+            ArtKind::Image {
+                asset,
+                sha256,
+                link,
+                ..
+            } => {
+                assert!(link.is_none());
+                assert_eq!(&sha256_hex(&s.asset_data(asset).unwrap()), sha256);
+                images += 1;
+            }
+            _ => {}
+        }
+        for pattern in node.appearance.paints().filter_map(|p| p.pattern()) {
+            assert!(s.asset_data(&pattern.asset).is_ok());
+            assert!((pattern.scale - 1.).abs() < 0.01);
+            patterns += 1;
+        }
+    }
+    assert!(title && path_text, "editable point and path text");
+    assert_eq!(masks, [MaskKind::Luminance, MaskKind::Alpha]);
+    assert_eq!((patterns, images), (1, 1));
+}
+
+#[test]
+fn poster_survives_svg_export_and_reimport_as_editable_artwork() {
+    let (mut s, page) = session();
+    let result = s
+        .import_svg_bytes(&page, "poster.svg", POSTER, spec([0., 0.]))
+        .unwrap();
+    assert!(
+        result.report.unsupported.is_empty(),
+        "{:?}",
+        result.report.unsupported
+    );
+    poster_semantics(&s, &page);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("poster.svg");
+    let options = PageExportOptions {
+        format: PageExportFormat::Svg,
+        svg_unit: SvgUnit::Pt,
+        ..PageExportOptions::default()
+    };
+    s.export_page(&page, &file, &options, JobRequest::default(), &mut |_| true)
+        .unwrap();
+    let (mut destination, target) = session();
+    let bytes = std::fs::read(file).unwrap();
+    let result = destination
+        .import_svg_bytes(&target, "self.svg", &bytes, spec([0., 0.]))
+        .unwrap();
+    assert!(result.report.external_refs.is_empty());
+    poster_semantics(&destination, &target);
+}
+
+#[test]
+fn preview_refusal_save_undo_and_redo_keep_asset_ownership_atomic() {
+    let (mut s, page) = session();
+    let prepared = PreparedSvg::from_bytes("poster.svg", POSTER, &spec([0., 0.])).unwrap();
+    assert_eq!(prepared.assets.len(), 2);
+    assert!(s.list_assets().is_empty());
+    let tile = prepared
+        .assets
+        .keys()
+        .find(|name| name.ends_with(".svg"))
+        .unwrap()
+        .clone();
+    let before = s.project_json().unwrap();
+    let mut invalid = prepared.clone();
+    invalid.node.transform[3] = 0.; // Singular transform fails after asset staging.
+    assert!(s.insert_svg(&page, invalid).is_err());
+    assert!(s.list_assets().is_empty());
+    assert_eq!(s.project_json().unwrap(), before);
+    // A package collision appeared after preview. Never replace its bytes.
+    s.set_assets(vec![(tile.clone(), b"original".to_vec())])
+        .unwrap();
+    s.insert_svg(&page, prepared).unwrap();
+    assert_eq!(s.asset_data(&tile).unwrap(), b"original");
+    assert_eq!(s.assets.for_package(&s.project).len(), 3);
+    poster_semantics(&s, &page);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("poster.bcarto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    poster_semantics(&reopened, &page);
+    s.undo().unwrap();
+    assert!(s.art_list(None).unwrap().is_empty());
+    assert_eq!(s.assets.for_package(&s.project).len(), 1);
+    s.save_package(&package).unwrap();
+    let undone = Session::open_package(&package).unwrap();
+    assert_eq!(undone.list_assets().len(), 1);
+    assert_eq!(undone.asset_data(&tile).unwrap(), b"original");
+    s.redo().unwrap();
+    poster_semantics(&s, &page);
+    // A nearly full package must reject both staged assets together.
+    let (mut full, page) = session();
+    full.set_assets(vec![(
+        "full.bin".into(),
+        vec![0; crate::package_io::MAX_SMALL_ASSETS as usize],
+    )])
+    .unwrap();
+    let before = full.project_json().unwrap();
+    assert!(
+        full.import_svg_bytes(&page, "poster.svg", POSTER, spec([0., 0.]))
+            .is_err()
+    );
+    assert_eq!(full.list_assets().len(), 1);
+    assert_eq!(full.project_json().unwrap(), before);
+}
+
+#[test]
+fn foreign_image_payloads_are_inert_and_repeated_text_is_bounded() {
+    let (s, _) = session();
+    let input = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+        <image href="data:image/svg+xml,%3Csvg%3E%3Cscript%3Ebad%3C/script%3E%3C/svg%3E" width="1" height="1"/>
+        <image href="data:image/png;base64,AAAA" width="10" height="10"/>
+        <image href="file:///tmp/never-read.jpg" width="1" height="1"/>
+    </svg>"#;
+    let report = s.svg_import_preview_bytes("foreign.svg", input).unwrap();
+    assert_eq!(report.art_nodes, 1);
+    assert_eq!(
+        report
+            .unsupported
+            .iter()
+            .filter(|e| e.code == "image")
+            .count(),
+        3
+    );
+    assert_eq!(report.external_refs.len(), 1);
+    let repeated = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><text id="txt">{}</text></defs>{}</svg>"##,
+        "hello ".repeat(1000),
+        r##"<use href="#txt"/>"##.repeat(100)
+    );
+    assert_eq!(
+        refusal(s.svg_import_preview_bytes("repeat.svg", repeated.as_bytes())).1,
+        "range"
+    );
 }
 
 /// The page transform of every node on a page, by id.

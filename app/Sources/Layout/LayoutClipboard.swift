@@ -26,11 +26,13 @@ enum LayoutClipboard {
 }
 
 extension LayoutWorkspaceModel {
-    private var clipboardReady: Bool {
+    var artworkInsertionReady: Bool {
         selectedPage != nil && drag == nil && nodeDrag == nil && guideDrag == nil
             && penDraft == nil && textDraft == nil && !typographyDraftPending
             && crop == nil && frameContents == nil && frameAnchorEditor == nil && artworkDialog == nil
     }
+
+    private var clipboardReady: Bool { artworkInsertionReady && svgImportTask == nil }
 
     var canCopyArtwork: Bool {
         clipboardReady && clipboardTask == nil && !selection.isEmpty
