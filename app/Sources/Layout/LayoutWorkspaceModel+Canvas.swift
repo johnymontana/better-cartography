@@ -16,7 +16,8 @@ extension LayoutWorkspaceModel {
         // draws map layers, and a legend resolves the current layer styles.
         let usesMap = pageItems.contains { $0.kind == .frame || $0.kind == .legend }
         return LayoutPageDrawRequest(page: page, pasteboard: pasteboard, generation: document.state.pageGeneration,
-                                     mapGeneration: usesMap ? document.state.refreshGeneration : nil)
+                                     mapGeneration: usesMap ? document.state.refreshGeneration : nil,
+                                     proof: document.proof.cube)
     }
 
     /// What the canvas draws of the selected page. The accessibility summary

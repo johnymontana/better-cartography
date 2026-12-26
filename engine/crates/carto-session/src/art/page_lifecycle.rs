@@ -128,7 +128,7 @@ impl Session {
         })
     }
 
-    fn frame_scope_commands(
+    pub(super) fn frame_scope_commands(
         &self,
         targets: &BTreeMap<ArtId, Option<ArtId>>,
         duplicate: bool,
