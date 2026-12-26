@@ -93,8 +93,11 @@ struct LayoutPenToolTests {
         step(f) { #expect(model.editShape(circle.id, fields: ["size_pt": [mm40, 80.0]], origin: before)) }
         let origin = try #require(model.gestureOrigin())
         #expect(origin.revision == before.revision + 1)
-        step(f) { #expect(!model.expandShape(circle.id, origin: before)) }
+        // A stale gesture must register no Undo. An empty group would itself
+        // take a place in UndoManager's stack and mask the preceding edit.
+        #expect(!model.expandShape(circle.id, origin: before))
         #expect(f.document.engine.revision() == origin.revision)
+        #expect(f.manager.undoActionName == "Edit Shape")
         step(f) { #expect(model.expandShape(circle.id, origin: origin)) }
         #expect(model.tool == .anchor)
         #expect(model.anchorPath?.artID == circle.id)
@@ -102,12 +105,21 @@ struct LayoutPenToolTests {
         model.selectNodes([1])
         step(f) { #expect(model.commitNodeCoordinate("100pt", vertical: true)) }
         f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(model.pageItems.first?.kind == .path)
         f.manager.undo()
+        f.document.consumeNativeHistory()
         let restored = try #require(model.pageItems.first)
         #expect(restored.kind == .ellipse)
         #expect(abs(restored.bounds.width - mm40) < 0.01)
         f.manager.undo()
+        f.document.consumeNativeHistory()
+        let original = try #require(model.pageItems.first)
+        #expect(original.kind == .ellipse)
+        #expect(abs(original.bounds.width - 80) < 0.01)
         f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(model.selectedPage?.id == f.page.id)
         #expect(model.pageItems.isEmpty)
     }
 
