@@ -7,6 +7,8 @@ the same definitions the engine uses:
 | File | Describes |
 |------|-----------|
 | `art-freeze.schema.json` | A freeze request, review report and result for [freezing a live layer](../docs/freeze-to-art.md) (#905) |
+| `art-library.schema.json` | Document symbol definitions, instance placement, graphic style commands and affected pages (#890) |
+| `ArtGradientStop.swatch` | Optional global sRGB swatch ID. Version 19 is required only while a stop follows a swatch. Its saved color must match the swatch. Unlinked stops retain their previous reader requirements (#880). |
 | `project.schema.json` | `project.json` in a `.bcarto` package |
 | `style.schema.json` | a vector layer's style, as `carto style get|set` reads and writes it |
 | `preset.schema.json` | a style preset file, `engine/crates/carto-core/assets/presets/*.json` |

@@ -11,10 +11,16 @@ struct LayoutPageInspector: View {
     @Bindable var model: LayoutWorkspaceModel
     /// Edit each margin on its own; otherwise one value sets all four.
     @State private var separateMargins = false
+    @State private var showingSwatches = false
 
     var body: some View {
         Form {
-            if let page = model.selectedPage {
+            if model.showSymbolLibrary {
+                LayoutSymbolLibrary(model: model)
+            } else if let page = model.selectedPage {
+                Button("Swatches & Color Settings…", systemImage: "swatchpalette") { showingSwatches = true }
+                    .disabled(model.textDraft != nil || model.typographyDraftPending || model.penDraft != nil)
+                    .sheet(isPresented: $showingSwatches) { LayoutSwatches(layout: model) }
                 if model.selectedText != nil || model.typographyDraftPending {
                     if let target = model.typographyTarget(), let library = model.typeLibrary(),
                        library.revision == target.record.revision {
@@ -30,6 +36,10 @@ struct LayoutPageInspector: View {
                     }
                 }
                 if model.selectedText == nil && !model.typographyDraftPending {
+                    if let item = model.selection.items.first, model.selection.items.count == 1,
+                       let shape = item.shape, let origin = model.gestureOrigin() {
+                        LayoutShapeInspector(model: model, item: item, shape: shape, origin: origin).id("shape-\(item.id)")
+                    }
                     pageSection(page)
                     marginsSection(page)
                     Section {
@@ -54,7 +64,7 @@ struct LayoutPageInspector: View {
                         LayoutImageInspector(model: model, image: image)
                     }
                     if model.selection.items.count == 1, let item = model.selection.items.first,
-                       item.kind == .path || item.kind == .rect {
+                       item.kind == .path || item.kind.isShape {
                         ArtworkAppearanceInspector(model: model, item: item).id(item.id)
                         LayoutStrokeInspector(model: model, item: item).id(item.id)
                     }

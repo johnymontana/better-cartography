@@ -188,10 +188,15 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
                 })?
             }
             ArtKind::Group { children, .. } => check_nested(children, &world)?,
-            ArtKind::Rect { .. }
+            ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Line { .. }
+            | ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
             | ArtKind::Image { .. }
+            | ArtKind::SymbolInstance { .. }
             | ArtKind::Attribution { .. } => {}
         }
     }
@@ -201,7 +206,7 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
 /// `[min_x, min_y, max_x, max_y]` of `children` through `t` (the group's
 /// transform after its parents'): the union of theirs, or `t`'s origin for
 /// an empty group.
-pub(super) fn bounds(children: &[ArtNode], t: &Affine) -> [f64; 4] {
+pub(crate) fn bounds(children: &[ArtNode], t: &Affine) -> [f64; 4] {
     if children.is_empty() {
         return [t[4], t[5], t[4], t[5]];
     }

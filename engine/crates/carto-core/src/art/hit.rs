@@ -208,6 +208,19 @@ fn hit_through(
             }
             None
         }
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => {
+            let path = super::shape::outline(&node.kind);
+            if let Some(band) = &band
+                && band.hits(t, p, path.segments())
+            {
+                return Some(HitPart::Stroke);
+            }
+            (fill && path.closed && path_contains(&[path], FillRule::Nonzero, t, p))
+                .then_some(HitPart::Fill)
+        }
         ArtKind::Path {
             subpaths,
             fill_rule,
@@ -254,6 +267,13 @@ fn hit_through(
             }
             let [x, y] = apply_transform(&invert(t)?, p);
             ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
+        }
+        ArtKind::SymbolInstance {
+            bounds_pt: [left, top, right, bottom],
+            ..
+        } => {
+            let [x, y] = apply_transform(&invert(t)?, p);
+            (x >= *left && x <= *right && y >= *top && y <= *bottom).then_some(HitPart::Fill)
         }
         // Hit through its children above.
         ArtKind::Group { .. } => None,
@@ -362,6 +382,12 @@ pub fn hit_group(
 /// closed subpaths by its fill rule, as `mask::clip_outline` draws them.
 fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
     match &by.kind {
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => {
+            path_contains(&[super::shape::outline(&by.kind)], FillRule::Nonzero, t, p)
+        }
         ArtKind::Rect { w, h, corner } => {
             if *w <= 0.0 || *h <= 0.0 {
                 return false;
@@ -380,6 +406,7 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         | ArtKind::ScaleBar { .. }
         | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
+        | ArtKind::SymbolInstance { .. }
         | ArtKind::Attribution { .. } => false,
     }
 }
@@ -388,6 +415,10 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
 /// a path's segments.
 fn outline_of(node: &ArtNode) -> Vec<Segment> {
     match &node.kind {
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => super::shape::outline(&node.kind).segments().collect(),
         ArtKind::Rect { w, h, corner } => rect_outline(*w, *h, corner.min(w.min(*h) / 2.0)),
         ArtKind::Path { subpaths, .. } => subpaths.iter().flat_map(Subpath::segments).collect(),
         ArtKind::Text { .. }
@@ -397,6 +428,7 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         | ArtKind::ScaleBar { .. }
         | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
+        | ArtKind::SymbolInstance { .. }
         | ArtKind::Attribution { .. } => Vec::new(),
     }
 }

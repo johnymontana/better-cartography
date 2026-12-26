@@ -161,7 +161,9 @@ fn obst_bounds(
             let t = compose(parent, &g.transform.map(f64::from));
             Some(art::transformed_box(&t, local))
         }
-        ArtKind::Frame { .. } | ArtKind::Image { .. } => Some(node.bounds_through(world)),
+        ArtKind::SymbolInstance { .. } | ArtKind::Frame { .. } | ArtKind::Image { .. } => {
+            Some(node.bounds_through(world))
+        }
         _ if node
             .appearance
             .slots()

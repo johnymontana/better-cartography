@@ -444,6 +444,15 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.credits, "prefix": "Data: "}),
     ),
     ("page.attribution.apply", |i| json!({"art_id": i.credits})),
+    ("art.library.list", |_| json!({})),
+    (
+        "art.library.preview",
+        |i| json!({"edit":{"type":"new_symbol","name":"Card","art_ids":[i.card]}}),
+    ),
+    (
+        "art.library.apply",
+        |i| json!({"edit":{"type":"new_style","name":"Card","art_id":i.card}}),
+    ),
     ("art.clipboard.get", |i| json!({"art_ids": [i.card]})),
     (
         "art.clipboard.apply",
@@ -491,6 +500,11 @@ const TABLE: &[(&str, Template)] = &[
         "art.path.add",
         |i| json!({"page_id": i.page, "svg_d": "M0 0 L10 10", "at_pt": [10.0, 10.0]}),
     ),
+    (
+        "art.shape.add",
+        |i| json!({"page_id":i.page,"kind":"ellipse","at_pt":[10.,10.],"size_pt":[30.,40.]}),
+    ),
+    ("art.shape.expand", |i| json!({"art_id":i.card})),
     ("art.path.get", |i| json!({"art_id": i.route})),
     (
         "art.path.set_nodes",
