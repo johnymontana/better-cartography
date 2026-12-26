@@ -12131,6 +12131,9 @@ pub use carto_core::command::SwatchPatch;
 pub use color::SwatchSpec;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
+// Reusable symbols and graphic styles (#890).
+mod art_library;
+pub use art_library::{ArtworkLibrary, LibraryEntry, LibraryPreview};
 // Clipping groups of page artwork (#879).
 mod art_clip;
 // Fonts: the report, replacing a family and outlining text (#862).

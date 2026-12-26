@@ -22,6 +22,9 @@ pub enum GradientShape {
 pub struct ArtGradientStop {
     pub offset: f64,
     pub color: ColorValue,
+    /// A global sRGB swatch. The resolved colour travels with the stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swatch: Option<crate::color::SwatchId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -1,6 +1,7 @@
-//! Within-document artwork transfer (#908). Roots are snapshots in page
+//! Editable artwork transfer (#908, #910). Roots are snapshots in page
 //! coordinates, bottom first. A selected group carries its children once.
 //! Native hosts own the pasteboard and the session checks resource identity.
+use super::symbols::{GraphicStyle, SymbolDefinition};
 use super::{ArtId, ArtKind, ArtNode, IDENTITY, Page, PageId, TextStyle, group, text_style};
 use crate::Project;
 use crate::color::Swatch;
@@ -8,11 +9,10 @@ use crate::color_profile::DocumentColor;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// Editable artwork from one open document. Images refer to existing
-/// resources. No file contents, paths or access grants are imported.
+/// Editable artwork captured by a session. File grants are never transferred.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ArtworkClipboard {
@@ -27,8 +27,19 @@ pub struct ArtworkClipboard {
     pub color: DocumentColor,
     pub swatches: Vec<Swatch>,
     pub text_styles: Vec<TextStyle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<SymbolDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graphic_styles: Vec<GraphicStyle>,
     /// Referenced package assets by name and SHA-256.
     pub assets: BTreeMap<String, String>,
+    /// Base64 image and pattern bytes, stored once per SHA-256.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bundle: BTreeMap<String, String>,
+    /// SHA-256 of the ICC resources interpreting these colours. Profile
+    /// files themselves never leave the source document.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profile_hashes: BTreeMap<String, String>,
 }
 
 impl ArtworkClipboard {
@@ -72,8 +83,35 @@ impl ArtworkClipboard {
         let [x, y, ..] = group::bounds(&items, &IDENTITY);
         let mut swatches = HashSet::new();
         let mut styles = HashSet::new();
-        for node in group::all_nodes(&items) {
-            swatches.extend(node.appearance.paints().filter_map(|paint| paint.swatch()));
+        // Keep the transitive definitions once. Pasting within this
+        // document preserves their identities, never duplicates a library.
+        let mut symbols = Vec::new();
+        let mut graphic_styles = Vec::new();
+        let mut seen = HashSet::new();
+        let mut pending = group::all_nodes(&items);
+        while let Some(node) = pending.pop() {
+            if let ArtKind::SymbolInstance { symbol, .. } = node.kind
+                && seen.insert(symbol)
+            {
+                let source = project.symbol(symbol).ok_or("Missing symbol definition.")?;
+                pending.extend(group::all_nodes(&source.items));
+                symbols.push(source.clone());
+            }
+            if let Some(id) = node.graphic_style
+                && seen.insert(id)
+            {
+                graphic_styles.push(
+                    project
+                        .graphic_style(id)
+                        .ok_or("Missing graphic style.")?
+                        .clone(),
+                );
+            }
+            swatches.extend(
+                node.appearance
+                    .paints()
+                    .flat_map(|paint| paint.swatch_links()),
+            );
             if let ArtKind::Text {
                 paragraph_style,
                 runs,
@@ -117,7 +155,11 @@ impl ArtworkClipboard {
                 .filter(|s| styles.contains(&s.id))
                 .cloned()
                 .collect(),
+            symbols,
+            graphic_styles,
             assets: BTreeMap::new(),
+            bundle: BTreeMap::new(),
+            profile_hashes: BTreeMap::new(),
         })
     }
 
@@ -129,6 +171,14 @@ impl ArtworkClipboard {
         }
         if self.document_id != project.document_id.to_string() || self.incarnation != incarnation {
             return Err("Paste this artwork in the document it was copied from.".into());
+        }
+        if self.symbols.iter().any(|s| project.symbol(s.id) != Some(s))
+            || self
+                .graphic_styles
+                .iter()
+                .any(|s| project.graphic_style(s.id) != Some(s))
+        {
+            return Err("A symbol or graphic style changed. Copy the artwork again.".into());
         }
         if self.color != project.color
             || self.swatches.iter().any(|s| !project.swatches.contains(s))

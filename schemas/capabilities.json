@@ -2492,10 +2492,10 @@
     },
     {
       "id": "art.clipboard.apply",
-      "version": 1,
+      "version": 2,
       "domain": "art",
       "kind": "action",
-      "summary": "Paste a recent art.clipboard.get payload on top of a page in this document as one undo step. Fresh IDs preserve internal links. Returns the new root IDs in drawing order. No system clipboard access.",
+      "summary": "Paste a recent editable payload issued by this app as one undo step. Cross-document paste merges symbols, styles and swatches, requires matching CMYK profiles and needs a bundle for referenced images. Returns fresh root IDs in drawing order. No system clipboard access.",
       "arguments": [
         {
           "name": "page_id",
@@ -2510,7 +2510,7 @@
           "schema": "art.schema.json#/$defs/ArtworkClipboard",
           "unit": "none",
           "required": true,
-          "doc": "Unmodified payload from art.clipboard.get in this open document."
+          "doc": "Unmodified payload from art.clipboard.get or native Copy, up to 16 MiB."
         },
         {
           "name": "in_place",
@@ -2539,7 +2539,10 @@
       "tests": [
         "clipboard_adapters_copy_and_paste_an_editable_selection",
         "clipboard_formats_cut_and_paste_preserve_the_document",
-        "clipboard_rejects_stale_locked_foreign_and_damaged_input"
+        "clipboard_rejects_stale_locked_foreign_and_damaged_input",
+        "clipboard_transfers_a_symbol_with_embedded_pixels_and_reuses_the_assets_after_undo",
+        "clipboard_embeds_only_verified_permitted_links_and_does_not_grant_file_access",
+        "clipboard_matches_referenced_cmyk_profiles_by_bytes_without_blocking_rgb"
       ],
       "bindings": {
         "session": [
@@ -2557,10 +2560,10 @@
     },
     {
       "id": "art.clipboard.get",
-      "version": 1,
+      "version": 2,
       "domain": "art",
       "kind": "inspect",
-      "summary": "Copy artwork on one page into a versioned editable payload for this open document. Includes page coordinates, linked definitions and asset references. No system clipboard access.",
+      "summary": "Copy artwork on one page into a versioned editable payload. Returns page coordinates, shared definitions and asset hashes. Only explicit native copies bundle image bytes for transfer. No system clipboard access.",
       "arguments": [
         {
           "name": "art_ids",
@@ -2590,7 +2593,10 @@
       "tests": [
         "clipboard_adapters_copy_and_paste_an_editable_selection",
         "clipboard_formats_cut_and_paste_preserve_the_document",
-        "clipboard_rejects_stale_locked_foreign_and_damaged_input"
+        "clipboard_rejects_stale_locked_foreign_and_damaged_input",
+        "clipboard_transfers_a_symbol_with_embedded_pixels_and_reuses_the_assets_after_undo",
+        "clipboard_embeds_only_verified_permitted_links_and_does_not_grant_file_access",
+        "clipboard_matches_referenced_cmyk_profiles_by_bytes_without_blocking_rgb"
       ],
       "bindings": {
         "session": [
@@ -4140,6 +4146,140 @@
           "LayoutWorkspaceModel.setCrop",
           "LayoutWorkspaceModel.commitCropDrag",
           "LayoutImageInspector"
+        ]
+      }
+    },
+    {
+      "id": "art.library.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Create a symbol from selected roots, place or override instances, link or copy a graphic style, rename, duplicate, relink, redefine, detach or delete with replacement. One undo step. Nest up to eight symbols.",
+      "arguments": [
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-library.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Definition or instance edit. Place at [x,y] in page points, y down. Deleting a used definition requires replacement or detach."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/LibraryResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_apply"
+        ],
+        "ffi": [
+          "Engine.art_library_apply"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.applyLibraryEdit"
+        ]
+      }
+    },
+    {
+      "id": "art.library.list",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "List reusable symbols and graphic styles in the open document with their versions, linked instances, affected pages and dependent definitions.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/ArtworkLibrary"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_list"
+        ],
+        "ffi": [
+          "Engine.art_library_list"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.artworkLibrary",
+          "MapWindowController.showSymbols",
+          "LayoutSymbolLibrary"
+        ]
+      }
+    },
+    {
+      "id": "art.library.preview",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Validate a proposed artwork library edit and report the affected pages at this revision. No document changes.",
+      "arguments": [
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "art-library.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "The proposed definition, style or instance edit. Positions are page points, y down."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art-library.schema.json#/$defs/LibraryPreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#890",
+      "tests": [
+        "library_adapters_match_native_edits_and_undo",
+        "library_instance_rendering_follows_definition_and_overrides"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_library_preview"
+        ],
+        "ffi": [
+          "Engine.art_library_preview"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.previewLibraryEdit"
         ]
       }
     },
@@ -5850,7 +5990,7 @@
       "version": 1,
       "domain": "art",
       "kind": "action",
-      "summary": "Import an SVG file onto a page as one undo step: one group named after the file holds its groups (with their transforms) and its paths (shapes, arcs and markers as cubic Bézier nodes, editable with art.path.set), with solid fills and strokes as appearance slots; every node gets a fresh id. The group maps SVG user units to points (0.75 pt per CSS pixel, the viewBox folded in) with the SVG's top-left at at_pt. A clip-path of one shape makes a clipping group; what cannot be imported as it draws is in the report (see art.svg.preview), never claimed editable. Returns the page, the group's id and the report. Refused, with nothing changed, for a file art.svg.preview refuses, a file with nothing to import, a missing page, or an import that would pass the 100000 nodes a page holds.",
+      "summary": "Import SVG artwork onto a page in one undo step. The group maps the viewBox into points at at_pt (0.75 pt per CSS pixel). Paths, text and runs, path text, clips, masks, simple patterns and embedded PNG and JPEG images use fresh artwork IDs and managed assets. Linked images are skipped. Mixed path text uses the first style. Unsupported paints including gradients use an average colour. Returns the page, group ID and compatibility report. A refused file, empty import, invalid page, node limit or package size limit leaves artwork and assets unchanged.",
       "arguments": [
         {
           "name": "page_id",
@@ -5912,7 +6052,12 @@
         "an_icon_imports_as_editable_paths_and_groups_in_one_undo_step",
         "malformed_oversized_and_expanding_files_are_refused_without_a_change",
         "external_references_are_reported_and_never_read",
-        "filters_are_listed_by_primitive_and_scripts_foreign_content_and_text_skipped",
+        "filters_and_active_content_are_reported_but_text_stays_editable",
+        "a_single_shape_clips_and_multiple_shapes_form_an_editable_union",
+        "spans_keep_utf8_positions_and_report_substitution_and_mixed_path_styles",
+        "poster_survives_svg_export_and_reimport_as_editable_artwork",
+        "preview_refusal_save_undo_and_redo_keep_asset_ownership_atomic",
+        "foreign_image_payloads_are_inert_and_repeated_text_is_bounded",
         "a_page_exported_as_svg_imports_back_with_the_same_geometry",
         "svgs_import_through_engine_json_and_undo_exactly",
         "an_svg_is_imported_edited_and_refused_from_the_cli"
@@ -5924,12 +6069,17 @@
           "Session.insert_svg"
         ],
         "ffi": [
-          "Engine.art_svg_import"
+          "Engine.art_svg_import",
+          "Engine.art_svg_apply"
         ],
         "cli": [
           "art import-svg"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.importEditableSVG",
+          "LayoutWorkspaceModel.importSVG",
+          "LayoutWorkspaceModel.reviewSVG"
+        ]
       }
     },
     {
@@ -5937,7 +6087,7 @@
       "version": 1,
       "domain": "art",
       "kind": "inspect",
-      "summary": "What importing an SVG file would make, with nothing inserted: its canvas size in points (CSS pixels at 96 per inch), viewBox and unit, its sha256, each path and group it would import (editable, or partial with what is drawn differently), what it would leave out or simplify (filters by primitive, masks, clips of more than one shape, gradients and patterns drawn in an average colour, text, images, scripts, event handlers, foreign content, animation), every reference outside the file (href, url(), @import, external entities: listed, never read or fetched) and the art and path node counts. The XML is bounded before it is converted: at most 16 MiB, no SVGZ, entity expansion, element count, nesting and <use> expansion limited; a file past a bound, malformed or not an SVG is refused at path.",
+      "summary": "Report the file's canvas size in points, viewBox, unit, SHA-256, art and path node counts, editable elements and approximations without inserting anything. Reports missing fonts, unsupported paint and effects, skipped content and external references. External URLs and files are never resolved. Only bounded local SVG files up to 16 MiB are accepted. SVGZ is refused. XML size, nesting, entity and reference expansion and image decoding are bounded.",
       "arguments": [
         {
           "name": "path",
@@ -5968,7 +6118,12 @@
         "an_icon_imports_as_editable_paths_and_groups_in_one_undo_step",
         "malformed_oversized_and_expanding_files_are_refused_without_a_change",
         "external_references_are_reported_and_never_read",
-        "filters_are_listed_by_primitive_and_scripts_foreign_content_and_text_skipped",
+        "filters_and_active_content_are_reported_but_text_stays_editable",
+        "a_single_shape_clips_and_multiple_shapes_form_an_editable_union",
+        "spans_keep_utf8_positions_and_report_substitution_and_mixed_path_styles",
+        "poster_survives_svg_export_and_reimport_as_editable_artwork",
+        "preview_refusal_save_undo_and_redo_keep_asset_ownership_atomic",
+        "foreign_image_payloads_are_inert_and_repeated_text_is_bounded",
         "a_page_exported_as_svg_imports_back_with_the_same_geometry",
         "svgs_import_through_engine_json_and_undo_exactly",
         "an_svg_is_imported_edited_and_refused_from_the_cli"
@@ -5979,12 +6134,17 @@
           "Session.svg_import_preview_bytes"
         ],
         "ffi": [
-          "Engine.art_svg_preview"
+          "Engine.art_svg_preview",
+          "Engine.art_svg_prepare",
+          "Engine.art_svg_prepare_paste",
+          "PreparedSvgReview.report_json"
         ],
         "cli": [
           "art import-svg"
         ],
-        "native": []
+        "native": [
+          "LayoutSVGReport.review"
+        ]
       }
     },
     {
@@ -10261,7 +10421,9 @@
         "cli": [
           "color profile show"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10333,7 +10495,9 @@
           "color profile assign",
           "color profile convert"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10387,12 +10551,15 @@
           "Session.color_profile_assign"
         ],
         "ffi": [
-          "Engine.color_profile_assign"
+          "Engine.color_profile_assign",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color profile assign"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10446,12 +10613,15 @@
           "Session.color_profile_convert"
         ],
         "ffi": [
-          "Engine.color_profile_convert"
+          "Engine.color_profile_convert",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color profile convert"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10507,12 +10677,15 @@
           "Session.swatch_add"
         ],
         "ffi": [
-          "Engine.swatch_add"
+          "Engine.swatch_add",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch add"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10547,12 +10720,15 @@
           "Session.swatch_list"
         ],
         "ffi": [
-          "Engine.swatch_list"
+          "Engine.swatch_list",
+          "Engine.swatch_usage"
         ],
         "cli": [
           "color swatch list"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10589,15 +10765,19 @@
       ],
       "bindings": {
         "session": [
-          "Session.swatch_remove"
+          "Session.swatch_remove",
+          "Session.swatch_replace"
         ],
         "ffi": [
-          "Engine.swatch_remove"
+          "Engine.swatch_remove",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch remove"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {
@@ -10659,12 +10839,15 @@
           "Session.swatch_set"
         ],
         "ffi": [
-          "Engine.swatch_set"
+          "Engine.swatch_set",
+          "Engine.color_edit_native"
         ],
         "cli": [
           "color swatch set"
         ],
-        "native": []
+        "native": [
+          "LayoutSwatches"
+        ]
       }
     },
     {

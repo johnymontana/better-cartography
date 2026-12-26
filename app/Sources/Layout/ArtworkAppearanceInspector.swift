@@ -7,8 +7,9 @@ struct ArtworkAppearanceRecord: Decodable {
     struct Slot: Decodable, Identifiable {
         struct Kind: Decodable { var type: String; var width_pt: Double? }
         struct Paint: Decodable {
-            struct Stop: Decodable { var offset: Double; var color: String }
+            struct Stop: Decodable { var offset: Double; var color: String; var swatch: String? }
             var type: String
+            var swatch: String?
             var color: JSONValue?
             var shape, units, asset: String?
             var start, end, origin_pt: [Double]?
@@ -34,7 +35,8 @@ struct ArtworkSlotDraft: Equatable {
     struct Stop: Identifiable, Equatable {
         let id = UUID()
         var offset: String
-        var color: String
+        var color: String { didSet { if color != oldValue { swatch = nil } } }
+        var swatch: String?
     }
     var enabled = true
     var opacity = "1"
@@ -62,7 +64,7 @@ struct ArtworkSlotDraft: Equatable {
         units = paint.units ?? "object"
         if let a = paint.start, a.count == 2 { x1 = String(a[0]); y1 = String(a[1]) }
         if let b = paint.end, b.count == 2 { x2 = String(b[0]); y2 = String(b[1]) }
-        if let stops = paint.stops { self.stops = stops.map { Stop(offset: String($0.offset), color: $0.color) } }
+        if let stops = paint.stops { self.stops = stops.map { Stop(offset: String($0.offset), color: $0.color, swatch: $0.swatch) } }
         asset = paint.asset ?? ""
         scale = String(paint.scale ?? 1)
         rotation = String(paint.rotation_deg ?? 0)
@@ -84,7 +86,11 @@ struct ArtworkSlotDraft: Equatable {
                 "type": "gradient", "shape": type, "units": units,
                 "start": [try number(x1, "start X"), try number(y1, "start Y")],
                 "end": [try number(x2, "end X"), try number(y2, "end Y")],
-                "stops": try stops.map { ["offset": try number($0.offset, "stop position"), "color": $0.color] as [String: Any] }
+                "stops": try stops.map { stop -> [String: Any] in
+                    var entry: [String: Any] = ["offset": try number(stop.offset, "stop position"), "color": stop.color]
+                    entry["swatch"] = stop.swatch
+                    return entry
+                }
             ] as [String: Any]
         case "pattern":
             patch["surface"] = ["type": "pattern", "asset": asset, "scale": try number(scale, "pattern scale"),

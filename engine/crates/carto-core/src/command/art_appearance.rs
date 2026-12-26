@@ -49,6 +49,15 @@ impl Command for SetArtAppearance {
         if let Some(owner) = chain.iter().rev().find(|n| n.locked) {
             return Err(locked(owner));
         }
+        if node.graphic_style.is_some() && self.before != self.after {
+            return Err(CommandError::Other(
+                "Detach the graphic style before changing this appearance.".into(),
+            ));
+        }
+        for paint in self.after.paints() {
+            crate::color::validate_stop_links(paint, &node.name, &project.swatches)
+                .map_err(CommandError::Other)?;
+        }
         if node.appearance != self.before {
             return Err(CommandError::Other(format!(
                 "the appearance of “{}” changed",

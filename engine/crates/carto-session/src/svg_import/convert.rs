@@ -11,19 +11,19 @@
 //!   dropped and reported. A solid fill or stroke is a slot (`Paint::solid`)
 //!   with its opacity; `paint-order: stroke` puts the stroke slot under the
 //!   fill.
-//! - A gradient is drawn in its average colour (partial, #877), a pattern in
-//!   its paths' average colour (partial, #909).
+//! - Text spans retain their requested face and styling. Images and supported
+//!   tile patterns stage their assets in memory. Gradients and unsupported
+//!   pattern types retain the reported average-colour fallback.
 //! - A clip-path of exactly one shape, not clipped itself, makes a clipping
 //!   group whose clip child is that shape (its subpaths closed, as a clip
-//!   fills them) under the clip's transform. Any other clip is left off and
-//!   reported (#909), as is a mask; filters are left off and listed by
-//!   primitive.
+//!   fills them) under the clip's transform. A union of shapes becomes an
+//!   alpha mask. See `mask` for SVG masks and their bounded regions.
 //! - A group's opacity or blend mode moves onto the slots of its one path
 //!   (exact for one slot, partial for a fill and a stroke, which then
 //!   overlap); a group of more than one node has no opacity of its own yet,
 //!   so it is reported.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use carto_core::art::path::{parse_svg_d, validate_subpaths};
 use carto_core::art::transform::compose;
@@ -38,6 +38,11 @@ use usvg::tiny_skia_path::PathSegment;
 
 use super::scan::{self, Refusal, Source};
 use super::{SvgImportReport, SvgReportEntry, SvgStatus};
+mod mask;
+mod media;
+mod text;
+
+type Converted = (ArtNode, SvgImportReport, BTreeMap<String, Vec<u8>>);
 
 /// Points per CSS pixel: usvg's user units are pixels at 96 per inch.
 const PT_PER_PX: f64 = 0.75;
@@ -84,11 +89,7 @@ pub(super) fn art_name(text: &str, fallback: &str) -> String {
 /// is at `at` on the page, and its report (without the file's name and
 /// hash). Runs on a thread of its own with a large stack; a panic in usvg
 /// is a refusal.
-pub(super) fn import(
-    bytes: &[u8],
-    name: &str,
-    at: [f64; 2],
-) -> Result<(ArtNode, SvgImportReport), ImportError> {
+pub(super) fn import(bytes: &[u8], name: &str, at: [f64; 2]) -> Result<Converted, ImportError> {
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .name("svg-import".into())
@@ -109,35 +110,48 @@ pub(super) fn import(
     })
 }
 
-fn convert(
-    bytes: &[u8],
-    name: &str,
-    at: [f64; 2],
-) -> Result<(ArtNode, SvgImportReport), ImportError> {
+fn convert(bytes: &[u8], name: &str, at: [f64; 2]) -> Result<Converted, ImportError> {
     let scanned = scan::scan(bytes)?;
     let doc =
         usvg::roxmltree::Document::parse_with_options(&scanned.annotated, scan::parsing_options())
             .map_err(scan::parse_refusal)?;
-    let options = usvg::Options {
+    let mut options = usvg::Options {
         resources_dir: None,
-        // No image is read, embedded or linked (#909 imports them).
+        // Never delegate to the default resolver, which reads local files
+        // and can recursively parse SVG/SVGZ embedded inside a data URL.
         image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
+            resolve_data: Box::new(|mime, bytes, _| match mime {
+                "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+                    Some(usvg::ImageKind::PNG(bytes))
+                }
+                "image/jpeg" | "image/jpg" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => {
+                    Some(usvg::ImageKind::JPEG(bytes))
+                }
+                _ => None,
+            }),
             resolve_string: Box::new(|_, _| None),
         },
         ..usvg::Options::default()
     };
+    if scanned.sources.values().any(|s| s.tag == "text") {
+        text::enable(&mut options);
+    }
     let tree = usvg::Tree::from_xmltree(&doc, &options).map_err(|e| ImportError {
         code: "format",
         message: format!("the SVG could not be read: {e}"),
         at_name: false,
     })?;
+    let place = [PT_PER_PX, 0.0, 0.0, PT_PER_PX, at[0], at[1]];
     let mut c = Converter {
         sources: &scanned.sources,
         supported: Vec::new(),
         unsupported: scanned.unsupported,
         reported: HashSet::new(),
         path_nodes: 0,
+        seen: HashSet::new(),
+        media: media::Media::default(),
+        place,
+        path_transform: place,
     };
     // The root's viewBox group, when usvg made one, folds into the import's
     // group.
@@ -157,7 +171,7 @@ fn convert(
             mask: None,
         },
     );
-    let place = [PT_PER_PX, 0.0, 0.0, PT_PER_PX, at[0], at[1]];
+    c.report_omissions();
     top.transform = compose(&place, &view_box);
     top.validate().map_err(|e| ImportError {
         code: "range",
@@ -173,6 +187,7 @@ fn convert(
         mut supported,
         mut unsupported,
         path_nodes,
+        media,
         ..
     } = c;
     fold_copies(&mut unsupported);
@@ -193,7 +208,7 @@ fn convert(
         art_nodes: group::count(std::slice::from_ref(&top)),
         path_nodes,
     };
-    Ok((top, report))
+    Ok((top, report, media.assets))
 }
 
 /// A group with nothing of its own but a transform.
@@ -254,6 +269,10 @@ struct Converter<'a> {
     /// is listed once.
     reported: HashSet<(&'static str, String)>,
     path_nodes: usize,
+    seen: HashSet<String>,
+    media: media::Media,
+    place: [f64; 6],
+    path_transform: [f64; 6],
 }
 
 /// What a path's or group's entry says beyond its counts.
@@ -324,15 +343,46 @@ impl Converter<'_> {
         self.unsupported.push(entry);
     }
 
+    fn report_omissions(&mut self) {
+        // usvg can drop a whole element (e.g. a broken data URL, an
+        // unresolved textPath or a face with no displayable characters).
+        let mut missing = self
+            .sources
+            .iter()
+            .filter(|(id, source)| {
+                matches!(source.tag.as_str(), "image" | "text") && !self.seen.contains(*id)
+            })
+            .collect::<Vec<_>>();
+        missing.sort_by_key(|(id, source)| (source.line, *id));
+        for (id, source) in missing {
+            let reason = match source.tag.as_str() {
+                "image" if !source.embedded => {
+                    "Linked image left unresolved. Embed the PNG or JPEG explicitly before import."
+                }
+                "image" => "Image is unused, hidden or unsupported. Embed a valid PNG or JPEG.",
+                _ => {
+                    "Text is unused or could not be laid out. Check its characters and local path reference."
+                }
+            };
+            self.unsupported.push(self.entry(
+                id,
+                &source.tag,
+                SvgStatus::Skipped,
+                &source.tag,
+                reason.into(),
+                None,
+            ));
+        }
+    }
+
     fn children(&mut self, g: &usvg::Group, clip_depth: usize) -> Vec<ArtNode> {
         g.children()
             .iter()
             .filter_map(|node| match node {
                 usvg::Node::Group(g) => self.group(g, clip_depth),
                 usvg::Node::Path(p) => self.path(p),
-                // Text and images were reported by the scan (#909); usvg
-                // without fonts or an image resolver makes none.
-                usvg::Node::Text(_) | usvg::Node::Image(_) => None,
+                usvg::Node::Text(t) => self.text(t),
+                usvg::Node::Image(img) => self.image(img, g.id()),
             })
             .collect()
     }
@@ -359,17 +409,7 @@ impl Converter<'_> {
             );
             notes.partial(format!("its filter ({}) is left out", names.join(", ")));
         }
-        if let Some(mask) = g.mask() {
-            self.report_def(
-                mask.id(),
-                "mask",
-                SvgStatus::Partial,
-                "mask",
-                "mask is left out; the content draws unmasked".into(),
-                Some("#909"),
-            );
-            notes.partial("its mask is left out");
-        }
+        let mut union = None;
         let clip = match g.clip_path() {
             None => None,
             Some(_) if clip_depth >= MAX_CLIP_DEPTH => {
@@ -382,12 +422,30 @@ impl Converter<'_> {
                         "clip-path is left out: clips nest more than {MAX_CLIP_DEPTH} deep; the \
                          content draws unclipped"
                     ),
-                    Some("#909"),
+                    None,
                 );
                 notes.partial("its clip is left out");
                 None
             }
             Some(cp) => match self.clip(cp) {
+                Ok(node) if matches!(node.kind, ArtKind::Group { .. }) && g.mask().is_none() => {
+                    self.supported.push(self.entry(
+                        cp.id(),
+                        "clipPath",
+                        SvgStatus::Editable,
+                        "clip_path",
+                        "Union of clip shapes kept as an editable alpha mask.".into(),
+                        None,
+                    ));
+                    union = Some(node);
+                    None
+                }
+                Ok(node) if matches!(node.kind, ArtKind::Group { .. }) => {
+                    self.report_def(cp.id(), "clipPath", SvgStatus::Skipped, "clip_path",
+                        "A multi-shape clip cannot share an opacity mask here. Combine its paths first.".into(), None);
+                    notes.partial("multi-shape clip left off");
+                    None
+                }
                 Ok(node) => Some(node),
                 Err(why) => {
                     self.report_def(
@@ -396,7 +454,7 @@ impl Converter<'_> {
                         SvgStatus::Skipped,
                         "clip_path",
                         format!("clip-path is left out: {why}; the content draws unclipped"),
-                        Some("#909"),
+                        None,
                     );
                     notes.partial("its clip is left out");
                     None
@@ -404,7 +462,10 @@ impl Converter<'_> {
             },
         };
         let depth = clip_depth + usize::from(clip.is_some());
-        let mut children = self.children(g, depth);
+        let mut children = self.children(
+            g,
+            depth + usize::from(g.mask().is_some() || union.is_some()),
+        );
         let source = self.source(g.id()).cloned();
         let opacity = f64::from(g.opacity().get());
         let mode = blend(g.blend_mode());
@@ -469,7 +530,12 @@ impl Converter<'_> {
         let transform = affine(g.transform());
         // A group usvg made for one element's transform or opacity (no id
         // of its own) holding one node is that node.
-        if source.is_none() && clip.is_none() && children.len() == 1 {
+        if source.as_ref().is_none_or(|s| s.tag == "image")
+            && clip.is_none()
+            && union.is_none()
+            && g.mask().is_none()
+            && children.len() == 1
+        {
             let mut only = children.pop().expect("one child");
             only.transform = compose(&transform, &only.transform);
             // What the group could not carry is the element's: its entry,
@@ -489,6 +555,34 @@ impl Converter<'_> {
         if children.is_empty() {
             return None;
         }
+        let mask = if let Some(node) = union {
+            let m =
+                carto_core::art::GroupMask::new(node.id, carto_core::art::MaskKind::Alpha, false);
+            children.push(node);
+            Some(m)
+        } else if let Some(mask) = g.mask() {
+            match self.mask(mask, depth) {
+                Some((node, m)) => {
+                    children.push(node);
+                    Some(m)
+                }
+                None => {
+                    self.report_def(
+                        mask.id(),
+                        "mask",
+                        SvgStatus::Skipped,
+                        "mask",
+                        "Empty, chained or over-depth mask omitted. The contents draw unmasked."
+                            .into(),
+                        None,
+                    );
+                    notes.partial("mask left off");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let tag = source.as_ref().map_or("g", |s| s.tag.as_str()).to_string();
         let name = source
             .as_ref()
@@ -501,6 +595,7 @@ impl Converter<'_> {
                 children.push(by);
                 ("clipping_group", Some(id))
             }
+            None if mask.is_some() => ("masked_group", None),
             None => ("group", None),
         };
         let mut node = ArtNode::new(
@@ -508,7 +603,7 @@ impl Converter<'_> {
             ArtKind::Group {
                 children,
                 clip: clip_id,
-                mask: None,
+                mask,
             },
         );
         node.transform = transform;
@@ -539,17 +634,42 @@ impl Converter<'_> {
         Some(node)
     }
 
-    /// The clip child of a clip-path that is one shape: the shape, its
-    /// subpaths closed, under the clip's transform; why not otherwise.
+    /// Multiple shapes form a union, not a compound path (opposite
+    /// windings must not cancel). Keep them as an editable alpha mask.
     fn clip(&mut self, cp: &usvg::ClipPath) -> Result<ArtNode, String> {
         if cp.clip_path().is_some() {
             return Err("it is clipped by another clip-path".into());
         }
         let mut found = Vec::new();
         collect_clip_paths(cp.root(), IDENTITY, &mut found)?;
+        if found.len() > 1 {
+            let mut children = Vec::new();
+            for (path, transform) in found {
+                let mut child = self.clip_shape(cp, path, transform)?;
+                child.appearance = Appearance::fill(Paint::solid(Color::WHITE));
+                children.push(child);
+            }
+            return Ok(ArtNode::new(
+                "Clip shapes",
+                ArtKind::Group {
+                    children,
+                    clip: None,
+                    mask: None,
+                },
+            ));
+        }
         let [(path, inner)] = found.as_slice() else {
             return Err(format!("it has {} shapes, not one", found.len()));
         };
+        self.clip_shape(cp, path, *inner)
+    }
+
+    fn clip_shape(
+        &mut self,
+        cp: &usvg::ClipPath,
+        path: &usvg::Path,
+        inner: [f64; 6],
+    ) -> Result<ArtNode, String> {
         let (mut subpaths, _) = subpaths_of(path.data())?;
         if subpaths.is_empty() {
             return Err("its shape draws nothing".into());
@@ -573,13 +693,14 @@ impl Converter<'_> {
                 fill_rule,
             },
         );
-        node.transform = compose(&affine(cp.transform()), inner);
+        node.transform = compose(&affine(cp.transform()), &inner);
         Ok(node)
     }
 
     /// A path node; `None`, reported, when none of its subpaths can be
     /// imported.
     fn path(&mut self, p: &usvg::Path) -> Option<ArtNode> {
+        self.path_transform = compose(&self.place, &affine(p.abs_transform()));
         let source = self.source(p.id()).cloned();
         let tag = source
             .as_ref()
@@ -774,7 +895,12 @@ impl Converter<'_> {
                 g.id(),
                 "#877",
             ),
-            usvg::Paint::Pattern(p) => (group_mean(p.root()), "pattern", "pattern", p.id(), "#909"),
+            usvg::Paint::Pattern(p) => {
+                if let Some(paint) = self.pattern(p) {
+                    return (paint, 1.);
+                }
+                (group_mean(p.root()), "pattern", "pattern", p.id(), "")
+            }
         };
         let color = mean.color().unwrap_or(Color::rgba(0, 0, 0, 0));
         let hex = format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b);
@@ -784,7 +910,7 @@ impl Converter<'_> {
             SvgStatus::Partial,
             code,
             format!("{tag} is drawn in its average colour {hex}"),
-            Some(owner),
+            (!owner.is_empty()).then_some(owner),
         );
         notes.partial(format!("its {tag} is drawn in its average colour {hex}"));
         (
@@ -830,9 +956,6 @@ fn collect_clip_paths<'a>(
             }
             usvg::Node::Text(_) => return Err("it clips with text".into()),
             usvg::Node::Image(_) => return Err("it clips with an image".into()),
-        }
-        if out.len() > 1 {
-            return Err("it has more than one shape".into());
         }
     }
     Ok(())

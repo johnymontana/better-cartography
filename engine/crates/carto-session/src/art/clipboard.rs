@@ -1,4 +1,4 @@
-//! Editable clipboard within one open document (#908). Session operations
+//! Editable artwork clipboard (#908, #910). Session operations
 //! never access NSPasteboard. The native host publishes one pasteboard item
 //! with three representations and only then requests removal for a cut.
 use super::{image::sha256_hex, parse_art_id};
@@ -15,7 +15,19 @@ use carto_render::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::VecDeque, sync::Mutex};
+mod transfer;
+use transfer::{Profiles, Resources};
+
+// A process-local receipt admits only byte-for-byte copies produced by
+// this app. No raw content, paths or filesystem grants in shared state.
+static ISSUED: Mutex<VecDeque<[u8; 32]>> = Mutex::new(VecDeque::new());
+
+fn remember(receipts: &mut VecDeque<[u8; 32]>, hash: [u8; 32], limit: usize) {
+    receipts.retain(|h| *h != hash);
+    receipts.push_front(hash);
+    receipts.truncate(limit);
+}
 
 /// The native host publishes all three formats together.
 pub struct ArtworkCopy {
@@ -34,47 +46,25 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 impl Session {
-    fn clipboard_assets(
-        &self,
-        data: &ArtworkClipboard,
-    ) -> Result<BTreeMap<String, String>, SessionError> {
-        let mut refs = BTreeMap::new();
-        for node in group::all_nodes(&data.items) {
-            if let ArtKind::Image {
-                asset,
-                sha256,
-                link,
-                ..
-            } = &node.kind
-            {
-                let image = self.assets.image_asset(&node.kind).ok_or_else(|| {
-                    SessionError::Other(format!("The image “{}” is missing.", node.name))
-                })?;
-                let key = match link {
-                    Some(link) => format!("linked:{}", link.bookmark),
-                    None => asset.clone(),
-                };
-                let actual = refs.entry(key).or_insert_with(|| sha256_hex(&image.bytes));
-                if actual != sha256 {
-                    return Err(SessionError::Other(format!(
-                        "The image “{}” changed. Verify it first.",
-                        node.name
-                    )));
-                }
-            }
-            for pattern in node.appearance.paints().filter_map(|p| p.pattern()) {
-                let asset = self.assets.get(&pattern.asset).ok_or_else(|| {
-                    SessionError::Other(format!("The pattern “{}” is missing.", pattern.asset))
-                })?;
-                refs.entry(pattern.asset.clone())
-                    .or_insert_with(|| sha256_hex(&asset.bytes));
-            }
-        }
-        Ok(refs)
-    }
-
     /// Capture a selection without editing anything or touching the system clipboard.
     pub fn art_clipboard_copy(&self, art_ids: &[String]) -> Result<ArtworkClipboard, SessionError> {
+        self.capture_artwork(art_ids, true)
+    }
+
+    /// Inspectors have document-read permission, not permission to export
+    /// original files. Only explicit native copies include asset bytes.
+    pub(crate) fn art_clipboard_inspect(
+        &self,
+        art_ids: &[String],
+    ) -> Result<ArtworkClipboard, SessionError> {
+        self.capture_artwork(art_ids, false)
+    }
+
+    fn capture_artwork(
+        &self,
+        art_ids: &[String],
+        include_bytes: bool,
+    ) -> Result<ArtworkClipboard, SessionError> {
         let ids = art_ids
             .iter()
             .map(|id| parse_art_id(id))
@@ -94,8 +84,17 @@ impl Session {
             self.agent_document_control().incarnation_id().to_string(),
         )
         .map_err(SessionError::Other)?;
-        data.assets = self.clipboard_assets(&data)?;
-        let bytes = serde_json::to_vec(&data)?;
+        let resources = Resources::capture(&data, &self.assets, include_bytes)?;
+        data.assets = resources.assets;
+        data.bundle = resources.bundle;
+        data.profile_hashes = Profiles::required(&data).hashes(&self.assets);
+        let mut bytes = serde_json::to_vec(&data)?;
+        // A large image must not disable same-document editing. Omit the
+        // whole bundle, never a partial set, and tell the native user.
+        if bytes.len() > MAX_BYTES && !data.bundle.is_empty() {
+            data.bundle.clear();
+            bytes = serde_json::to_vec(&data)?;
+        }
         if bytes.len() > MAX_BYTES {
             return Err(refused(
                 "This selection exceeds the 16 MiB artwork clipboard limit.",
@@ -105,34 +104,61 @@ impl Session {
         // references or grants. Remember only fixed-size receipts, allowing
         // headless copies and the current native clipboard to coexist.
         let hash = digest(&bytes);
-        let mut receipts = self.clipboard_copies.borrow_mut();
-        receipts.retain(|h| *h != hash);
-        receipts.push_front(hash);
-        receipts.truncate(32);
+        remember(&mut self.clipboard_copies.borrow_mut(), hash, 32);
+        remember(
+            &mut ISSUED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            hash,
+            256,
+        );
         Ok(data)
     }
 
-    fn copied_artwork(&self, payload: &str) -> Result<ArtworkClipboard, SessionError> {
-        if payload.len() > MAX_BYTES
-            || !self
-                .clipboard_copies
-                .borrow()
-                .contains(&digest(payload.as_bytes()))
-        {
-            return Err(refused("Copy the artwork again from this open document."));
+    fn copied_artwork(
+        &self,
+        payload: &str,
+        allow_transfer: bool,
+    ) -> Result<ArtworkClipboard, SessionError> {
+        if payload.len() > MAX_BYTES {
+            return Err(refused("This artwork clipboard exceeds 16 MiB."));
         }
-        // Only bytes emitted by this session reach this parser. Valid deep
+        let hash = digest(payload.as_bytes());
+        let local = self.clipboard_copies.borrow().contains(&hash);
+        if !local
+            && (!allow_transfer
+                || !ISSUED
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(&hash))
+        {
+            return Err(refused(
+                "Copy the artwork again in this app before pasting.",
+            ));
+        }
+        // Only bytes issued by this app reach the parser. Valid deep
         // groups can exceed serde_json's default nesting limit.
         let mut reader = serde_json::Deserializer::from_str(payload);
         reader.disable_recursion_limit();
         let data = ArtworkClipboard::deserialize(&mut reader)?;
         reader.end()?;
+        if data.version != carto_core::art::clipboard::VERSION || data.items.is_empty() {
+            return Err(refused("Unsupported or empty artwork clipboard."));
+        }
+        if allow_transfer && data.document_id != self.project.document_id.to_string() {
+            return Ok(data);
+        }
+        if !local {
+            return Err(refused("Copy the artwork again from this open document."));
+        }
         data.check_document(
             &self.project,
             &self.agent_document_control().incarnation_id().to_string(),
         )
         .map_err(SessionError::Other)?;
-        if self.clipboard_assets(&data)? != data.assets {
+        if Resources::capture(&data, &self.assets, false)?.assets != data.assets
+            || Profiles::required(&data).hashes(&self.assets) != data.profile_hashes
+        {
             return Err(refused(
                 "A referenced asset changed. Copy the artwork again.",
             ));
@@ -205,6 +231,12 @@ impl Session {
                 "A clipboard representation exceeds 16 MiB. Select fewer items.",
             ));
         }
+        if !data.assets.is_empty() && data.bundle.is_empty() {
+            dl.warnings.insert(
+                0,
+                "The artwork and assets exceed 16 MiB. Editable paste is available only in this document.".into(),
+            );
+        }
         Ok(ArtworkCopy {
             payload,
             svg,
@@ -215,7 +247,7 @@ impl Session {
 
     /// Commit a cut only after the host has published the captured payload.
     pub fn art_clipboard_cut(&mut self, payload: &str) -> Result<usize, SessionError> {
-        let data = self.copied_artwork(payload)?;
+        let data = self.copied_artwork(payload, false)?;
         self.can_cut_artwork(&data)?;
         let ids: Vec<_> = data.items.iter().map(|n| n.id.to_string()).collect();
         self.remove_art(&ids.iter().map(String::as_str).collect::<Vec<_>>())
@@ -229,8 +261,14 @@ impl Session {
         in_place: bool,
     ) -> Result<Vec<ArtId>, SessionError> {
         self.terrain_writable()?;
-        let data = self.copied_artwork(payload)?;
+        let mut data = self.copied_artwork(payload, true)?;
         let page = self.existing_page(page_id)?;
+        let (definitions, assets) = if data.document_id != self.project.document_id.to_string() {
+            let (definitions, assets) = transfer::stage(self, &mut data)?;
+            (Some(definitions), Some(assets))
+        } else {
+            (None, None)
+        };
         let paste = PasteArtwork::prepare(
             self.project.page(page).expect("existing page"),
             data.items,
@@ -240,9 +278,15 @@ impl Session {
         let scopes = self.frame_scope_commands(paste.frames(), true)?;
         self.history
             .transaction(&mut self.project, paste.label(), |h, p| {
+                if let Some(definitions) = definitions.filter(|d| !d.is_empty()) {
+                    h.execute(p, Box::new(definitions))?;
+                }
                 h.execute(p, Box::new(paste))?;
                 for scope in scopes {
                     h.execute(p, Box::new(scope))?;
+                }
+                if let Some(assets) = &assets {
+                    super::image_links::check_package_images(p, assets)?;
                 }
                 // Compact clipboard bytes cannot predict the size of the
                 // destination's pretty JSON. Include all frame edits before
@@ -254,6 +298,9 @@ impl Session {
                 }
                 Ok::<_, SessionError>(())
             })?;
+        if let Some(assets) = assets {
+            self.assets = assets;
+        }
         Ok(ids)
     }
 }

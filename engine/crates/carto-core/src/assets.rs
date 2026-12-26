@@ -182,6 +182,24 @@ impl Assets {
         Some(name)
     }
 
+    /// Stage an embedded image or a repeat tile in a copy of the session's
+    /// assets. Redo can still reach its bytes after Undo, but a save of the
+    /// undone revision must not include them. Never retire a preexisting asset.
+    pub fn embed_artwork_asset(
+        &mut self,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, AssetError> {
+        if let Some(existing) =
+            self.find_identical_where(&bytes, |other| Asset::kind(other) == Asset::kind(name))
+        {
+            return Ok(existing.to_owned());
+        }
+        let installed = self.add(name, bytes)?;
+        Arc::make_mut(&mut self.promoted).insert(installed.clone());
+        Ok(installed)
+    }
+
     /// Stage a snapshot image. As with an explicitly embedded link, only a
     /// reference in the committed tree publishes it to the saved package.
     pub fn stage_snapshot(&mut self, name: &str, bytes: Vec<u8>) -> Result<String, AssetError> {
@@ -205,16 +223,23 @@ impl Assets {
         };
         if !self.promoted.is_empty() {
             let mut retired = (*self.promoted).clone();
-            for page in &project.pages {
-                for node in &page.items {
-                    crate::art::group::walk(node, &mut |node| {
-                        if let ArtKind::Image {
-                            asset, link: None, ..
-                        } = &node.kind
-                        {
-                            retired.remove(asset);
-                        }
-                    });
+            for node in project.resource_nodes() {
+                if let ArtKind::Image {
+                    asset, link: None, ..
+                } = &node.kind
+                {
+                    retired.remove(asset);
+                }
+            }
+            for appearance in project
+                .resource_nodes()
+                .map(|n| &n.appearance)
+                .chain(project.graphic_styles.iter().map(|s| &s.appearance))
+            {
+                for slot in appearance.slots() {
+                    if let Some(pattern) = slot.paint.pattern() {
+                        retired.remove(&pattern.asset);
+                    }
                 }
             }
             fn retain_symbol_users(layers: &[crate::Layer], retired: &mut BTreeSet<String>) {
@@ -473,6 +498,50 @@ mod tests {
             a.find_identical_where(b"photo", |n| n.ends_with(".tif")),
             None
         );
+    }
+
+    #[test]
+    fn artwork_tiles_follow_their_last_use_without_retiring_existing_assets() {
+        use crate::art::{
+            Appearance, ArtNode, Page, Paint,
+            surface_paint::{ArtPattern, SurfacePaint},
+        };
+
+        let mut a = Assets::new();
+        a.add("tiles.svg", b"existing".to_vec()).unwrap();
+        assert_eq!(
+            a.embed_artwork_asset("copy.svg", b"existing".to_vec())
+                .unwrap(),
+            "tiles.svg"
+        );
+        let installed = a.embed_artwork_asset("tiles.svg", b"new".to_vec()).unwrap();
+        assert_eq!(installed, "tiles-2.svg");
+        let mut project = crate::Project::new("Tiles");
+        let mut page = Page::new("Artwork", [72., 72.]);
+        let mut rect = ArtNode::new(
+            "Forest",
+            ArtKind::Rect {
+                w: 40.,
+                h: 30.,
+                corner: 0.,
+            },
+        );
+        rect.appearance =
+            Appearance::fill(Paint::from_surface(SurfacePaint::Pattern(ArtPattern {
+                asset: installed.clone(),
+                scale: 1.,
+                rotation_deg: 0.,
+                origin_pt: [0., 0.],
+            })));
+        page.items.push(rect);
+        project.pages.push(page);
+        assert_eq!(a.for_package(&project).len(), 2);
+        project.pages.clear();
+        let saved = a.for_package(&project);
+        assert_eq!(saved.len(), 1);
+        assert!(saved.contains("tiles.svg"));
+        assert!(saved.owns_package_name(&installed));
+        assert!(a.contains(&installed), "redo can reuse the staged tile");
     }
 
     #[test]
