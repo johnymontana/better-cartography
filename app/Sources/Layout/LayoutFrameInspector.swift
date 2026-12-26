@@ -88,10 +88,60 @@ struct LayoutFrameInspector: View {
             }
             FrameGridLabelsSection(model: model, frame: frame)
                 .id(frame.id)
+            extentIndicators
             // #859: per-frame layer visibility and labels.
             FrameOverridesSection(model: model, frame: frame)
         }
         .disabled(frame.locked)
+    }
+
+    @ViewBuilder private var extentIndicators: some View {
+        let other = model.pageItems.filter { $0.kind == .frame && $0.id != frame.id }
+        if !other.isEmpty || !frame.indicators.isEmpty {
+            Section("Extent Indicators") {
+                ForEach(frame.indicators.indices, id: \.self) { index in
+                    let source = frame.indicators[index]
+                    let name = other.first { $0.id == source.of }?.name ?? "Missing frame"
+                    HStack {
+                        Text(name).lineLimit(1)
+                        Spacer()
+                        Button("Remove", systemImage: "minus.circle") {
+                            model.setIndicators(frame, frame.indicators.filter { $0.of != source.of })
+                        }.labelStyle(.iconOnly).help("Remove extent indicator")
+                    }
+                    Picker("Line", selection: Binding(get: { source.style.color.lowercased() }, set: { value in
+                        var next = frame.indicators
+                        next[index].style.color = value
+                        model.setIndicators(frame, next)
+                    })) {
+                        Text("Rust").tag("#b73a1f")
+                        Text("Blue").tag("#175990")
+                        Text("Black").tag("#000000")
+                        Text("White").tag("#ffffff")
+                        if !["#b73a1f", "#175990", "#000000", "#ffffff"].contains(source.style.color.lowercased()) {
+                            Text(source.style.color).tag(source.style.color.lowercased())
+                        }
+                    }
+                    Stepper("Width \(source.style.width_pt.formatted()) pt", value: Binding(get: {
+                        source.style.width_pt
+                    }, set: { value in
+                        var next = frame.indicators
+                        next[index].style.width_pt = value
+                        model.setIndicators(frame, next)
+                    }), in: 0.05...24, step: 0.25)
+                }
+                let available = other.filter { item in !frame.indicators.contains { $0.of == item.id } }
+                if !available.isEmpty {
+                    Menu("Show Extent of…") {
+                        ForEach(available, id: \.id) { item in
+                            Button(item.name) {
+                                model.setIndicators(frame, frame.indicators + [.init(of: item.id)])
+                            }
+                        }
+                    }.disabled(frame.indicators.count >= 16)
+                }
+            }
+        }
     }
 
     /// Fields are keyed by the frame: selecting another frame rebuilds

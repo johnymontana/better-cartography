@@ -74,6 +74,20 @@ extension LayoutWorkspaceModel {
         return engineEdit(actionName) { try $0.artSet(artId: artID, patchJson: json) }
     }
 
+    /// The inspector sends only an immediate toggle or style change. The
+    /// engine owns the graph, validates cycles and journals one edit.
+    @discardableResult
+    func setIndicators(_ frame: LayoutFrameRecord, _ indicators: [LayoutFrameRecord.Indicator]) -> Bool {
+        guard !document.isLocked, !frame.locked, frameRecord(frame.id) == frame,
+              let data = try? JSONEncoder().encode(["extent_indicators": indicators]) else {
+            refuse("Select the current unlocked locator frame.")
+            return false
+        }
+        return engineEdit("Change Extent Indicators") {
+            try $0.artSet(artId: frame.id, patchJson: String(decoding: data, as: UTF8.self))
+        }
+    }
+
     // MARK: Typed values (the inspector's fields)
 
     /// The Scale field: "25000", "25 000", "25,000" or "1:25 000" sets the
@@ -133,6 +147,15 @@ extension LayoutWorkspaceModel {
 /// policy, clip and rotation, and the CRS its map is drawn in (the frame's
 /// own, #850, or the project's).
 struct LayoutFrameRecord: Decodable, Equatable, Sendable {
+    struct Indicator: Codable, Equatable, Sendable {
+        struct Style: Codable, Equatable, Sendable {
+            var color = "#b73a1f"
+            var width_pt = 1.5
+        }
+        let of: String
+        var style = Style()
+    }
+    let indicators: [Indicator]
     let id: String
     let name: String
     let locked: Bool
@@ -169,6 +192,7 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
     private enum NodeKeys: String, CodingKey { case id, name, locked, transform, kind }
     private enum KindKeys: String, CodingKey { case w, h, view, clip }
     private enum ViewKeys: String, CodingKey {
+        case indicators = "extent_indicators"
         case center, scaleDenominator = "scale_denominator", rotationDeg = "rotation_deg"
     }
 
@@ -177,6 +201,7 @@ struct LayoutFrameRecord: Decodable, Equatable, Sendable {
         let node = try record.nestedContainer(keyedBy: NodeKeys.self, forKey: .node)
         let kind = try node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind)
         let view = try kind.nestedContainer(keyedBy: ViewKeys.self, forKey: .view)
+        indicators = try view.decodeIfPresent([Indicator].self, forKey: .indicators) ?? []
         id = try node.decode(String.self, forKey: .id)
         name = try node.decode(String.self, forKey: .name)
         locked = try node.decode(Bool.self, forKey: .locked)

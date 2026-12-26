@@ -243,6 +243,7 @@ pub(super) fn frame_group(
         &mut occupied.borrow_mut(),
         warnings,
     ));
+    items.extend(super::grid::indicator::items(f, project, warnings));
     items.extend(frame::neatline_items(w, h, &node.appearance));
     Ok(Group {
         id: Some(format!("frame-{}", node.id)),

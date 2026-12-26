@@ -33,8 +33,9 @@ pub(crate) const FREEZE_SCHEMA_VERSION: u32 = 17;
 pub(crate) const LIBRARY_SCHEMA_VERSION: u32 = 18;
 pub(crate) const STOP_LINK_SCHEMA_VERSION: u32 = 19;
 pub(crate) const SHAPE_SCHEMA_VERSION: u32 = 20;
-pub const SCHEMA_VERSION: u32 = SHAPE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–20";
+pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
+pub const SCHEMA_VERSION: u32 = INDICATOR_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–21";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -43,6 +44,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(FREEZE_SCHEMA_VERSION)
         || version == u64::from(LIBRARY_SCHEMA_VERSION)
         || version == u64::from(STOP_LINK_SCHEMA_VERSION)
+        || version == u64::from(INDICATOR_SCHEMA_VERSION)
         || version == u64::from(SHAPE_SCHEMA_VERSION)
 }
 
@@ -332,13 +334,25 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
         field("schema_version", json!({"const":SHAPE_SCHEMA_VERSION})),
     );
     schema.insert("else".into(), previous);
+    let indicator = json!({"$anchor":"indicatorNode","anyOf":[
+        field("kind",field("view",field("extent_indicators",json!({"type":"array","minItems":1})))),
+        field("kind",contains("children",json!({"$ref":"#indicatorNode"})))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("pages", contains("items", indicator)));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":INDICATOR_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":INDICATOR_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 20))]
+    #[schemars(range(min = 6, max = 21))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -669,6 +683,10 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.pages.iter().flat_map(|p| crate::art::group::all_nodes(&p.items)).any(|n|
+            matches!(&n.kind, crate::art::ArtKind::Frame { view, .. } if !view.extent_indicators.is_empty())) {
+            return INDICATOR_SCHEMA_VERSION;
+        }
         if self.resource_nodes().any(|n| {
             matches!(
                 n.kind,

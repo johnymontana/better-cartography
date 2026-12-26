@@ -2484,6 +2484,16 @@
           ],
           "format": "double"
         },
+        "extent_indicators": {
+          "description": "Replace the locator footprints of a frame, in drawing order.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ExtentIndicator"
+          }
+        },
         "clip": {
           "description": "Whether a map frame clips its map to its box (#844).",
           "type": [
@@ -2925,6 +2935,45 @@
         "center",
         "right"
       ]
+    },
+    "ExtentIndicator": {
+      "type": "object",
+      "properties": {
+        "of": {
+          "$ref": "#/$defs/ArtId"
+        },
+        "style": {
+          "$ref": "#/$defs/IndicatorStyle",
+          "default": {
+            "color": "#b73a1f",
+            "width_pt": 1.5
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "of"
+      ]
+    },
+    "IndicatorStyle": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Color",
+          "default": "#b73a1f"
+        },
+        "width_pt": {
+          "type": "number",
+          "format": "double",
+          "default": 1.5
+        }
+      },
+      "additionalProperties": false
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "Crs": {
       "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
@@ -5172,11 +5221,6 @@
       },
       "additionalProperties": false
     },
-    "Color": {
-      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
-      "type": "string",
-      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
-    },
     "FontSpec": {
       "description": "The requested face and size of a text node.",
       "type": "object",
@@ -5270,6 +5314,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/FrameGrid"
+          }
+        },
+        "extent_indicators": {
+          "description": "Other frames whose visible boundaries appear on this map.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtentIndicator"
           }
         }
       },

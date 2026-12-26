@@ -96,6 +96,33 @@ pub struct FrameView {
     /// [`super::frame_grid`]), bottom first. Not written when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grids: Vec<FrameGrid>,
+    /// Other frames whose visible boundaries appear on this map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extent_indicators: Vec<ExtentIndicator>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExtentIndicator {
+    pub of: super::ArtId,
+    #[serde(default)]
+    pub style: IndicatorStyle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct IndicatorStyle {
+    pub color: crate::Color,
+    pub width_pt: f64,
+}
+
+impl Default for IndicatorStyle {
+    fn default() -> Self {
+        Self {
+            color: crate::Color::rgb(183, 58, 31),
+            width_pt: 1.5,
+        }
+    }
 }
 
 /// A frame's scale policy (#850): a fixed scale denominator, or an extent
@@ -118,6 +145,7 @@ impl FrameView {
             fit_extent: None,
             overrides: BTreeMap::new(),
             grids: Vec::new(),
+            extent_indicators: vec![],
         }
     }
 
@@ -335,6 +363,18 @@ pub(super) fn validate(w: f64, h: f64, view: &FrameView) -> Result<(), ArtError>
                 "a map frame's rotation must be finite, not {}",
                 view.rotation_deg
             ),
+        ));
+    }
+    let mut sources = std::collections::HashSet::new();
+    if view.extent_indicators.len() > 16
+        || view
+            .extent_indicators
+            .iter()
+            .any(|i| !(0.05..=24.0).contains(&i.style.width_pt) || !sources.insert(i.of))
+    {
+        return Err(ArtError::new(
+            ArtField::LinkedFrame,
+            "Use up to 16 different source frames, with line widths from 0.05 to 24 pt.",
         ));
     }
     super::frame_grid::validate(&view.grids).map_err(super::frame_grid::GridError::into_art_error)

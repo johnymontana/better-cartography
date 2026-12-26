@@ -272,6 +272,8 @@ fn art_adapters_match_session_and_one_history_step() {
     with_rule["sides"] = json!(6);
     with_rule["points"] = json!(5);
     with_rule["inner"] = json!(0.4);
+    // Clearing indicators is valid for a map frame, never a rectangle.
+    with_rule["extent_indicators"] = json!([]);
     fn set(s: &mut Session) {
         let art = s.art_list(None).unwrap()[0].node.id.to_string();
         let patch: ArtPatch = serde_json::from_value(json!({"name": " Moved ",
