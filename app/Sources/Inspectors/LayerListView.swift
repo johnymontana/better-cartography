@@ -119,6 +119,11 @@ struct LayerListView: View {
         if targets.count == 1, let layer = targets.first {
             Button("Rename") { renamingID = layer.id }
                 .disabled(anyLocked)
+            if (layer.kind == "vector" || layer.kind == "raster"), LayoutWorkspacePreference.isEnabled() {
+                Button("Freeze to Artwork…") { document.showFreezeArtwork(layer) }
+                    .disabled(document.isLocked)
+                    .help("Review an editable copy of this layer in a map frame")
+            }
         }
         if !targets.isEmpty {
             Button(targets.count > 1 ? "Group \(targets.count) Layers" : "Group") { group(targets) }
