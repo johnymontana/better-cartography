@@ -1,0 +1,74 @@
+name: Poster QA
+on:
+  push:
+    branches: ['codex/poster-qa']
+permissions:
+  contents: read
+concurrency:
+  group: poster-qa
+  cancel-in-progress: true
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+jobs:
+  engine:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Metal toolchain
+        run: |
+          xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
+            || xcodebuild -downloadComponent MetalToolchain
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/native-dependencies
+      - name: Cargo profile key
+        id: profile
+        if: runner.environment == 'github-hosted'
+        run: |
+          echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')-proj-$(pkg-config --modversion proj)" >> "$GITHUB_OUTPUT"
+          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
+          # No incremental build survives the VM. Keep line numbers for
+          # diagnostics without full debug info in every integration binary.
+          echo CARGO_PROFILE_DEV_DEBUG=line-tables-only >> "$GITHUB_ENV"
+          echo CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
+      # Caches ~/.cargo and the dependency artifacts in engine/target.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          save-if: "false"
+          key: dev-lines-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+      # Marker construction moved from carto-render into carto-core. Give it
+      # the same optimization on the hosted Mac for all Engine builds, including
+      # both sides of the scene comparison. Cargo reads this checkout-local
+      # config from engine/ and it survives the comparison's revision switch.
+      - name: Optimize scene marker construction
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p .cargo
+          printf '\n[profile.dev.package.carto-core]\nopt-level = 2\n' >> .cargo/config.toml
+      - name: Exercise the save limit, profile conversion, undo and page export
+        working-directory: engine
+        run: |
+          export CARTO_POSTER_DIR="$RUNNER_TEMP/poster"
+          cargo test --locked -p carto-session --lib one_poster_import_grid_and_print -- --ignored --nocapture
+          for angle in 0 30 90; do
+            for format in svg png pdf; do
+              test -s "$CARTO_POSTER_DIR/poster-$angle.$format"
+            done
+          done
+      - name: Keep only the synthetic posters
+        uses: actions/upload-artifact@v6
+        with:
+          name: qa-poster
+          path: |
+            ${{ runner.temp }}/poster/poster-*.png
+            ${{ runner.temp }}/poster/poster-*.svg
+            ${{ runner.temp }}/poster/poster-*.pdf
+          if-no-files-found: error
+          retention-days: 3
