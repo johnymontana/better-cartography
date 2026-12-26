@@ -1,0 +1,48 @@
+schema_version: 1
+id: m5-18-map-frame
+title: Place a clipped frame at a fixed publication scale
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "prompt"
+    text: "Add a map frame called Main at (36,180) pt sized 360 by 240 pt, centered at (0,0), clipped to the frame, scale 1:250000."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/view/scale_denominator"
+      expect: {"equals": {"value": 250000.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/view/center"
+      expect: {"equals": {"value": [0.0, 0.0]}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/w"
+      expect: {"equals": {"value": 360.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/h"
+      expect: {"equals": {"value": 240.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/clip"
+      expect: {"equals": {"value": true}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_frame_adapters_match_session_and_one_history_step

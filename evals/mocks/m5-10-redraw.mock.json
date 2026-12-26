@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.path.set_nodes"}}],
+    [{"tool": "art_path_set_nodes", "arguments": {"art_id": "$art:Trail", "svg_d": "M0 0 C20 10 30 10 50 0 L70 20"}}],
+    [{"tool": "finish", "arguments": {"summary": "The requested changes are complete.", "outcome": "done"}}]
+  ]
+}

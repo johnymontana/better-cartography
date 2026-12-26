@@ -1,0 +1,55 @@
+schema_version: 1
+id: m5-15-overset
+title: Repair overset text without shortening the title
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.text.add"
+    arguments: {"page_id": "$page:Front", "name": "Title", "at_pt": [60, 72], "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24}, "frame": {"type": "area", "w": 60, "h": 12, "inset": 2, "valign": "top"}}
+  - turn: "prompt"
+    text: "Inspect Title for overset."
+  - turn: "prompt"
+    text: "Set its frame to 300 by 90 points with 4 pt inset, vertically centered. Verify it fits without editing the wording or font size."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/frame/h"
+      expect: {"equals": {"value": 90.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/content"
+      expect: {"equals": {"value": "Larkspur Range"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 24.0}}
+    - assert: "verified_tool"
+      operation_id: "art.text_layout.get"
+      pointer: "/overset"
+      expect: {"equals": {"value": true}}
+      turn_index: 2
+    - assert: "verified_tool"
+      operation_id: "art.text_layout.get"
+      pointer: "/overset"
+      expect: {"equals": {"value": false}}
+      turn_index: 3
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_text_frame_rows_match_session_and_one_history_step
