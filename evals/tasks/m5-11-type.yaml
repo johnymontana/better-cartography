@@ -1,0 +1,44 @@
+schema_version: 1
+id: m5-11-type
+title: Create editable title text
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "prompt"
+    text: "Add text named Title at (60,72) pt on Front. Set the content to Larkspur Range in Helvetica 24 pt."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/content"
+      expect: {"equals": {"value": "Larkspur Range"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/type"
+      expect: {"equals": {"value": "text"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/family"
+      expect: {"equals": {"value": "Helvetica"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/size_pt"
+      expect: {"equals": {"value": 24.0}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_text_adapters_match_session_and_one_history_step

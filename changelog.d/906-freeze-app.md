@@ -1,0 +1,1 @@
+- Choose Freeze to Artwork in the Layers context menu to review the destination frame, final artwork and expected losses. Cancel keeps the map unchanged. Apply selects the editable group in Layout and optionally hides the original in that frame, all in one undo step (#906).

@@ -1,0 +1,43 @@
+schema_version: 1
+id: m5-05-anchor
+title: Move one path anchor in page coordinates
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.path.add"
+    arguments: {"page_id": "$page:Front", "name": "Trail", "at_pt": [100, 100], "svg_d": "M0 0 L40 0 L80 40 L120 40", "stroke": "#123456", "stroke_width_pt": 1}
+  - turn: "prompt"
+    text: "Move the second anchor of Trail to page position (155,120) pt. Keep the first anchor where it is."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/nodes/1/p"
+      expect: {"equals": {"value": [55.0, 20.0]}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/nodes/0/p"
+      expect: {"equals": {"value": [0.0, 0.0]}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/nodes/1/id"
+      expect: {"equals": {"value": 2}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_path_edit_adapters_match_session_and_one_history_step

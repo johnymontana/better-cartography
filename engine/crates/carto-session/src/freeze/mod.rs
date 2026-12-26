@@ -1,8 +1,9 @@
 //! Freeze a frame's live layers into editable page artwork (#905).
 //!
 //! A preview is a receipt, not an object tree supplied by the caller.
-//! Apply rebuilds from durable sources and compares the receipt (including
-//! a hash of the complete converted tree and embedded image digests).
+//! CLI apply rebuilds from durable sources and compares the receipt (including
+//! a hash of the complete converted tree and embedded image digests). A
+//! native sheet holds the reviewed tree until apply and rechecks its source.
 //! Dropping a preview cancels it. A caller can also stop preparation or
 //! conversion in flight. Nothing is published before the final command.
 
@@ -104,11 +105,37 @@ fn failure(e: impl std::fmt::Display) -> SessionError {
     SessionError::Other(format!("freezing artwork: {e}"))
 }
 
-struct Staged {
+/// A disconnected native preparation. The database capture owns its
+/// private connection. Conversion never borrows the live Session.
+pub struct FreezeCapture {
+    project: carto_core::Project,
+    scene: carto_render::scene::SceneOptions,
+    database: Option<carto_data::DatabaseReadCapture>,
+    credits: HashMap<LayerId, Vec<String>>,
+    request: FreezeRequest,
+    source: Source,
+}
+
+struct Source {
+    incarnation: String,
+    data_revision: u64,
+    database_id: Option<u64>,
+    assets: Assets,
+}
+
+/// One prepared tree. Only a Session holding its original source can publish it.
+pub struct PreparedFreeze {
+    source: Source,
     command: FreezeArt,
     assets: Assets,
     report: FreezeReport,
     admission: Arc<ExportSceneAdmission>,
+}
+
+impl PreparedFreeze {
+    pub fn report(&self) -> &FreezeReport {
+        &self.report
+    }
 }
 
 // Preserve ancestor opacity, effects, scale gates, label overrides and
@@ -156,14 +183,35 @@ impl Session {
         {
             return Err(stale());
         }
-        let Staged {
+        let prepared = self.stage_freeze(receipt.request.clone(), cancel)?;
+        if prepared.report() != receipt {
+            return Err(stale());
+        }
+        self.insert_freeze(prepared)
+    }
+
+    /// Publish a reviewed native result without rerendering on the caller's thread.
+    pub fn insert_freeze(
+        &mut self,
+        prepared: PreparedFreeze,
+    ) -> Result<FreezeResult, SessionError> {
+        let PreparedFreeze {
+            source,
             command,
             report,
             assets,
             admission,
-        } = self.stage_freeze(receipt.request.clone(), cancel)?;
-        if &report != receipt {
-            return Err(stale());
+        } = prepared;
+        self.check_page_snapshot(&source.incarnation, report.revision)?;
+        if self.project.document_id != report.document_id
+            || self.data_revision != source.data_revision
+            || self.database().map(|db| db.id()) != source.database_id
+            || self.assets != source.assets
+        {
+            return Err(refuse(
+                "/report",
+                "The map changed. Review the updated snapshot before applying.",
+            ));
         }
         if !report.unavailable.is_empty() {
             return Err(refuse("/report", report.unavailable.join("\n")));
@@ -181,13 +229,53 @@ impl Session {
         &self,
         request: FreezeRequest,
         cancel: Arc<AtomicBool>,
-    ) -> Result<Staged, SessionError> {
-        let control = TerrainReadControl::with_cancellation(BUDGET, cancel).map_err(failure)?;
-        let admission = Arc::new(ExportSceneAdmission::new(control.clone(), BUDGET * 3 / 4));
-        admission.check().map_err(failure)?;
+    ) -> Result<PreparedFreeze, SessionError> {
+        self.capture_freeze(request)?.prepare(cancel)
+    }
+
+    /// Clone the model and a private database handle while the document is
+    /// current. Reading, placement, conversion and size checks happen later.
+    pub fn capture_freeze(&self, request: FreezeRequest) -> Result<FreezeCapture, SessionError> {
         if !(1..=MAX_LAYERS).contains(&request.layers.len()) {
             return Err(refuse("/layers", "choose from 1 to 128 distinct layers"));
         }
+        self.check_art_unlocked(request.frame)?;
+        let mut credits = HashMap::new();
+        for id in &request.layers {
+            let layer = self
+                .project
+                .layer(*id)
+                .ok_or_else(|| refuse("/layers", format!("no layer {id}")))?;
+            let mut captured = Collected::default();
+            self.collect_layer(layer, &mut captured);
+            credits.insert(*id, captured.credits);
+        }
+        let database = self
+            .database()
+            .map(|db| db.capture_read_snapshot())
+            .transpose()?;
+        Ok(FreezeCapture {
+            project: self.project.clone(),
+            scene: self.export_scene_options(),
+            source: Source {
+                incarnation: self.agent_document_control().incarnation_id().to_string(),
+                data_revision: self.data_revision,
+                database_id: database.as_ref().map(|d| d.id()),
+                assets: self.assets.clone(),
+            },
+            database,
+            credits,
+            request,
+        })
+    }
+}
+
+impl FreezeCapture {
+    pub fn prepare(self, cancel: Arc<AtomicBool>) -> Result<PreparedFreeze, SessionError> {
+        let control = TerrainReadControl::with_cancellation(BUDGET, cancel).map_err(failure)?;
+        let admission = Arc::new(ExportSceneAdmission::new(control.clone(), BUDGET * 3 / 4));
+        admission.check().map_err(failure)?;
+        let request = self.request;
         let frame_id = request.frame;
         let node = self
             .project
@@ -196,7 +284,6 @@ impl Session {
         let ArtKind::Frame { view, w, h, .. } = &node.kind else {
             return Err(refuse("/frame", "choose a map frame"));
         };
-        self.check_art_unlocked(frame_id)?;
         let (w, h) = (*w, *h);
         let (page, _) = self.project.locate_art(frame_id).expect("located frame");
         let world = self
@@ -240,11 +327,8 @@ impl Session {
         // Counts, geometry, overrides and label SQL share one read snapshot.
         // Constrain DuckDB result rows separately from expanded artwork.
         let mut snapshot = self
-            .database()
-            .map(|db| {
-                db.capture_read_snapshot()?
-                    .prepare_cancellable(&control, "freeze")
-            })
+            .database
+            .map(|db| db.prepare_cancellable(&control, "freeze"))
             .transpose()
             .map_err(failure)?;
         if let Some(s) = &mut snapshot {
@@ -253,7 +337,6 @@ impl Session {
         let db = snapshot.as_ref().map(|s| s.database());
         let mut rows = 0;
         let mut ids = HashSet::new();
-        let mut credits = HashMap::new();
         for id in &report.request.layers {
             admission.check().map_err(failure)?;
             let layer = project
@@ -299,13 +382,10 @@ impl Session {
                 ));
                 continue;
             }
-            let mut captured = Collected::default();
-            self.collect_layer(layer, &mut captured);
-            credits.insert(*id, captured.credits);
             ids.insert(*id);
         }
         select(&mut project.layers, &ids);
-        let mut options = self.export_scene_options();
+        let mut options = self.scene;
         options.offline = true;
         let view_deg = frame::turn_deg(view);
         let page_deg = page_rotation_deg(&world);
@@ -329,7 +409,7 @@ impl Session {
                 report.unavailable.push(warning);
             }
         }
-        let mut assets = self.assets.clone();
+        let mut assets = self.source.assets.clone();
         // Reproducible ids let an independent CLI process verify the reviewed
         // tree. Project revision distinguishes subsequent freezes.
         let mut hash = Sha256::new();
@@ -344,7 +424,7 @@ impl Session {
             &mut report,
             &mut assets,
             &admission,
-            credits,
+            self.credits,
             &seed,
         )?;
         report.excluded_features = rows.saturating_sub(report.feature_count);
@@ -375,7 +455,7 @@ impl Session {
         if report.unavailable.is_empty() {
             // Exercise the real destination (including nested group transforms,
             // visibility overrides and metadata growth) before offering Apply.
-            let mut candidate = self.project.clone();
+            let mut candidate = self.project;
             command.apply(&mut candidate)?;
             crate::art::image_links::check_package_images(&candidate, &assets)?;
             if !crate::package_io::fits_after_import(candidate)? {
@@ -386,7 +466,8 @@ impl Session {
             }
         }
         admission.check().map_err(failure)?;
-        Ok(Staged {
+        Ok(PreparedFreeze {
+            source: self.source,
             command,
             report,
             assets,

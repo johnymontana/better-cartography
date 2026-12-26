@@ -1,0 +1,43 @@
+schema_version: 1
+id: m5-03-corners
+title: Round the corners of the existing title band
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.rect.add"
+    arguments: {"page_id": "$page:Front", "name": "Band", "at_pt": [36, 72], "size_pt": [120, 48], "fill": "#183653"}
+  - turn: "prompt"
+    text: "Set the corner radius of Band to 6 pt. Keep the existing width and height."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/corner"
+      expect: {"equals": {"value": 6.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/w"
+      expect: {"equals": {"value": 120.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/h"
+      expect: {"equals": {"value": 48.0}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_adapters_match_session_and_one_history_step

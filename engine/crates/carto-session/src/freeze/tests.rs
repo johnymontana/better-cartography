@@ -154,6 +154,38 @@ fn freeze_is_editable_durable_and_one_undo_without_touching_source() {
 }
 
 #[test]
+fn native_freeze_is_detached_cancellable_and_revision_bound() {
+    let (mut s, _dir, request) = fixture();
+    let before = s.project.clone();
+    let prepare = |s: &Session, cancel| {
+        let capture = s.capture_freeze(request.clone()).unwrap();
+        std::thread::spawn(move || capture.prepare(cancel))
+            .join()
+            .unwrap()
+    };
+    assert!(prepare(&s, Arc::new(AtomicBool::new(true))).is_err());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let prepared = prepare(&s, cancel.clone()).unwrap();
+    cancel.store(true, std::sync::atomic::Ordering::Release);
+    assert!(s.insert_freeze(prepared).is_err());
+    assert_eq!(s.project, before);
+
+    let prepared = prepare(&s, Arc::default()).unwrap();
+    assert_eq!(prepared.report().feature_count, 1);
+    let result = s.insert_freeze(prepared).unwrap();
+    assert!(s.project.art(result.group).is_some());
+    s.undo().unwrap();
+    assert_eq!(s.project.pages, before.pages);
+
+    let stale = prepare(&s, Arc::default()).unwrap();
+    s.set_layer_visibility(&request.layers[0].to_string(), false)
+        .unwrap();
+    let changed = s.project.clone();
+    assert!(s.insert_freeze(stale).is_err());
+    assert_eq!(s.project, changed);
+}
+
+#[test]
 fn freeze_rejects_cancelled_stale_and_unavailable_copies() {
     let (mut s, _dir, request) = fixture();
     let report = s.freeze_prepare(request.clone()).unwrap();
