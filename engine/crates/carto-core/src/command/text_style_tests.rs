@@ -1,4 +1,5 @@
 use super::*;
+use crate::art::Page;
 use crate::art::{
     Appearance, ArtKind, FontSpec, Paint, TextFrame, TextProp, TextRun, TextStyleKind,
 };

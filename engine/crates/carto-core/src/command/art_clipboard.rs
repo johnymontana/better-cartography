@@ -78,6 +78,7 @@ impl Command for PasteArtwork {
             .and_then(|()| {
                 text_style::validate_text_style_links(&project.pages, &project.text_styles)
             });
+        let result = result.and_then(|()| project.validate_library());
         if let Err(message) = result {
             project.pages[index].items.truncate(start);
             return Err(CommandError::Other(message));

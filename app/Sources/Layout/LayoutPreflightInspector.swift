@@ -1,31 +1,46 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import SwiftUI
 
+enum LayoutInspectorTab { case layout, preflight, proof }
+
+extension LayoutWorkspaceModel {
+    /// A library command can arrive from any tab. Switching the visible
+    /// inspector must leave an unfinished field in its original view.
+    @discardableResult
+    func selectInspectorTab(_ requested: LayoutInspectorTab) -> Bool {
+        guard !hasPreflightGesture, finishTextEditing(), preflightCanChangeSelection else {
+            inspectorTabRefusal = "Finish or cancel the current edit before switching inspector tabs."
+            return false
+        }
+        inspectorTabRefusal = nil
+        inspectorTab = requested
+        return true
+    }
+
+    func openLayoutLibrary(symbols: Bool) {
+        guard selectInspectorTab(.layout) else { return }
+        showSymbolLibrary = symbols
+        showTypeLibrary = !symbols
+    }
+}
+
 @MainActor
 struct LayoutInspectorTabs: View {
     let model: LayoutWorkspaceModel
-    private enum Tab { case layout, preflight, proof }
-    @State private var tab = Tab.layout
-    @State private var tabRefusal: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Layout inspector", selection: Binding(get: { tab }, set: { requested in
-                guard !model.hasPreflightGesture, model.finishTextEditing(), model.preflightCanChangeSelection else {
-                    tabRefusal = "Finish or cancel the current edit before switching inspector tabs."
-                    return
-                }
-                tabRefusal = nil
-                tab = requested
+            Picker("Layout inspector", selection: Binding(get: { model.inspectorTab }, set: { requested in
+                model.selectInspectorTab(requested)
             })) {
-                Text("Layout").tag(Tab.layout)
-                Text("Preflight").tag(Tab.preflight)
-                Text("Proof").tag(Tab.proof)
+                Text("Layout").tag(LayoutInspectorTab.layout)
+                Text("Preflight").tag(LayoutInspectorTab.preflight)
+                Text("Proof").tag(LayoutInspectorTab.proof)
             }
             .pickerStyle(.segmented).labelsHidden().padding(8)
-            if let tabRefusal { Text(tabRefusal).font(.callout).padding(.horizontal, 8) }
+            if let tabRefusal = model.inspectorTabRefusal { Text(tabRefusal).font(.callout).padding(.horizontal, 8) }
             Divider()
-            switch tab {
+            switch model.inspectorTab {
             case .proof:
                 LayoutProofInspector(proof: model.document.proof)
             case .preflight:

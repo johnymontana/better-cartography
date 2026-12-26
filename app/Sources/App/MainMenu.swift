@@ -13,6 +13,7 @@ enum MainMenu {
         menu.addItem(mapMenu())
         menu.addItem(layoutMenu())
         let library = NSMenu()
+        library.addItem(withTitle: "Symbols…", action: #selector(MapWindowController.showSymbols(_:)), keyEquivalent: "")
         library.addItem(withTitle: "Graphic & Text Styles…", action: #selector(MapWindowController.showTextStyles(_:)), keyEquivalent: "")
         menu.addItem(item("Library", library))
         menu.addItem(windowMenu())

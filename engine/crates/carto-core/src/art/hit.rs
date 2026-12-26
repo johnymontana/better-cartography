@@ -255,6 +255,13 @@ fn hit_through(
             let [x, y] = apply_transform(&invert(t)?, p);
             ((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y)).then_some(HitPart::Fill)
         }
+        ArtKind::SymbolInstance {
+            bounds_pt: [left, top, right, bottom],
+            ..
+        } => {
+            let [x, y] = apply_transform(&invert(t)?, p);
+            (x >= *left && x <= *right && y >= *top && y <= *bottom).then_some(HitPart::Fill)
+        }
         // Hit through its children above.
         ArtKind::Group { .. } => None,
     }
@@ -380,6 +387,7 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         | ArtKind::ScaleBar { .. }
         | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
+        | ArtKind::SymbolInstance { .. }
         | ArtKind::Attribution { .. } => false,
     }
 }
@@ -397,6 +405,7 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         | ArtKind::ScaleBar { .. }
         | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
+        | ArtKind::SymbolInstance { .. }
         | ArtKind::Attribution { .. } => Vec::new(),
     }
 }

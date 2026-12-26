@@ -3705,3 +3705,7 @@ pub use feature_override::SetFeatureOverride;
 // Keep, relink or reset a feature override a refresh held back (#883).
 mod feature_override_conflict;
 pub use feature_override_conflict::{ConflictResolution, ResolveFeatureOverrideConflict};
+
+// Reusable artwork and graphic styles (#890).
+mod library;
+pub use library::{EditLibrary, LibraryEdit, LibraryResult, library_users};

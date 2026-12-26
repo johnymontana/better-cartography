@@ -579,6 +579,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             ..
         } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
+        ArtKind::SymbolInstance { symbol, .. } => format!("symbol {symbol}"),
         ArtKind::Legend { .. } => crate::page_legend::geometry(&node.kind),
         ArtKind::NorthArrow { .. } => crate::page_north_arrow::geometry(&node.kind),
     };
@@ -1038,6 +1039,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
+                | ArtKind::SymbolInstance { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             let text = match r.node.kind {
@@ -1050,6 +1052,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
+                | ArtKind::SymbolInstance { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             match (json, path, text) {

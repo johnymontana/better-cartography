@@ -1,0 +1,1 @@
+- Choose Library ▸ Symbols in Layout to turn selected artwork into a symbol, drag instances to other pages and review which pages an edit affects. Override individual fills or detach artwork. Apply named graphic styles as live links or independent copies (#890).

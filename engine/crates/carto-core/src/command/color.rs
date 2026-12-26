@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
-use crate::art::{ArtId, ArtNode, Page, Paint, SlotId};
+use crate::art::{ArtId, Paint, SlotId};
 use crate::color::{ColorValue, Swatch, SwatchId, validate_links, validate_swatches};
 use crate::project::Project;
 
@@ -64,60 +64,39 @@ fn nothing_to_restore() -> CommandError {
     CommandError::Other("nothing to restore".into())
 }
 
-fn node_mut(pages: &mut [Page], id: ArtId) -> Option<&mut ArtNode> {
-    // Inside groups too (#855).
-    pages.iter_mut().find_map(|p| p.art_mut(id))
-}
-
-/// The paint in `slot` of `node`, if it has one.
-fn paint_of(node: &ArtNode, slot: PaintSlot) -> Option<&Paint> {
-    node.appearance.slot(slot).map(|s| &s.paint)
-}
-
-/// Put `paint` in `slot` of `node`; the slot keeps everything else.
-fn set_paint(node: &mut ArtNode, slot: PaintSlot, paint: Paint) -> Result<(), CommandError> {
-    if node.appearance.set_slot_paint(slot, paint) {
-        Ok(())
-    } else {
-        Err(CommandError::Other(format!(
-            "artwork {} has no appearance slot {slot}",
-            node.id
-        )))
-    }
-}
-
-/// Replace each paint linked to `id` with `make(paint)` in a copy of
-/// `pages`: the copy and the paints it displaced, in the order given.
+/// Rewrite linked slots in page artwork, symbols and graphic styles in
+/// the same undo step. The caller publishes only after validation.
 fn rewrite_linked(
-    project: &Project,
+    project: &mut Project,
     id: SwatchId,
     make: impl Fn(&Paint) -> Paint,
-) -> Result<(Vec<Page>, Displaced), CommandError> {
-    let mut pages = project.pages.clone();
+) -> Result<Displaced, CommandError> {
     let mut displaced = Vec::new();
     for (art, slot) in project.paints_linked_to(id) {
-        let node = node_mut(&mut pages, art)
+        let appearance = project
+            .resource_appearance_mut(art)
             .ok_or_else(|| CommandError::Other(format!("artwork not found: {art}")))?;
-        let current = paint_of(node, slot)
-            .cloned()
-            .ok_or_else(|| CommandError::Other(format!("artwork {art} lost its paint")))?;
-        set_paint(node, slot, make(&current))?;
+        let current = appearance
+            .slot(slot)
+            .ok_or_else(|| CommandError::Other(format!("artwork {art} lost its paint")))?
+            .paint
+            .clone();
+        appearance.set_slot_paint(slot, make(&current));
         displaced.push((art, slot, current));
     }
-    Ok((pages, displaced))
+    Ok(displaced)
 }
-
-/// Put back the paints `displaced` stored.
 fn restore_paints(project: &mut Project, displaced: Displaced) -> Result<(), CommandError> {
     for (art, slot, paint) in displaced {
-        let node = project
-            .art_mut(art)
-            .ok_or_else(|| CommandError::Other(format!("artwork not found: {art}")))?;
-        set_paint(node, slot, paint)?;
+        if !project
+            .resource_appearance_mut(art)
+            .is_some_and(|a| a.set_slot_paint(slot, paint))
+        {
+            return Err(CommandError::Other(format!("artwork {art} lost its paint")));
+        }
     }
     Ok(())
 }
-
 fn swatch_changes(rewrote_paints: bool) -> ChangeSet {
     let mut changes = ChangeSet::document(ChangeFacet::Document);
     if rewrote_paints {
@@ -205,8 +184,9 @@ impl Command for SetSwatch {
         let current = &project.swatches[index];
         // A rename touches no paint: a linked paint already holds the value.
         let repaint = next.value != current.value || next.global != current.global;
-        let (pages, rewritten) = if repaint {
-            rewrite_linked(project, self.id, |_| {
+        let mut candidate = project.clone();
+        let rewritten = if repaint {
+            rewrite_linked(&mut candidate, self.id, |_| {
                 if next.global {
                     Paint::linked(next.value.clone(), next.id)
                 } else {
@@ -214,12 +194,14 @@ impl Command for SetSwatch {
                 }
             })?
         } else {
-            (project.pages.clone(), Vec::new())
+            Vec::new()
         };
-        validate_links(&pages, &swatches).map_err(CommandError::Other)?;
+        validate_links(&candidate.pages, &swatches).map_err(CommandError::Other)?;
         self.previous = Some(std::mem::replace(&mut project.swatches[index], next));
         if repaint {
-            project.pages = pages;
+            project.pages = candidate.pages;
+            project.symbols = candidate.symbols;
+            project.graphic_styles = candidate.graphic_styles;
         }
         self.rewritten = rewritten;
         Ok(())
@@ -271,11 +253,14 @@ impl Command for RemoveSwatch {
             .iter()
             .position(|s| s.id == self.id)
             .ok_or_else(|| swatch_not_found(self.id))?;
-        let (pages, unlinked) = rewrite_linked(project, self.id, |paint| {
+        let mut candidate = project.clone();
+        let unlinked = rewrite_linked(&mut candidate, self.id, |paint| {
             Paint::from_value(paint.value().clone())
         })?;
         let swatch = project.swatches.remove(index);
-        project.pages = pages;
+        project.pages = candidate.pages;
+        project.symbols = candidate.symbols;
+        project.graphic_styles = candidate.graphic_styles;
         self.removed = Some((index, swatch));
         self.unlinked = unlinked;
         Ok(())
@@ -293,7 +278,7 @@ impl Command for RemoveSwatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::art::{Appearance, ArtKind, Stroke};
+    use crate::art::{Appearance, ArtKind, ArtNode, Page, Stroke};
     use crate::command::History;
     use crate::style::Color;
 

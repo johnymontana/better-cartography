@@ -212,6 +212,27 @@ struct LayoutWorkspaceTests {
         coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
     }
 
+    @Test func libraryCommandsReturnToLayoutAndLeaveUnfinishedFieldsInPlace() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("library-tabs"))
+        let page = try #require(model.addPage(.a4, landscape: false))
+        let (coordinator, field, commits) = bleedField(model, document, page: page.id, session: model.session)
+        typeDraft("9", into: field, coordinator)
+        model.openLayoutLibrary(symbols: true)
+        #expect(!model.showSymbolLibrary && model.inspectorTabRefusal != nil)
+        #expect(coordinator.isEditing && document.pendingEdits.hasPendingEdits)
+        try document.flushPendingDocumentEdits()
+        #expect(commits() == 1)
+        #expect(model.selectInspectorTab(.proof))
+        model.openLayoutLibrary(symbols: true)
+        #expect(model.inspectorTab == .layout && model.showSymbolLibrary)
+        #expect(model.inspectorTabRefusal == nil)
+        #expect(model.selectInspectorTab(.preflight))
+        model.openLayoutLibrary(symbols: false)
+        #expect(model.inspectorTab == .layout && model.showTypeLibrary && !model.showSymbolLibrary)
+    }
+
     @Test func aTypedLengthIsADraftThatSaveFlushes() throws {
         let document = MapDocument()
         defer { document.close() }

@@ -735,15 +735,14 @@ impl Project {
     /// (#866: every slot, disabled ones too), in page, item and slot order.
     pub fn paints_linked_to(&self, id: SwatchId) -> Vec<(ArtId, PaintSlot)> {
         let mut out = Vec::new();
-        // Children of groups too (#855).
-        for node in self
-            .pages
-            .iter()
-            .flat_map(|p| crate::art::group::all_nodes(&p.items))
-        {
-            for slot in node.appearance.slots() {
+        for (art, appearance) in self.resource_nodes().map(|n| (n.id, &n.appearance)).chain(
+            self.graphic_styles
+                .iter()
+                .map(|s| (ArtId(s.id.0), &s.appearance)),
+        ) {
+            for slot in appearance.slots() {
                 if slot.paint.swatch() == Some(id) {
-                    out.push((node.id, slot.id));
+                    out.push((art, slot.id));
                 }
             }
         }

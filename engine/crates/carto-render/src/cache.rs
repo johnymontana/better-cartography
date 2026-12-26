@@ -242,6 +242,8 @@ impl Key {
             color: _,
             // Nor the text styles, which only page text uses (#867).
             text_styles: _,
+            symbols: _,
+            graphic_styles: _,
             // Declared analysis settings do not draw a layer.
             visibility: _,
             // Ground measurements do not change map drawing.
@@ -279,6 +281,8 @@ fn same_project(a: &Project, b: &Project) -> bool {
         color: _,
         // Nor the text styles, which only page text uses (#867).
         text_styles: _,
+        symbols: _,
+        graphic_styles: _,
         // Declared analysis settings do not draw a layer.
         visibility: _,
         // Ground measurements do not change map drawing.

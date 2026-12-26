@@ -432,6 +432,7 @@ fn keep_stroke(
         | ArtKind::ScaleBar { .. }
         | ArtKind::NorthArrow { .. }
         | ArtKind::Legend { .. }
+        | ArtKind::SymbolInstance { .. }
         | ArtKind::Attribution { .. }
         | ArtKind::Group { .. } => {
             return Err(range(
