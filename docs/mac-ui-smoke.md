@@ -1,0 +1,67 @@
+# Mac app smoke test
+
+Use **Actions → Mac app smoke → Run workflow** and choose a branch containing the smoke test.
+Before the workflow reaches the default branch, a maintainer can also opt in by pushing the
+exact revision to a branch under `codex/mac-ui-smoke/`. Each such push starts one run.
+Ordinary pull requests, approvals and pushes to main do not trigger it. It is separate
+from the required merge checks and never installs a model.
+
+The standard `xcode-27` runner builds the shipping app sources in Debug with the release
+Rust engine, the verified Tetons sample and one test-only Metal readback hook.
+`app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
+XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
+
+## What it checks
+
+- Open **Window → Welcome** through the responder chain and press the native **Open Sample**
+  button. Require an untitled Tetons document with its four layers, a current Final terrain
+  image, placed vector labels and a nonblank Metal drawable.
+- Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
+  100 m contours. Check for a preview without document changes before adding the group.
+  Set Lakes opacity to 50% with the same document edit the inspector uses.
+- Save a new package through NSDocument, close it, reopen it through NSDocumentController
+  and verify identity, persisted contour group, interval, opacity and rendering.
+- Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
+  Verify the PNG signature and dimensions and the presence of raster and vector
+  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
+  memory as the XML grows. Exports still have to fit the shared terrain budget.
+
+The test uses controllers for recipe buttons, selection, opacity and export choices.
+It supplies private temporary paths in place of Save and Open dialogs. It does not
+test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived display
+quality. It requires a graphical session and Metal. Missing prerequisites, failed
+exports, missing captures, skipped tests and zero tests fail the run.
+
+Reopening rebuilds both relief surfaces. Both the original and the new shaded
+relief must have reached Final quality. Each checked render and export has a
+five-minute deadline. While waiting for a frame, the test logs the terrain state,
+label count and number of settled draws every 15 seconds. A preview, a stale
+frame or a timeout fails the check.
+
+Download `mac-ui-smoke-<run>-<attempt>` from the run for up to three days.
+AppKit content captures can omit Metal surfaces. The separate `*-metal.png` files are
+read directly from this app's settled drawables before presentation. The artifact also
+includes the test's progress log and Xcode result summary when available. Inspect
+the job log for build or launch failures. No desktop, document package, conversation
+store, model or full result bundle is uploaded.
+
+## Replay on a development Mac
+
+Use an idle graphical session, an Apple silicon Mac with macOS 27 and Xcode 27, and
+the [build dependencies](../README.md#building), including the Metal toolchain.
+The hosted workflow checks [the audited PROJ version](../.github/actions/native-dependencies/action.yml).
+From the repository root run
+
+```sh
+scripts/build-engine.sh release
+python3 scripts/prepare-beta-sample.py --fetch-inputs
+python3 scripts/prepare-beta-sample.py --profile release
+scripts/mac-ui-smoke.sh
+```
+
+The script prints the private evidence directory under `/private/tmp`. Its parent
+also contains the test package, exports, isolated QA stores and local Xcode result
+bundle. Delete that temporary run directory after review. Each invocation uses a
+new bundle identifier and starts with no open documents. No Accessibility, Apple
+Events or screen-recording grants are needed.

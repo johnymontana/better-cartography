@@ -1,0 +1,1 @@
+- Terrain SVG exports now reserve memory as the XML grows. This leaves more room for relief tiles while preserving the existing memory limits (#1046).

@@ -1,0 +1,300 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import MetalKit
+import SwiftUI
+import XCTest
+@testable import BetterCartography
+
+/// An application-hosted test. No external process gets permission to inspect
+/// the screen, send keystrokes or manipulate somebody else's document.
+final class TetonsSmokeTests: XCTestCase {
+    @MainActor
+    func testWelcomeToExport() async throws {
+        let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
+        let journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+        do {
+            try await journey.run()
+        } catch {
+            try journey.log("Failed: \(error)")
+            throw error
+        }
+    }
+}
+
+private struct Failure: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
+@MainActor
+private struct Journey {
+    let root: URL
+    var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
+
+    func log(_ message: String) throws {
+        print("Tetons smoke: \(message)")
+        let output = try FileHandle(forWritingTo: evidence.appending(path: "smoke.log"))
+        defer { try? output.close() }
+        try output.seekToEnd()
+        try output.write(contentsOf: Data("\(Date()) \(message)\n".utf8))
+    }
+
+    func wait(_ description: String, timeout: Duration = .seconds(90), until ready: () throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while try !ready() {
+            guard ContinuousClock.now < deadline else { throw Failure("Timed out: \(description)") }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
+    func menu(_ menu: String, _ title: String) throws {
+        let submenu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: menu)?.submenu)
+        submenu.update()
+        let item = try XCTUnwrap(submenu.item(withTitle: title))
+        let action = try XCTUnwrap(item.action)
+        guard item.isEnabled, NSApp.sendAction(action, to: item.target, from: item) else {
+            throw Failure("Menu action unavailable: \(menu) → \(title)")
+        }
+    }
+
+    func find<T: NSView>(_ view: NSView, matching predicate: (T) -> Bool) -> T? {
+        if let match = view as? T, predicate(match) { return match }
+        for child in view.subviews {
+            if let result = find(child, matching: predicate) { return result }
+        }
+        return nil
+    }
+
+    /// Capture only the test's window content. Metal is read separately below.
+    func capture(_ window: NSWindow, _ name: String) throws {
+        guard window.isVisible else { throw Failure("Invisible window: \(name)") }
+        let view = try XCTUnwrap(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try write(rep, name)
+    }
+
+    func write(_ rep: NSBitmapImageRep, _ name: String) throws {
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try data.write(to: evidence.appending(path: "\(name).png"), options: .withoutOverwriting)
+    }
+
+    func run() async throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
+            throw Failure("Expected a clean, isolated application host")
+        }
+        guard CanvasGPU.queue != nil else { throw Failure("No Metal device or command queue") }
+        NSApp.activate()
+        try log("Application launched. Opening the bundled sample.")
+        try menu("Window", "Welcome")
+        let welcome = try XCTUnwrap(NSApp.windows.first { $0.windowController is WelcomeWindowController })
+        try capture(welcome, "welcome")
+        let content = try XCTUnwrap(welcome.contentView)
+        let button = try XCTUnwrap(find(content) { (button: NSButton) in button.title == "Open Sample" })
+        guard button.isEnabled else { throw Failure("Open Sample is disabled") }
+        button.performClick(nil)
+        let manager = NSDocumentController.shared
+        try await wait("Open Sample did not display the Tetons map") {
+            manager.documents.count == 1 && manager.documents.first?.windowForSheet?.isVisible == true
+        }
+        let sample = try XCTUnwrap(manager.documents.first as? MapDocument)
+        defer { if manager.documents.contains(sample) { sample.close() } }
+        guard sample.fileURL == nil, sample.isDocumentEdited,
+              Set(sample.state.layers.map(\.name)) == Set(["Relief", "Lakes", "Rivers", "Towns"]) else {
+            throw Failure("Sample was not a fresh Tetons document")
+        }
+        let identity = sample.engine.documentId()
+        let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" && $0.name == "Relief" })
+        let lakes = try XCTUnwrap(sample.state.layers.first { $0.name == "Lakes" && $0.kind == "vector" })
+        let window = try XCTUnwrap(sample.windowForSheet)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        try await rendered(sample, "sample", terrainIDs: [relief.id])
+
+        // Run and Add are the bound actions of the visible surface recipe.
+        sample.state.selectedLayerIDs = [relief.id]
+        try menu("View", "Geoprocessing")
+        let workspace = try XCTUnwrap(controller.processingWorkspace)
+        let model = workspace.surface
+        try await wait("Build Terrain Surface did not mount") {
+            controller.isProcessingVisible && workspace.recipe == .surface && model.sourceID == relief.id
+        }
+        model.contourInterval = "100"
+        let revision = sample.engine.revision()
+        guard model.run() != nil else { throw Failure("Could not start the surface recipe") }
+        try await wait("Generating contours") { model.stage.featureCount != nil || model.stage.message != nil }
+        guard let count = model.stage.featureCount, count > 0, model.stage.surfacePreview != nil,
+              sample.engine.revision() == revision else {
+            throw Failure(model.stage.message ?? "No contour preview, or Run changed the document")
+        }
+        try capture(window, "contours")
+        model.add()
+        let group = try XCTUnwrap(sample.state.selectedLayerID)
+        let derived = try XCTUnwrap(sample.state.layers.first { $0.parentId == group && $0.kind == "terrain" })
+        let contours = try XCTUnwrap(sample.state.layers.first { $0.parentId == group && $0.kind == "vector" })
+        guard try sample.engine.contourSourceInfo(layerId: contours.id).interval == 100 else {
+            throw Failure("Wrong contour interval")
+        }
+        try log("Added \(count) contour features at 100 m.")
+        try menu("View", "Geoprocessing")
+        guard !controller.isProcessingVisible else { throw Failure("Could not return to the map") }
+
+        // The inspector's edit path, without synthesizing a slider gesture.
+        sample.state.selectedLayerIDs = [lakes.id]
+        guard sample.performEngineEdit("Change Opacity", onError: { XCTFail(String(describing: $0)) }, {
+            try $0.setLayerOpacity(id: lakes.id, opacity: 0.5)
+        }) else { throw Failure("The Lakes opacity edit failed") }
+        let url = root.appending(path: "Smoketest.bcarto", directoryHint: .isDirectory)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            sample.save(to: url, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        guard !sample.isDocumentEdited else { throw Failure("Save left uncommitted edits") }
+        sample.close()
+        try await wait("Closing the original map") { manager.documents.isEmpty }
+        let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: url, display: true)
+        let reopened = try XCTUnwrap(opened as? MapDocument)
+        defer { reopened.close() }
+        guard !alreadyOpen, reopened !== sample, reopened.engine.documentId() == identity,
+              reopened.state.layers.contains(where: { $0.id == lakes.id && $0.opacity == 0.5 }),
+              reopened.state.layers.contains(where: { $0.id == contours.id && $0.parentId == group }),
+              try reopened.engine.terrainSurfaceRecipe(layerId: group)?.contourIntervalM == 100 else {
+            throw Failure("Saved document identity, contours or Lakes opacity did not survive reopen")
+        }
+        try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
+        try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
+        try await export(reopened)
+        try log("Verified PNG and SVG exports.")
+    }
+
+    /// A ready job alone can describe a newer image than the one on screen.
+    /// Require current Final pixels and placed labels in the same settled draw.
+    func rendered(_ document: MapDocument, _ name: String, terrainIDs: Set<String>) async throws {
+        let window = try XCTUnwrap(document.windowForSheet)
+        window.makeKeyAndOrderFront(nil)
+        let content = try XCTUnwrap(window.contentView)
+        let canvas = try XCTUnwrap(find(content) { (_: MapCanvasView) in true })
+        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        let vectors = Set(document.state.layers.filter { $0.kind == "vector" }.map(\.id))
+        var captureResult: Result<Void, Error>?
+        var frames = 0
+        renderer.captureSettledTexture = { queue, texture in
+            frames += 1
+            guard captureResult == nil, !document.engine.lastFrameWasStale(),
+                  document.engine.placedLabels().contains(where: { vectors.contains($0.layerId) }),
+                  let reports = try? document.engine.terrainRenderStatus() else { return }
+            let ready = reports.filter {
+                $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback
+            }
+            guard terrainIDs.isSubset(of: Set(ready.map(\.layerId))) else { return }
+            captureResult = Result { try readback(texture, on: queue, name: name + "-metal") }
+        }
+        defer { renderer.captureSettledTexture = nil }
+        // A cold reopen rebuilds both the original surface and the derived
+        // shaded relief. A completion may precede installation of the hook.
+        var nextCheck = ContinuousClock.now
+        try await wait("\(name) requires a settled Metal frame with Final terrain and vector labels",
+                       timeout: .seconds(300)) {
+            if captureResult != nil { return true }
+            if ContinuousClock.now >= nextCheck {
+                let states = try document.engine.terrainRenderStatus().map { report in
+                    "\(report.layerId): \(report.stage)/\(String(describing: report.displayedQuality)) "
+                        + "fallback=\(report.compatibleFallback) windows=\(report.completedWindows)"
+                }
+                let labels = document.engine.placedLabels().filter { vectors.contains($0.layerId) }.count
+                try log("\(name): \(frames) settled draws, stale=\(document.engine.lastFrameWasStale()), "
+                        + "\(labels) labels, terrain \(states)")
+                canvas.needsDisplay = true
+                nextCheck = ContinuousClock.now.advanced(by: .seconds(15))
+            }
+            return false
+        }
+        try XCTUnwrap(captureResult).get()
+        try capture(window, name)
+        try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
+    }
+
+    /// Queue the copy behind Skia's writes, before the drawable is presented.
+    /// This runs twice, only on the smoke-test host. No desktop capture API.
+    func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
+        let w = texture.width, h = texture.height
+        guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
+            throw Failure("Unexpected canvas dimensions or format")
+        }
+        let stride = ((4 * w + 255) / 256) * 256
+        let buffer = try XCTUnwrap(queue.device.makeBuffer(length: stride * h, options: .storageModeShared))
+        let copy = try XCTUnwrap(queue.makeCommandBuffer())
+        let blit = try XCTUnwrap(copy.makeBlitCommandEncoder())
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: w, height: h, depth: 1), to: buffer, destinationOffset: 0,
+                  destinationBytesPerRow: stride, destinationBytesPerImage: stride * h)
+        blit.endEncoding()
+        copy.commit()
+        copy.waitUntilCompleted()
+        guard copy.status == .completed else { throw Failure("Metal readback failed") }
+        let bytes = Data(bytes: buffer.contents(), count: stride * h)
+        var colors = Set<UInt8>()
+        for y in Swift.stride(from: 0, to: h, by: 8) {
+            for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+        }
+        guard colors.count > 16 else { throw Failure("Blank or nearly blank Metal canvas") }
+        let source = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
+        let info = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
+        let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                                          bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
+                                          provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        try write(NSBitmapImageRep(cgImage: image), name)
+    }
+
+    func export(_ document: MapDocument) async throws {
+        let window = try XCTUnwrap(document.windowForSheet)
+        try menu("File", "Export…")
+        try await wait("Export Map sheet") { window.attachedSheet?.isVisible == true }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let host = try XCTUnwrap(sheet.contentViewController as? NSHostingController<ExportSheet>)
+        let runner = host.rootView.runner
+        defer { runner.done() }
+        for format in [ExportFormat.png, .svg] {
+            runner.select(format: format)
+            runner.resetToDefaults()
+            if format == .png {
+                runner.options.pixelWidth = 800
+                runner.options.pixelHeight = 1000
+            } else {
+                guard runner.options.svgPhysicalPage else {
+                    throw Failure("Terrain SVG lost its physical page")
+                }
+                let size = runner.options.pixelSize
+                try log("Using the default physical SVG page (\(size.width) × \(size.height) samples).")
+            }
+            guard runner.hasTerrain, runner.usesBoundedExport, runner.problem == nil else {
+                throw Failure(runner.problem ?? "Export lost the terrain layer")
+            }
+            let url = root.appending(path: "Smoketest.\(format.rawValue)")
+            runner.destinationChosen(url)
+            try await wait("Export \(format.rawValue)", timeout: .seconds(300)) { !runner.isRunning }
+            guard case .finished(let files, _) = runner.phase, files.contains(url) else {
+                throw Failure("Export \(format.rawValue) did not publish: \(runner.phase)")
+            }
+            let data = try Data(contentsOf: url)
+            if format == .png {
+                let image = try XCTUnwrap(NSBitmapImageRep(data: data))
+                guard image.pixelsWide == 800, image.pixelsHigh == 1000,
+                      data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+                    throw Failure("Invalid PNG or wrong dimensions")
+                }
+                runner.exportAgain()
+            } else {
+                let svg = String(decoding: data, as: UTF8.self)
+                guard svg.contains("<svg"), svg.contains("<image"), svg.contains("<path"), svg.contains("</svg>") else {
+                    throw Failure("SVG lacks raster relief or vector paths")
+                }
+                try capture(sheet, "export")
+            }
+            try log("Verified \(format.rawValue) export (\(data.count) bytes).")
+        }
+    }
+}
