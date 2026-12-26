@@ -10,6 +10,13 @@ import XCTest
 final class TetonsSmokeTests: XCTestCase {
     @MainActor
     func testWelcomeToExport() async throws {
+        // Only the app-hosted test sees the generated application's type declarations.
+        let types = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations") as? [[String: Any]])
+        for identifier in ["com.bettercartography.layout-page", "com.bettercartography.layout-symbol"] {
+            let type = try XCTUnwrap(types.first { $0["UTTypeIdentifier"] as? String == identifier }, identifier)
+            let parents = try XCTUnwrap(type["UTTypeConformsTo"] as? [String], identifier)
+            XCTAssertTrue(parents.contains("public.data"), identifier)
+        }
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
         let journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
         do {

@@ -1,0 +1,1 @@
+- Register the drag types for Layout pages and library symbols with macOS (#878, #890).
