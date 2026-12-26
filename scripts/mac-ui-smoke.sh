@@ -38,8 +38,28 @@ python3 - "$evidence" <<'PY'
 import json
 from pathlib import Path
 import sys
+import xml.etree.ElementTree as ET
 
 evidence = Path(sys.argv[1])
+# Terrain tiles also have clipping paths. Verify actual vector geometry
+# inside a named sample layer, separately from an embedded relief raster.
+def visible_art(node, layer=None):
+    tag = node.tag.rsplit("}", 1)[-1]
+    if tag in {"defs", "clipPath", "mask", "pattern"}:
+        return
+    layer = node.get("data-layer", layer)
+    if tag == "path" and node.get("d") and layer in {"Lakes", "Rivers"}:
+        yield "vector"
+    if tag == "image" and any(v.startswith("data:image/png;base64,iVBORw0KGgo") for v in node.attrib.values()):
+        yield "relief"
+    for child in node:
+        yield from visible_art(child, layer)
+
+svg = ET.parse(evidence.parent / "Smoketest.svg").getroot()
+if set(visible_art(svg)) != {"relief", "vector"}:
+    sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
+print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
+
 summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 12
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
