@@ -971,6 +971,22 @@ fn ghostscript_tiffsep_writes_process_and_reflex_blue_plates() {
         return;
     };
     let (planes, spot) = tiffsep(dir.path(), &pdf, &profile);
+    // #892: compare the native preview's whole-page average coverage,
+    // including the overprinting stroke, against the independent plates.
+    let (display, _) = fixture_with(profile.clone(), 1.0);
+    let preview = crate::separations::separate(&display, [200.0, 100.0], true).unwrap();
+    assert_eq!(preview.plates.len(), 5);
+    for (plate, (data, _, _)) in preview.plates.iter().zip(planes.iter().chain([&spot])) {
+        let mean =
+            data.iter().map(|v| u64::from(*v)).sum::<u64>() as f64 / (255.0 * data.len() as f64);
+        assert!(
+            (plate.coverage - mean).abs() <= 0.01,
+            "{}: {} vs {mean}",
+            plate.name,
+            plate.coverage
+        );
+    }
+
     let mut ours = Vec::new();
     let mut expected = Vec::new();
     for (at, cmyk, tint) in expected_plates() {

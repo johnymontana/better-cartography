@@ -165,7 +165,7 @@ struct LayoutPageCanvas: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        LayoutProofBadge(proof: model.document.proof)
+                        VStack(alignment: .trailing) { LayoutProofBadge(proof: model.document.proof) }
                             .padding(.trailing, 16).padding(.top, 76).allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottomLeading) {
@@ -242,6 +242,9 @@ struct LayoutPageCanvas: View {
                     }
                 }.padding(6).cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 8)).padding(12)
             }
+        }
+        .task(id: model.plateRequest) {
+            await model.document.proof.plates.refresh(model.plateRequest, engine: model.document.engine)
         }
         .sheet(item: $model.artworkDialog) { LayoutArtworkSheet(model: model, dialog: $0) }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }
