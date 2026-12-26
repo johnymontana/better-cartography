@@ -160,10 +160,18 @@ struct LayoutSelectionTests {
         #expect(f.model.selection.items.count == 1)
         let records = try f.document.engine.artList(pageId: f.page.id)
         #expect(records.contains("Atlas"))
+        let ids = f.model.pageItems.map(\.id)
+        // Apply the native history receipts before reading the workspace's
+        // page-generation cache, just as the application does on its next turn.
         f.manager.undo()
+        f.document.consumeNativeHistory()
+        let undone = try f.document.engine.artList(pageId: f.page.id)
+        #expect(LayoutArtItem.decodeList(undone).isEmpty)
         #expect(f.model.pageItems.isEmpty)
         f.manager.redo()
-        #expect(!f.model.pageItems.isEmpty)
+        f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.map(\.id) == ids)
+        #expect(!ids.isEmpty)
 
         try Data(svg.utf8).write(to: file)
         let current = try #require(f.model.gestureOrigin())

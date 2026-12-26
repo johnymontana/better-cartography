@@ -1,0 +1,43 @@
+schema_version: 1
+id: m5-21-kilometres
+title: Use map units for kilometre grid spacing
+domain: page
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.frame.add"
+    arguments: {"page_id": "$page:Front", "name": "Main", "at_pt": [36, 180], "size_pt": [360, 240], "center": [0, 0], "scale_denominator": 250000}
+  - turn: "prompt"
+    text: "Set a single projected grid on Main at 5 kilometre intervals. The frame uses EPSG:3857 metres."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/view/grids/0/interval/value"
+      expect: {"equals": {"value": 5000.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/view/grids/0/kind/type"
+      expect: {"equals": {"value": "projected"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/view/grids"
+      expect: {"count": {"count": 1}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: page_frame_grid_adapters_match_session_and_one_history_step

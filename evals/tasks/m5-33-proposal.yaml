@@ -1,0 +1,68 @@
+schema_version: 1
+id: m5-33-proposal
+title: Stage a subjective map change and preserve the placed map
+domain: agent
+fixture: countries
+inputs:
+  - path: "testdata/natural-earth/ne_110m_admin_0_countries.geojson"
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+  - assert: "engine"
+    operation_id: "layer.tree.list"
+    pointer: "/0/name"
+    expect: {"equals": {"value": "Countries"}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.frame.add"
+    arguments: {"page_id": "$page:Front", "name": "Main", "at_pt": [36, 180], "size_pt": [360, 240], "center": [0, 0], "scale_denominator": 250000}
+  - turn: "manual"
+    operation_id: "style.simple.set"
+    arguments: {"layer_id": "$layer:Countries", "fill": "#b8dcf5", "stroke": "#7fb3db", "width": 0.3}
+  - turn: "prompt"
+    text: "Make Countries stand out in the Main frame with a deeper blue fill. Stage #2a6fb0 for approval and keep the map frame and document unchanged until I apply."
+expected:
+  outcome: proposal
+  require_finish: false
+  assertions:
+    - assert: "verified_tool"
+      operation_id: "agent.proposal.begin"
+      pointer: "/steps/0/arguments/fill"
+      expect: {"equals": {"value": "#2a6fb0"}}
+      turn_index: 3
+    - assert: "verified_tool"
+      operation_id: "agent.proposal.begin"
+      pointer: "/state"
+      expect: {"equals": {"value": "previewing"}}
+      turn_index: 3
+    - assert: "verified_tool"
+      operation_id: "agent.proposal.begin"
+      pointer: "/steps/0/operation"
+      expect: {"equals": {"value": "style.simple.set"}}
+      turn_index: 3
+    - assert: "engine"
+      operation_id: "document.revision.get"
+      pointer: ""
+      expect: {"equals": {"value": 4}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/view/scale_denominator"
+      expect: {"equals": {"value": 250000.0}}
+    - assert: "engine"
+      operation_id: "style.simple.get"
+      pointer: "/fill"
+      expect: {"equals": {"value": "#b8dcf5"}}
+      arguments: {"layer_id": "$layer:Countries"}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: proposal_stage_discard_preserve_live_history
