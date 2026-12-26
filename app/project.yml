@@ -115,6 +115,12 @@ targets:
             UTTypeConformsTo: [com.apple.package, public.composite-content]
             UTTypeTagSpecification:
               public.filename-extension: [bcarto]
+          - UTTypeIdentifier: com.bettercartography.layout-page
+            UTTypeDescription: Better Cartography Layout Page
+            UTTypeConformsTo: [public.data]
+          - UTTypeIdentifier: com.bettercartography.layout-symbol
+            UTTypeDescription: Better Cartography Layout Symbol
+            UTTypeConformsTo: [public.data]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app

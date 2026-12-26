@@ -395,7 +395,9 @@ fn map_export_svg_stream_retains_vector_order_and_embeds_relief() {
         illustrator: true,
         ..Default::default()
     });
-    let c = control();
+    // A tiny SVG must fit below the former 64 MiB scene + 128 MiB XML
+    // upfront allocation. The scene grant and the XML ceiling still apply.
+    let c = MapExportControl::from_terrain(TerrainReadControl::new(180 << 20).unwrap());
     let prepared = session
         .capture_map_export(o, &c)
         .unwrap()
@@ -410,7 +412,7 @@ fn map_export_svg_stream_retains_vector_order_and_embeds_relief() {
         "{:?}",
         result.publication.diagnostic
     );
-    let xml = std::fs::read_to_string(path).unwrap();
+    let xml = std::fs::read_to_string(&path).unwrap();
     let parsed = roxmltree::Document::parse(&xml).unwrap();
     assert!(parsed.descendants().any(|n| {
         n.has_tag_name("image")
@@ -427,6 +429,25 @@ fn map_export_svg_stream_retains_vector_order_and_embeds_relief() {
     );
     drop(result);
     assert_eq!(c.terrain().used_bytes(), 0);
+
+    // Cancel after writing the first row of embedded tiles. The writer must
+    // release the live XML charges and leave the published SVG untouched.
+    let prepared = session
+        .capture_map_export(o, &c)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let exported = session.finish_map_export(prepared).unwrap();
+    let mut saw_row = false;
+    let cancelled = exported.run(&path, &mut |_| {
+        saw_row = true;
+        false
+    });
+    assert!(saw_row);
+    assert_eq!(cancelled.publication.state, ExportCommitState::Uncommitted);
+    drop(cancelled);
+    assert_eq!(c.terrain().used_bytes(), 0);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), xml);
 }
 
 fn constant_tint(session: &mut Session, id: &str) {

@@ -444,6 +444,15 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"art_id": i.credits, "prefix": "Data: "}),
     ),
     ("page.attribution.apply", |i| json!({"art_id": i.credits})),
+    ("art.library.list", |_| json!({})),
+    (
+        "art.library.preview",
+        |i| json!({"edit":{"type":"new_symbol","name":"Card","art_ids":[i.card]}}),
+    ),
+    (
+        "art.library.apply",
+        |i| json!({"edit":{"type":"new_style","name":"Card","art_id":i.card}}),
+    ),
     ("art.clipboard.get", |i| json!({"art_ids": [i.card]})),
     (
         "art.clipboard.apply",

@@ -114,6 +114,7 @@ pub fn as_point_text(node: &ArtNode) -> Option<ArtNode> {
         return None;
     }
     Some(ArtNode {
+        graphic_style: node.graphic_style,
         kind: ArtKind::Text {
             content,
             font: text_style.font.clone(),

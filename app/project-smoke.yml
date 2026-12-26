@@ -1,0 +1,38 @@
+# Standalone overlay. The ordinary app, its hostless suite and Release builds
+# use only project.yml. This test runs inside a real copy of the application.
+include:
+  - project.yml
+name: BetterCartographySmoke
+targets:
+  BetterCartography:
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.smoke.$(CARTO_SMOKE_ID)
+        ENABLE_TESTABILITY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG CARTO_MAC_UI_SMOKE"
+    info:
+      path: build/MacSmoke-Info.plist
+      properties:
+        CartoAgentQARoot: "$(CARTO_SMOKE_ROOT)"
+  MacSmokeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [MacSmokeTests]
+    dependencies:
+      - target: BetterCartography
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.smoke.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Better Cartography.app/Contents/MacOS/Better Cartography"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  MacSmoke:
+    build:
+      targets:
+        BetterCartography: all
+        MacSmokeTests: [test]
+    test:
+      config: Debug
+      targets:
+        - MacSmokeTests
