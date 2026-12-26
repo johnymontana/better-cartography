@@ -81,7 +81,14 @@ pub fn clip_of(node: &ArtNode) -> Option<ArtId> {
 
 /// Whether `node` can clip a group: a rectangle or a path.
 pub fn can_clip(node: &ArtNode) -> bool {
-    matches!(node.kind, ArtKind::Rect { .. } | ArtKind::Path { .. })
+    matches!(
+        node.kind,
+        ArtKind::Ellipse { .. }
+            | ArtKind::Polygon { .. }
+            | ArtKind::Star { .. }
+            | ArtKind::Rect { .. }
+            | ArtKind::Path { .. }
+    )
 }
 
 /// How deep clipping and masked groups nest in `node`: 0 when there is
@@ -144,6 +151,13 @@ pub(super) fn validate(children: &[ArtNode], clip: Option<ArtId>) -> Result<(), 
 /// node that passed [`ArtNode::validate`].
 pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
     let own = match &node.kind {
+        ArtKind::Ellipse { .. } | ArtKind::Polygon { .. } | ArtKind::Star { .. } => {
+            path::to_ir_path(
+                &[super::shape::outline(&node.kind)],
+                super::FillRule::Nonzero,
+            )
+        }
+        ArtKind::Line { .. } => return None,
         ArtKind::Rect { w, h, corner } => {
             rect::outline(*w as f32, *h as f32, corner.min(w.min(*h) / 2.0) as f32)
         }
@@ -162,6 +176,7 @@ pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
         | ArtKind::ScaleBar { .. }
         | ArtKind::Legend { .. }
         | ArtKind::NorthArrow { .. }
+        | ArtKind::SymbolInstance { .. }
         | ArtKind::Attribution { .. } => return None,
     };
     Some(map_path(&own, &node.transform))

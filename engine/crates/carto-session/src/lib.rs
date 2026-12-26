@@ -12045,8 +12045,8 @@ pub use art::{
     ArtRecord, AttributionCode, AttributionDiagnostic, AttributionPatch, AttributionRecord,
     AttributionRegeneration, AttributionSource, AttributionSpec, CreditOrigin, DEFAULT_TEXT_FILL,
     FramePatch, FrameRecord, FrameScalePolicy, FrameSpec, PageSize, PageSpec, PageSummary,
-    PathNodes, PathRecord, PathSpec, RectSpec, TextAlign, TextLayout, TextLine, TextPatch,
-    TextRecord, TextSpec,
+    PathNodes, PathRecord, PathSpec, RectSpec, ShapeSpec, ShapeType, TextAlign, TextLayout,
+    TextLine, TextPatch, TextRecord, TextSpec,
 };
 pub use art::{ArtworkCopy, LayoutFrame, PageDependencies, PageDisposition, VAlign};
 pub use art::{
@@ -12131,6 +12131,9 @@ pub use carto_core::command::SwatchPatch;
 pub use color::SwatchSpec;
 // Group, ungroup and move page artwork into and out of groups (#855).
 mod art_group;
+// Reusable symbols and graphic styles (#890).
+mod art_library;
+pub use art_library::{ArtworkLibrary, LibraryEntry, LibraryPreview};
 // Clipping groups of page artwork (#879).
 mod art_clip;
 // Fonts: the report, replacing a family and outlining text (#862).

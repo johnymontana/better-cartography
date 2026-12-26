@@ -205,16 +205,12 @@ impl Assets {
         };
         if !self.promoted.is_empty() {
             let mut retired = (*self.promoted).clone();
-            for page in &project.pages {
-                for node in &page.items {
-                    crate::art::group::walk(node, &mut |node| {
-                        if let ArtKind::Image {
-                            asset, link: None, ..
-                        } = &node.kind
-                        {
-                            retired.remove(asset);
-                        }
-                    });
+            for node in project.resource_nodes() {
+                if let ArtKind::Image {
+                    asset, link: None, ..
+                } = &node.kind
+                {
+                    retired.remove(asset);
                 }
             }
             fn retain_symbol_users(layers: &[crate::Layer], retired: &mut BTreeSet<String>) {

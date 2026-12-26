@@ -328,6 +328,10 @@ pub fn outline_subpaths(
 fn local_subpaths(node: &ArtNode, what: &str) -> Result<Vec<Subpath>, PathOpError> {
     match &node.kind {
         ArtKind::Path { subpaths, .. } => Ok(subpaths.clone()),
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => Ok(vec![super::shape::outline(&node.kind)]),
         ArtKind::Rect { w, h, corner } => Ok(vec![rect_subpath(*w, *h, *corner)]),
         kind => Err(PathOpError::new(
             PathOpInput::Node,

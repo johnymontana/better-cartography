@@ -17,6 +17,9 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     let index: Int
     /// The group it is in; `nil` at the page's top level (#855).
     var parentID: String?
+    var symbolID: String?
+    var shape: LayoutShape?
+    var graphicStyle: String?
     /// `[a, b, c, d, e, f]`, child to page (ADR 0015).
     let transform: [Double]
     /// `[min_x, min_y, max_x, max_y]`.
@@ -35,8 +38,8 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case index, node, boundsPt = "bounds_pt", parentID = "parent_id" }
-    private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform, kind }
-    private enum KindKeys: String, CodingKey { case type }
+    private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform, kind, graphicStyle = "graphic_style" }
+    private enum KindKeys: String, CodingKey { case type, symbol }
 
     init(id: String, name: String, visible: Bool = true, locked: Bool = false, index: Int = 0,
          transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double], kind: LayoutArtKind = .other,
@@ -56,8 +59,12 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         index = try record.decode(Int.self, forKey: .index)
         boundsPt = try record.decode([Double].self, forKey: .boundsPt)
         parentID = try record.decodeIfPresent(String.self, forKey: .parentID)
-        let type = try? node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind).decode(String.self, forKey: .type)
+        graphicStyle = try node.decodeIfPresent(String.self, forKey: .graphicStyle)
+        let details = try? node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind)
+        symbolID = try details?.decodeIfPresent(String.self, forKey: .symbol)
+        let type = try? details?.decode(String.self, forKey: .type)
         kind = type.flatMap(LayoutArtKind.init(rawValue:)) ?? .other
+        if kind.isShape { shape = try? node.decode(LayoutShape.self, forKey: .kind) }
     }
 
     /// The engine's JSON array of records; empty when it cannot be read.
@@ -305,19 +312,26 @@ struct LayoutDrag: Equatable, Sendable {
 /// An artwork node's kind as the engine names it (`ArtKind`'s `type`), with
 /// the symbol the Items on This Page list shows (#847, board 19).
 enum LayoutArtKind: String, Sendable {
-    case rect, path, text, frame, group, image, legend
+    case rect, ellipse, polygon, star, line, path, text, frame, group, image, legend
+    var isShape: Bool { LayoutTool(rawValue: rawValue)?.isShape == true }
+    case symbolInstance = "symbol_instance"
     /// A kind this build does not know yet (a later engine's).
     case other
 
     var symbol: String {
         switch self {
         case .rect: "rectangle"
+        case .ellipse: "oval"
+        case .polygon: "hexagon"
+        case .star: "star"
+        case .line: "line.diagonal"
         case .path: "scribble"
         case .text: "textformat"
         case .frame: "map"
         case .group: "folder"
         case .image: "photo"
         case .legend: "list.bullet.rectangle"
+        case .symbolInstance: "square.stack.3d.up"
         case .other: "square.dashed"
         }
     }
@@ -326,12 +340,14 @@ enum LayoutArtKind: String, Sendable {
     var noun: String {
         switch self {
         case .rect: "rectangle"
+        case .ellipse, .polygon, .star, .line: rawValue
         case .path: "path"
         case .text: "text"
         case .frame: "map frame"
         case .group: "group"
         case .image: "image"
         case .legend: "legend"
+        case .symbolInstance: "symbol instance"
         case .other: "item"
         }
     }

@@ -807,6 +807,93 @@ pub(crate) mod tests {
     /// `<path>` in the grid's colour, and a PDF that prints its CMYK stroke
     /// (the page blends in DeviceCMYK only with it).
     #[test]
+    fn locator_pan_updates_the_clipped_canvas_and_svg_and_undo_restores_it() {
+        use carto_core::art::frame::ExtentIndicator;
+        use carto_core::command::ArtPatch;
+        let (mut s, page) = session("EPSG:3857");
+        let position = [-12_245_144., 9_608_371.];
+        let source = s
+            .add_frame(
+                &page,
+                spec("Detail", [35., 35.], [260., 200.], position, 2e7),
+            )
+            .unwrap()
+            .node
+            .id;
+        s.set_frame(
+            &source.to_string(),
+            FramePatch {
+                center: Some([-110., 65.]),
+                crs: Some(Some("EPSG:4326".into())),
+                rotation_deg: Some(30.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let locator = s
+            .add_frame(
+                &page,
+                spec("Locator", [35., 280.], [450., 350.], position, 4e7),
+            )
+            .unwrap()
+            .node
+            .id;
+        s.set_art(
+            &locator.to_string(),
+            ArtPatch {
+                extent_indicators: Some(vec![ExtentIndicator {
+                    of: source,
+                    style: Default::default(),
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let draw = |s: &Session, name: &str| {
+            let (_, canvas) = s.compile_canvas_page(&page).unwrap();
+            let outline = frames(&canvas)
+                .into_iter()
+                .flat_map(|f| &f.items)
+                .find_map(|item| match item {
+                    Item::Group(g) if g.name.as_deref() == Some("extent indicators") => Some(g),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(outline.clip.is_some() && !outline.items.is_empty());
+            let output = dir.path().join(name);
+            s.export_page(
+                &page,
+                &output,
+                &PageExportOptions {
+                    format: PageExportFormat::Svg,
+                    ..Default::default()
+                },
+                JobRequest::default(),
+                &mut |_| true,
+            )
+            .unwrap();
+            let svg = std::fs::read_to_string(output).unwrap();
+            svg.lines()
+                .find(|line| line.contains("<path") && line.contains("stroke=\"#b73a1f\""))
+                .unwrap()
+                .to_owned()
+        };
+        let before = draw(&s, "before.svg");
+        s.set_frame(
+            &source.to_string(),
+            FramePatch {
+                center: Some([-109., 65.]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_ne!(draw(&s, "moved.svg"), before);
+        s.undo().unwrap();
+        assert_eq!(draw(&s, "restored.svg"), before);
+    }
+
+    #[test]
     fn a_grid_is_in_the_svg_and_the_pdf() {
         let (mut s, page, frame) = utm_frame();
         let dir = tempfile::tempdir().unwrap();

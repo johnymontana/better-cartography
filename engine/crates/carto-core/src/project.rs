@@ -30,14 +30,22 @@ pub(crate) const ART_PAINT_SCHEMA_VERSION: u32 = 13;
 pub(crate) const STROKE_SCHEMA_VERSION: u32 = 15;
 const PRINT_PRESET_SCHEMA_VERSION: u32 = 16;
 pub(crate) const FREEZE_SCHEMA_VERSION: u32 = 17;
-pub const SCHEMA_VERSION: u32 = FREEZE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–17";
+pub(crate) const LIBRARY_SCHEMA_VERSION: u32 = 18;
+pub(crate) const STOP_LINK_SCHEMA_VERSION: u32 = 19;
+pub(crate) const SHAPE_SCHEMA_VERSION: u32 = 20;
+pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
+pub const SCHEMA_VERSION: u32 = INDICATOR_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–21";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
         || version == u64::from(PRINT_PRESET_SCHEMA_VERSION)
         || version == u64::from(FREEZE_SCHEMA_VERSION)
+        || version == u64::from(LIBRARY_SCHEMA_VERSION)
+        || version == u64::from(STOP_LINK_SCHEMA_VERSION)
+        || version == u64::from(INDICATOR_SCHEMA_VERSION)
+        || version == u64::from(SHAPE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -253,28 +261,98 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
         field("provenance",json!({"type":"object"})),
         field("kind",contains("children",json!({"$ref":"#frozenNode"})))
     ]});
-    schema.insert("if".into(), contains("pages", contains("items", frozen)));
+    let reusable = json!({"$anchor":"libraryNode","anyOf":[
+        field("graphic_style", json!({"type":"string"})),
+        field("kind",field("type",json!({"const":"symbol_instance"}))),
+        field("kind",contains("children",json!({"$ref":"#libraryNode"})))
+    ]});
+    let library = json!({"anyOf":[
+        field("symbols",json!({"type":"array","minItems":1})),
+        field("graphic_styles",json!({"type":"array","minItems":1})),
+        contains("pages",contains("items",reusable))
+    ]});
+    let appearance = field(
+        "appearance",
+        contains(
+            "slots",
+            field(
+                "paint",
+                contains("stops", field("swatch", json!({"type":"string"}))),
+            ),
+        ),
+    );
+    let linked = json!({"$anchor":"stopNode","anyOf":[
+        appearance,field("kind",contains("children",json!({"$ref":"#stopNode"})))
+    ]});
+    schema.insert(
+        "if".into(),
+        json!({"anyOf":[
+            contains("pages",contains("items",linked)),
+            contains("symbols",contains("items",json!({"$ref":"#stopNode"}))),
+            contains("graphic_styles", appearance)
+        ]}),
+    );
     schema.insert(
         "then".into(),
-        field("schema_version", json!({"const":FREEZE_SCHEMA_VERSION})),
+        field("schema_version", json!({"const":STOP_LINK_SCHEMA_VERSION})),
     );
     schema.insert(
         "else".into(),
-        field(
-            "schema_version",
-            json!({"maximum":PRINT_PRESET_SCHEMA_VERSION}),
-        ),
+        json!({
+            "if":library, "then":field("schema_version",json!({"const":LIBRARY_SCHEMA_VERSION})),
+            "else":{
+            "if": contains("pages", contains("items", frozen)),
+            "then": field("schema_version", json!({"const":FREEZE_SCHEMA_VERSION})),
+            "else": field("schema_version", json!({"maximum":PRINT_PRESET_SCHEMA_VERSION}))},
+        }),
     );
     variants.push(json!({
         "properties":{"schema_version":{"const":FREEZE_SCHEMA_VERSION}}
     }));
+    variants.push(json!({"properties":{"schema_version":{"const":LIBRARY_SCHEMA_VERSION}}}));
+    variants.push(json!({"properties":{"schema_version":{"const":STOP_LINK_SCHEMA_VERSION}}}));
+    variants.push(json!({"properties":{"schema_version":{"const":SHAPE_SCHEMA_VERSION}}}));
+    // Shape nodes can occur inside a group or inside a symbol definition.
+    let shape = json!({"$anchor":"shapeNode","anyOf":[
+        field("kind",field("type",json!({"enum":["ellipse","polygon","star","line"]}))),
+        field("kind",contains("children",json!({"$ref":"#shapeNode"})))
+    ]});
+    let previous = json!({
+        "if": schema.remove("if").unwrap(),
+        "then": schema.remove("then").unwrap(),
+        "else": schema.remove("else").unwrap(),
+    });
+    schema.insert(
+        "if".into(),
+        json!({"anyOf":[
+            contains("pages",contains("items",shape)),
+            contains("symbols",contains("items",json!({"$ref":"#shapeNode"})))
+        ]}),
+    );
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":SHAPE_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), previous);
+    let indicator = json!({"$anchor":"indicatorNode","anyOf":[
+        field("kind",field("view",field("extent_indicators",json!({"type":"array","minItems":1})))),
+        field("kind",contains("children",json!({"$ref":"#indicatorNode"})))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("pages", contains("items", indicator)));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":INDICATOR_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":INDICATOR_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 17))]
+    #[schemars(range(min = 6, max = 21))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -310,6 +388,12 @@ pub struct Project {
     /// before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_styles: Vec<TextStyle>,
+    /// Shared artwork definitions, drawn through symbol instances.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<crate::art::symbols::SymbolDefinition>,
+    /// Named appearances for linked or independent application.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graphic_styles: Vec<crate::art::symbols::GraphicStyle>,
     /// Declared terrain visibility assumptions. Older documents have no declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<VisibilitySettings>,
@@ -347,6 +431,10 @@ struct ProjectWire {
     color: DocumentColor,
     #[serde(default)]
     text_styles: Vec<TextStyle>,
+    #[serde(default)]
+    symbols: Vec<crate::art::symbols::SymbolDefinition>,
+    #[serde(default)]
+    graphic_styles: Vec<crate::art::symbols::GraphicStyle>,
     #[serde(default)]
     visibility: Option<VisibilitySettings>,
     #[serde(default)]
@@ -523,6 +611,8 @@ impl<'de> Deserialize<'de> for Project {
             swatches: wire.swatches,
             color: wire.color,
             text_styles: wire.text_styles,
+            symbols: wire.symbols,
+            graphic_styles: wire.graphic_styles,
             visibility: wire.visibility,
             measurement_policy: wire.measurement_policy,
             export_presets: wire.export_presets,
@@ -556,6 +646,10 @@ impl Serialize for Project {
             color: &'a DocumentColor,
             #[serde(skip_serializing_if = "<[TextStyle]>::is_empty")]
             text_styles: &'a [TextStyle],
+            #[serde(skip_serializing_if = "<[crate::art::symbols::SymbolDefinition]>::is_empty")]
+            symbols: &'a [crate::art::symbols::SymbolDefinition],
+            #[serde(skip_serializing_if = "<[crate::art::symbols::GraphicStyle]>::is_empty")]
+            graphic_styles: &'a [crate::art::symbols::GraphicStyle],
             #[serde(skip_serializing_if = "Option::is_none")]
             visibility: Option<&'a VisibilitySettings>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -577,6 +671,8 @@ impl Serialize for Project {
             swatches: &self.swatches,
             color: &self.color,
             text_styles: &self.text_styles,
+            symbols: &self.symbols,
+            graphic_styles: &self.graphic_styles,
             visibility: self.visibility.as_ref(),
             measurement_policy: self.measurement_policy.as_ref(),
             export_presets: &self.export_presets,
@@ -587,6 +683,37 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.pages.iter().flat_map(|p| crate::art::group::all_nodes(&p.items)).any(|n|
+            matches!(&n.kind, crate::art::ArtKind::Frame { view, .. } if !view.extent_indicators.is_empty())) {
+            return INDICATOR_SCHEMA_VERSION;
+        }
+        if self.resource_nodes().any(|n| {
+            matches!(
+                n.kind,
+                crate::art::ArtKind::Ellipse { .. }
+                    | crate::art::ArtKind::Polygon { .. }
+                    | crate::art::ArtKind::Star { .. }
+                    | crate::art::ArtKind::Line { .. }
+            )
+        }) {
+            return SHAPE_SCHEMA_VERSION;
+        }
+        if self
+            .resource_nodes()
+            .map(|n| &n.appearance)
+            .chain(self.graphic_styles.iter().map(|s| &s.appearance))
+            .any(|a| {
+                a.paints().any(|p| {
+                    p.gradient()
+                        .is_some_and(|g| g.stops.iter().any(|s| s.swatch.is_some()))
+                })
+            })
+        {
+            return STOP_LINK_SCHEMA_VERSION;
+        }
+        if !self.symbols.is_empty() || !self.graphic_styles.is_empty() {
+            return LIBRARY_SCHEMA_VERSION;
+        }
         let declarations = if self.measurement_policy.is_some() {
             MEASUREMENT_SCHEMA_VERSION
         } else if self.visibility.is_some() {
@@ -669,6 +796,7 @@ impl Project {
         self.color.validate()?;
         validate_text_styles(&self.text_styles).map_err(|e| e.message)?;
         validate_text_style_links(&self.pages, &self.text_styles)?;
+        self.validate_library()?;
         Ok(())
     }
 
@@ -702,6 +830,8 @@ impl Project {
             swatches: Vec::new(),
             color: DocumentColor::default(),
             text_styles: Vec::new(),
+            symbols: Vec::new(),
+            graphic_styles: Vec::new(),
             visibility: None,
             measurement_policy: None,
             export_presets: BTreeMap::new(),

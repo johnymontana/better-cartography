@@ -34,6 +34,31 @@ fn fire_finder(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
     ))
 }
 
+fn shape(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = a.str("page_id")?;
+    let spec = crate::ShapeSpec {
+        kind: a.get("kind")?,
+        at_pt: a.get("at_pt")?,
+        size_pt: a.get("size_pt")?,
+        corner_pt: a.opt_f64("corner_pt")?,
+        sides: a.opt("sides")?,
+        points: a.opt("points")?,
+        inner: a.opt_f64("inner")?,
+    };
+    let record = s.add_shape(&page, spec)?;
+    Ok(Reply::value(
+        result_json(&record)?,
+        format!("Added {}", record.node.name),
+    ))
+}
+fn expand(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let record = s.expand_shape(&a.str("art_id")?)?;
+    Ok(Reply::value(
+        result_json(&record)?,
+        "Expanded shape to path",
+    ))
+}
+
 fn rect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let page = a.str("page_id")?;
     let spec = RectSpec {
@@ -63,6 +88,9 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         stroke_width_pt: a.opt_f64("stroke_width_pt")?,
         size_pt: a.opt::<[f64; 2]>("size_pt")?,
         corner_pt: a.opt_f64("corner_pt")?,
+        sides: a.opt("sides")?,
+        points: a.opt("points")?,
+        inner: a.opt_f64("inner")?,
         // A path's nodes are art.path.set_nodes's (#842).
         subpaths: None,
         fill_rule: a.opt::<FillRule>("fill_rule")?,
@@ -75,6 +103,7 @@ fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         center: None,
         scale_denominator: None,
         rotation_deg: None,
+        extent_indicators: a.opt("extent_indicators")?,
         clip: None,
         // A frame's CRS and fit extent too (#850).
         crs: None,
@@ -148,6 +177,8 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.node.get", get),
     ("art.fire_finder.add", fire_finder),
     ("art.rect.add", rect),
+    ("art.shape.add", shape),
+    ("art.shape.expand", expand),
     ("art.node.set", set),
     ("art.lock.set", lock),
     ("art.tree.remove", remove),

@@ -72,6 +72,107 @@ struct LayoutPenToolTests {
         }
     }
 
+    @Test func shapesConstrainEditExpandAndUndoToTheOriginalParameters() throws {
+        let f = try fixture("shapes")
+        defer { f.document.close() }
+        let model = f.model
+        model.snapping = false
+        #expect(LayoutTool.forKey("M") == .rect)
+        #expect(LayoutTool.forKey("l") == .ellipse)
+        #expect(model.chooseTool(.ellipse))
+        model.shapeFromCenter = true
+        press(f, CGPoint(x: 150, y: 150), dragTo: CGPoint(x: 190, y: 180), shift: true)
+        let circle = try #require(model.selection.items.first)
+        #expect(circle.kind == .ellipse)
+        #expect(abs(circle.bounds.midX - 150) < 0.01)
+        #expect(abs(circle.bounds.midY - 150) < 0.01)
+        #expect(abs(circle.bounds.width - 80) < 0.01)
+        #expect(circle.bounds.width == circle.bounds.height)
+        let before = try #require(model.gestureOrigin())
+        let mm40 = 40.0 * LayoutUnits.pointsPerMillimetre
+        step(f) { #expect(model.editShape(circle.id, fields: ["size_pt": [mm40, 80.0]], origin: before)) }
+        let origin = try #require(model.gestureOrigin())
+        #expect(origin.revision == before.revision + 1)
+        // A stale gesture must register no Undo. An empty group would itself
+        // take a place in UndoManager's stack and mask the preceding edit.
+        #expect(!model.expandShape(circle.id, origin: before))
+        #expect(f.document.engine.revision() == origin.revision)
+        #expect(f.manager.undoActionName == "Edit Shape")
+        step(f) { #expect(model.expandShape(circle.id, origin: origin)) }
+        #expect(model.tool == .anchor)
+        #expect(model.anchorPath?.artID == circle.id)
+        #expect(model.anchorPath?.nodes.count == 4)
+        model.selectNodes([1])
+        step(f) { #expect(model.commitNodeCoordinate("100pt", vertical: true)) }
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(model.pageItems.first?.kind == .path)
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        let restored = try #require(model.pageItems.first)
+        #expect(restored.kind == .ellipse)
+        #expect(abs(restored.bounds.width - mm40) < 0.01)
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        let original = try #require(model.pageItems.first)
+        #expect(original.kind == .ellipse)
+        #expect(abs(original.bounds.width - 80) < 0.01)
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(model.selectedPage?.id == f.page.id)
+        #expect(model.pageItems.isEmpty)
+    }
+
+    @Test func pasteAndLibraryEditsWaitForShapeMouseUp() async throws {
+        let f = try fixture("shape-interruption")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); f.document.close() }
+        let model = f.model
+        #expect(model.chooseTool(.rect))
+        press(f, CGPoint(x: 30, y: 30), dragTo: CGPoint(x: 70, y: 80))
+        let id = try #require(model.selection.items.first?.id)
+        let copy = try #require(model.copyArtwork(cut: false, to: board))
+        let copied = await copy.value
+        try #require(copied)
+        let library = try #require(model.artworkLibrary())
+        let make: [String: Any] = ["type": "new_symbol", "name": "Box", "art_ids": [id]]
+        let before = f.document.engine.revision()
+        #expect(model.chooseTool(.star))
+        model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x: 90, y: 90)), shift: false)
+        model.canvasMouseDragged(to: f.geometry.viewPoint(CGPoint(x: 170, y: 160)), shift: false)
+        #expect(!model.preflightCanChangeSelection)
+        step(f) {
+            #expect(!model.pasteArtwork(inPlace: true, from: board))
+            #expect(!model.applyLibraryEdit(make, "New Symbol", snapshot: library))
+        }
+        #expect(f.document.engine.revision() == before)
+        step(f) { model.canvasMouseUp() }
+        #expect(f.document.engine.revision() == before + 1)
+        #expect(model.selection.items.first?.shape?.points == 5)
+        step(f) { #expect(model.pasteArtwork(inPlace: true, from: board)) }
+    }
+
+    @Test func shapeDraftCancelsAndLinesKeepTheirDirection() throws {
+        let f = try fixture("shape-cancel")
+        defer { f.document.close() }
+        let model = f.model
+        model.snapping = false
+        let before = f.document.engine.revision()
+        for tool in [LayoutTool.rect, .ellipse, .polygon, .star, .line] {
+            #expect(model.chooseTool(tool))
+            model.canvasMouseDown(at: f.geometry.viewPoint(CGPoint(x: 80, y: 80)), shift: false)
+            model.canvasMouseDragged(to: f.geometry.viewPoint(CGPoint(x: 140, y: 110)), shift: false)
+            #expect(model.canvasEscape())
+            model.canvasMouseUp()
+        }
+        #expect(f.document.engine.revision() == before)
+        press(f, CGPoint(x: 200, y: 200), dragTo: CGPoint(x: 100, y: 205), shift: true)
+        let line = try #require(model.selection.items.first?.shape)
+        #expect(abs(line.w + 100) < 0.01)
+        #expect(line.h == 0)
+        #expect(f.document.engine.revision() == before + 1)
+    }
+
     // MARK: The draft (pure)
 
     @Test func theDraftsSpecHasCornersSymmetricHandlesAndClosure() throws {

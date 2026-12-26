@@ -19,6 +19,8 @@ pub use carto_core::art::PageSize;
 
 use crate::{Session, SessionError};
 
+mod shape;
+pub use shape::{ShapeSpec, ShapeType};
 mod osborne;
 pub use osborne::FireFinderPlacement;
 
@@ -533,6 +535,7 @@ fn refused(prefix: &str, error: ArtError) -> SessionError {
     let new_node = matches!(
         prefix,
         "/rect"
+            | "/shape"
             | "/path"
             | "/text"
             | "/frame"

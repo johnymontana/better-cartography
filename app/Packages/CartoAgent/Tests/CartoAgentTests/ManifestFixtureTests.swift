@@ -66,7 +66,8 @@ struct ManifestFixtureTests {
     ///   another row's (`agent.changeset.begin steps`, #44, and `agent.proposal.begin steps`, #501);
     /// - arrays of free-form objects: a terrain import's local sources
     ///   (`terrain.layer.import sources`, #328) and a catalog refresh's column
-    ///   mapping overrides (`catalog.refresh.apply mapping`, #360);
+    ///   mapping overrides (`catalog.refresh.apply mapping`, #360), and locator
+    ///   indicators (`art.node.set extent_indicators`, #887);
     /// - A print review's finding evidence and remedy arguments contain arbitrary JSON
     ///   (`export.preset.run review`). The review still has typed surrounding fields.
     /// - a keyed map: in `page.tree.remove disposition`, only the retarget action's
@@ -87,6 +88,7 @@ struct ManifestFixtureTests {
         "agent.proposal.begin steps",
         "agent.reference.query conversation_refs",
         "art.clipboard.apply payload",
+        "art.node.set extent_indicators",
         "catalog.refresh.apply mapping",
         "export.preset.run review",
         "host.context.set context",

@@ -57,53 +57,73 @@ struct LayoutPageCanvas: View {
     @State private var addingCustom = false
     @State private var showingGuides = false
 
+    /// Keep the drop in the same view coordinates as the page and its overlays.
+    private func pageLayers(_ page: LayoutPageSummary, in size: CGSize) -> some View {
+        let pasteboard = model.pasteboard
+        return ZStack {
+            Canvas { context, size in
+                guard let geometry = pasteboard.geometry(page, in: size) else { return }
+                Self.drawPaper(&context, geometry: geometry)
+            }
+            LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen || model.tool.isShape)
+            Canvas { context, size in
+                guard let geometry = pasteboard.geometry(page, in: size) else { return }
+                Self.drawGuides(&context, page: page, geometry: geometry)
+            }
+            .allowsHitTesting(false)
+            if let geometry = pasteboard.geometry(page, in: size) {
+                LayoutRulers(geometry: geometry, unit: model.unit, feedback: model.snapFeedback,
+                             gridSpacingPt: model.gridEnabled ? model.gridSpacingPt : nil, drag: model.guideDrag)
+            }
+            // The selection's bounds, handles and live outline (#849).
+            LayoutSelectionOverlay(drawing: model.activeFrameAnchorEditor == nil
+                ? (pasteboard.geometry(page, in: size).map(model.overlayDrawing) ?? LayoutSelectionDrawing())
+                : LayoutSelectionDrawing())
+                .allowsHitTesting(false)
+            if let draft = model.shapeDrag, let geometry = pasteboard.geometry(page, in: size) {
+                draft.preview(in: geometry)
+                    .stroke(Color.accentColor, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+            // The pen's draft path (#858).
+            LayoutPenOverlay(drawing: pasteboard.geometry(page, in: size)
+                .map(model.penDrawing) ?? LayoutPenDrawing())
+                .allowsHitTesting(false)
+            // The anchor tool's nodes and handles (#861).
+            LayoutNodeOverlay(drawing: pasteboard.geometry(page, in: size)
+                .map { geometry in
+                    model.activeFrameAnchorEditor?.drawing(transform: geometry.viewPoint) ?? model.nodeDrawing(geometry)
+                } ?? LayoutNodeDrawing())
+                .allowsHitTesting(false)
+        }
+        .frame(width: size.width, height: size.height)
+        .dropDestination(for: LayoutSymbolDrag.self, action: { (items: [LayoutSymbolDrag], point: CGPoint) -> Bool in
+            guard items.count == 1, let source = items.first,
+                  let geometry = pasteboard.geometry(page, in: size) else { return false }
+            return model.placeSymbol(source, on: page.id, at: geometry.pagePoint(point))
+        })
+    }
+
+    private func pageDescription(_ page: LayoutPageSummary) -> String {
+        Self.spokenSummary(page, unit: model.unit)
+            + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
+            + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit))
+            + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish")
+            + (model.activeFrameAnchorEditor != nil ? "; editing feature anchors in this map frame" :
+                (model.activeFrameContents.map { LayoutWorkspaceModel.frameContentsSpoken($0.name) } ?? ""))
+    }
+
     var body: some View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
             if let page = model.selectedPage {
                 GeometryReader { proxy in
                     let pasteboard = model.pasteboard
-                    ZStack {
-                        Canvas { context, size in
-                            guard let geometry = pasteboard.geometry(page, in: size) else { return }
-                            Self.drawPaper(&context, geometry: geometry)
-                        }
-                        LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen)
-                        Canvas { context, size in
-                            guard let geometry = pasteboard.geometry(page, in: size) else { return }
-                            Self.drawGuides(&context, page: page, geometry: geometry)
-                        }
-                        .allowsHitTesting(false)
-                        if let geometry = pasteboard.geometry(page, in: proxy.size) {
-                            LayoutRulers(geometry: geometry, unit: model.unit, feedback: model.snapFeedback,
-                                         gridSpacingPt: model.gridEnabled ? model.gridSpacingPt : nil, drag: model.guideDrag)
-                        }
-                        // The selection's bounds, handles and live outline (#849).
-                        LayoutSelectionOverlay(drawing: model.activeFrameAnchorEditor == nil
-                            ? (pasteboard.geometry(page, in: proxy.size).map(model.overlayDrawing) ?? LayoutSelectionDrawing())
-                            : LayoutSelectionDrawing())
-                            .allowsHitTesting(false)
-                        // The pen's draft path (#858).
-                        LayoutPenOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
-                            .map(model.penDrawing) ?? LayoutPenDrawing())
-                            .allowsHitTesting(false)
-                        // The anchor tool's nodes and handles (#861).
-                        LayoutNodeOverlay(drawing: pasteboard.geometry(page, in: proxy.size)
-                            .map { geometry in
-                                model.activeFrameAnchorEditor?.drawing(transform: geometry.viewPoint) ?? model.nodeDrawing(geometry)
-                            } ?? LayoutNodeDrawing())
-                            .allowsHitTesting(false)
-                    }
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    pageLayers(page, in: proxy.size)
                     .accessibilityElement()
                     // The page's own name ("Page 1", "Poster"), never "Page Page 1".
                     .accessibilityLabel(page.name)
-                    .accessibilityValue(Self.spokenSummary(page, unit: model.unit)
-                        + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
-                        + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit))
-                        + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish")
-                        + (model.activeFrameAnchorEditor != nil ? "; editing feature anchors in this map frame" :
-                            (model.activeFrameContents.map { LayoutWorkspaceModel.frameContentsSpoken($0.name) } ?? "")))
+                    .accessibilityValue(pageDescription(page))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityAction(named: "Select All Items") { if model.frameAnchorEditor == nil { model.selectAll() } }
                     .accessibilityAction(named: "Delete Selected Items") { if model.frameAnchorEditor == nil { _ = model.deleteSelection() } }
@@ -202,6 +222,7 @@ struct LayoutPageCanvas: View {
                                 Button { model.addRectangle() } label: {
                                     Label("Add Rectangle", systemImage: "rectangle")
                                 }
+                                .labelStyle(.iconOnly)
                                 .help("Add a 50 × 30 mm rectangle at the centre of the page")
                                 .buttonStyle(.bordered)
                             }
@@ -210,7 +231,7 @@ struct LayoutPageCanvas: View {
                     }
                     // The anchor tool's path bar (#861, board 07).
                     .overlay(alignment: .top) {
-                        if model.tool == .anchor, model.activeFrameContents == nil { LayoutPathBar(model: model).padding(.top, 16) }
+                        if model.tool == .anchor, model.activeFrameContents == nil { LayoutPathBar(model: model).padding(.top, 72) }
                     }
                 }
             } else if let message = model.pageListError {

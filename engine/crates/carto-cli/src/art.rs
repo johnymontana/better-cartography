@@ -516,6 +516,15 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
     let node = &r.node;
     let [_, _, _, _, x, y] = node.transform;
     let geometry = match &node.kind {
+        ArtKind::Ellipse { w, h } => format!("ellipse {}×{} mm", mm(*w), mm(*h)),
+        ArtKind::Line { w, h } => format!("delta {}×{} mm", mm(*w), mm(*h)),
+        ArtKind::Polygon { w, h, sides } => format!("{sides} sides {}×{} mm", mm(*w), mm(*h)),
+        ArtKind::Star {
+            w,
+            h,
+            points,
+            inner,
+        } => format!("{points} points, inner {inner} {}×{} mm", mm(*w), mm(*h)),
         ArtKind::Rect { w, h, .. } => format!("size {}×{} mm", mm(*w), mm(*h)),
         ArtKind::Path { subpaths, .. } => {
             let nodes: usize = subpaths.iter().map(|s| s.nodes.len()).sum();
@@ -579,6 +588,7 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             ..
         } => crate::art_image::geometry(*w, *h, asset, *px, *crop_px),
         ArtKind::ScaleBar { .. } => crate::page_scale_bar::geometry(&node.kind),
+        ArtKind::SymbolInstance { symbol, .. } => format!("symbol {symbol}"),
         ArtKind::Legend { .. } => crate::page_legend::geometry(&node.kind),
         ArtKind::NorthArrow { .. } => crate::page_north_arrow::geometry(&node.kind),
     };
@@ -1030,7 +1040,11 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
             }
             let path = match r.node.kind {
                 ArtKind::Path { .. } => Some(s.path_get(&art_id).context("reading the path")?),
-                ArtKind::Rect { .. }
+                ArtKind::Ellipse { .. }
+                | ArtKind::Polygon { .. }
+                | ArtKind::Star { .. }
+                | ArtKind::Line { .. }
+                | ArtKind::Rect { .. }
                 | ArtKind::Text { .. }
                 | ArtKind::Frame { .. }
                 | ArtKind::Image { .. }
@@ -1038,11 +1052,16 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
+                | ArtKind::SymbolInstance { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             let text = match r.node.kind {
                 ArtKind::Text { .. } => Some(s.text_get(&art_id).context("reading the text")?),
-                ArtKind::Rect { .. }
+                ArtKind::Ellipse { .. }
+                | ArtKind::Polygon { .. }
+                | ArtKind::Star { .. }
+                | ArtKind::Line { .. }
+                | ArtKind::Rect { .. }
                 | ArtKind::Path { .. }
                 | ArtKind::Frame { .. }
                 | ArtKind::Image { .. }
@@ -1050,6 +1069,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::Legend { .. }
                 | ArtKind::NorthArrow { .. }
+                | ArtKind::SymbolInstance { .. }
                 | ArtKind::Attribution { .. } => None,
             };
             match (json, path, text) {
