@@ -20,6 +20,7 @@ extension UTType {
 class MapDocument: DraftAwareDocument {
     let engine: Engine
     @MainActor private(set) lazy var printReview = PrintPreflightReview()
+    @MainActor private(set) lazy var proof = LayoutProof(engine: engine)
     @MainActor lazy var linkedImages = LinkedImageCoordinator(document: self)
     nonisolated private let nativeHistory = NativeDocumentHistory()
     @MainActor private var nativeUndoTargets: [String: NativeHistoryUndoTarget] = [:]
@@ -332,6 +333,7 @@ class MapDocument: DraftAwareDocument {
             }
             MainActor.assumeIsolated {
                 if let self, self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) {
+                    self.proof.remember()
                     self.state.refresh(from: self.engine)
                     self.proposalModel.refreshBinding()
                 }
@@ -397,6 +399,7 @@ class MapDocument: DraftAwareDocument {
         discardPendingDocumentEdits()
         terrainRequests.cancelAll()
         try super.revert(toContentsOf: url, ofType: typeName)
+        proof.restore()
         // super.revert cleared AppKit's change count, and its read ran as a
         // snapshot read (bc_readingSnapshot), which readPackage does not mark:
         // a migrated reload still needs a save for its identity to reach disk.

@@ -1,0 +1,1 @@
+- In Layout’s Proof tab, preview a packaged or installed CMYK print profile with rendering intent, paper and black ink simulation. This Mac remembers the choice per document. Artwork and exports keep their original colors.

@@ -75,6 +75,7 @@ pub mod stroke_detail;
 pub mod surface_paint;
 // Compound paths and the four path booleans (#873).
 pub mod boolean;
+pub mod clipboard;
 pub mod effects;
 pub mod frame;
 // Graticules and projected grids of a map frame (#872).

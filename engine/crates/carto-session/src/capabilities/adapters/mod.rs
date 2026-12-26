@@ -25,6 +25,7 @@ mod art_offset_tests;
 mod art_clip;
 #[cfg(test)]
 mod art_clip_tests;
+mod art_clipboard;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
 #[cfg(test)]
@@ -184,6 +185,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_group::HANDLERS,
     art_frame_override::HANDLERS,
     art_clip::HANDLERS,
+    art_clipboard::HANDLERS,
     fonts::HANDLERS,
     art_boolean::HANDLERS,
     art_offset::HANDLERS,

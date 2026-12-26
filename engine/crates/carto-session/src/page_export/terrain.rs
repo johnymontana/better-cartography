@@ -70,7 +70,7 @@ const TERRAIN_BUDGET: u64 = 1 << 30;
 impl Session {
     /// Render the terrain of every map frame of `page` into `dl`, the page
     /// compiled (see the module documentation).
-    pub(super) fn hydrate_page_terrain(
+    pub(crate) fn hydrate_page_terrain(
         &self,
         page: &Page,
         dl: &mut DisplayList,

@@ -2491,6 +2491,122 @@
       }
     },
     {
+      "id": "art.clipboard.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Paste a recent art.clipboard.get payload on top of a page in this document as one undo step. Fresh IDs preserve internal links. Returns the new root IDs in drawing order. No system clipboard access.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The destination page ID."
+        },
+        {
+          "name": "payload",
+          "type": "json",
+          "schema": "art.schema.json#/$defs/ArtworkClipboard",
+          "unit": "none",
+          "required": true,
+          "doc": "Unmodified payload from art.clipboard.get in this open document."
+        },
+        {
+          "name": "in_place",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Keep page coordinates in points. Otherwise shift 12 pt right and down."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "string"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#908",
+      "tests": [
+        "clipboard_adapters_copy_and_paste_an_editable_selection",
+        "clipboard_formats_cut_and_paste_preserve_the_document",
+        "clipboard_rejects_stale_locked_foreign_and_damaged_input"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_clipboard_paste"
+        ],
+        "ffi": [
+          "Engine.art_clipboard_paste"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.pasteArtwork",
+          "MapWindowController.pasteArtworkInPlace"
+        ]
+      }
+    },
+    {
+      "id": "art.clipboard.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Copy artwork on one page into a versioned editable payload for this open document. Includes page coordinates, linked definitions and asset references. No system clipboard access.",
+      "arguments": [
+        {
+          "name": "art_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The selected artwork IDs on one page. Groups carry their children once, in drawing order."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "art.schema.json#/$defs/ArtworkClipboard"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#908",
+      "tests": [
+        "clipboard_adapters_copy_and_paste_an_editable_selection",
+        "clipboard_formats_cut_and_paste_preserve_the_document",
+        "clipboard_rejects_stale_locked_foreign_and_damaged_input"
+      ],
+      "bindings": {
+        "session": [
+          "Session.art_clipboard_copy",
+          "Session.art_clipboard_render"
+        ],
+        "ffi": [
+          "Engine.art_clipboard_copy"
+        ],
+        "cli": [],
+        "native": [
+          "LayoutWorkspaceModel.copyArtwork"
+        ]
+      }
+    },
+    {
       "id": "art.compound.group",
       "version": 1,
       "domain": "art",
@@ -7279,11 +7395,13 @@
       "bindings": {
         "session": [
           "Session.remove_art",
-          "Session.remove_art_with"
+          "Session.remove_art_with",
+          "Session.art_clipboard_cut"
         ],
         "ffi": [
           "Engine.art_remove",
-          "Engine.art_remove_with"
+          "Engine.art_remove_with",
+          "Engine.art_clipboard_cut"
         ],
         "cli": [
           "art remove"
@@ -14854,11 +14972,13 @@
       "bindings": {
         "session": [
           "Session.page_scene",
-          "Session.render_page_into_texture"
+          "Session.render_page_into_texture",
+          "Session.page_proof_cube"
         ],
         "ffi": [
           "Engine.page_scene",
-          "Engine.render_page_into_texture"
+          "Engine.render_page_into_texture",
+          "Engine.page_proof_cube"
         ],
         "cli": [],
         "native": [
