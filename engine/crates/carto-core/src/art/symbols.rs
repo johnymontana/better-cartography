@@ -297,9 +297,15 @@ impl Project {
                     .ok_or_else(|| format!("“{}” refers to a missing graphic style.", node.name))?;
                 if !matches!(
                     node.kind,
-                    ArtKind::Rect { .. } | ArtKind::Path { .. } | ArtKind::Image { .. }
+                    ArtKind::Ellipse { .. }
+                        | ArtKind::Polygon { .. }
+                        | ArtKind::Star { .. }
+                        | ArtKind::Line { .. }
+                        | ArtKind::Rect { .. }
+                        | ArtKind::Path { .. }
+                        | ArtKind::Image { .. }
                 ) {
-                    return Err("A linked graphic style needs a rectangle, path or image.".into());
+                    return Err("A linked graphic style needs a shape, path or image.".into());
                 }
                 if node.appearance != style.appearance {
                     return Err(format!(
@@ -348,6 +354,10 @@ impl Project {
                         has_fill |= metrics[symbol].has_fill;
                     }
                     ArtKind::Group { .. }
+                    | ArtKind::Ellipse { .. }
+                    | ArtKind::Polygon { .. }
+                    | ArtKind::Star { .. }
+                    | ArtKind::Line { .. }
                     | ArtKind::Rect { .. }
                     | ArtKind::Path { .. }
                     | ArtKind::Image { link: None, .. }

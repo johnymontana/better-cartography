@@ -36,6 +36,10 @@ struct LayoutPageInspector: View {
                     }
                 }
                 if model.selectedText == nil && !model.typographyDraftPending {
+                    if let item = model.selection.items.first, model.selection.items.count == 1,
+                       let shape = item.shape, let origin = model.gestureOrigin() {
+                        LayoutShapeInspector(model: model, item: item, shape: shape, origin: origin).id("shape-\(item.id)")
+                    }
                     pageSection(page)
                     marginsSection(page)
                     Section {
@@ -60,7 +64,7 @@ struct LayoutPageInspector: View {
                         LayoutImageInspector(model: model, image: image)
                     }
                     if model.selection.items.count == 1, let item = model.selection.items.first,
-                       item.kind == .path || item.kind == .rect {
+                       item.kind == .path || item.kind.isShape {
                         ArtworkAppearanceInspector(model: model, item: item).id(item.id)
                         LayoutStrokeInspector(model: model, item: item).id(item.id)
                     }

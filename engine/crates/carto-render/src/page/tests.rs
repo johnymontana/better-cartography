@@ -508,3 +508,66 @@ fn tapered_gradient_stroke_keeps_the_original_objects_paint_coordinates() {
         );
     }
 }
+
+#[test]
+fn parametric_artwork_and_expanded_paths_have_identical_svg_and_pixels() {
+    let mut page = Page::new("Primitives", [320., 90.]);
+    for (i, kind) in [
+        ArtKind::Ellipse { w: 56., h: 48. },
+        ArtKind::Star {
+            w: 48.,
+            h: 60.,
+            points: 5,
+            inner: 0.4,
+        },
+        ArtKind::Polygon {
+            w: 50.,
+            h: 48.,
+            sides: 6,
+        },
+        ArtKind::Line { w: 44., h: 34. },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut node = ArtNode::new(kind.noun(), kind);
+        node.transform[4] = 10. + 80. * i as f64;
+        node.transform[5] = 12.;
+        node.appearance =
+            Appearance::fill(Paint::solid(RED)).with_stroke(Some(Stroke::solid(RED, 2.)));
+        page.items.push(node);
+    }
+    let (mut project, page) = project_with(page);
+    let render = |p: &Project| {
+        let dl = compile_page(p, None, page, &PageCompileOptions::default()).unwrap();
+        let rgba = crate::raster::render_rgba(&dl, 320, 90, Some(Color::WHITE)).unwrap();
+        let svg = crate::svg::write_svg_page(
+            &dl,
+            [320., 90.],
+            Some(Color::WHITE),
+            &crate::SvgOptions::default(),
+        )
+        .unwrap()
+        .svg;
+        (rgba, svg)
+    };
+    project.refresh_schema_version();
+    let (before, svg) = render(&project);
+    for i in 0..4 {
+        assert!(
+            (0..90).any(|y| (i * 80..(i + 1) * 80).any(|x| before[(y * 320 + x) * 4 + 1] < 100)),
+            "shape {i} left no ink"
+        );
+    }
+    assert!(svg.matches("<path ").count() >= 4);
+    for node in &mut project.pages[0].items {
+        node.kind = node.kind.expanded_shape().unwrap();
+    }
+    project.refresh_schema_version();
+    let (after, expanded) = render(&project);
+    assert_eq!(svg, expanded);
+    assert!(
+        before == after,
+        "expanding a primitive changed the rendered pixels"
+    );
+}

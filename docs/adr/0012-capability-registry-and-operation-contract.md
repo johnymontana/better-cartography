@@ -152,12 +152,16 @@ exempt.
   `open_blank`). The vocabulary is fixed at `get, list, set, add, remove, move,
   rename, group, ungroup, import, export, render, preview, check, apply, save, open,
   close, revert, undo, redo, cancel, retry, verify, begin, commit, query, describe,
-  observe, run, pick, toggle`; one meaning has one verb (removal is always `remove`,
+  observe, run, pick, toggle, expand`; one meaning has one verb (removal is always `remove`,
   never `delete`; creation is `add`; search is `query`). Extending it changes this
   contract and needs an amendment of this ADR. Examples: `layer.style.set`, `layer.tree.move`, `data.column.add`,
   `label.override.set`, `view.extent.set`, `projection.crs.set`, `export.raster.run`,
   `terrain.node.set_parameter`, `terrain.layer.import`, `terrain.preset.apply`,
   `host.document.open`.
+- Amendment for #871 adds `expand` for conversion from a parametric object to
+  editable geometry in place. `art.shape.expand` preserves the node ID, appearance
+  and transform. The edit requires an unlocked target and undo restores the
+  original parameters. This verb confers no additional authority.
 - An id never changes meaning and is never reused. `version` starts at 1 and is bumped
   only by an incompatible change of `arguments` or `result` (a renamed or removed
   argument, a changed type or unit, a new required argument). New optional arguments,

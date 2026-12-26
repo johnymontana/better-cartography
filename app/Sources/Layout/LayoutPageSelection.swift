@@ -18,6 +18,7 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     /// The group it is in; `nil` at the page's top level (#855).
     var parentID: String?
     var symbolID: String?
+    var shape: LayoutShape?
     var graphicStyle: String?
     /// `[a, b, c, d, e, f]`, child to page (ADR 0015).
     let transform: [Double]
@@ -63,6 +64,7 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         symbolID = try details?.decodeIfPresent(String.self, forKey: .symbol)
         let type = try? details?.decode(String.self, forKey: .type)
         kind = type.flatMap(LayoutArtKind.init(rawValue:)) ?? .other
+        if kind.isShape { shape = try? node.decode(LayoutShape.self, forKey: .kind) }
     }
 
     /// The engine's JSON array of records; empty when it cannot be read.
@@ -310,7 +312,8 @@ struct LayoutDrag: Equatable, Sendable {
 /// An artwork node's kind as the engine names it (`ArtKind`'s `type`), with
 /// the symbol the Items on This Page list shows (#847, board 19).
 enum LayoutArtKind: String, Sendable {
-    case rect, path, text, frame, group, image, legend
+    case rect, ellipse, polygon, star, line, path, text, frame, group, image, legend
+    var isShape: Bool { LayoutTool(rawValue: rawValue)?.isShape == true }
     case symbolInstance = "symbol_instance"
     /// A kind this build does not know yet (a later engine's).
     case other
@@ -318,6 +321,10 @@ enum LayoutArtKind: String, Sendable {
     var symbol: String {
         switch self {
         case .rect: "rectangle"
+        case .ellipse: "oval"
+        case .polygon: "hexagon"
+        case .star: "star"
+        case .line: "line.diagonal"
         case .path: "scribble"
         case .text: "textformat"
         case .frame: "map"
@@ -333,6 +340,7 @@ enum LayoutArtKind: String, Sendable {
     var noun: String {
         switch self {
         case .rect: "rectangle"
+        case .ellipse, .polygon, .star, .line: rawValue
         case .path: "path"
         case .text: "text"
         case .frame: "map frame"

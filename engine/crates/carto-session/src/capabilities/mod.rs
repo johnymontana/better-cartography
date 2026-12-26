@@ -136,7 +136,7 @@ pub const VERBS: &[&str] = &[
     "get", "list", "set", "add", "remove", "move", "rename", "group", "ungroup", "import",
     "export", "render", "preview", "check", "apply", "save", "open", "close", "revert", "undo",
     "redo", "cancel", "retry", "verify", "begin", "commit", "query", "describe", "observe", "run",
-    "pick", "toggle",
+    "pick", "toggle", "expand",
 ];
 
 /// Action rows whose `effect` is a placeholder because each run takes the

@@ -399,6 +399,15 @@ fn keep_stroke(
         // A valid map frame is resized by `frame_resize` instead; one whose
         // transform is not a translation is baked as a rectangle and then
         // refused by its validation.
+        ArtKind::Polygon { w, h, .. }
+        | ArtKind::Star { w, h, .. }
+        | ArtKind::Line { w, h }
+        | ArtKind::Ellipse { w, h } => {
+            // Preserve directed lines and asymmetric polygons/stars under a reflection.
+            patch.size_pt = Some([w * kx.abs(), h * ky.abs()]);
+            patch.transform = Some(compose(&scaled, &scaling(1. / kx.abs(), 1. / ky.abs())));
+            return Ok((patch, None));
+        }
         ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } | ArtKind::Image { w, h, .. } => {
             let (w, h) = (w * kx.abs(), h * ky.abs());
             patch.size_pt = Some([w, h]);

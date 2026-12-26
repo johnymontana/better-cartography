@@ -28,7 +28,7 @@ enum LayoutClipboard {
 extension LayoutWorkspaceModel {
     var artworkInsertionReady: Bool {
         selectedPage != nil && drag == nil && nodeDrag == nil && guideDrag == nil
-            && penDraft == nil && textDraft == nil && !typographyDraftPending
+            && shapeDrag == nil && penDraft == nil && textDraft == nil && !typographyDraftPending
             && crop == nil && frameContents == nil && frameAnchorEditor == nil && artworkDialog == nil
     }
 

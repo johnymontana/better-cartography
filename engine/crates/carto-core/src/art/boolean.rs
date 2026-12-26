@@ -312,6 +312,10 @@ pub fn operand(node: &ArtNode) -> Result<Operand, BooleanError> {
             subpaths,
             fill_rule,
         } => (subpaths.clone(), *fill_rule),
+        ArtKind::Ellipse { .. }
+        | ArtKind::Polygon { .. }
+        | ArtKind::Star { .. }
+        | ArtKind::Line { .. } => (vec![super::shape::outline(&node.kind)], FillRule::Nonzero),
         ArtKind::Rect { w, h, corner } => (vec![rect_subpath(*w, *h, *corner)], FillRule::Nonzero),
         kind => {
             return Err(BooleanError::new(

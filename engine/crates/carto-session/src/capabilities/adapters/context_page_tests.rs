@@ -500,6 +500,11 @@ const TABLE: &[(&str, Template)] = &[
         "art.path.add",
         |i| json!({"page_id": i.page, "svg_d": "M0 0 L10 10", "at_pt": [10.0, 10.0]}),
     ),
+    (
+        "art.shape.add",
+        |i| json!({"page_id":i.page,"kind":"ellipse","at_pt":[10.,10.],"size_pt":[30.,40.]}),
+    ),
+    ("art.shape.expand", |i| json!({"art_id":i.card})),
     ("art.path.get", |i| json!({"art_id": i.route})),
     (
         "art.path.set_nodes",
