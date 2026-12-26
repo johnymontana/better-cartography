@@ -938,6 +938,9 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("art.path_node.set_mode", "art.path.get"),
     ("art.fire_finder.add", "art.tree.list"),
     ("art.rect.add", "art.tree.list"),
+    // A shape stores parameters until expansion replaces them with path nodes.
+    ("art.shape.add", "art.node.get"),
+    ("art.shape.expand", "art.path.get"),
     ("art.subpath.apply", "art.path.get"),
     ("art.subpath.close", "art.path.get"),
     ("art.subpath.open", "art.path.get"),
