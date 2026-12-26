@@ -186,6 +186,9 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if !words.isDisjoint(with: ["layout", "artwork", "page", "title", "treatments", "variants"]) {
+            add("art.tree.list"); add("page.tree.list"); add("art.text.get")
+        }
         for id in hinted {
             switch id {
             case "style.simple.set": add("style.simple.get")
@@ -418,7 +421,7 @@ extension PhaseRouter {
         let unquoted = text.replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
-        let subjective = ["easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
+        let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
         if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }

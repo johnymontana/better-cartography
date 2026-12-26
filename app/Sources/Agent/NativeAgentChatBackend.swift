@@ -148,7 +148,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard let document, let current, current.incarnation == incarnation,
               completion.key.runID == runID, let record = AgentStagedProposal.decode(completion) else { return }
         let context = ProposalRequestContext(humanRequest: humanRequest, runID: runID, documentID: documentID,
-            incarnation: current.incarnation.uuidString.lowercased(), targetLayerIDs: requiredTargets ?? Array(Set(record.steps.compactMap(\.layerID))).sorted())
+            incarnation: current.incarnation.uuidString.lowercased(), targetLayerIDs: requiredTargets ?? record.targets.sorted())
         document.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased(), context: context)
     }
 

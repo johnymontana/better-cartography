@@ -350,6 +350,8 @@ pub struct ContextPage {
 pub enum ConstraintKind {
     /// Keep the labels the user placed by hand (label overrides).
     PreserveManualLabels,
+    /// Layout objects (one to 128 artwork UUIDs) that proposals must leave alone.
+    PinArtwork,
     /// `value: {"unit": "metres"}`.
     Units,
     /// `value: ["#rrggbb", …]`.
@@ -1961,6 +1963,21 @@ impl Session {
             })
         };
         match record.kind {
+            ConstraintKind::PinArtwork
+                if !record
+                    .value
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .is_some_and(|ids| {
+                        (1..=128).contains(&ids.len())
+                            && ids.iter().all(|id| {
+                                id.as_str()
+                                    .is_some_and(|id| id.parse::<carto_core::art::ArtId>().is_ok())
+                            })
+                    }) =>
+            {
+                value_problem("pin_artwork needs one to 128 artwork IDs in value")
+            }
             ConstraintKind::RestrictRegion if record.region().is_none() => {
                 value_problem("restrict_region needs a region: value or scope.region as a bbox")
             }

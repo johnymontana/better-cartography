@@ -321,6 +321,7 @@ pub(super) fn run(input: OverlapInput) -> Result<Finished, ProposalError> {
             .collect();
         let remaining = best.collisions.len();
         let spec = ProposalSpec {
+            alternative_steps: None,
             operation_id: request.operation_id.clone(),
             title: "Reduce overlapping labels".into(),
             rationale: format!(

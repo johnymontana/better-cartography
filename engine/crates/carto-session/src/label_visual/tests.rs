@@ -582,6 +582,7 @@ fn label_overlap_refuses_while_a_proposal_is_previewing() {
     pin_pairs(&mut s, &id, &ids, 1);
     let record = preview(&mut s);
     s.begin_proposal(ProposalSpec {
+        alternative_steps: None,
         operation_id: "unrelated".into(),
         title: "Unapplied opacity".into(),
         rationale: "Another pending proposal".into(),

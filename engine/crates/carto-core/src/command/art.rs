@@ -1,7 +1,7 @@
 //! Page and artwork commands (#837). Each is one undo step that stores what
 //! `apply` displaced, so `revert` puts back exactly what was there: the page
 //! or node itself, at the index it had. All report the document facet
-//! [`ChangeFacet::Page`] and write `/pages`.
+//! [`ChangeFacet::Page`] and write under `/pages`.
 //!
 //! A locked node refuses every command but [`SetArtLock`]; a page with a
 //! locked node on it cannot be removed, nor can a group holding one (#855).
@@ -994,6 +994,23 @@ impl SetPage {
 }
 
 impl Command for SetPage {
+    fn write_targets(&self) -> Vec<super::WriteTarget> {
+        [
+            ("name", self.patch.name.is_some()),
+            ("size_pt", self.patch.size_pt.is_some()),
+            ("margins_pt", self.patch.margins_pt.is_some()),
+            ("bleed_pt", self.patch.bleed_pt.is_some()),
+            ("guides", self.patch.guides.is_some()),
+        ]
+        .into_iter()
+        .filter(|(_, changed)| *changed)
+        .map(|(field, _)| super::WriteTarget {
+            layer_id: None,
+            path: format!("/pages/setup/{}/{field}", self.id),
+        })
+        .collect()
+    }
+
     fn changes(&self) -> ChangeSet {
         page_changes()
     }
@@ -1227,6 +1244,54 @@ impl SetArt {
 }
 
 impl Command for SetArt {
+    // Independent values on a leaf can be compensated separately (#912).
+    // Keep a conservative subtree write for everything else, including
+    // any operation with implicit effects on descendants or frame links.
+    fn write_targets(&self) -> Vec<super::WriteTarget> {
+        let path =
+            if self.previous.as_ref().is_none_or(|node| {
+                matches!(node.kind, ArtKind::Group { .. } | ArtKind::Frame { .. })
+            }) {
+                "/pages".to_string()
+            } else {
+                let root = format!("/pages/art/{}", self.id);
+                let patch = &self.patch;
+                let precise = ArtPatch {
+                    name: patch.name.clone(),
+                    visible: patch.visible,
+                    transform: patch.transform,
+                    fill: patch.fill.clone(),
+                    font: patch.font.clone(),
+                    align: patch.align,
+                    tracking_pt: patch.tracking_pt,
+                    ..Default::default()
+                };
+                if &precise == patch {
+                    return [
+                        ("name", patch.name.is_some()),
+                        ("visible", patch.visible.is_some()),
+                        ("transform", patch.transform.is_some()),
+                        ("fill", patch.fill.is_some()),
+                        ("font", patch.font.is_some()),
+                        ("align", patch.align.is_some()),
+                        ("tracking_pt", patch.tracking_pt.is_some()),
+                    ]
+                    .into_iter()
+                    .filter(|(_, changed)| *changed)
+                    .map(|(field, _)| super::WriteTarget {
+                        layer_id: None,
+                        path: format!("{root}/{field}"),
+                    })
+                    .collect();
+                }
+                root
+            };
+        vec![super::WriteTarget {
+            layer_id: None,
+            path,
+        }]
+    }
+
     fn changes(&self) -> ChangeSet {
         page_changes()
     }

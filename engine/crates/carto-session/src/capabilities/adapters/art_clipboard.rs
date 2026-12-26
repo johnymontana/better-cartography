@@ -4,7 +4,7 @@ use carto_core::art::clipboard::ArtworkClipboard;
 
 fn copy(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let ids: Vec<String> = a.get("art_ids")?;
-    let data = s.art_clipboard_copy(&ids)?;
+    let data = s.art_clipboard_inspect(&ids)?;
     Ok(Reply::value(
         result_json(&data)?,
         format!("Copied {} artwork item(s)", data.items.len()),

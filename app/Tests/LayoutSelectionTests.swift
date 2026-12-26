@@ -49,6 +49,48 @@ struct LayoutSelectionTests {
         return try body()
     }
 
+    @Test func globalSpotTitleUpdatesOnceAndRejectsAnOutdatedEdit() throws {
+        let f = try fixture("swatches")
+        let engine = f.document.engine
+        let spec = #"{"name":"Title","at_pt":[40,60],"content":"Larkspur Range","font":{"family":"Helvetica","size_pt":24}}"#
+        var id: String?
+        step(f) {
+            #expect(f.document.performEngineEdit("Add Title") { engine in
+                let record = try engine.artAddText(pageId: f.page.id, specJson: spec)
+                let root = try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any]
+                id = (root?["node"] as? [String: Any])?["id"] as? String
+                return true
+            })
+        }
+        let title = try #require(id)
+        f.model.setSelection([title])
+        let sheet = LayoutColorModel(layout: f.model)
+        sheet.select(nil)
+        sheet.name = "Reflex Blue"
+        sheet.ink.mode = "Spot"
+        sheet.ink.hex = "#001489"
+        step(f) { sheet.save() }
+        let blue = try #require(sheet.current)
+        #expect(blue.global && engine.swatchList().contains(blue.id))
+        step(f) { sheet.apply() }
+        #expect(sheet.error == nil)
+        #expect(sheet.linked == ["Title"])
+        let before = try engine.artAppearanceGet(artId: title)
+        #expect(before.contains(blue.id))
+        sheet.ink.hex = "#190d76"
+        step(f) { sheet.save() }
+        #expect(try engine.artAppearanceGet(artId: title).lowercased().contains("#190d76"))
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(try engine.artAppearanceGet(artId: title) == before)
+        sheet.name = "Old review"
+        let revision = engine.revision()
+        step(f) { sheet.save() }
+        #expect(sheet.error != nil)
+        #expect(engine.revision() == revision)
+        #expect(!engine.swatchList().contains("Old review"))
+    }
+
     /// A named rectangle at `at` (page points), `size` points large.
     @discardableResult
     private func rect(_ f: Fixture, _ name: String, at: [Double], size: [Double]) throws -> String {
@@ -82,6 +124,65 @@ struct LayoutSelectionTests {
             f.model.updateDrag(to: f.geometry.viewPoint(p), constrained: shift)
         }
         if commit { step(f) { _ = f.model.commitDrag() } }
+    }
+
+    @Test func reviewedSVGCanBeCancelledAndAppliedWithoutRereadingTheFile() async throws {
+        let f = try fixture("svg-review")
+        defer { f.document.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".svg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">
+              <text id="title" x="2" y="18" font-family="Helvetica">Atlas</text>
+              <image href="https://example.invalid/map" width="10" height="10"/>
+            </svg>
+            """
+        try Data(svg.utf8).write(to: file)
+        let origin = try #require(f.model.gestureOrigin())
+        let cancel = f.model.importSVG(file, origin: origin) { report in
+            #expect(report.supported.contains { $0.tag == "text" })
+            #expect(report.externalRefs.count == 1)
+            return false
+        }
+        let declined = await cancel?.value
+        #expect(declined == false)
+        #expect(f.document.engine.revision() == origin.revision)
+        #expect(f.model.pageItems.isEmpty)
+
+        let apply = f.model.importSVG(file, origin: origin) { _ in
+            try? Data("no longer an SVG".utf8).write(to: file)
+            return true
+        }
+        f.manager.beginUndoGrouping()
+        let applied = await apply?.value
+        f.manager.endUndoGrouping()
+        #expect(applied == true)
+        #expect(f.model.selection.items.count == 1)
+        let records = try f.document.engine.artList(pageId: f.page.id)
+        #expect(records.contains("Atlas"))
+        let ids = f.model.pageItems.map(\.id)
+        // Apply the native history receipts before reading the workspace's
+        // page-generation cache, just as the application does on its next turn.
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        let undone = try f.document.engine.artList(pageId: f.page.id)
+        #expect(LayoutArtItem.decodeList(undone).isEmpty)
+        #expect(f.model.pageItems.isEmpty)
+        f.manager.redo()
+        f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.map(\.id) == ids)
+        #expect(!ids.isEmpty)
+
+        try Data(svg.utf8).write(to: file)
+        let current = try #require(f.model.gestureOrigin())
+        let count = f.model.pageItems.count
+        let stale = f.model.importSVG(file, origin: current) { _ in
+            _ = try? self.rect(f, "Added while reviewing", at: [40, 60], size: [20, 20])
+            return true
+        }
+        let changed = await stale?.value
+        #expect(changed == false)
+        #expect(f.model.pageItems.count == count + 1)
     }
 
     // MARK: Selection
@@ -341,6 +442,51 @@ struct LayoutSelectionTests {
         #expect(f.model.pageItems.isEmpty)
         step(f) { #expect(f.model.pasteArtwork(inPlace: false, from: board)) }
         #expect(f.model.selection.bounds == source.bounds.offsetBy(dx: 12, dy: 12))
+    }
+
+    @Test func externalSVGClipboardReviewsBeforePasteAndRejectsAlteredNativeData() async throws {
+        let f = try fixture("external-svg")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); f.document.close() }
+        let svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">
+              <rect width="60" height="20" fill="blue"/>
+              <image href="https://example.invalid/map" width="10" height="10"/>
+            </svg>
+            """
+        board.clearContents()
+        #expect(board.setData(Data(svg.utf8), forType: LayoutClipboard.svg))
+        let revision = f.document.engine.revision()
+        let started = f.model.pasteArtwork(inPlace: true, from: board) { report in
+            #expect(report.externalRefs.count == 1)
+            #expect(report.artNodes == 2)
+            return false
+        }
+        #expect(started)
+        let declined = await f.model.svgImportTask?.value
+        #expect(declined == false)
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.model.pageItems.isEmpty)
+
+        f.manager.beginUndoGrouping()
+        let pasteStarted = f.model.pasteArtwork(inPlace: false, from: board) { _ in true }
+        #expect(pasteStarted)
+        let accepted = await f.model.svgImportTask?.value
+        f.manager.endUndoGrouping()
+        #expect(accepted == true)
+        let group = try #require(f.model.selection.items.first)
+        #expect(group.kind == .group)
+        #expect(group.bounds.origin == CGPoint(x: 12, y: 12))
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.isEmpty)
+
+        #expect(LayoutClipboard.publish("{}", svgData: Data(svg.utf8), png: Data([0]), to: board))
+        let before = f.document.engine.revision()
+        let alteredPasteStarted = f.model.pasteArtwork(inPlace: true, from: board) { _ in true }
+        #expect(!alteredPasteStarted)
+        #expect(f.model.svgImportTask == nil)
+        #expect(f.document.engine.revision() == before)
     }
 
     @Test func lockedOrFailedCutKeepsTheOriginalAndSuccessfulCutUndoesOnce() async throws {

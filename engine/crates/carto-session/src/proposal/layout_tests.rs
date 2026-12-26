@@ -1,0 +1,207 @@
+use super::*;
+use crate::{ArtPatch, PagePatch};
+use carto_core::art::{ArtId, PageId};
+
+fn fixture() -> (Session, PageId, ArtId, ArtId) {
+    let mut s = Session::new("Treatments");
+    let page = s
+        .add_page(serde_json::from_value(json!({"name":"Front","size_pt":[320,220]})).unwrap())
+        .unwrap()
+        .id;
+    let mut text = |name: &str, y: f64| {
+        let spec = serde_json::from_value(json!({
+            "name":name,"content":name,"at_pt":[22,y],"font":{"family":"Helvetica","size_pt":18}
+        }))
+        .unwrap();
+        s.add_text(&page.to_string(), spec).unwrap().node.id
+    };
+    let title = text("Title", 48.);
+    let summit = text("Summit", 160.);
+    pin(&mut s, summit);
+    (s, page, title, summit)
+}
+
+fn pin(s: &mut Session, id: ArtId) {
+    s.add_constraint(
+        serde_json::from_value(json!({
+            "kind":"pin_artwork","value":[id],"text":"Keep this label in place.",
+            "scope":{"document_id":s.document_id()},"active":true,
+            "provenance":{"source":"user_confirmed"},"lifetime":{"kind":"until_revoked"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+fn request(s: &Session, id: ArtId) -> ProposalSpec {
+    serde_json::from_value(json!({
+        "operation_id":"layout","base_revision":s.revision(),
+        "title":"Title treatments","rationale":"Larger type with optional blue fill.",
+        "steps":[{"operation":"art.text.set","arguments":{"art_id":id,"font":{"size_pt":24}}}],
+        "alternative_steps":[
+            {"operation":"art.text.set","arguments":{"art_id":id,"font":{"size_pt":30}}},
+            {"operation":"art.node.set","arguments":{"art_id":id,"fill":"#194978"}}
+        ]
+    }))
+    .unwrap()
+}
+
+fn options() -> ProposalPreviewOptions {
+    ProposalPreviewOptions {
+        width: 320,
+        height: 240,
+        extent: None,
+    }
+}
+
+#[test]
+fn layout_variants_respect_pins_and_compensate_only_reviewed_values() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, page, title, summit) = fixture();
+    let before = s.project.clone();
+    let mut bad = request(&s, title);
+    bad.alternative_steps.as_mut().unwrap()[1].arguments["art_id"] = json!(summit);
+    assert!(s.begin_proposal(bad).is_err());
+    assert!(s.proposal_slot_empty());
+    let proposal = request(&s, title);
+    assert!(s.begin_change_set(changeset(&proposal)).is_err());
+    let record = s.begin_proposal(proposal).unwrap();
+    assert_eq!(record.steps.len(), 1);
+    assert_eq!(record.alternative_steps.as_ref().unwrap().len(), 2);
+    assert!(s.apply_proposal_variant("layout", Some("B")).is_err());
+    {
+        let images = s.preview_proposal("layout", options()).unwrap();
+        assert!(images.before_png.starts_with(b"\x89PNG"));
+        assert_ne!(images.after_png, images.before_png);
+        assert_ne!(images.alternative_png.as_ref().unwrap(), &images.after_png);
+    }
+    assert!(s.apply_proposal("layout").is_err());
+    assert_eq!(s.project, before);
+
+    s.set_page(
+        &page.to_string(),
+        PagePatch {
+            name: Some("Manual".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(s.apply_proposal_variant("layout", Some("B")).is_err());
+    assert_eq!(
+        s.check_proposal("layout").unwrap().validity,
+        ProposalValidity::RefreshRequired
+    );
+    s.retry_proposal(ProposalRetrySpec {
+        operation_id: "layout".into(),
+        replacement_operation_id: "review".into(),
+        base_revision: s.revision(),
+        preview: options(),
+    })
+    .unwrap();
+    let base = s.revision();
+    assert!(matches!(
+        s.apply_proposal_variant("review", Some("B")).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert!(s.apply_proposal_variant("review", Some("A")).is_err());
+    assert_eq!(s.revision(), base + 1);
+    assert!(s.commit_change_set("review").is_err());
+    assert!(s.revert_change_set("review").is_err());
+    let applied = s.project.pages.clone();
+    let status = s.check_proposal("review").unwrap();
+    assert_eq!(status.record.chosen_variant.as_deref(), Some("B"));
+    assert_eq!(status.rows[0].after.as_ref().unwrap()["size_pt"], 30.);
+    assert_eq!(status.rows[1].after.as_ref().unwrap(), "#194978");
+    assert_eq!(s.project.art(summit), before.art(summit));
+    assert_eq!(s.project.page(page).unwrap().name, "Manual");
+
+    // A manual write on this same object must survive colour-only compensation.
+    s.set_art(
+        &title.to_string(),
+        ArtPatch {
+            name: Some("Manual title".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let key = ProposalRowRevertSpec {
+        operation_id: "revert-colour".into(),
+        proposal_operation_id: "review".into(),
+        row_id: 1,
+        expected_revision: s.revision(),
+    };
+    assert!(matches!(
+        s.revert_proposal_row(key.clone()).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(
+        s.project.art(title).unwrap().appearance,
+        before.art(title).unwrap().appearance
+    );
+    assert_eq!(s.project.art(title).unwrap().name, "Manual title");
+    assert_eq!(s.project.art(title).unwrap().kind, applied[0].items[0].kind);
+    assert!(matches!(
+        s.revert_proposal_row(key).unwrap(),
+        ChangeSetOutcome::AlreadyCommitted(_)
+    ));
+    s.undo().unwrap();
+    assert_eq!(s.project.art(title).unwrap().name, "Manual title");
+    s.undo().unwrap();
+    assert_eq!(s.project.pages, applied);
+    s.undo().unwrap();
+    assert_eq!(s.project.page(page).unwrap().name, "Manual");
+    assert_eq!(s.project.art(title), before.art(title));
+    s.redo().unwrap();
+    assert_eq!(s.project.pages, applied);
+}
+
+#[test]
+fn layout_proposal_checks_scope_locks_new_pins_and_same_value_rewrites() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, page, title, _) = fixture();
+    let control = s
+        .begin_agent_run_scoped(
+            &s.document_id().to_string(),
+            Some(vec!["agent.proposal.begin".into(), "art.text.set".into()]),
+            false,
+        )
+        .unwrap();
+    let result = s.invoke_agent_controlled(
+        &control,
+        crate::InvokeRequest::new(
+            "agent.proposal.begin",
+            serde_json::to_value(request(&s, title)).unwrap(),
+        ),
+    );
+    assert!(matches!(result, Outcome::Unavailable { .. }));
+    control.stop();
+    assert!(s.proposal_slot_empty());
+    s.set_art_locked(&title.to_string(), true).unwrap();
+    assert!(s.begin_proposal(request(&s, title)).is_err());
+    s.set_art_locked(&title.to_string(), false).unwrap();
+    let mut spec = request(&s, title);
+    spec.steps.push(ChangeStep {
+        operation: "page.setup.set".into(),
+        arguments: json!({"page_id":page,"patch":{"bleed_pt":3}}),
+    });
+    s.begin_proposal(spec).unwrap();
+    drop(s.preview_proposal("layout", options()).unwrap());
+    pin(&mut s, title);
+    assert!(s.apply_proposal_variant("layout", Some("A")).is_err());
+    s.cancel_proposal("layout").unwrap();
+
+    let (mut s, _, title, _) = fixture();
+    s.begin_proposal(request(&s, title)).unwrap();
+    drop(s.preview_proposal("layout", options()).unwrap());
+    s.apply_proposal_variant("layout", Some("B")).unwrap();
+    for color in ["#aa0033", "#194978"] {
+        s.set_art(
+            &title.to_string(),
+            serde_json::from_value(json!({"fill":color})).unwrap(),
+        )
+        .unwrap();
+    }
+    let rows = s.check_proposal("layout").unwrap().rows;
+    assert_eq!(rows[1].revert_state, ProposalRowRevertState::Conflict);
+    assert_eq!(rows[0].revert_state, ProposalRowRevertState::Available);
+}

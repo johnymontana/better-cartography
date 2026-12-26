@@ -92,7 +92,13 @@ impl Session {
             if matches!(row.id, "agent.changeset.begin" | "agent.proposal.begin")
                 && let Some(steps) = arguments.get("steps").and_then(Value::as_array)
             {
-                for step in steps {
+                for step in steps.iter().chain(
+                    arguments
+                        .get("alternative_steps")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                ) {
                     if let Some(operation) = step.get("operation").and_then(Value::as_str) {
                         self.check_agent_scope_for_control(&control, operation)?;
                     }

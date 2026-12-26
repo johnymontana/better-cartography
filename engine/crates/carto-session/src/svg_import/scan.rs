@@ -46,6 +46,7 @@ pub(super) struct Source {
     pub svg_id: Option<String>,
     /// For a shape, what it is converted from (`rect`, …, `arc`).
     pub converted_from: Option<&'static str>,
+    pub embedded: bool,
 }
 
 /// What the scan found.
@@ -442,15 +443,10 @@ fn skipped(tag: &str) -> Option<(&'static str, Option<&'static str>, &'static st
             None,
             "animation is not imported; the file's static drawing is",
         ),
-        "text" | "tspan" | "textPath" | "tref" => (
+        "tref" => (
             "text",
-            Some("#909"),
-            "text is not imported as editable text yet",
-        ),
-        "image" => (
-            "image",
-            Some("#909"),
-            "embedded and linked images are not imported yet",
+            None,
+            "text references are not supported. Expand them to text before importing.",
         ),
         _ => return None,
     })
@@ -600,8 +596,8 @@ impl<'a, 'input> Walk<'a, 'input> {
             return refuse(
                 "range",
                 format!(
-                    "the SVG's references (<use>, patterns, markers, clips, masks, filters) \
-                     would expand it to more than {MAX_EXPANDED_ELEMENTS} elements"
+                    "the SVG's references, text and embedded images would exceed \
+                     the {MAX_EXPANDED_ELEMENTS} unit expansion budget"
                 ),
             );
         }
@@ -631,7 +627,27 @@ impl<'a, 'input> Walk<'a, 'input> {
             );
         }
         open.insert(node.id());
-        let mut n: u64 = 1;
+        // Count resources before usvg decodes, shapes or copies them through
+        // <use>. A tiny DOM can otherwise contain gigabytes of repeated data.
+        // A text byte costs eight units. An image costs one per 64 encoded
+        // bytes plus a fixed decoding cost. Preserve the ordinary shape cap.
+        let mut n: u64 = match node.tag_name().name() {
+            "text" | "tspan" | "textPath" => {
+                1 + node
+                    .children()
+                    .filter(|n| n.is_text())
+                    .map(|n| n.text().unwrap_or_default().len() as u64 * 8)
+                    .sum::<u64>()
+            }
+            "image" | "feImage" => {
+                1024 + node
+                    .attributes()
+                    .filter(|a| a.name() == "href")
+                    .map(|a| (a.value().len() as u64).div_ceil(64))
+                    .sum::<u64>()
+            }
+            _ => 1,
+        };
         for child in node.children().filter(|c| c.is_element()) {
             n = n.saturating_add(self.expanded(child, level + 1, memo, open)?);
             if n > MAX_EXPANDED_ELEMENTS {
@@ -717,6 +733,14 @@ impl<'a, 'input> Walk<'a, 'input> {
                 line: self.lines.at(start),
                 svg_id: node.attribute("id").map(str::to_string),
                 converted_from,
+                embedded: tag == "image"
+                    && node.attributes().any(|a| {
+                        a.name() == "href"
+                            && a.value()
+                                .trim_start()
+                                .get(..5)
+                                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+                    }),
             };
             if let Some(id) = node.attribute("id") {
                 sources.entry(id.to_string()).or_insert(source);

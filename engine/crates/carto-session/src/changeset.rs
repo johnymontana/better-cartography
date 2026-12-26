@@ -84,6 +84,7 @@ use crate::invoke::{Outcome, ValidationProblem};
 use crate::{Bbox, Session, SessionError};
 
 mod inverse;
+pub(crate) mod layout;
 use inverse::inverse;
 #[cfg(test)]
 mod replacement_tests;
@@ -547,13 +548,14 @@ pub(crate) enum StepTarget {
     Layer(LayerId),
     Label { layer: LayerId, feature_id: i64 },
     View,
+    Layout,
 }
 
 impl StepTarget {
     fn layer(self) -> Option<LayerId> {
         match self {
             StepTarget::Layer(id) | StepTarget::Label { layer: id, .. } => Some(id),
-            StepTarget::View => None,
+            StepTarget::View | StepTarget::Layout => None,
         }
     }
 
@@ -637,6 +639,7 @@ pub(crate) fn preparer(id: &str) -> Option<Preparer> {
     STEP_PREPARERS
         .iter()
         .chain(REVERT_PREPARERS)
+        .chain(layout::PREPARERS)
         .find(|(row, _)| *row == id)
         .map(|(_, p)| *p)
 }
@@ -1181,6 +1184,7 @@ pub(crate) fn current_value(
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))
     };
     match target {
+        StepTarget::Layout => layout::value(s, path),
         StepTarget::View => match path {
             "/view/extent" => json(&s.project.view.extent),
             _ => Err(SessionError::Other(format!("no view value at {path}"))),
@@ -1475,6 +1479,27 @@ impl Session {
         &mut self,
         spec: ChangeSetSpec,
     ) -> Result<ChangeSetRecord, ChangeSetError> {
+        self.prepare_change_set(spec, false)
+    }
+
+    /// Only proposal staging and explicit user Apply may prepare layout steps.
+    pub(crate) fn prepare_change_set(
+        &mut self,
+        spec: ChangeSetSpec,
+        proposal: bool,
+    ) -> Result<ChangeSetRecord, ChangeSetError> {
+        if !proposal
+            && spec
+                .steps
+                .iter()
+                .any(|step| layout::supports(&step.operation))
+        {
+            return Err(ChangeSetError::Invalid(vec![problem(
+                "/steps".into(),
+                "enum",
+                "Layout changes require a proposal review",
+            )]));
+        }
         let canonical = crate::policy::canonical_json(
             &serde_json::to_value(&spec).map_err(SessionError::from)?,
         );
@@ -1542,7 +1567,10 @@ impl Session {
             // A step commits under agent.changeset.commit's policy, so a row
             // that needs its own approval or the user's consent is never a
             // step (STEP_ROWS is pinned to allowed rows by a test as well).
-            let row = row.filter(|row| STEP_ROWS.contains(&row.id) && step_policy_allows(row));
+            let row = row.filter(|row| {
+                (STEP_ROWS.contains(&row.id) || proposal && layout::supports(row.id))
+                    && step_policy_allows(row)
+            });
             let (Some(row), Some(_)) = (row, preparer(&step.operation)) else {
                 problems.push(problem(
                     format!("/steps/{i}/operation"),
@@ -1708,10 +1736,31 @@ impl Session {
         &mut self,
         operation_id: &str,
     ) -> Result<ChangeSetOutcome, SessionError> {
+        self.commit_prepared_change_set(operation_id, false)
+    }
+
+    /// A failed Apply may have left a prepared receipt in the ledger. Ordinary
+    /// change-set callers still cannot consume it without a reviewed choice.
+    pub(crate) fn commit_prepared_change_set(
+        &mut self,
+        operation_id: &str,
+        proposal: bool,
+    ) -> Result<ChangeSetOutcome, SessionError> {
         let index = self
             .changesets
             .index(operation_id)
             .ok_or_else(|| not_found(operation_id))?;
+        if !proposal
+            && self.changesets.entries[index]
+                .record
+                .steps
+                .iter()
+                .any(|step| layout::supports(&step.operation))
+        {
+            return Err(SessionError::Other(
+                "Use the reviewed proposal to change this artwork".into(),
+            ));
+        }
         let now = self.revision();
         self.changesets.entries[index].record.observed_revision = now;
         if let Some(outcome) = self.change_set_replacement_conflict(index, now) {
@@ -1894,6 +1943,16 @@ impl Session {
             .changesets
             .index(operation_id)
             .ok_or_else(|| not_found(operation_id))?;
+        if self.changesets.entries[index]
+            .record
+            .steps
+            .iter()
+            .any(|step| layout::supports(&step.operation))
+        {
+            return Err(SessionError::Other(
+                "Use the reviewed proposal to change this artwork".into(),
+            ));
+        }
         let now = self.revision();
         self.changesets.entries[index].record.observed_revision = now;
         if let Some(outcome) = self.change_set_replacement_conflict(index, now) {
@@ -2170,6 +2229,9 @@ impl Session {
     }
 
     pub(crate) fn proposal_row_value(&self, step: &StepRecord) -> Result<Value, SessionError> {
+        if layout::supports(&step.operation) {
+            return layout::value(self, &step.path);
+        }
         let id = step
             .layer_id
             .as_deref()
@@ -2196,6 +2258,20 @@ impl Session {
         step: &StepRecord,
     ) -> Result<Vec<Box<dyn Command>>, SessionError> {
         let mut commands = Vec::new();
+        if layout::supports(&step.operation) {
+            let inverse = layout::inverse(step)?;
+            let prepared = self.prepare_step(&step.operation, &inverse)?;
+            if prepared.path != step.path
+                || prepared.before
+                    != *step
+                        .after
+                        .as_ref()
+                        .ok_or_else(|| SessionError::Other("Missing layout result".into()))?
+            {
+                return Err(SessionError::Other("The layout value changed".into()));
+            }
+            return Ok(prepared.command.into_iter().collect());
+        }
         for (operation, arguments) in inverse::inverse(step)? {
             let command = if step.path == "/terrain" {
                 let layer = self.existing_layer(step.layer_id.as_deref().unwrap_or_default())?;

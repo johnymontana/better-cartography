@@ -53,6 +53,16 @@
           "items": {
             "$ref": "#/$defs/ProposalStep"
           }
+        },
+        "alternative_steps": {
+          "description": "Optional second complete layout treatment of the same page, starting from the same base.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ProposalStep"
+          }
         }
       },
       "additionalProperties": false,
@@ -468,7 +478,10 @@
                 "terrain.output.set",
                 "terrain.preset.apply",
                 "terrain.builtin_preset.apply",
-                "style.raster.set"
+                "style.raster.set",
+                "page.setup.set",
+                "art.node.set",
+                "art.text.set"
               ]
             },
             "arguments": {
@@ -563,6 +576,21 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "alternative_steps": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          }
+        },
+        "chosen_variant": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

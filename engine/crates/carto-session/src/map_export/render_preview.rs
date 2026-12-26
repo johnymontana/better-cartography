@@ -104,6 +104,65 @@ enum Payload {
     Svg(SvgDocument),
 }
 impl MapPreview {
+    /// Offline canvas display list, aspect-fitted to the same bounded preview
+    /// dimensions as map comparisons. No destination or GPU is required.
+    pub(crate) fn layout_page(
+        s: &Session,
+        page: carto_core::art::PageId,
+        width: u32,
+        height: u32,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<Self, SessionError> {
+        if width == 0 || height == 0 || width > MAX_PREVIEW_SIDE || height > MAX_PREVIEW_SIDE {
+            return Err(SessionError::Other(
+                "Layout preview must be 1 to 1024 pixels per side".into(),
+            ));
+        }
+        control.check_cancelled()?;
+        let [w, h] = s
+            .project
+            .page(page)
+            .ok_or_else(|| SessionError::PageNotFound(page.to_string()))?
+            .size_pt;
+        let scale = (width as f64 / w).min(height as f64 / h);
+        let width = ((w * scale).ceil() as u32).clamp(1, width);
+        let height = ((h * scale).ceil() as u32).clamp(1, height);
+        let output = control.reserve_bytes(8 * u64::from(width) * u64::from(height) + 65536)?;
+        let (_, dl) = s.compile_canvas_page(&page.to_string())?;
+        control.check_cancelled()?;
+        if !dl.warnings.is_empty() {
+            return Err(SessionError::Other(format!(
+                "Cannot reliably preview this page: {}",
+                dl.warnings.join(", ")
+            )));
+        }
+        let mut writer = PngWriter::new(Vec::new(), width, height, false, 72.)
+            .map_err(|_| RenderError::Encode)?;
+        carto_render::raster::render_tiled(
+            &dl,
+            scale,
+            (width, height),
+            Some(Color::WHITE),
+            512,
+            &mut |strip| {
+                if control.check_cancelled().is_err() {
+                    return Ok(false);
+                }
+                writer.write_strip(strip).map_err(|_| RenderError::Encode)?;
+                Ok(true)
+            },
+        )?;
+        control.check_cancelled()?;
+        let png = writer.finish().map_err(|_| RenderError::Encode)?;
+        Ok(Self {
+            width,
+            height,
+            warnings: vec![],
+            payload: Payload::Png(png),
+            _output: output,
+        })
+    }
+
     pub(crate) fn into_output_lease(self) -> std::sync::Arc<TerrainMemoryReservation> {
         let Self {
             payload, _output, ..

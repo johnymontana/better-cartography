@@ -344,6 +344,7 @@ impl Conversion<'_> {
                     .stops
                     .iter()
                     .map(|s| ArtGradientStop {
+                        swatch: None,
                         offset: f64::from(s.offset),
                         color: s.color.into(),
                     })

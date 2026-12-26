@@ -20,8 +20,21 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
     let baseRevision: UInt64
     let state: String
     let steps: [Step]
+    let alternativeSteps: [Step]?
+    let chosenVariant: String?
+    var allSteps: [Step] { steps + (alternativeSteps ?? []) }
+    var isLayout: Bool { steps.first?.path.hasPrefix("/pages/") == true }
+    var targets: Set<String> {
+        Set(allSteps.compactMap { step -> String? in
+            if let layer = step.layerID { return layer }
+            let parts = step.path.split(separator: "/")
+            guard parts.count == 4, parts[0] == "pages" else { return nil }
+            return String(parts[1]) + ":" + String(parts[2])
+        })
+    }
     enum CodingKeys: String, CodingKey {
         case title, rationale, state, steps
+        case alternativeSteps = "alternative_steps", chosenVariant = "chosen_variant"
         case operationID = "operation_id", documentID = "document_id", baseRevision = "base_revision"
     }
 }
@@ -100,6 +113,13 @@ final class AgentProposalModel {
     private(set) var requestContext: ProposalRequestContext?
     private(set) var beforeImage: NSImage?
     private(set) var afterImage: NSImage?
+    private(set) var alternativeImage: NSImage?
+    var selectedVariant = "A"
+    var comparesVariants: Bool { record?.alternativeSteps != nil }
+    var applyTitle: String { comparesVariants ? "Apply " + selectedVariant : "Apply" }
+    var shownChanges: [AgentProposalDisplayChange] {
+        record?.displayChanges(variant: selectedVariant) ?? []
+    }
     private(set) var isBusy = false
     private(set) var message: String?
     var isCardVisible = false
@@ -124,12 +144,19 @@ final class AgentProposalModel {
     var hasProposal: Bool { record?.state == "previewing" }
     var hasAppliedCard: Bool { record?.state == "applied" }
     var hasCard: Bool { hasProposal || hasAppliedCard }
-    var hasComparison: Bool { hasProposal && status?.validity == "current" && !requiredTargetsMismatch && beforeImage != nil && afterImage != nil }
-    var image: NSImage? { hasComparison ? (showingAfter ? afterImage : beforeImage) : nil }
+    var hasComparison: Bool { hasProposal && status?.validity == "current" && !requiredTargetsMismatch && beforeImage != nil && afterImage != nil && (!comparesVariants || alternativeImage != nil) }
+    var image: NSImage? {
+        guard hasComparison else { return nil }
+        if !showingAfter { return beforeImage }
+        return comparesVariants && selectedVariant == "B" ? alternativeImage : afterImage
+    }
     var canApply: Bool { hasComparison && !isBusy }
     var isOutOfDate: Bool { requiredTargetsMismatch || status?.validity == "out_of_date" }
     var badge: String {
-        if hasAppliedCard { return "Applied — review changes" }
+        if hasAppliedCard {
+            if let choice = record?.chosenVariant { return "Applied \(choice) — review changes" }
+            return "Applied — review changes"
+        }
         if isOutOfDate { return "Out of date" }
         if status?.validity == "refresh_required" { return isBusy ? "Updating preview" : "Preview needs refresh" }
         return "Previewing — not applied"
@@ -144,7 +171,7 @@ final class AgentProposalModel {
     func hideCard() { isCardVisible = false }
     func invalidate() {
         request = UUID(); control?.stop(); control = nil; task?.cancel(); task = nil
-        record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil
+        record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil; alternativeImage = nil
         isCardVisible = false; isBusy = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
     }
     func accept(_ completion: AgentToolCompletion, expectedIncarnation: String? = nil, context: ProposalRequestContext? = nil) {
@@ -162,12 +189,13 @@ final class AgentProposalModel {
         // The retired task cannot clear busy after its request token changes.
         // Reset that presentation ownership before starting the accepted refresh.
         isBusy = false
+        selectedVariant = "A"
         record = next; status = nil; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true
-        beforeImage = nil; afterImage = nil; message = nil; revertRequests = [:]
+        beforeImage = nil; afterImage = nil; alternativeImage = nil; message = nil; revertRequests = [:]
         requestContext = context.flatMap { value in
             value.runID == completion.key.runID && value.documentID == next.documentID && value.incarnation == incarnation ? value : nil
         }
-        let actual = Set(next.steps.compactMap(\.layerID))
+        let actual = next.targets
         requiredTargetsMismatch = requestContext.map { Set($0.targetLayerIDs) != actual } ?? false
         if requiredTargetsMismatch { message = "The new proposal changed its target identities. Keep current, Discard, and clarify the original targets." }
         refreshStatus()
@@ -196,16 +224,16 @@ final class AgentProposalModel {
         status = next; record = next.record
         if requiredTargetsMismatch { return }
         message = next.reason
-        if next.validity != "current" || next.record.state != "previewing" { beforeImage = nil; afterImage = nil }
+        if next.validity != "current" || next.record.state != "previewing" { beforeImage = nil; afterImage = nil; alternativeImage = nil }
     }
     func refreshStatus() {
         guard !isBusy, let document, let record else { return }
         let engine = document.engine; let id = record.operationID; let token = request
         guard isCurrent(token, id) else { invalidate(); return }
-        let scope = ["agent.proposal.check", "agent.proposal.retry", "agent.proposal.preview"] + record.steps.map(\.operation)
+        let scope = ["agent.proposal.check", "agent.proposal.retry", "agent.proposal.preview"] + record.allSteps.map(\.operation)
         do {
             let owned = try newControl(scope); control = owned; isBusy = true
-            if hasProposal { beforeImage = nil; afterImage = nil }
+            if hasProposal { beforeImage = nil; afterImage = nil; alternativeImage = nil }
             task = Task { [weak self] in
                 defer { owned.stop() }
                 do {
@@ -213,7 +241,7 @@ final class AgentProposalModel {
                     guard let self, isCurrent(token, id) else { return }
                     adopt(status)
                     if status.validity == "refresh_required", !requiredTargetsMismatch {
-                        beforeImage = nil; afterImage = nil
+                        beforeImage = nil; afterImage = nil; alternativeImage = nil
                         let replacementID = UUID().uuidString.lowercased()
                         let args: JSONValue = .object(["operation_id": .string(id), "replacement_operation_id": .string(replacementID),
                             "base_revision": .number(Double(status.currentRevision)), "preview": previewOptions()])
@@ -262,6 +290,14 @@ final class AgentProposalModel {
               let beforeImage = NSImage(data: before), let afterImage = NSImage(data: after) else {
             message = Self.description(outcome); return
         }
+        if comparesVariants {
+            guard let data = payload["alternative_png_base64"]?.stringValue.flatMap({ Data(base64Encoded: $0) }),
+                  let image = NSImage(data: data) else {
+                message = "Treatment B could not be displayed. Retry the preview."
+                return
+            }
+            alternativeImage = image
+        }
         self.beforeImage = beforeImage; self.afterImage = afterImage
     }
     func apply() async {
@@ -277,7 +313,11 @@ final class AgentProposalModel {
             isBusy = true
             let engine = document.engine
             try engine.setTerrainWritable(writable: !document.isLocked)
-            let text = try await Task.detached { try engine.applyProposal(admission: admission, operationId: id) }.value
+            guard !document.isLocked else { throw EngineError.Failed(message: "Unlock the document before applying the proposal.") }
+            let variant = comparesVariants ? selectedVariant : nil
+            let text = try await Task.detached {
+                try engine.applyProposalVariant(admission: admission, operationId: id, variant: variant)
+            }.value
             guard isCurrent(token, id) else { return }
             document.consumeNativeHistory()
             let outcome = Outcome.decode(text)
@@ -340,10 +380,16 @@ final class AgentProposalModel {
         let token = request; let id = record?.operationID ?? ""
         guard isCurrent(token, id), context.documentID == record?.documentID, context.incarnation == incarnation,
               !context.humanRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { invalidate(); return }
-        let ids = Set(document.engine.listLayers().map(\.id))
+        var ids = Set(document.engine.listLayers().map(\.id))
+        if record?.isLayout == true {
+            ids = Set(LayoutPageSummary.decodeList(document.engine.pageList()).0.map { "setup:" + $0.id })
+            if let items = try? document.engine.artList(pageId: nil) {
+                ids.formUnion(LayoutArtItem.decodeList(items).map { "art:" + $0.id })
+            }
+        }
         guard !context.targetLayerIDs.isEmpty, Set(context.targetLayerIDs).count == context.targetLayerIDs.count,
               Set(context.targetLayerIDs).isSubset(of: ids) else {
-            message = "Original target layers are deleted or ambiguous. Keep current and clarify the targets in Chat."; return
+            message = record?.isLayout == true ? "Original page objects are unavailable. Clarify the targets in Chat." : "Original target layers are deleted or ambiguous. Keep current and clarify the targets in Chat."; return
         }
         guard document.chatModel.canReprepareProposal else { message = "Finish or Stop the current Chat run before Re-prepare."; return }
         await discard() // This explicit button authorizes retiring the old candidate.
@@ -371,8 +417,18 @@ struct AgentProposalDisplayChange: Identifiable {
     let after: String
 }
 extension AgentProposalRecord {
+    static func layoutLabel(_ path: String) -> String? {
+        let parts = path.split(separator: "/")
+        guard parts.count >= 4, parts[0] == "pages" else { return nil }
+        let object = parts[1] == "art" ? "Artwork" : "Page"
+        let field = parts.dropFirst(3).joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
+        return "\(object) \(parts[2].prefix(8)) · \(field)"
+    }
+
     /// Presentation of actual JSON differences; no proposed values are inferred.
-    var displayChanges: [AgentProposalDisplayChange] {
+    var displayChanges: [AgentProposalDisplayChange] { displayChanges(variant: "A") }
+    func displayChanges(variant: String) -> [AgentProposalDisplayChange] {
+        let steps = variant == "B" ? (alternativeSteps ?? self.steps) : self.steps
         var rows: [AgentProposalDisplayChange] = []
         func walk(_ before: JSONValue, _ after: JSONValue, path: String, depth: Int) {
             guard before != after, rows.count < 64 else { return }
@@ -386,7 +442,7 @@ extension AgentProposalRecord {
                 func value(_ v: JSONValue) -> String { v.stringValue ?? v.jsonText }
                 let label = path.split(separator: "/").filter { !["constant", "value"].contains(String($0)) }
                     .joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
-                rows.append(.init(id: "\(rows.count):\(path)", label: label, before: value(before), after: value(after)))
+                rows.append(.init(id: "\(rows.count):\(path)", label: Self.layoutLabel(path) ?? label, before: value(before), after: value(after)))
             }
         }
         for step in steps { walk(step.before, step.after ?? step.before, path: step.path, depth: 0) }

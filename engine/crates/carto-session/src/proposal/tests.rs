@@ -17,6 +17,7 @@ pub(super) fn fixture() -> (Session, tempfile::TempDir, String) {
 }
 pub(super) fn spec(s: &Session, id: &str) -> ProposalSpec {
     ProposalSpec {
+        alternative_steps: None,
         operation_id: "proposal-1".into(),
         title: "Emphasize trail".into(),
         rationale: "A stronger stroke stays legible in print.".into(),
@@ -149,6 +150,7 @@ fn label_size_patch_proposal_stages_and_applies_as_one_undo() {
     let before = s.style_json(&id).unwrap();
     let revision = s.revision();
     let request = ProposalSpec {
+        alternative_steps: None,
         operation_id: "proposal-town-labels-1".into(),
         title: "Larger labels".into(),
         rationale: "Label size 9 pt to 12 pt; positions unchanged.".into(),

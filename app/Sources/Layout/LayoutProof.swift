@@ -22,6 +22,7 @@ final class LayoutProof {
         let bytes: Data
     }
 
+    let plates = LayoutSeparations()
     private let engine: Engine
     private let defaults: UserDefaults
     private var key: String { "LayoutProof.v1." + engine.documentId() }
@@ -116,6 +117,12 @@ struct LayoutProofBadge: View {
     let proof: LayoutProof
 
     var body: some View {
+        if proof.plates.enabled {
+            let status = proof.plates.failure != nil ? "Plate preview unavailable"
+                : proof.plates.loading ? "Preparing plates…" : "Plate preview · \(proof.plates.hidden.count) hidden"
+            Label(status, systemImage: "square.3.layers.3d")
+                .font(.callout.weight(.medium)).padding(6).background(.regularMaterial, in: Capsule())
+        }
         if let name = proof.name {
             Label("Proofing \(name) — color values unchanged", systemImage: "eye")
                 .font(.callout.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 6)
@@ -161,6 +168,7 @@ struct LayoutProofInspector: View {
                     .help("Paper simulation includes the press’s black ink.")
             }
             if let problem = proof.problem { Text(problem).foregroundStyle(.red) }
+            LayoutSeparationsInspector(plates: proof.plates)
             Text("Profiles come from this document and ColorSync. The preview is saved for this document on this Mac. Artwork and exports keep their original colors.")
                 .font(.callout).foregroundStyle(.secondary)
         }
