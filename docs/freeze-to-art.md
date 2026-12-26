@@ -1,5 +1,19 @@
 # Freeze map layers into artwork
 
+## On the Mac
+
+Add a map frame in Layout. Return to Layers, Control-click the source layer
+and choose **Freeze to Artwork…**. Select the destination frame and review
+the counts and losses. The default clips the copy to the frame and hides
+the original in that frame. Changing either option prepares a new copy.
+Cancel stops preparation and discards the review without editing the map.
+
+Choose **Apply** to select the new group in Layout. Expand the layer inside
+the group, choose a path and edit a node with the anchor tool. Undo once to
+restore the node and again to remove the group and restore frame visibility.
+
+## From the command line
+
 Choose a map frame in an existing package. Use `carto art list` to find its ID.
 For a lake layer, prepare a copy and review the report before applying it.
 
