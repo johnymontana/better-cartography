@@ -263,6 +263,14 @@ private struct Journey {
             if format == .png {
                 runner.options.pixelWidth = 800
                 runner.options.pixelHeight = 1000
+            } else {
+                // Exercise both terrain passes at a fixed physical size.
+                // The default derives its sample grid from the host display.
+                guard runner.options.svgPhysicalPage else {
+                    throw Failure("Terrain SVG lost its physical page")
+                }
+                runner.options.customWidthMm = 400 * 25.4 / runner.options.dpi
+                runner.options.customHeightMm = 500 * 25.4 / runner.options.dpi
             }
             guard runner.hasTerrain, runner.usesBoundedExport, runner.problem == nil else {
                 throw Failure(runner.problem ?? "Export lost the terrain layer")
