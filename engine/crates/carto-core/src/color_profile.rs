@@ -41,7 +41,10 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::art::{ArtId, ArtKind, ArtNode, EffectId, Page, Paint, SlotId, TextStyleId, group};
+use crate::art::{
+    Appearance, ArtId, ArtKind, ArtNode, EffectId, FrameGrid, Page, Paint, SlotId, TextStyleId,
+    group,
+};
 use crate::assets::{Asset, is_plain_name};
 use crate::color::{ColorValue, SwatchId};
 use crate::project::Project;
@@ -254,10 +257,8 @@ impl DocumentColor {
     }
 }
 
-/// Where a colour value of the document is: a swatch's value, the paint
-/// of one appearance slot (a fill or a stroke, #866) of an artwork node,
-/// inside a group or not (#855), or the colour of one of a node's effects
-/// (a drop shadow's, #885).
+/// Where a document colour lives in a swatch, artwork, frame grid, effect,
+/// text style or text run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorLocation {
@@ -266,6 +267,13 @@ pub enum ColorLocation {
     },
     Paint {
         art: ArtId,
+        slot: SlotId,
+    },
+    /// A stroke of grid `grid` (zero-based, bottom first) on frame `art`.
+    /// Slot IDs are local to each grid's style.
+    GridPaint {
+        art: ArtId,
+        grid: usize,
         slot: SlotId,
     },
     Effect {
@@ -281,6 +289,13 @@ pub enum ColorLocation {
         art: ArtId,
         run: usize,
     },
+}
+
+fn grids_of(node: &ArtNode) -> &[FrameGrid] {
+    match &node.kind {
+        ArtKind::Frame { view, .. } => &view.grids,
+        _ => &[],
+    }
 }
 
 /// The style runs of `node` when it is text (#867).
@@ -350,9 +365,9 @@ pub fn repaint(paint: &Paint, value: ColorValue) -> Paint {
 }
 
 /// Every colour value of the document with a CMYK part, where it is: the
-/// swatches in order, then each page's artwork (group children included,
-/// parents first) slot by slot, disabled slots too, then the node's effect
-/// colours, disabled effects too.
+/// swatches and text styles in order, then each page's artwork (group
+/// children included, parents first). Each node contributes its own slots,
+/// grid slots, text runs and effects, including disabled slots and effects.
 pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
     let mut out = Vec::new();
     for swatch in &project.swatches {
@@ -377,6 +392,18 @@ pub fn cmyk_values(project: &Project) -> Vec<(ColorLocation, &ColorValue)> {
                     slot: slot.id,
                 };
                 out.push((location, slot.paint.value()));
+            }
+        }
+        for (grid, g) in grids_of(node).iter().enumerate() {
+            for slot in g.style.slots() {
+                if cmyk_part(slot.paint.value()).is_some() {
+                    let location = ColorLocation::GridPaint {
+                        art: node.id,
+                        grid,
+                        slot: slot.id,
+                    };
+                    out.push((location, slot.paint.value()));
+                }
             }
         }
         for (run, r) in runs_of(node).iter().enumerate() {
@@ -406,6 +433,11 @@ pub fn value_at(project: &Project, location: ColorLocation) -> Option<&ColorValu
             .appearance
             .slot(slot)
             .map(|s| s.paint.value()),
+        ColorLocation::GridPaint { art, grid, slot } => grids_of(project.art(art)?)
+            .get(grid)?
+            .style
+            .slot(slot)
+            .map(|s| s.paint.value()),
         ColorLocation::Effect { art, effect } => {
             project.art(art)?.appearance.effect(effect)?.color()
         }
@@ -424,12 +456,20 @@ pub fn location_name(project: &Project, location: ColorLocation) -> Option<Strin
     match location {
         ColorLocation::Swatch { swatch } => project.swatch(swatch).map(|s| s.name.clone()),
         ColorLocation::Paint { art, .. }
+        | ColorLocation::GridPaint { art, .. }
         | ColorLocation::Effect { art, .. }
         | ColorLocation::TextRun { art, .. } => project.art(art).map(|n| n.name.clone()),
         ColorLocation::TextStyle { style } => (project.text_styles.iter())
             .find(|s| s.id == style)
             .map(|s| s.name.clone()),
     }
+}
+
+fn set_paint(style: &mut Appearance, slot: SlotId, value: ColorValue) -> bool {
+    let Some(paint) = style.slot(slot).map(|s| repaint(&s.paint, value)) else {
+        return false;
+    };
+    style.set_slot_paint(slot, paint)
 }
 
 /// Put `value` at `location` (a linked paint stays linked); `false` when
@@ -445,14 +485,20 @@ pub fn set_value_at(project: &mut Project, location: ColorLocation, value: Color
                 None => false,
             }
         }
-        ColorLocation::Paint { art, slot } => {
-            let Some(node) = project.art_mut(art) else {
+        ColorLocation::Paint { art, slot } => project
+            .art_mut(art)
+            .is_some_and(|node| set_paint(&mut node.appearance, slot, value)),
+        ColorLocation::GridPaint { art, grid, slot } => {
+            let Some(ArtNode {
+                kind: ArtKind::Frame { view, .. },
+                ..
+            }) = project.art_mut(art)
+            else {
                 return false;
             };
-            let Some(paint) = node.appearance.slot(slot).map(|s| repaint(&s.paint, value)) else {
-                return false;
-            };
-            node.appearance.set_slot_paint(slot, paint)
+            view.grids
+                .get_mut(grid)
+                .is_some_and(|g| set_paint(&mut g.style, slot, value))
         }
         ColorLocation::Effect { art, effect } => project
             .art_mut(art)
@@ -485,9 +531,8 @@ pub fn set_value_at(project: &mut Project, location: ColorLocation, value: Color
     }
 }
 
-/// `node`, and the children of a group, with each slot's value and each
-/// effect's colour (#885) `f` maps (through [`map_cmyk`]: only CMYK parts)
-/// replaced; `None` when `f` changes none.
+/// Map the CMYK parts of a node's paints, grid strokes, text runs and effects,
+/// including group children. Return `None` when `f` changes nothing.
 pub fn map_node_cmyk(
     node: &ArtNode,
     f: &mut dyn FnMut(&ArtNode, &ColorValue) -> Option<ColorValue>,
@@ -499,6 +544,18 @@ pub fn map_node_cmyk(
             out.get_or_insert_with(|| node.clone())
                 .appearance
                 .set_slot_paint(slot.id, paint);
+        }
+    }
+    for (i, grid) in grids_of(node).iter().enumerate() {
+        for slot in grid.style.slots() {
+            if let Some(value) = map_cmyk(slot.paint.value(), &mut |v| f(node, v))
+                && let ArtKind::Frame { view, .. } =
+                    &mut out.get_or_insert_with(|| node.clone()).kind
+            {
+                view.grids[i]
+                    .style
+                    .set_slot_paint(slot.id, repaint(&slot.paint, value));
+            }
         }
     }
     // A style run's fill (#867).
@@ -786,6 +843,106 @@ mod tests {
             art,
             slot: SlotId::LEGACY_STROKE,
         }
+    }
+
+    #[test]
+    fn grid_strokes_are_addressed_by_frame_grid_and_slot() {
+        use crate::art::{AppearanceSlot, FrameView, GridInterval, SlotKind};
+        use crate::command::{AssignProfile, ChangeFacet, ColorRewrite, Command, ConvertProfile};
+
+        let blue = ColorValue::cmyk(100.0, 72.0, 0.0, 6.0);
+        let ink = ColorValue::spot("Ink", 40.0, blue.clone());
+        let rgb = ColorValue::rgb(Color::WHITE);
+        let slot = SlotId::LEGACY_STROKE;
+        let mut graticule = FrameGrid::graticule(GridInterval::Auto);
+        let mut projected = FrameGrid::projected(None, GridInterval::Auto);
+        let stroke =
+            |id, value| AppearanceSlot::new(id, SlotKind::stroke(0.5), Paint::from_value(value));
+        graticule.style = Appearance::from_slots(vec![stroke(slot, blue.clone())]);
+        let mut disabled = stroke(slot, ink.clone());
+        disabled.enabled = false;
+        projected.style =
+            Appearance::from_slots(vec![stroke(SlotId::new(), rgb.clone()), disabled]);
+        let mut view = FrameView::fixed([0.0, 0.0], 5000.0);
+        view.grids = vec![graticule, projected];
+        let frame = ArtNode::new(
+            "Map",
+            ArtKind::Frame {
+                w: 40.0,
+                h: 30.0,
+                view,
+                clip: true,
+            },
+        );
+        let art = frame.id;
+        let at = |grid| ColorLocation::GridPaint { art, grid, slot };
+        let mut page = Page::new("Page", [100.0, 100.0]);
+        page.items.push(ArtNode::new(
+            "Group",
+            ArtKind::Group {
+                children: vec![frame],
+                clip: None,
+                mask: None,
+            },
+        ));
+        let mut p = Project::new("Grid colours");
+        p.pages.push(page);
+        assert_eq!(cmyk_values(&p), [(at(0), &blue), (at(1), &ink)]);
+        assert_eq!(location_name(&p, at(1)).as_deref(), Some("Map"));
+
+        // Only the grids use CMYK, so they alone must trigger a page repaint.
+        let before = p.clone();
+        let press = |name: &str| DocumentColor {
+            working_cmyk: Some(ProfileRef::Asset(name.into())),
+            ..DocumentColor::default()
+        };
+        let mut assign = AssignProfile::new(press("a.icc"));
+        assign.apply(&mut p).unwrap();
+        assert!(assign.changes().document.contains(&ChangeFacet::Page));
+        assert_eq!(p.pages, before.pages);
+
+        let grey = ColorValue::rgb(Color::rgb(9, 9, 9));
+        let mut mapped = p.clone();
+        mapped.pages[0] = map_page_cmyk(&p.pages[0], |node, value| {
+            assert_eq!(node.id, art);
+            assert_eq!(value, &blue);
+            Some(grey.clone())
+        })
+        .unwrap();
+        assert_eq!(value_at(&mapped, at(0)), Some(&grey));
+        assert_eq!(
+            value_at(&mapped, at(1)),
+            Some(&ColorValue::spot("Ink", 40.0, grey.clone()))
+        );
+        let slots = grids_of(mapped.art(art).unwrap())[1].style.slots();
+        assert_eq!(slots[0].paint.value(), &rgb);
+        assert!(!slots[1].enabled);
+        assert!(!set_value_at(&mut p, at(2), grey));
+        assert_eq!(value_at(&p, at(2)), None);
+
+        let converted = ColorValue::cmyk(96.03, 69.73, 4.1, 7.89);
+        let rewrites = cmyk_values(&p)
+            .into_iter()
+            .map(|(location, value)| ColorRewrite {
+                location,
+                before: value.clone(),
+                after: map_cmyk(value, &mut |_| Some(converted.clone())).unwrap(),
+            })
+            .collect();
+        let mut convert = ConvertProfile::new(press("b.icc"), rewrites);
+        convert.apply(&mut p).unwrap();
+        assert!(convert.changes().document.contains(&ChangeFacet::Page));
+        assert_eq!(value_at(&p, at(0)), Some(&converted));
+        assert_eq!(
+            value_at(&p, at(1)),
+            Some(&ColorValue::spot("Ink", 40.0, converted))
+        );
+        assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+        convert.revert(&mut p).unwrap();
+        assert_eq!(p.color, press("a.icc"));
+        assert_eq!(p.pages, before.pages);
+        assign.revert(&mut p).unwrap();
+        assert_eq!(p, before);
     }
 
     #[test]
