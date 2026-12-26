@@ -11,10 +11,16 @@ struct LayoutPageInspector: View {
     @Bindable var model: LayoutWorkspaceModel
     /// Edit each margin on its own; otherwise one value sets all four.
     @State private var separateMargins = false
+    @State private var showingSwatches = false
 
     var body: some View {
         Form {
-            if let page = model.selectedPage {
+            if model.showSymbolLibrary {
+                LayoutSymbolLibrary(model: model)
+            } else if let page = model.selectedPage {
+                Button("Swatches & Color Settings…", systemImage: "swatchpalette") { showingSwatches = true }
+                    .disabled(model.textDraft != nil || model.typographyDraftPending || model.penDraft != nil)
+                    .sheet(isPresented: $showingSwatches) { LayoutSwatches(layout: model) }
                 if model.selectedText != nil || model.typographyDraftPending {
                     if let target = model.typographyTarget(), let library = model.typeLibrary(),
                        library.revision == target.record.revision {
