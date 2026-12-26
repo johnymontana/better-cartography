@@ -1,0 +1,45 @@
+schema_version: 1
+id: m5-26-spot
+title: Keep spot ink identity and tint for separations
+domain: color
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "prompt"
+    text: "Add global swatch Sea as Reflex Blue spot ink at 40 percent tint. Use #001489 as its alternate."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/tint"
+      expect: {"equals": {"value": 40.0}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/name"
+      expect: {"equals": {"value": "Reflex Blue"}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/model"
+      expect: {"equals": {"value": "spot"}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/value/alternate"
+      expect: {"equals": {"value": "#001489"}}
+    - assert: "engine"
+      operation_id: "color.swatch.list"
+      pointer: "/0/global"
+      expect: {"equals": {"value": true}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: color_adapters_match_session_and_one_history_step

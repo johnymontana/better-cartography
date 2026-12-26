@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.subpath.close"}}],
+    [{"tool": "art_subpath_close", "arguments": {"art_id": "$art:Trail", "node_id": 4}}],
+    [{"tool": "finish", "arguments": {"summary": "The requested changes are complete.", "outcome": "done"}}]
+  ]
+}

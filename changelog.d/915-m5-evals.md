@@ -1,0 +1,1 @@
+- Added 34 mock-only headless tasks covering layout, artwork, source refresh and print delivery. Each task has a deliberately wrong result that the evaluator must reject. The full agent can now use the tested undoable layout edits and approved, local-source single-page exports (#915).

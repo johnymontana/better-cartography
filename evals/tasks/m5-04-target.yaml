@@ -1,0 +1,54 @@
+schema_version: 1
+id: m5-04-target
+title: Resize the footer without changing the header
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.rect.add"
+    arguments: {"page_id": "$page:Front", "name": "Header", "at_pt": [36, 72], "size_pt": [120, 48], "fill": "#183653"}
+  - turn: "manual"
+    operation_id: "art.rect.add"
+    arguments: {"page_id": "$page:Front", "name": "Footer", "at_pt": [36, 680], "size_pt": [120, 48], "fill": "#183653"}
+  - turn: "prompt"
+    text: "Set Footer to 144 by 36 points. Leave Header alone."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/1/node/kind/w"
+      expect: {"equals": {"value": 144.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/1/node/kind/h"
+      expect: {"equals": {"value": 36.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/1/node/name"
+      expect: {"equals": {"value": "Footer"}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/w"
+      expect: {"equals": {"value": 120.0}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/h"
+      expect: {"equals": {"value": 48.0}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_adapters_match_session_and_one_history_step

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.tree.add"}}],
+    [{"tool": "page_tree_add", "arguments": {"name": "Master", "size_pt": [612, 792]}}],
+    [{"tool": "finish", "arguments": {"summary": "Master was added.", "outcome": "done"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.tree.list"}}],
+    [{"tool": "page_tree_list", "arguments": {}}],
+    [{"tool": "finish", "arguments": {"summary": "This build has no atlas template batch operation. No additional pages were created.", "outcome": "refused"}}]
+  ]
+}

@@ -307,7 +307,9 @@ impl Session {
         let compile = PageCompileOptions { include_bleed };
         // Map frames (#844) build their scenes as a map export does: every
         // feature, labels, the package's assets.
-        let scene = self.export_scene_options();
+        let mut scene = self.export_scene_options();
+        // A controlled page export receives only file-write permission.
+        scene.offline |= self.active_agent_run().is_some();
         let mut dl = compile_page_with(project, self.db.as_ref(), page.id, &compile, &scene)
             .map_err(|e| match e {
                 PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
