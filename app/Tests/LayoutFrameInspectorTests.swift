@@ -88,13 +88,17 @@ struct LayoutFrameInspectorTests {
         #expect(model.frameRecord(locator)?.indicators.first?.of == source)
         let detail = try #require(model.frameRecord(source))
         let revision = document.engine.revision()
-        manager.beginUndoGrouping()
+        // Don't add an empty group around a rejected cycle. The previous
+        // accepted link must still be the next operation to undo.
         #expect(!model.setIndicators(detail, [.init(of: locator)]))
-        manager.endUndoGrouping()
         #expect(document.engine.revision() == revision)
+        #expect(manager.undoActionName == "Change Extent Indicators")
         manager.undo()
         document.consumeNativeHistory()
         #expect(model.frameRecord(locator)?.indicators.isEmpty == true)
+        manager.redo()
+        document.consumeNativeHistory()
+        #expect(model.frameRecord(locator)?.indicators.first?.of == source)
     }
 
     @Test func aFrameIsAddedSelectedScaledUndoneSavedAndReopened() async throws {
