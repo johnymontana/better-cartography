@@ -56,12 +56,13 @@ expected:
     - assert: verified_tool
       operation_id: agent.proposal.begin
       pointer: "/steps/0/after/size_pt"
-      expect: {"equals": {"value": 30.0}}
+      # The Swift tool archive encodes whole numbers as integers.
+      expect: {"equals": {"value": 30}}
       turn_index: 5
     - assert: verified_tool
       operation_id: agent.proposal.begin
       pointer: "/alternative_steps/0/after/size_pt"
-      expect: {"equals": {"value": 32.0}}
+      expect: {"equals": {"value": 32}}
       turn_index: 5
     - assert: verified_tool
       operation_id: agent.proposal.begin

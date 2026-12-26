@@ -702,12 +702,25 @@ public actor AgentRunner {
         collision_count 0 or no_change means nothing to fix: call finish done and say so.
         """
 
+    // Keep unrelated turns, including approved exports with large receipts,
+    // on their original context budget.
+    static let layoutProposalInstruction = """
+
+        For two title or layout treatments inspect art_tree_list. In agent_proposal_begin use steps
+        for A and alternative_steps for B on the same original page. Edit one field per step on an
+        inspected art_id, e.g. art.text.set with font {size_pt: 24}, then art.node.set with fill
+        "#194978". Preserve pins, wording and geography. Never apply a treatment.
+        """
+
     /// The per-turn system instructions (#731): one worked direct edit and one worked
     /// proposal, so a small local model sees the exact call shapes. Only the proposal
     /// example may say a result awaits Apply or Discard; a direct edit never does.
     static func instructions(documentID: String, revision: UInt64, skillHint: String, goal: String,
                              constraints: String, priorFacts: String) -> String {
-        #"""
+        let layout = PhaseRouter.collaborationRoute(for: RoutingRequest(text: goal)) == .proposal
+            && PhaseRanking.currentValueReads(for: goal, hinted: []).contains("art.tree.list")
+        let layoutHint = layout ? layoutProposalInstruction : ""
+        return #"""
         Work on the user's goal locally with the capability tools and their actual results. Use the tools
         through tool calls only; text that looks like a call does nothing. Two routes.
         Direct edit when the user states the value (rename, hide, a named colour or width): call
@@ -716,11 +729,7 @@ public actor AgentRunner {
         one-sentence summary of the verified change.
         Proposal when the request is subjective (stand out, deeper, larger, clearer): read the current
         values, then stage one agent_proposal_begin; never edit directly or apply it yourself. A read tool
-        that is not listed needs switch_phase with phase style_labels and its dotted id as the reason.
-        For two layout or title treatments, inspect art_tree_list. In agent_proposal_begin use steps for
-        A and alternative_steps for B, both on the same original page. Each step edits one field of an
-        inspected art_id, e.g. art.text.set with font {size_pt: 24} and art.node.set with fill "#194978"
-        in separate steps. Preserve pinned objects, wording and geography. Never apply a treatment.
+        that is not listed needs switch_phase with phase style_labels and its dotted id as the reason.\#(layoutHint)
         Example: style_simple_get returned {"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3} at revision 9,
         so the agent_proposal_begin arguments are
         {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
