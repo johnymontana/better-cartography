@@ -32,6 +32,11 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// Called after each settled frame is drawn, when the engine's
     /// `lastRenderWarnings` are those of the scene on screen.
     var onSettledFrame: (() -> Void)?
+    #if CARTO_MAC_UI_SMOKE
+    // App-hosted tests read this window's own Metal texture before presentation.
+    // AppKit's view snapshots alone can omit the drawable.
+    var captureSettledTexture: (@MainActor (any MTLCommandQueue, any MTLTexture) -> Void)?
+    #endif
     /// Clear selection geometry as soon as a live frame or resize starts.
     var onUnsettledFrame: (() -> Void)?
     /// A fresh scene may have fetched new vector-tile properties.
@@ -194,6 +199,9 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
                     view?.window?.isVisible == true && view?.window?.occlusionState.contains(.visible) == true
                 }, drawable: drawable)
         }
+        #endif
+        #if CARTO_MAC_UI_SMOKE
+        if !live && !resizing { captureSettledTexture?(queue, texture) }
         #endif
         commands.present(drawable)
         commands.commit()
