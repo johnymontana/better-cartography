@@ -52,6 +52,40 @@ fn successful(outcome: Outcome) -> Value {
 }
 
 #[test]
+fn agent_page_export_approval_never_grants_network_access() {
+    let (mut s, page) = session();
+    s.add_tile_layer(crate::TileLayerSpec {
+        name: "Remote".into(),
+        url: "https://tiles.example/{z}/{x}/{y}.png".into(),
+        min_zoom: 0,
+        max_zoom: 19,
+        tile_size: 256,
+        subdomains: vec![],
+        attribution: Some("Fixture".into()),
+    })
+    .unwrap();
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("page.pdf");
+    let mut request = InvokeRequest::new(
+        "export.page.run",
+        json!({
+            "page_id":page, "path":file, "format":"pdf"
+        }),
+    );
+    let Outcome::NeedsApproval { approval_id, .. } =
+        s.invoke_agent_controlled(&run, request.clone())
+    else {
+        panic!("a file approval must precede any source reads");
+    };
+    s.grant_agent_approval(&run, &approval_id).unwrap();
+    request.approval_id = Some(approval_id);
+    let outcome = s.invoke_agent_controlled(&run, request);
+    assert!(outcome.to_json().contains("network_authority_required"));
+    assert!(!file.exists());
+}
+
+#[test]
 fn export_page_run_matches_session_and_reads_every_argument() {
     let (mut s, page) = session();
     let dir = tempfile::tempdir().unwrap();

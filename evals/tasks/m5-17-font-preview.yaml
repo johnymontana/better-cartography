@@ -1,0 +1,43 @@
+schema_version: 1
+id: m5-17-font-preview
+title: Preview a missing font substitution without committing it
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.text.add"
+    arguments: {"page_id": "$page:Front", "name": "Title", "at_pt": [60, 72], "content": "Larkspur Range", "font": {"family": "Aventa Next", "size_pt": 24}}
+  - turn: "prompt"
+    text: "Inspect the proposed replacement of Aventa Next on Front with Helvetica. Only preview the affected text."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/font/family"
+      expect: {"equals": {"value": "Aventa Next"}}
+    - assert: "verified_tool"
+      operation_id: "art.text.set_family"
+      pointer: "/committed"
+      expect: {"equals": {"value": false}}
+    - assert: "verified_tool"
+      operation_id: "art.text.set_family"
+      pointer: "/texts"
+      expect: {"count": {"count": 1}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: font_rows_match_session_and_one_history_step

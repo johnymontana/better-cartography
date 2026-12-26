@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.preflight.run"}}],
+    [{"tool": "page_preflight_run", "arguments": {"profile": "proof"}}],
+    [{"tool": "finish", "arguments": {"summary": "Proof preflight flagged artwork at the trim.", "outcome": "done"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.setup.set"}}],
+    [{"tool": "page_setup_set", "arguments": {"page_id": "$page:Front", "patch": {"bleed_pt": 9}}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.preflight.run"}}],
+    [{"tool": "page_preflight_run", "arguments": {"profile": "proof"}}],
+    [{"tool": "finish", "arguments": {"summary": "The requested changes are complete.", "outcome": "done"}}]
+  ]
+}

@@ -1,0 +1,37 @@
+schema_version: 1
+id: m5-01-trim
+title: Convert a landscape trim size from inches to points
+domain: page
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "prompt"
+    text: "Add a page named Front, 11 inches wide by 8.5 inches high. Use 72 points per inch."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/size_pt"
+      expect: {"equals": {"value": [792.0, 612.0]}}
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: "/0/name"
+      expect: {"equals": {"value": "Front"}}
+    - assert: "engine"
+      operation_id: "page.tree.list"
+      pointer: ""
+      expect: {"count": {"count": 1}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: page_adapters_match_session_and_one_history_step

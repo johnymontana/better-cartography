@@ -1,0 +1,47 @@
+schema_version: 1
+id: m5-07-split-segment
+title: Insert a midpoint into the first trail segment
+domain: art
+fixture: empty
+inputs: []
+preconditions:
+  - assert: "engine"
+    operation_id: "page.tree.list"
+    pointer: ""
+    expect: {"count": {"count": 0}}
+turns:
+  - turn: "manual"
+    operation_id: "page.tree.add"
+    arguments: {"name": "Front", "size_pt": [612, 792]}
+  - turn: "manual"
+    operation_id: "art.path.add"
+    arguments: {"page_id": "$page:Front", "name": "Trail", "at_pt": [100, 100], "svg_d": "M0 0 L40 0 L80 40 L120 40", "stroke": "#123456", "stroke_width_pt": 1}
+  - turn: "prompt"
+    text: "Add a node halfway along the first segment of Trail. Keep the other anchors and the path open."
+expected:
+  outcome: completed
+  require_finish: true
+  assertions:
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/nodes/1/p"
+      expect: {"equals": {"value": [20.0, 0.0]}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/nodes"
+      expect: {"count": {"count": 5}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/nodes/2/id"
+      expect: {"equals": {"value": 2}}
+    - assert: "engine"
+      operation_id: "art.tree.list"
+      pointer: "/0/node/kind/subpaths/0/closed"
+      expect: {"equals": {"value": false}}
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+  repairs: 2
+provenance:
+  established_by: conformance
+  reference: art_path_edit_adapters_match_session_and_one_history_step

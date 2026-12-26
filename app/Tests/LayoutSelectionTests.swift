@@ -313,6 +313,69 @@ struct LayoutSelectionTests {
         #expect(f.document.state.selectedArtIDs == [c])
     }
 
+    @Test func editableClipboardCarriesAGroupBetweenPagesAndPublishesBothImageTypes() async throws {
+        let f = try fixture("clipboard")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); f.document.close() }
+        let a = try rect(f, "Left", at: [10, 20], size: [30, 20])
+        let b = try rect(f, "Right", at: [50, 20], size: [30, 20])
+        step(f) { #expect(f.model.group([a, b])) }
+        let source = try #require(f.model.selection.items.first)
+        let task = try #require(f.model.copyArtwork(cut: false, to: board))
+        let copied = await task.value
+        #expect(copied)
+        let vector = try #require(board.data(forType: LayoutClipboard.svg))
+        #expect(String(decoding: vector, as: UTF8.self).hasPrefix("<svg"))
+        let png = try #require(board.data(forType: .png))
+        #expect(NSImage(data: png) != nil)
+        #expect(board.data(forType: LayoutClipboard.artwork) != nil)
+        step(f) { _ = f.model.addPage(.a4, landscape: true) }
+        step(f) { #expect(f.model.pasteArtwork(inPlace: true, from: board)) }
+        let placed = try #require(f.model.selection.items.first)
+        #expect(placed.kind == .group)
+        #expect(placed.id != source.id)
+        #expect(placed.boundsPt == source.boundsPt)
+        #expect(f.model.pageItems.filter { $0.parentID == placed.id }.count == 2)
+        #expect(f.manager.undoActionName == "Paste in Place")
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.isEmpty)
+        step(f) { #expect(f.model.pasteArtwork(inPlace: false, from: board)) }
+        #expect(f.model.selection.bounds == source.bounds.offsetBy(dx: 12, dy: 12))
+    }
+
+    @Test func lockedOrFailedCutKeepsTheOriginalAndSuccessfulCutUndoesOnce() async throws {
+        let f = try fixture("cut")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); f.document.close() }
+        let id = try rect(f, "Original", at: [10, 10], size: [20, 20])
+        f.model.selectItems([id])
+        let original = try item(f, id)
+        step(f) { #expect(f.model.setLocked(original, true)) }
+        f.model.selectItems([id])
+        let previous = board.changeCount
+        #expect(f.model.copyArtwork(cut: true, to: board) == nil)
+        #expect(board.changeCount == previous)
+        let locked = try item(f, id)
+        step(f) { #expect(f.model.setLocked(locked, false)) }
+        f.model.selectItems([id])
+        let interrupted = try #require(f.model.copyArtwork(cut: true, to: board))
+        board.clearContents()
+        board.setString("Newer copy", forType: .string)
+        let interruptedResult = await interrupted.value
+        #expect(!interruptedResult)
+        #expect(board.string(forType: .string) == "Newer copy")
+        #expect(f.model.pageItems.map(\.id) == [id])
+        f.manager.beginUndoGrouping()
+        let cut = f.model.copyArtwork(cut: true, to: board)
+        let cutResult = await cut?.value
+        f.manager.endUndoGrouping()
+        #expect(cutResult == true)
+        #expect(f.model.pageItems.isEmpty)
+        #expect(f.manager.undoActionName == "Cut Artwork")
+        f.manager.undo(); f.document.consumeNativeHistory()
+        #expect(f.model.pageItems.map(\.id) == [id])
+    }
+
     // MARK: Release availability (D-7)
 
     @Test func releaseBuildsOfferTheLayoutUnlessTurnedOff() throws {

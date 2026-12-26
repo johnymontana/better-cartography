@@ -35,6 +35,9 @@ pub enum EvalAction {
         path: Option<PathBuf>,
         #[arg(long, required_unless_present = "path")]
         task: Option<PathBuf>,
+        /// Only run task IDs with this literal prefix in a directory.
+        #[arg(long, requires = "path")]
+        filter: Option<String>,
         /// Explicit mock configuration per task ID; never a provider fallback.
         #[arg(long)]
         mock_config_dir: Option<PathBuf>,
@@ -303,6 +306,7 @@ pub fn run(action: EvalAction) -> Result<()> {
         EvalAction::Run {
             path,
             task,
+            filter,
             mock_config_dir,
             runner,
             runner_arguments,
@@ -312,12 +316,13 @@ pub fn run(action: EvalAction) -> Result<()> {
             let selected = path
                 .or(task)
                 .context("a task file or directory is required")?;
-            if selected.is_dir() || mock_config_dir.is_some() {
+            if selected.is_dir() || mock_config_dir.is_some() || filter.is_some() {
                 suite::run(
                     selected,
                     runner,
                     runner_arguments,
                     mock_config_dir,
+                    filter.as_deref(),
                     out,
                     root,
                 )?;

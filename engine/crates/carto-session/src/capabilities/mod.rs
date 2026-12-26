@@ -45,6 +45,7 @@ mod art_boolean;
 mod art_offset;
 // Clipping groups of page artwork (#879).
 mod art_clip;
+mod art_clipboard;
 // Drop shadows and blurs of page artwork (#885).
 mod art_effect;
 // Opacity and luminance masks of page artwork (#882).
@@ -613,6 +614,7 @@ pub fn manifest() -> &'static [Capability] {
             art_group::ROWS,
             art_frame_override::ROWS,
             art_clip::ROWS,
+            art_clipboard::ROWS,
             feature_override::ROWS,
             feature_override_conflict::ROWS,
             fonts::ROWS,

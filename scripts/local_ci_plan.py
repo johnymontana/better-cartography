@@ -42,6 +42,7 @@ APP_FILES = DOC_INPUTS | {
     "scripts/local-ci.sh", "scripts/local_ci_plan.py", "scripts/model-catalog/bundle.py",
     "scripts/prepare-beta-sample.py", "scripts/test-integrity.py", "scripts/test-fast-feedback.py",
     "scripts/test-headless-runner.py", "scripts/test-headless-assertions.py",
+    "scripts/test-m5-evals.py", "scripts/catalog-fixture-serve.py",
     "testdata/fetch.sh", "testdata/natural-earth.sha256", "testdata/terrain/fetch.py",
 }
 
