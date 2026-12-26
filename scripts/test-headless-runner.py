@@ -16,7 +16,8 @@ import unittest
 
 
 class Runner:
-    def __init__(self, directory, configuration, fixture):
+    def __init__(self, directory, configuration, fixture, *, wall_seconds=10):
+        self.wall_seconds = wall_seconds
         self.output = directory / "out"
         self.output.mkdir(mode=0o700)
         config = directory / "configuration.json"
@@ -32,16 +33,17 @@ class Runner:
         self.messages = []
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
+        self.started = time.monotonic()
         self.send({"protocol": 1, "type": "start", "task_id": "executable-test",
                    "package": str(fixture), "out_dir": str(self.output),
-                   "limits": {"wall_seconds": 10, "tool_calls": 4}})
+                   "limits": {"wall_seconds": wall_seconds, "tool_calls": 4}})
 
     def send(self, message):
         self.process.stdin.write((json.dumps(message) + "\n").encode())
         self.process.stdin.flush()
 
-    def wait(self, kind, timeout=15):
-        deadline = time.monotonic() + timeout
+    def wait(self, kind):
+        deadline = time.monotonic() + self.wall_seconds + 5
         while time.monotonic() < deadline:
             while b"\n" in self.buffer:
                 line, self.buffer = self.buffer.split(b"\n", 1)
@@ -53,7 +55,9 @@ class Runner:
                 break
             chunk = os.read(self.process.stdout.fileno(), 65536)
             if not chunk:
-                raise AssertionError(f"runner exited before {kind}")
+                elapsed = time.monotonic() - self.started
+                raise AssertionError(f"runner closed output before {kind} after {elapsed:.1f}s "
+                                     f"(wall budget {self.wall_seconds}s, exit {self.process.poll()})")
             self.buffer += chunk
             if len(self.buffer) > 1 << 20:
                 raise AssertionError("runner exceeded IPC line limit")
@@ -65,14 +69,21 @@ class Runner:
 
     def close(self):
         try:
-            os.killpg(self.process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.process.wait(timeout=5)
-        self.selector.close()
-        self.process.stdin.close()
-        self.process.stdout.close()
-        self.errors.close()
+            if self.process.poll() is None:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    # macOS can deny a signal to an exiting process group.
+                    if self.process.poll() is None:
+                        self.process.kill()
+            self.process.wait(timeout=5)
+        finally:
+            self.selector.close()
+            self.process.stdin.close()
+            self.process.stdout.close()
+            self.errors.close()
 
 
 def mock(crs="EPSG:4326", delay=0):
@@ -98,9 +109,9 @@ class ExecutableTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.scratch.cleanup()
 
-    def runner(self, configuration):
+    def runner(self, configuration, *, wall_seconds=10):
         directory = Path(tempfile.mkdtemp(dir=self.directory))
-        runner = Runner(directory, configuration, self.fixture)
+        runner = Runner(directory, configuration, self.fixture, wall_seconds=wall_seconds)
         self.addCleanup(runner.close)
         return runner
 
@@ -136,8 +147,17 @@ class ExecutableTests(unittest.TestCase):
         self.assertFalse((runner.output / "final.bcarto").exists())
 
     def test_two_actual_processes_keep_their_document_jobs_separate(self):
-        first = self.runner(mock("EPSG:4326"))
-        second = self.runner(mock("EPSG:8857"))
+        def isolated(crs):
+            # The wall clock starts before opening the package. Both processes
+            # run concurrently with XCTest. Match HeadlessRuntimeTests, including
+            # the explicit finish nudge after the single verified CRS change.
+            configuration = mock(crs)
+            configuration["script"].append([{"tool": "finish", "arguments": {
+                "outcome": "done", "summary": f"Reprojected the document to {crs}."}}])
+            return self.runner(configuration, wall_seconds=30)
+
+        first = isolated("EPSG:4326")
+        second = isolated("EPSG:8857")
         for runner in (first, second):
             runner.wait("ready")
             runner.prompt()
