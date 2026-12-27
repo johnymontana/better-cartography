@@ -639,7 +639,7 @@ impl Session {
             }
             statuses.push(DerivedStatus {
                 layer: layer.id,
-                sample:descriptor.recipe.sample().cloned(),
+                sample: descriptor.recipe.sample().cloned(),
                 request,
                 stale,
                 rows: descriptor.rows,
