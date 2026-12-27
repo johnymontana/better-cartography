@@ -12,6 +12,8 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
     case settings = "Edit Relief Settings"
     case extract = "Extract Vector"
     case repair = "Check and Repair Geometry"
+    case vectorTools = "Prepare Vector Layer"
+    case sampleRaster = "Sample Raster at Points"
 
     var id: Self { self }
 
@@ -23,7 +25,8 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
         case .importDEM: ["terrain.layer.import"]
         case .settings: ["terrain.pipeline.set"]
         case .repair: ["data.geometry.check", "data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
-        case .extract: ["data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
+        case .vectorTools: ["data.projection.describe", "data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
+        case .extract, .sampleRaster: ["data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
         }
     }
 
@@ -36,6 +39,8 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
         case .settings: "slider.horizontal.3"
         case .extract: "line.3.horizontal.decrease.circle"
         case .repair: "checkmark.diamond"
+        case .vectorTools: "square.on.square.intersection.dashed"
+        case .sampleRaster: "scope"
         }
     }
 }
@@ -108,7 +113,7 @@ final class TerrainWorkspaceController {
         let initial = document.state.selectedLayerID.flatMap { selected in eligible.first { $0.id == selected } }
         let id = requested ?? initial?.id ?? eligible.first?.id
         if active, previous == choice, id == sourceID, choice != .surface { return }
-        if previous == .extract || previous == .repair { derived.retire() }
+        if [.extract, .repair, .vectorTools, .sampleRaster].contains(previous) { derived.retire() }
         editor?.shutdown()
         editor = nil
         classRequest.cancel()
@@ -121,8 +126,8 @@ final class TerrainWorkspaceController {
             if let requested { surface.reopen(layerID: requested) }
             return
         }
-        if choice == .extract || choice == .repair {
-            derived.setRepairMode(choice == .repair)
+        if [.extract, .repair, .vectorTools, .sampleRaster].contains(choice) {
+            derived.setRepairMode(choice == .repair, process: choice == .vectorTools, sample: choice == .sampleRaster)
             let selected = document.state.layers.first { $0.kind == "vector" && $0.id == document.state.selectedLayerID }
             derived.refresh(selecting: requested ?? selected?.id)
             return
@@ -192,7 +197,7 @@ private struct TerrainRecipeEditor: View {
                     }
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
                     switch workspace.recipe {
-                    case .extract, .repair: DerivedVectorRecipeForm(model: workspace.derived)
+                    case .extract, .repair, .vectorTools, .sampleRaster: DerivedVectorRecipeForm(model: workspace.derived)
                     case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
                     case .importDEM: TerrainImportSheet(document: document) { workspace.onClose?() }
                     case .contours:
@@ -233,7 +238,7 @@ private struct TerrainRecipeReview: View {
                     Text("Recipe results").font(.headline)
                     if workspace.recipe == .surface {
                         TerrainSurfaceRecipeResults(model: workspace.surface)
-                    } else if workspace.recipe == .extract || workspace.recipe == .repair {
+                    } else if [.extract, .repair, .vectorTools, .sampleRaster].contains(workspace.recipe) {
                         DerivedVectorRecipeResults(model: workspace.derived) { workspace.onClose?() }
                     } else if workspace.recipe == .settings {
                         Text("Relief settings edit the selected layer. Each accepted edit is undoable.")

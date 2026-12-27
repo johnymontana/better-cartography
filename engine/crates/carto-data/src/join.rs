@@ -1,4 +1,5 @@
 //! Plain-table imports and deterministic attribute joins (#205).
+pub mod sheet;
 use std::path::Path;
 
 use crate::{

@@ -1,0 +1,584 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IntakeSchemas",
+  "type": "object",
+  "properties": {
+    "join": {
+      "$ref": "#/$defs/SheetReview"
+    },
+    "report": {
+      "$ref": "#/$defs/LocalReport"
+    },
+    "selection": {
+      "$ref": "#/$defs/LocalSelection"
+    }
+  },
+  "required": [
+    "join",
+    "report",
+    "selection"
+  ],
+  "$defs": {
+    "SheetReview": {
+      "type": "object",
+      "properties": {
+        "incarnation": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "mapping": {
+          "$ref": "#/$defs/SheetMapping"
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inferred": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/FieldPolicy"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refresh": {
+          "type": "boolean"
+        },
+        "changed_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/SheetDiagnostics"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "incarnation",
+        "revision",
+        "layer_id",
+        "mapping",
+        "file_name",
+        "targets",
+        "inferred",
+        "warnings",
+        "refresh",
+        "changed_types",
+        "diagnostics"
+      ]
+    },
+    "SheetMapping": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "other_key": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/LocalSelection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "other_key",
+        "prefix",
+        "selection"
+      ]
+    },
+    "LocalSelection": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalChoice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "layers"
+      ]
+    },
+    "LocalChoice": {
+      "type": "object",
+      "properties": {
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FieldChoice"
+          }
+        },
+        "missing_crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "description": "Pair X (longitude/easting) and Y (latitude/northing) in a table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accept_warnings": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "fields",
+        "accept_warnings"
+      ]
+    },
+    "TableRead": {
+      "type": "object",
+      "properties": {
+        "worksheet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "header_row": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
+        "encoding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Encoding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "delimiter": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Encoding": {
+      "type": "string",
+      "enum": [
+        "utf8",
+        "latin1",
+        "utf16_le",
+        "utf16_be"
+      ]
+    },
+    "FieldChoice": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/FieldPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "policy"
+      ]
+    },
+    "FieldPolicy": {
+      "type": "string",
+      "enum": [
+        "text",
+        "integer",
+        "real",
+        "boolean"
+      ]
+    },
+    "SheetDiagnostics": {
+      "type": "object",
+      "properties": {
+        "matched": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unmatched_layer": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unmatched_sheet": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "null_layer": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "null_sheet": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "duplicate_layer": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "duplicate_sheet": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unconvertible": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "added_keys": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "removed_keys": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "edited_rows": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched",
+        "unmatched_layer",
+        "unmatched_sheet",
+        "null_layer",
+        "null_sheet",
+        "duplicate_layer",
+        "duplicate_sheet",
+        "unconvertible",
+        "added_keys",
+        "removed_keys",
+        "edited_rows"
+      ]
+    },
+    "LocalReport": {
+      "type": "object",
+      "properties": {
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SheetFacts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalLayer"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "bytes",
+        "layers"
+      ]
+    },
+    "SheetFacts": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/TableRead"
+        },
+        "worksheets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ColumnFacts"
+          }
+        },
+        "first_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "last_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "date_system": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "options",
+        "worksheets",
+        "columns",
+        "first_row",
+        "last_row"
+      ]
+    },
+    "ColumnFacts": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "inferred": {
+          "$ref": "#/$defs/FieldPolicy"
+        },
+        "empty": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "cached_formulas": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "uncached_formulas": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "dates": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "errors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "inferred",
+        "empty",
+        "cached_formulas",
+        "uncached_formulas",
+        "dates",
+        "errors",
+        "samples"
+      ]
+    },
+    "LocalLayer": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "geometry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalField"
+          }
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "blocked": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "name",
+        "driver",
+        "rows",
+        "fields",
+        "bands",
+        "warnings"
+      ]
+    },
+    "LocalField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source_type": {
+          "type": "string"
+        },
+        "suggested": {
+          "description": "Absent when conversion would be ambiguous. Explicitly omit the field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source_type"
+      ]
+    }
+  }
+}

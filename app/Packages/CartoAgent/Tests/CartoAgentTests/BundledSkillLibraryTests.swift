@@ -42,9 +42,9 @@ struct BundledSkillLibraryTests {
         for id in BundledSkillLibrary.ids {
             let data = try Data(contentsOf: directory.url.appending(path: id + ".md"))
             let skill = try library.read(id: id)
-            // style-labels v2 carries call shapes (#731); the others are unchanged;
+            // style-labels v3 includes the thematic workbench (#441).
             // catalog-plans is #362's first version.
-            #expect(skill.identity.id == id && skill.identity.version == (id == "style-labels" ? "2" : "1"))
+            #expect(skill.identity.id == id && skill.identity.version == (id == "style-labels" ? "3" : "1"))
             #expect(skill.identity.sha256 == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
             #expect(data.count <= 8192 && String(decoding: data, as: UTF8.self).split(separator: "\n").count < 150)
             try Data("replacement".utf8).write(to: directory.url.appending(path: id + ".md"))
@@ -54,6 +54,17 @@ struct BundledSkillLibraryTests {
             #expect(throws: (any Error).self) { _ = try library.read(id: id) }
         }
     }
+    @Test func thematicSkillDiscoversRebindingBeforeReview() throws {
+        let library = try BundledSkillLibrary(directory: SkillTestFixtures.source, manifest: CapabilityManifest(json: Engine().capabilitiesJson()))
+        let goal = "Classify the joined observations as a choropleth"
+        let hint = try #require(SkillReadState.hint(for: goal))
+        let skill = try library.read(id: hint)
+        for id in ["style.thematic.list", "style.thematic.query_binding", "style.thematic.preview",
+                   "style.thematic.apply", "style.thematic.get_preset", "page.legend.add"] {
+            #expect(skill.tools.contains(id))
+        }
+    }
+
     @Test func rejectsMalformedUnsafeAndUnavailableCatalogs() throws {
         let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
         let original = try String(contentsOf: SkillTestFixtures.source.appending(path: "projection-selection.md"), encoding: .utf8)

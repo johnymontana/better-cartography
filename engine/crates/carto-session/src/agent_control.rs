@@ -960,7 +960,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "asset.file.import",
     "data.database.import",
     "data.file.import",
+    "data.local.import",
     "data.join.apply",
+    "data.sheet.apply",
     "data.vector.import",
     "document.package.save",
     "export.job.cancel",
@@ -972,6 +974,8 @@ const SAFE_ACTIONS: &[&str] = &[
     // destination in the report (policy::layer_ids_of).
     "data.derived.apply",
     "data.editable.apply",
+    "data.raster.apply",
+    "data.raster.export",
     "data.raster.import",
     "data.raster_url.import",
     "document.history.redo",

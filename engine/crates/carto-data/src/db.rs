@@ -19,6 +19,7 @@ use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 mod bounded_query;
 mod export_rows;
 mod import_diagnostics;
+mod local;
 pub use bounded_query::{
     BoundedQueryResult, CancellableDatabaseRead, DATABASE_QUERY_LIMITS, QueryResultLimits,
     QueryTruncation,

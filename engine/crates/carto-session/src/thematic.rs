@@ -4,6 +4,8 @@
 use crate::{
     Session, SessionError, ValidationProblem, constraint_edits::EditIntent, package_io, style_patch,
 };
+use carto_core::library::{self, PresetGeometry, StylePreset};
+use carto_core::thematic::reuse::{self, Catalog, Field, Rebind, Starter};
 use carto_core::{
     ArtKind, LayerId, LayerKind, Project, VectorSource,
     command::{Command, SetStyle},
@@ -54,6 +56,98 @@ impl PreparedThematic {
 }
 
 impl Session {
+    fn thematic_fields(&self, id: &str) -> Result<Vec<Field>, SessionError> {
+        let (table, geometry, _) = self.layer_table(id)?;
+        let columns = self
+            .database()
+            .ok_or(SessionError::NoDatabase)?
+            .describe(table)?;
+        Ok(columns
+            .into_iter()
+            .filter(|c| c.name != geometry)
+            .map(|c| Field {
+                sql: carto_data::quote_ident(&c.name),
+                name: c.name,
+                data_type: c.data_type,
+            })
+            .collect())
+    }
+
+    /// Curated #27 entries and literal field bindings. The complete set of
+    /// library ramps remains available through style.ramp.list.
+    pub fn thematic_catalog(&self, id: &str) -> Result<Catalog, SessionError> {
+        let fields = self.thematic_fields(id)?;
+        let starters = library::presets()
+            .iter()
+            .filter_map(|p| {
+                Some(Starter {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    description: p.description.clone(),
+                    geometry: p.geometry.as_str().into(),
+                    spec: p.thematic.clone()?,
+                })
+            })
+            .collect();
+        let palettes = [
+            "Tidewater",
+            "Ice and Rust",
+            "Trail Signs",
+            "cividis",
+            "RdBu",
+            "Paired",
+        ]
+        .into_iter()
+        .filter_map(library::ramp)
+        .cloned()
+        .collect();
+        Ok(Catalog {
+            fields,
+            starters,
+            palettes,
+        })
+    }
+
+    /// Export the existing style-preset format, never source rows or row IDs.
+    pub fn thematic_preset(&self, id: &str) -> Result<StylePreset, SessionError> {
+        let binding = self
+            .thematic_inspect(id)?
+            .binding
+            .ok_or_else(|| invalid("Apply a classification before saving it as a preset."))?;
+        let geometry = binding
+            .template
+            .symbol
+            .layers
+            .iter()
+            .find_map(|item| match item {
+                carto_core::SymbolLayer::Fill(_) => Some(PresetGeometry::Polygon),
+                carto_core::SymbolLayer::Marker(_) => Some(PresetGeometry::Point),
+                carto_core::SymbolLayer::Stroke(_) => Some(PresetGeometry::Line),
+                _ => None,
+            })
+            .ok_or_else(|| invalid("No reusable symbol."))?;
+        let mut style = self.style(id)?;
+        style.rules = vec![binding.template.clone()];
+        Ok(StylePreset {
+            id: "saved-thematic".into(),
+            name: self.layer(id)?.name,
+            description: "Saved thematic recipe with fixed class boundaries.".into(),
+            geometry,
+            match_words: vec![],
+            style,
+            thematic: Some(binding.fixed_spec()),
+        })
+    }
+
+    pub fn thematic_rebind(
+        &self,
+        id: &str,
+        spec: ThematicSpec,
+        request: Rebind,
+    ) -> Result<ThematicSpec, SessionError> {
+        reuse::rebind(spec, request, &self.thematic_fields(id)?).map_err(invalid)
+    }
+
     pub fn thematic_inspect(&self, id: &str) -> Result<Inspection, SessionError> {
         self.vector_style(id)?;
         let layer = self
@@ -64,6 +158,18 @@ impl Session {
             revision: self.revision(),
             binding: layer.thematic.clone(),
         })
+    }
+
+    pub fn thematic_sizes(
+        &self,
+        id: &str,
+        probe: thematic::magnitude::SizeProbe,
+    ) -> Result<thematic::magnitude::EffectiveSizes, SessionError> {
+        let binding = self
+            .thematic_inspect(id)?
+            .binding
+            .ok_or_else(|| invalid("Choose a layer with a saved magnitude mapping."))?;
+        binding.inspect_sizes(probe).map_err(invalid)
     }
 
     pub fn capture_thematic(
@@ -247,7 +353,8 @@ impl ThematicCapture {
         snapshot.validate()?;
         drop(snapshot);
         let (classes, summary) = thematic::estimate(&self.spec, &rows, &cancel).map_err(invalid)?;
-        let binding = Binding {
+        let mut binding = Binding {
+            sizes: None,
             algorithm_version: thematic::VERSION,
             break_policy: BreakPolicy::Fixed,
             input_revision: self.project.revision,
@@ -257,6 +364,7 @@ impl ThematicCapture {
             summary,
             template,
         };
+        binding.sizes = binding.size_report(&rows).map_err(invalid)?;
         let new_style = data::generated_style(&binding, style).map_err(invalid)?;
         style_patch::validate_style_semantics(&new_style).map_err(SessionError::Validation)?;
         let membership_changes = previous
@@ -286,6 +394,7 @@ impl ThematicCapture {
             membership_changes,
         ))?);
         let preview = Preview {
+            sizes: binding.sizes.clone(),
             review: Review {
                 document_id: self.project.document_id,
                 layer_id: self.id,
@@ -334,6 +443,143 @@ mod tests {
             panic!("{name}: {}", outcome.to_json())
         };
         result
+    }
+
+    #[test]
+    fn thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bind.geojson");
+        let features:Vec<_>=[1,2,3,100].into_iter().map(|n|json!({
+            "type":"Feature","properties":{"town":n,"other amount":n+200},"geometry":{"type":"Point","coordinates":[1,2]}
+        })).collect();
+        std::fs::write(
+            &path,
+            json!({"type":"FeatureCollection","features":features}).to_string(),
+        )
+        .unwrap();
+        let mut s = Session::new("Presets");
+        let id = s.import_vector(&path, None).unwrap().id;
+        let file = dir.path().join("observations.csv");
+        std::fs::write(&file, "code,value\n1,1\n2,2\n3,3\n100,100\n").unwrap();
+        invoke(
+            &mut s,
+            "data.join.apply",
+            json!({"layer_id":id,"path":file,"key":"town","other_key":"code","columns":["value"]}),
+        );
+        let catalog = invoke(&mut s, "style.thematic.list", json!({"layer_id":id}));
+        assert!(
+            catalog["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["sql"] == "\"other amount\"")
+        );
+        assert_eq!(catalog["palettes"].as_array().unwrap().len(), 6);
+        let starter = catalog["starters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "population-circles")
+            .unwrap();
+        let mut spec = invoke(
+            &mut s,
+            "style.thematic.query_binding",
+            json!({
+                "layer_id":id,"spec":starter["spec"],"request":{"field":"value","policy":"recalculate"}
+            }),
+        );
+        spec["classes"] = json!(2);
+        spec["units"] = json!("people");
+        let preview = invoke(
+            &mut s,
+            "style.thematic.preview",
+            json!({"layer_id":id,"spec":spec}),
+        );
+        assert_eq!(preview["summary"]["counts"], json!([2, 2]));
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let before = s.project_json().unwrap();
+        let mut apply = InvokeRequest::new(
+            "style.thematic.apply",
+            json!({"layer_id":id,"review":preview["review"]}),
+        );
+        let Outcome::NeedsApproval { approval_id, .. } =
+            s.invoke_agent_controlled(&control, apply.clone())
+        else {
+            panic!("A local agent must present the exact classification for approval")
+        };
+        assert_eq!(s.project_json().unwrap(), before);
+        s.grant_agent_approval(&control, &approval_id).unwrap();
+        apply.approval_id = Some(approval_id);
+        assert!(s.invoke_agent_controlled(&control, apply).is_ok());
+        let page = invoke(
+            &mut s,
+            "page.tree.add",
+            json!({"name":"Poster","size":"A4"}),
+        );
+        let frame = invoke(
+            &mut s,
+            "art.frame.add",
+            json!({"page_id":page["id"],"at_pt":[40.,40.],"size_pt":[300.,200.],"center":[1.,2.],"scale_denominator":25000.}),
+        );
+        let legend = invoke(
+            &mut s,
+            "page.legend.add",
+            json!({"page_id":page["id"],"frame":frame["node"]["id"],"at_pt":[40.,260.]}),
+        );
+        let node = &legend["node"]["id"];
+        let linked = invoke(&mut s, "page.legend.get", json!({"art_id":node}));
+        assert_eq!(linked["node"]["id"], *node);
+        let entries = s
+            .legend_overrides(node.as_str().unwrap())
+            .unwrap()
+            .list
+            .entries;
+        assert_eq!(entries.len(), 4);
+        assert!(entries[0].source_label.contains("people"));
+        let preset = invoke(&mut s, "style.thematic.get_preset", json!({"layer_id":id}));
+        let spec = &preset["thematic"];
+        assert_eq!(spec["fixed_domain"]["cuts"], json!([3.0]));
+        assert!(
+            s.thematic_rebind(
+                &id,
+                serde_json::from_value(spec.clone()).unwrap(),
+                Rebind {
+                    field: "value / 2".into(),
+                    denominator: None,
+                    policy: reuse::ReusePolicy::Fixed
+                }
+            )
+            .is_err()
+        );
+        let before = s.project_json().unwrap();
+        for (policy, counts) in [("fixed", [0, 4]), ("recalculate", [2, 2])] {
+            let mut next = invoke(
+                &mut s,
+                "style.thematic.query_binding",
+                json!({
+                    "layer_id":id,"spec":spec,"request":{"field":"other amount","policy":policy}
+                }),
+            );
+            assert_eq!(next["value_sql"], "\"other amount\"");
+            assert_eq!(next["units"], "people");
+            next["units"] = json!("homes");
+            let p = invoke(
+                &mut s,
+                "style.thematic.preview",
+                json!({"layer_id":id,"spec":next}),
+            );
+            assert_eq!(p["summary"]["counts"], json!(counts));
+            let sample = p["sizes"]["entries"][0]["value"].as_f64().unwrap();
+            assert_eq!(sample, if policy == "fixed" { 2. } else { 202. });
+            assert!(matches!(
+                s.invoke(InvokeRequest::new(
+                    "style.thematic.apply",
+                    json!({"layer_id":id,"review":p["review"]})
+                )),
+                Outcome::NeedsApproval { .. }
+            ));
+            assert_eq!(s.project_json().unwrap(), before);
+        }
     }
 
     #[test]

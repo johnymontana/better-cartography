@@ -441,6 +441,13 @@ Each `carto column` command saves the package.
   levels) and `line` for lines; `places` (dot and `NAME` label by `POP_MAX`) and `point` for
   points. `land`, `line` and `point` are the defaults of their geometry.
 
+The [thematic assistant](../docs/thematic-classification.md) uses the same library.
+Tidewater, Ice and Rust, and Trail Signs are original sequential, diverging and
+categorical ramps. The `watershed-area` and `population-circles` presets include
+a thematic recipe for explicit field binding. The `trail-guide`, `road-guide`
+and `boundary-guide` line styles also appear in the regular preset menu.
+All five are opt-in and have no import match words.
+
 An imported layer gets `library::default_style_for(name, geometry_type, columns)`: among the
 presets for its geometry (polygon, line or point by the type's name; anything else polygon)
 the first, in the order above, whose match word is a whole word of the layer's display and

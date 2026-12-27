@@ -181,7 +181,7 @@ pub(crate) fn copy_verified(
     result
 }
 
-fn same_file_state(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+pub(crate) fn same_file_state(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     if !after.is_file()
         || after.file_type().is_symlink()
         || before.len() != after.len()
