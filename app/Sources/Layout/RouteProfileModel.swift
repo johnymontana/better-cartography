@@ -89,7 +89,10 @@ final class RouteProfileModel: Identifiable {
     private(set) var errorMessage: String?
     var request: Request {
         didSet {
-            if oldValue != request {
+            // Canonically equivalent strings can select different routes.
+            if oldValue != request ||
+                !oldValue.source.key.utf8.elementsEqual(request.source.key.utf8) ||
+                !oldValue.source.keyColumn.utf8.elementsEqual(request.source.keyColumn.utf8) {
                 stop()
                 errorMessage = nil
             }
