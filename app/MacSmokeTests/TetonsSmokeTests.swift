@@ -34,7 +34,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -221,11 +221,12 @@ private struct Journey {
         }
         try XCTUnwrap(captureResult).get()
         try capture(window, name)
-        try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
+        let layers = terrainIDs.isEmpty ? "placed vector labels" : "Final relief and placed vector labels"
+        try log("\(name): read back a non-uniform Metal canvas with \(layers).")
     }
 
     /// Queue the copy behind Skia's writes, before the drawable is presented.
-    /// This runs twice, only on the smoke-test host. No desktop capture API.
+    /// Runs only on the smoke-test host. No desktop capture API.
     func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {

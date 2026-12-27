@@ -59,11 +59,27 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 2
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly two passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun"):
-    if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
-        sys.exit(f"Missing or invalid capture: {name}.png")
+    sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
+core = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
+        "export", "extract", "extract-rerun"]
+milestone = [
+    "433-local-data", "434-workbook", "434-join", "435-tracks", "435-export",
+    "437-filegdb", "439-breaks", "440-magnitude", "441-preset", "442-geometry",
+    "442-repair", "443-vector", "444-measurement", "444-buffer", "445-location",
+    "446-local-copy", "447-shared-edge", "449-shields", "449-shields-metal",
+    "450-raster", "451-samples",
+]
+captures = {}
+for name in core + milestone:
+    file = evidence / f"{name}.png"
+    if not file.is_file() or not file.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {file.name}")
+    if name in milestone:
+        captures.setdefault(name.split("-")[0], []).append(file.name)
+with (evidence / "smoke.log").open("a", encoding="utf-8") as report:
+    for issue, files in sorted(captures.items()):
+        print(f"#{issue}  {'  '.join(files)}", file=report)
+print(f"Verified {len(milestone)} native captures for {len(captures)} M5.5 issues.")
 PY
