@@ -12,7 +12,14 @@ struct GeographicEditInspectorTests {
         try source.write(to: input, atomically: true, encoding: .utf8)
         let document = MapDocument()
         defer { document.close() }
-        document.importFile(at: input)
+        let undo = try #require(document.undoManager)
+        undo.groupsByEvent = false
+        func group<T>(_ edit: () -> T) -> T {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            return edit()
+        }
+        group { document.importFile(at: input) }
         let sourceID = try #require(document.state.layers.first?.id)
         document.state.selectedLayerIDs = [sourceID]
         let model = GeographicEditModel(document: document)
@@ -25,11 +32,13 @@ struct GeographicEditInspectorTests {
         model.discard()
         await pending?.value
         #expect(model.review == nil)
-        #expect(!model.apply())
+        let discarded = group { model.apply() }
+        #expect(!discarded)
         #expect(document.engine.revision() == revision)
         await model.preview()?.value
         #expect(model.review != nil)
-        #expect(model.apply())
+        let forked = group { model.apply() }
+        try #require(forked)
         #expect(model.layerID != sourceID)
         await model.load()?.value
         let first = try #require(model.inspection?.features.first)
@@ -55,11 +64,13 @@ struct GeographicEditInspectorTests {
         model.draft.x = "5"
         #expect(model.review == nil)
         await model.preview()?.value
-        #expect(model.apply())
+        let moved = group { model.apply() }
+        try #require(moved)
         await model.load()?.value
         #expect(model.inspection?.features.first?.id == first.id)
         #expect(model.inspection?.differences.isEmpty == true)
-        document.undoManager?.undo()
+        #expect(undo.undoActionName == "Edit Local Features")
+        undo.undo()
         await model.load()?.value
         #expect(model.inspection?.features.first?.id == first.id)
         #expect(try String(contentsOf: input, encoding: .utf8) == source)
