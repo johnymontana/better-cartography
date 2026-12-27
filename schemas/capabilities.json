@@ -11448,7 +11448,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the complete reviewed vector extract, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+      "summary": "Recheck the complete reviewed vector extract or geometry repair, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
       "arguments": [
         {
           "name": "report",
@@ -11475,6 +11475,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11500,7 +11501,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Estimate a vector extract before running it. Report source rows, output limits, coordinate system and columns.",
+      "summary": "Estimate a vector extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
       "arguments": [
         {
           "name": "request",
@@ -11508,7 +11509,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11527,6 +11528,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11550,7 +11552,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "List saved vector extracts with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+      "summary": "List saved vector extracts and geometry repairs with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
       "arguments": [],
       "result": {
         "type": "array",
@@ -11571,6 +11573,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11594,7 +11597,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Preview a keyed extract or rerun without changing the map. Review snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+      "summary": "Preview a keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
       "arguments": [
         {
           "name": "request",
@@ -11602,7 +11605,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11621,6 +11624,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11753,6 +11757,59 @@
         "native": [
           "MapDocument",
           "LayerDropDelegate"
+        ]
+      }
+    },
+    {
+      "id": "data.geometry.check",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Check keyed feature validity and duplicate coordinates. Optionally inspect shared polygon edges, overlaps and narrow gaps. Does not infer network connectivity.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/GeometryCheckRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Source layer UUID and stable key column. Null coverage_tolerance skips polygon coverage. Set zero for edge agreement or a positive gap width in raw layer coordinates."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/GeometryCheckReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#442",
+      "tests": [
+        "geometry_check_through_the_registry",
+        "coverage_distinguishes_gaps_overlaps_and_contacts"
+      ],
+      "bindings": {
+        "session": [
+          "Session.geometry_check",
+          "Session.geometry_check_with_cancel",
+          "Session.capture_geometry"
+        ],
+        "ffi": [
+          "Engine.prepare_geometry_check",
+          "GeometryCheckJob.run",
+          "GeometryCheckJob.cancel"
+        ],
+        "cli": [
+          "derived check"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.checkGeometry"
         ]
       }
     },
@@ -16710,7 +16767,7 @@
       "version": 1,
       "domain": "label",
       "kind": "inspect",
-      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels and glyph collision pairs in preview pixels; refused once the document revision moved. Measured glyph boxes, not a look at the image.",
+      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels, glyph collision pairs and placement report in preview pixels. Includes up to 256 feature/class decisions with reasons and blocker IDs. Narrow the preview extent to inspect a crowded region. Hidden and duplicate labels are intentional. Inspection is refused once the document revision moved. Measured glyph boxes, not a look at the image.",
       "arguments": [
         {
           "name": "preview_id",
@@ -16736,22 +16793,29 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "label_preview_is_revision_bound_and_leaves_history_unchanged",
+        "first_nonblank_name_tracks_refresh_and_keeps_hand_edits_across_reopen",
+        "label_inspect_reads_the_actual_arrangement_without_starting_a_proposal",
         "label_placed_and_anchor_need_a_drawn_frame",
         "placed_labels_and_anchors_come_from_the_last_canvas_frame"
       ],
       "bindings": {
         "session": [
           "Session.placed_labels",
-          "Session.label_placement_diagnostics"
+          "Session.label_placement_diagnostics",
+          "Session.canvas_label_diagnostics"
         ],
         "ffi": [
-          "Engine.placed_labels"
+          "Engine.placed_labels",
+          "Engine.canvas_label_diagnostics"
         ],
         "cli": [
-          "capability invoke"
+          "capability invoke",
+          "label inspect"
         ],
         "native": [
-          "CanvasLabelEditor"
+          "CanvasLabelEditor",
+          "LabelDiagnosticsView"
         ]
       }
     },
