@@ -70,8 +70,9 @@ struct ThematicInspectorTests {
     }
 
     @Test func magnitudeShowsReviewedAndEffectiveDimensions() async throws {
-        let document = try fixture()
+        let document = try fixture(manualUndo: true)
         defer { document.close() }
+        let undo = try #require(document.undoManager)
         let model = ThematicInspectorModel(document: document)
         model.draft.recipe.valueSql = "people"
         model.draft.recipe.method = "manual"
@@ -83,7 +84,8 @@ struct ThematicInspectorTests {
         let sizes = try #require(model.report?.sizes)
         #expect(sizes.entries[1].diameterPt == 12)
         #expect(!sizes.warnings.isEmpty)
-        #expect(model.commit())
+        let applied = group(undo) { model.commit() }
+        try #require(applied)
         #expect(model.savedSizes?.entries[1].diameterPt == 12)
         let revision = document.engine.revision()
         model.probe = "0, 1, 4, null, -1, 80"
@@ -106,8 +108,10 @@ struct ThematicInspectorTests {
         model.draft.magnitude.lengths = "5, 9"
         await model.preview()?.value
         #expect(model.report?.sizes?.entries[1].diameterPt == 9)
-        #expect(model.commit())
-        document.undoManager?.undo()
+        let graduated = group(undo) { model.commit() }
+        try #require(graduated)
+        #expect(undo.undoActionName == "Apply Thematic Classification")
+        undo.undo()
         model.reload()
         #expect(model.savedSizes?.entries[1].diameterPt == 12)
     }
