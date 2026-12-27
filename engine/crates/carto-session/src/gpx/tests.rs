@@ -181,12 +181,17 @@ fn gpx_export_through_the_registry() {
         Outcome::NeedsApproval { .. }
     ));
     assert!(!path.exists());
+    let before = s.revision();
     let outcome = invoke_approved(&mut s, request);
-    assert!(
-        matches!(outcome, Outcome::Success { .. }),
-        "{}",
-        outcome.to_json()
-    );
+    let Outcome::Success {
+        result, revision, ..
+    } = &outcome
+    else {
+        panic!("{}", outcome.to_json())
+    };
+    assert_eq!(*revision, before);
+    assert_eq!(s.revision(), before);
+    assert_eq!(result, &json!(true));
     assert_eq!(std::fs::read(&path).unwrap(), prepared.xml);
     args["path"] = json!(dir.path().join("checked.gpx"));
     assert_reads_every_argument(&mut s, "data.gpx.export", args);

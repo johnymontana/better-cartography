@@ -211,7 +211,7 @@ struct DerivedVectorRecipeTests {
         defer { try? FileManager.default.removeItem(at: file) }
         try Data(#"""
         {"type":"FeatureCollection","features":[
-          {"type":"Feature","properties":{"code":"bow"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,2],[2,0],[0,2],[0,0]]]}},
+          {"type":"Feature","properties":{"code":"b\u2028o\u2029w\u00e9"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,2],[2,0],[0,2],[0,0]]]}},
           {"type":"Feature","properties":{"code":"good"},"geometry":{"type":"Polygon","coordinates":[[[5,0],[6,0],[6,1],[5,0]]]}}
         ]}
         """#.utf8).write(to: file)
@@ -238,7 +238,8 @@ struct DerivedVectorRecipeTests {
         let findings = try #require(model.inspection?.findings)
         #expect(findings.invalid == 1 && !findings.coverageChecked)
         let issue = try #require(findings.diagnostics.first)
-        #expect(issue.reason == "self_intersection" && issue.key == "bow")
+        let key = "b\u{2028}o\u{2029}w\u{00e9}"
+        #expect(issue.reason == "self_intersection" && issue.key == key)
         model.selectIssue(issue, zoom: false)
         #expect(document.state.selectedFeatureLayerID == layer)
         #expect(document.state.selectedFeatureIDs == [issue.rowId])
@@ -255,7 +256,15 @@ struct DerivedVectorRecipeTests {
         await inspect.value
         let current = try #require(model.inspection?.findings.diagnostics.first)
         model.useIssue(current)
-        #expect(model.keys == "bow" && model.useKeys)
+        #expect(model.input?.keys == [key] && model.useKeys)
+        let firstEstimate = try #require(model.estimate())
+        await firstEstimate.value
+        try #require(model.plan != nil)
+        model.keys = "b\u{2028}o\u{2029}we\u{0301}"
+        #expect(model.keys == key && model.plan == nil)
+        model.keys = "first\r\(key)\r\nlast\n"
+        #expect(model.input?.keys == ["first", key, "last"])
+        model.keys = key
         let estimate = try #require(model.estimate())
         await estimate.value
         let run = try #require(model.run())
