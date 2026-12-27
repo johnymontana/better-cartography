@@ -83,7 +83,7 @@ final class ExtractSmoke: XCTestCase {
         func preview(_ name: String) async throws -> DerivedVectorReport {
             let estimate = try XCTUnwrap(model.estimate(), model.listingError ?? "No estimate")
             await estimate.value
-            let plan = try XCTUnwrap(model.plan, model.notice ?? "Estimation failed")
+            let plan = try XCTUnwrap(model.plan, model.notice ?? model.listingError ?? "Estimation failed")
             XCTAssertEqual(plan.sourceRows, 3)
             let run = try XCTUnwrap(model.run(), model.notice ?? "Run did not start")
             await run.value
@@ -112,7 +112,9 @@ final class ExtractSmoke: XCTestCase {
         model.keys = "A\nB"
         let estimate = try XCTUnwrap(model.estimate())
         await estimate.value
-        let cancelled = try XCTUnwrap(model.run(), model.notice ?? "Run did not start")
+        let planned = try XCTUnwrap(model.plan, model.notice ?? model.listingError ?? "First estimate disappeared")
+        XCTAssertEqual(planned.sourceRows, 3)
+        let cancelled = try XCTUnwrap(model.run(), model.notice ?? model.listingError ?? "Run did not start")
         model.discard()
         await cancelled.value
         XCTAssertFalse(model.apply())
