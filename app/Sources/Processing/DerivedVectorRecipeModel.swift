@@ -134,9 +134,14 @@ final class DerivedVectorRecipeModel {
             }
         }
     }
-    var keyColumn = "" { didSet { if oldValue != keyColumn { projection = nil; inputsChanged() } } }
+    var keyColumn = "" {
+        didSet {
+            if !oldValue.utf8.elementsEqual(keyColumn.utf8) { projection = nil; inputsChanged() }
+        }
+    }
     var useKeys = false { didSet { if oldValue != useKeys { inputsChanged() } } }
-    var keys = "" { didSet { if oldValue != keys { inputsChanged() } } }
+    // Swift String equality folds canonically equivalent keys. The engine keeps them distinct.
+    var keys = "" { didSet { if !oldValue.utf8.elementsEqual(keys.utf8) { inputsChanged() } } }
     var name = "Vector extract" { didSet { if oldValue != name { inputsChanged() } } }
 
     init(document: MapDocument) { self.document = document }
@@ -172,9 +177,11 @@ final class DerivedVectorRecipeModel {
         if !resultID.isEmpty { return selected?.request }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard sources.contains(where: { $0.id == sourceID }), !keyColumn.isEmpty, !title.isEmpty else { return nil }
-        // Preserve spaces and punctuation in text keys. A blank filter never
-        // silently falls back to all features.
-        let values = useKeys ? keys.split(whereSeparator: \.isNewline).map(String.init) : nil
+        // Unicode line and paragraph separators can be literal parts of a diagnostic key.
+        // Only split on the control characters excluded by the engine's key contract.
+        let values = useKeys ? keys.split(whereSeparator: {
+            $0 == "\n" || $0 == "\r" || $0 == "\r\n"
+        }).map(String.init) : nil
         guard values?.isEmpty != true else { return nil }
         if processMode, spatial.input == nil || (spatial.needsOther && spatial.other == sourceID) { return nil }
         if sampleMode, sampling.options == nil || !rasters.contains(where: { $0.id == sampling.raster }) { return nil }
@@ -359,7 +366,8 @@ final class DerivedVectorRecipeModel {
             return try CatalogJSON.decode(LocalProjection.self, from: json)
         }, apply: { suggestion in
             guard !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
-                  revision == engine.revision(), self.sourceID == id, self.keyColumn == key else {
+                  revision == engine.revision(), self.sourceID == id,
+                  self.keyColumn.utf8.elementsEqual(key.utf8) else {
                 self.mapChanged()
                 return
             }
