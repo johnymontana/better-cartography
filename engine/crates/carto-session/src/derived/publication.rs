@@ -14,6 +14,13 @@ pub(super) struct Publish {
 impl Publish {
     fn title(&self) -> &'static str {
         if self
+            .before
+            .as_ref()
+            .is_some_and(|old| old.coverage != self.after.coverage)
+        {
+            return "Set polygon scale representation";
+        }
+        if self
             .after
             .derived_result
             .as_ref()

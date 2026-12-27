@@ -575,12 +575,19 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/generalization.rs",
-          "engine/crates/carto-session/src/feature_override.rs"
+          "engine/crates/carto-core/src/coverage.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/coverage.rs",
+          "engine/crates/carto-session/src/derived/coverage.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "engine/crates/carto-render/src/scene.rs",
+          "app/Sources/Document/ScaleRepresentationInspector.swift",
+          "app/Tests/ScaleRepresentationInspectorTests.swift",
+          "schemas/coverage.schema.json",
+          "docs/scale-representations.md"
         ],
         "outstanding": "Independent topology and coverage checks at both scales and in reimported data."
       }

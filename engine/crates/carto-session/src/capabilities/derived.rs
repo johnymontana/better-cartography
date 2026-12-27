@@ -19,6 +19,127 @@ const REQUEST: &[Parameter] = &[arg(
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "data.coverage.get",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Inspect named coverage representations on this layer, their scale ranges and stale sources.",
+        arguments: &[LAYER],
+        result: ValueType::Json {
+            schema: "coverage.schema.json#/$defs/CoverageInspection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#448",
+        tests: &[
+            "coverage_variants_preserve_shared_edges_and_authoritative_source",
+            "scale_variants_convert_paper_tolerance_and_enforce_ranges",
+        ],
+        bindings: Bindings {
+            session: &["Session.capture_coverage", "Session.coverage_get"],
+            ffi: &[
+                "Engine.prepare_coverage",
+                "CoverageJob.run",
+                "CoverageJob.cancel",
+            ],
+            cli: &["capability invoke"],
+            native: &[
+                "MapDocument.showScaleRepresentations",
+                "ScaleRepresentationInspector",
+                "ScaleRepresentationModel",
+            ],
+        },
+    },
+    Capability {
+        id: "data.coverage.preview",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Validate a projected polygon coverage. Preview interior edge simplification, protected features, before and after geometry, tolerance and counts.",
+        arguments: &[
+            LAYER,
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "coverage.schema.json#/$defs/CoverageRequest",
+                },
+                Unit::None,
+                "Expected document revision, name, stable key, inclusive scale denominators, target scale, ground metres or paper millimetres, protected keys, gap check and enabled state.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "coverage.schema.json#/$defs/CoveragePreview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#448",
+        tests: &[
+            "coverage_variants_preserve_shared_edges_and_authoritative_source",
+            "scale_variants_convert_paper_tolerance_and_enforce_ranges",
+        ],
+        bindings: Bindings {
+            session: &["Session.coverage_preview"],
+            ffi: &[
+                "Engine.prepare_coverage",
+                "CoverageJob.run",
+                "CoverageJob.cancel",
+            ],
+            cli: &["capability invoke"],
+            native: &[
+                "MapDocument.showScaleRepresentations",
+                "ScaleRepresentationInspector",
+                "ScaleRepresentationModel",
+            ],
+        },
+    },
+    Capability {
+        id: "data.coverage.apply",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Action,
+        summary: "Apply a reviewed named scale representation in one history step. The original remains authoritative for geographic export.",
+        arguments: &[
+            LAYER,
+            arg(
+                "review",
+                ValueType::Json {
+                    schema: "coverage.schema.json#/$defs/CoverageReview",
+                },
+                Unit::None,
+                "Exact review from data.coverage.preview for this layer, document and revision.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "coverage.schema.json#/$defs/CoverageResult",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: true,
+        owner: "#448",
+        tests: &[
+            "coverage_variants_preserve_shared_edges_and_authoritative_source",
+            "scale_variants_convert_paper_tolerance_and_enforce_ranges",
+        ],
+        bindings: Bindings {
+            session: &["Session.coverage_apply", "Session.insert_coverage"],
+            ffi: &["Engine.commit_coverage_native"],
+            cli: &["capability invoke"],
+            native: &[
+                "MapDocument.showScaleRepresentations",
+                "ScaleRepresentationInspector",
+                "ScaleRepresentationModel",
+            ],
+        },
+    },
+    Capability {
         id: "data.editable.get",
         version: 1,
         domain: Domain::Data,

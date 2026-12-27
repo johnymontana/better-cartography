@@ -101,6 +101,33 @@ fn apply(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionEr
     ))
 }
 
+fn coverage_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let state = controlled(s, |s, cancel| s.coverage_get(&id, cancel))?;
+    Ok(Reply::value(
+        result_json(&state)?,
+        "Named scale variants and stale generations",
+    ))
+}
+fn coverage_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let request = a.get("request")?;
+    let preview = controlled(s, |s, cancel| s.coverage_preview(&id, request, cancel))?;
+    Ok(Reply::value(
+        result_json(&preview)?,
+        "Review scale representation",
+    ))
+}
+fn coverage_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let review = a.get("review")?;
+    let result = controlled(s, |s, cancel| s.coverage_apply(&id, review, cancel))?;
+    Ok(Reply::value(
+        result_json(&result)?,
+        "Published scale representation",
+    ))
+}
+
 fn editable_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.layer_id("layer_id")?;
     let state = controlled(s, |s, cancel| s.editable_get(&id, cancel))?;
@@ -129,6 +156,9 @@ fn editable_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionEr
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.coverage.get", coverage_get),
+    ("data.coverage.preview", coverage_preview),
+    ("data.coverage.apply", coverage_apply),
     ("data.editable.get", editable_get),
     ("data.editable.preview", editable_preview),
     ("data.editable.apply", editable_apply),

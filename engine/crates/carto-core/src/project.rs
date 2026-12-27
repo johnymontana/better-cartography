@@ -38,8 +38,9 @@ pub(crate) const DERIVED_SCHEMA_VERSION: u32 = 22;
 pub(crate) const THEMATIC_SCHEMA_VERSION: u32 = 23;
 pub(crate) const LABEL_STYLE_SCHEMA_VERSION: u32 = 24;
 pub(crate) const EDITABLE_SCHEMA_VERSION: u32 = 27;
-pub const SCHEMA_VERSION: u32 = EDITABLE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–24 and 27";
+pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
+pub const SCHEMA_VERSION: u32 = COVERAGE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–24, 27 and 29";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -51,6 +52,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(DERIVED_SCHEMA_VERSION)
         || version == u64::from(LABEL_STYLE_SCHEMA_VERSION)
         || version == u64::from(EDITABLE_SCHEMA_VERSION)
+        || version == u64::from(COVERAGE_SCHEMA_VERSION)
         || version == u64::from(INDICATOR_SCHEMA_VERSION)
         || version == u64::from(SHAPE_SCHEMA_VERSION)
         || version == u64::from(THEMATIC_SCHEMA_VERSION)
@@ -409,13 +411,25 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":EDITABLE_SCHEMA_VERSION}}}));
+    let coverage = json!({"$anchor":"coverageLayer","anyOf":[
+        field("coverage",json!({"type":"array","minItems":1})),
+        contains("children",json!({"$ref":"#coverageLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", coverage));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":COVERAGE_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":COVERAGE_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 27))]
+    #[schemars(range(min = 6, max = 29))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -746,6 +760,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.layers.iter().any(Layer::uses_coverage) {
+            return COVERAGE_SCHEMA_VERSION;
+        }
         if self.layers.iter().any(Layer::uses_editable) {
             return EDITABLE_SCHEMA_VERSION;
         }
@@ -1127,6 +1144,9 @@ pub struct Layer {
     /// A managed spatial result, stored with its layer for Undo and deletion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_result: Option<Box<crate::derived::DerivedDescriptor>>,
+    /// Named geometry-only render variants on this authoritative layer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage: Vec<crate::coverage::CoverageVariant>,
     /// Fill, stroke, hidden and offset overrides of single features (#876),
     /// layer-wide or for one map frame, keyed by the source's feature key;
     /// see [`FeatureOverrides`]. Vector layers only. Omitted when empty.
@@ -1164,6 +1184,7 @@ impl Layer {
             max_scale: None,
             source: None,
             derived_result: None,
+            coverage: vec![],
             feature_overrides: FeatureOverrides::default(),
             thematic: None,
             effects: Vec::new(),
@@ -1216,6 +1237,13 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
+    fn uses_coverage(&self) -> bool {
+        !self.coverage.is_empty()
+            || self
+                .children()
+                .is_some_and(|c| c.iter().any(Self::uses_coverage))
+    }
+
     fn uses_editable(&self) -> bool {
         self.derived_result
             .as_ref()
@@ -1237,6 +1265,9 @@ impl Layer {
 
     /// Highest-feature reader needed to preserve this subtree on attach or detach.
     fn required_reader(&self) -> u32 {
+        if self.uses_coverage() {
+            return COVERAGE_SCHEMA_VERSION;
+        }
         if self.uses_editable() {
             return EDITABLE_SCHEMA_VERSION;
         }
@@ -1281,6 +1312,7 @@ impl Layer {
                 return Err("The saved rules do not match the thematic class count.".into());
             }
         }
+        crate::coverage::validate_layer(self)?;
         if let Some(derived) = &self.derived_result {
             derived.validate_for(self)?;
         } else if let LayerKind::Vector {
