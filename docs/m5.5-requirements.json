@@ -209,14 +209,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/vector.rs",
-          "engine/crates/carto-session/src/acquisition/credential_tests.rs"
+          "engine/crates/carto-data/src/local/kml.rs",
+          "engine/crates/carto-session/src/vector_import/local/kml.rs",
+          "app/Sources/Document/KMLIntake.swift",
+          "app/Tests/LocalIntakeTests.swift",
+          "docs/local-intake.md"
         ],
-        "outstanding": "Permissioned mixed folder/archive and malformed resource examples; explicit omission reports and network-denied behavior."
+        "outstanding": "Repeat offline intake, refresh and visual checks with the bundled Mac app and record independent qualification evidence."
       }
     },
     {

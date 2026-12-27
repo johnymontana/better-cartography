@@ -46,4 +46,55 @@ struct LocalIntakeTests {
         undo.redo()
         #expect(doc.engine.listLayers().map(\.id) == [id])
     }
+
+    @Test func kmlReviewAndRefreshKeepThePreviousVersion() async throws {
+        let directory = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/intake").standardized
+        let doc = MapDocument()
+        defer { doc.close() }
+        let undo = try #require(doc.undoManager)
+        undo.groupsByEvent = false
+        let first = LocalIntakeModel(document: doc, path: directory.appending(path: "trails.kmz"))
+        await first.inspect().value
+        let report = try #require(first.report)
+        #expect(report.layers.count == 4)
+        let point = try #require(report.kml?.first)
+        #expect(point.title == "Alpine › 森林 › Nord › Points")
+        #expect(point.ignoredAssets == 1)
+        #expect(point.style.point == "#cc6633")
+        #expect(point.style.diameterPt == 9)
+        #expect(report.layers[0].warnings.contains { $0.contains("Network links") })
+        for i in first.drafts.indices {
+            first.drafts[i].include = true
+            first.drafts[i].accepted = true
+        }
+        undo.beginUndoGrouping()
+        await first.add()?.value
+        undo.endUndoGrouping()
+        #expect(first.message == nil)
+        let group = try #require(doc.state.selectedLayerID)
+        #expect(doc.engine.listLayers().map(\.name).contains("Nord"))
+
+        let next = LocalIntakeModel(document: doc, path: directory.appending(path: "trails-update.kml"))
+        await next.inspect().value
+        next.refreshGroup = group
+        let prior = try #require(next.prior)
+        #expect(prior.layers.count == 4)
+        #expect(prior.target.digest == report.digest)
+        let updated = try #require(next.report?.layers.first)
+        #expect(updated.fields.map(\.name).contains("data_access"))
+        next.drafts[0].accepted = true
+        undo.beginUndoGrouping()
+        await next.add()?.value
+        undo.endUndoGrouping()
+        #expect(next.message == nil)
+        #expect(doc.state.selectedLayerID == group)
+        #expect(undo.undoActionName == "Refresh KML")
+        let batch = prior.target.batch
+        #expect(doc.engine.listLayers().first { $0.id == batch }?.visible == false)
+        undo.undo()
+        #expect(doc.engine.listLayers().first { $0.id == batch }?.visible == true)
+        undo.redo()
+        #expect(doc.engine.listLayers().first { $0.id == batch }?.visible == false)
+    }
 }

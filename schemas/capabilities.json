@@ -11956,6 +11956,49 @@
       }
     },
     {
+      "id": "data.kml.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "List current KML and KMZ import groups, prior digest, selected fields, folder paths, style mapping and recorded losses. Use the returned target for an explicit refresh.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "intake.schema.json#/$defs/KmlBatch"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#436",
+      "tests": [
+        "kml_layers_through_registry",
+        "refresh_preserves_prior_kml_groups_and_checks_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.kml_imports"
+        ],
+        "ffi": [
+          "Engine.kml_imports"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeModel.inspect"
+        ]
+      }
+    },
+    {
       "id": "data.layer.describe",
       "version": 1,
       "domain": "data",
@@ -12013,7 +12056,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Inspect a bounded local vector, table, shapefile ZIP or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
+      "summary": "Inspect a bounded local vector, table, shapefile ZIP, KML, KMZ or GeoTIFF in isolation. KML descriptions remain text and links and icons are disabled. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
       "arguments": [
         {
           "name": "path",
@@ -12039,6 +12082,7 @@
       "owner": "#433",
       "tests": [
         "local_selection_through_registry",
+        "kml_layers_through_registry",
         "local_import_checks_sources_and_cancellation",
         "path_arguments_refuse_remote_locations"
       ],
@@ -12065,7 +12109,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands.",
+      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands. For KML refresh, archive the previous version as a hidden group and insert a new reviewed version.",
       "arguments": [
         {
           "name": "path",
@@ -12080,7 +12124,7 @@
           "schema": "intake.schema.json#/$defs/LocalSelection",
           "unit": "none",
           "required": true,
-          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement."
+          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement. Keep kml_id and kml_key as text for KML. To refresh, set selection.refresh to the exact target from data.kml.list after reviewing the new hierarchy and schema."
         }
       ],
       "result": {
@@ -12100,6 +12144,7 @@
       "owner": "#433",
       "tests": [
         "local_selection_through_registry",
+        "kml_layers_through_registry",
         "local_import_checks_sources_and_cancellation",
         "path_arguments_refuse_remote_locations"
       ],

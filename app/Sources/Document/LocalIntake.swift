@@ -8,6 +8,7 @@ struct LocalInspection: Decodable {
     let digest: String
     let bytes: UInt64
     let layers: [Layer]
+    let kml: [KMLMapping]?
 
     struct Field: Decodable {
         let name, sourceType: String
@@ -70,6 +71,9 @@ final class LocalIntakeModel {
     @ObservationIgnored weak var host: NSViewController?
     var message: String?
     private(set) var report: LocalInspection?
+    private(set) var imports: [KMLImport] = []
+    var refreshGroup = ""
+    var prior: KMLImport? { imports.first { $0.target.group == refreshGroup } }
     var drafts: [LocalSelectionDraft] = []
 
     init(document: MapDocument, path: URL) {
@@ -83,11 +87,19 @@ final class LocalIntakeModel {
         message = nil
         report = nil
         drafts = []
-        let job = document.engine.localInspector(path: path.path)
+        imports = []
+        refreshGroup = ""
+        let engine = document.engine
+        let job = engine.localInspector(path: path.path)
+        let isKML = ["kml", "kmz"].contains(path.pathExtension.lowercased())
         return request.start(cancelPreparation: { job.cancel() }, prepare: {
-            try job.inspect()
-        }, apply: { [self] text in
-            let read = try CatalogJSON.decode(LocalInspection.self, from: text)
+            let text = try job.inspect()
+            let saved: String
+            if isKML { saved = try engine.kmlImports() } else { saved = "[]" }
+            return (text, saved)
+        }, apply: { [self] payload in
+            let read = try CatalogJSON.decode(LocalInspection.self, from: payload.0)
+            imports = try CatalogJSON.decode([KMLImport].self, from: payload.1)
             drafts = read.layers.map(LocalSelectionDraft.init(layer:))
             report = read
         }, failure: { [self] error in message = tableErrorMessage(error) })
@@ -98,9 +110,10 @@ final class LocalIntakeModel {
             let version: Int
             let digest: String
             let layers: [LocalSelectionDraft.Choice]
+            let refresh: KMLTarget?
         }
         let layers = zip(report.layers, drafts).compactMap { $1.choice(for: $0) }
-        return try CatalogJSON.encodeText(Selection(version: report.version, digest: report.digest, layers: layers))
+        return try CatalogJSON.encodeText(Selection(version: report.version, digest: report.digest, layers: layers, refresh: prior?.target))
     }
 
     @discardableResult
@@ -113,7 +126,8 @@ final class LocalIntakeModel {
                 try job.prepare()
             }, apply: { [self] _ in
                 var id: String?
-                let changed = document.performScopedEngineEdit("Import Local Data", changesSchema: true,
+                let title = prior == nil ? "Import Local Data" : "Refresh KML"
+                let changed = document.performScopedEngineEdit(title, changesSchema: true,
                     expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
                         id = try engine.publishLocalNative(admission: admission, job: job)
                         return true
@@ -133,6 +147,7 @@ final class LocalIntakeModel {
 private struct IntakeLayerView: View {
     let layer: LocalInspection.Layer
     @Binding var draft: LocalSelectionDraft
+    let mapping: KMLMapping?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -145,6 +160,7 @@ private struct IntakeLayerView: View {
             }
             if let reason = layer.blocked { Text(reason).foregroundStyle(.red) }
             if draft.include {
+                if let mapping { KMLDetails(mapping: mapping) }
                 ForEach(layer.bands.indices, id: \.self) { i in Text(layer.bands[i]) }
                 if layer.geometry == nil { coordinates }
                 if layer.crs == nil, layer.geometry != nil || !draft.x.isEmpty {
@@ -179,7 +195,8 @@ private struct IntakeLayerView: View {
                         Text("Real").tag("real")
                         Text("Boolean").tag("boolean")
                     }.labelsHidden().frame(width: 146)
-                        .disabled(field.suggested == nil || field.name.lowercased() == "geom")
+                        .disabled(field.suggested == nil || field.name.lowercased() == "geom"
+                                  || (mapping != nil && ["kml_key", "kml_id"].contains(field.name)))
                 }
             }
         }
@@ -211,9 +228,10 @@ private struct LocalIntakeView: View {
                 Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
                 ScrollView {
                     LazyVStack(alignment: .leading) {
+                        if report.kml != nil { KMLRefreshPicker(model: model, report: report) }
                         ForEach(report.layers.indices, id: \.self) { i in
                             Divider()
-                            IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i])
+                            IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i], mapping: report.kml?[i])
                         }
                     }.disabled(model.request.isLoading).padding(.horizontal, 4)
                 }
@@ -234,7 +252,7 @@ private struct LocalIntakeView: View {
                     model.request.cancel()
                     model.host?.dismiss(nil)
                 }.keyboardShortcut(.cancelAction)
-                Button("Import") { model.add() }.keyboardShortcut(.defaultAction)
+                Button(model.prior == nil ? "Import" : "Refresh KML") { model.add() }.keyboardShortcut(.defaultAction)
                     .disabled(model.request.isLoading || !model.drafts.contains(where: \.include))
             }
         }.padding(20).frame(width: 620, height: 590)
@@ -245,12 +263,16 @@ private struct LocalIntakeView: View {
 
 extension MapDocument {
     @IBAction func inspectLocalData(_ sender: Any?) {
-        guard let presenter = windowForSheet?.contentViewController else { return }
         let panel = NSOpenPanel()
         panel.title = "Inspect and Import Local Data"
-        panel.message = "Choose a GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, Parquet or GeoTIFF."
+        panel.message = "Choose a GeoPackage, GeoJSON, KML, KMZ, shapefile, shapefile ZIP, CSV, TSV, Parquet or GeoTIFF."
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let file = panel.url else { return }
+        inspectLocalFile(file)
+    }
+
+    func inspectLocalFile(_ file: URL) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
         let model = LocalIntakeModel(document: self, path: file)
         let sheet = NSHostingController(rootView: LocalIntakeView(model: model))
         sheet.sizingOptions = .preferredContentSize

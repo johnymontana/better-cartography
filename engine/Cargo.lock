@@ -631,6 +631,7 @@ dependencies = [
  "pkg-config",
  "png",
  "quick-xml",
+ "roxmltree 0.20.0",
  "ruzstd",
  "schemars",
  "serde",

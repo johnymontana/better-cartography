@@ -26,3 +26,7 @@ COPY (
 ```
 
 Check expected data and diagnostics with [the version 1 intake matrix](../../docs/local-intake.md).
+
+## Alpine KML and KMZ
+
+The separately authored synthetic Alpine examples use the same CC0 dedication. `trails.kml` includes an ID shared across point and line families, a multipart line, a polygon with a hole, a second point without an ID, Unicode text and inert references to the reserved domain example.invalid. `trails.kmz` stores that same file as `doc.kml` alongside a synthetic one-pixel image at `icons/symbol.png`. No downloaded assets are required. `trails-update.kml` retains a placemark ID but changes the folder hierarchy, position and field names. See the [offline verification steps](../../docs/local-intake.md#refresh-and-verify).

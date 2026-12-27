@@ -187,6 +187,18 @@ impl Snapshot {
         };
         let ext = extension(path);
         match ext.as_str() {
+            "kml" | "kmz" => {
+                let limit = if ext == "kml" { 8 << 20 } else { 16 << 20 };
+                b.copy(
+                    path.file_name()
+                        .and_then(|s| s.to_str())
+                        .ok_or_else(|| invalid("Missing KML filename"))?,
+                    regular(path, limit)?,
+                )?;
+                if b.bytes > limit {
+                    return Err(invalid("KML or KMZ grew beyond its import limit"));
+                }
+            }
             "zip" => b.archive(path)?,
             "shp" => b.adjacent(path, SHAPE)?,
             "tif" | "tiff" => b.adjacent(path, TIFF)?,

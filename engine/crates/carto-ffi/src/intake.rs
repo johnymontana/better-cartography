@@ -42,6 +42,11 @@ impl LocalIntakeJob {
 
 #[uniffi::export]
 impl Engine {
+    pub fn kml_imports(&self) -> Result<String, EngineError> {
+        let batches = self.with(|s| Ok(s.kml_imports()))?;
+        serde_json::to_string(&batches).map_err(failed)
+    }
+
     pub fn local_inspector(&self, path: String) -> Arc<LocalIntakeJob> {
         Arc::new(LocalIntakeJob {
             stop: LocalStop::default(),

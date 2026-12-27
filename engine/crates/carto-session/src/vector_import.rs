@@ -41,6 +41,7 @@ pub struct VectorImportSnapshot {
 /// A complete candidate database and model edit. Every connection retains its
 /// staging directory. Discarding this value publishes neither tables nor layers.
 pub struct PreparedVectorImport {
+    kml_refresh: Option<carto_data::local::KmlRefresh>,
     basis: VectorImportSnapshot,
     database: Database,
     linked: Database,
@@ -96,7 +97,18 @@ impl VectorImportSnapshot {
                 layers.push(layer);
             }
             let imported = first.ok_or_else(|| SessionError::Other("No layers selected".into()))?;
-            let layer = if layers.len() == 1 {
+            let layer = if let Some(plan) = selection
+                && plan.file.report.kml.is_some()
+            {
+                plan.assemble_kml(
+                    self.source
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    layers,
+                )?
+            } else if layers.len() == 1 {
                 layers.remove(0)
             } else {
                 Layer::group(
@@ -109,6 +121,7 @@ impl VectorImportSnapshot {
             };
             let linked = database.try_clone()?;
             Ok(PreparedVectorImport {
+                kml_refresh: selection.and_then(|p| p.selection.refresh.clone()),
                 basis: self,
                 database,
                 linked,
@@ -446,7 +459,13 @@ impl Session {
             drop(prepared);
             return Err(crate::prepared_data::preparation_failure(SessionError::Other("Document or relevant data/view changed while preparing the vector import; prepare again".into()),&path));
         }
+        let refresh = prepared
+            .kml_refresh
+            .as_ref()
+            .map(|target| self.kml_refresh_target(target))
+            .transpose()?;
         let PreparedVectorImport {
+            kml_refresh: _,
             basis: _,
             database,
             linked,
@@ -470,6 +489,14 @@ impl Session {
             job,
             |history, project| {
                 history.execute(project, Box::new(AddLayer { layer, index: None }))?;
+                if let Some((group, batch)) = refresh {
+                    use carto_core::command::{MoveLayer, SetLayerVisibility};
+                    history.execute(project, Box::new(MoveLayer::new(id, Some(group), 0)))?;
+                    if project.layer(batch).is_some_and(|layer| layer.visible) {
+                        history
+                            .execute(project, Box::new(SetLayerVisibility::new(batch, false)))?;
+                    }
+                }
                 if let Some(view) = view {
                     history.execute(project, Box::new(SetView::new(view)))?;
                 }
@@ -508,7 +535,7 @@ impl Session {
         self.terrain_model_changed();
         self.scene.invalidate();
         tracing::info!(table=%id,rows=imported.rows,"imported vector layer");
-        self.layer_summary(id)
+        self.layer_summary(refresh.map_or(id, |(group, _)| group))
     }
 }
 

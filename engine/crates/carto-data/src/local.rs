@@ -1,5 +1,7 @@
 //! Version 1 of the file intake matrix (#433). The digest binds the entire
 //! reviewed input, including sidecars. Never accept a caller's schema or SQL.
+mod kml;
+pub use kml::{KmlBatch, KmlInfo, KmlRefresh, KmlSaved};
 mod parquet;
 mod snapshot;
 mod vector;
@@ -28,6 +30,9 @@ fn check(stop: &AtomicBool) -> Result<()> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalReport {
+    /// Per-layer folder and rendering choices, aligned with layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kml: Option<Vec<KmlInfo>>,
     pub version: u32,
     pub digest: String,
     pub bytes: u64,
@@ -82,6 +87,9 @@ impl FieldPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalSelection {
+    /// Reinspect a KML/KMZ snapshot as a new version of this group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<KmlRefresh>,
     pub version: u32,
     pub digest: String,
     pub layers: Vec<LocalChoice>,
@@ -109,6 +117,7 @@ pub struct FieldChoice {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct IntakeSchemas {
+    imports: Vec<KmlBatch>,
     report: LocalReport,
     selection: LocalSelection,
 }
@@ -124,6 +133,7 @@ pub fn schema_file_contents() -> String {
 
 #[derive(Debug)]
 enum Source {
+    Kml(kml::Table),
     Vector(PathBuf, usize),
     Raster(Box<RasterInfo>),
     Parquet(PathBuf, Option<String>),
@@ -144,6 +154,7 @@ impl LocalFile {
             check(stop)?;
             let file = snapshot.root.path().join(name);
             let entries = match extension(&file).as_str() {
+                "kml" | "kmz" => kml::inspect(&file, stop)?,
                 "tif" | "tiff" => vec![vector::raster(&file)?],
                 "parquet" | "geoparquet" => parquet::inspect(&file)?,
                 _ => vector::inspect(&file, stop)?,
@@ -166,7 +177,15 @@ impl LocalFile {
         if layers.is_empty() {
             return Err(invalid("No supported layers in the dataset"));
         }
+        let kml = sources
+            .iter()
+            .map(|source| match source {
+                Source::Kml(table) => Some(table.info.clone()),
+                _ => None,
+            })
+            .collect();
         let report = LocalReport {
+            kml,
             version: 1,
             digest: snapshot.digest.clone(),
             bytes: snapshot.bytes,
@@ -180,6 +199,11 @@ impl LocalFile {
     }
 
     pub fn verify(&self, selection: &LocalSelection) -> Result<()> {
+        if selection.refresh.is_some() && self.report.kml.is_none() {
+            return Err(invalid(
+                "A KML refresh requires an inspected KML or KMZ file",
+            ));
+        }
         if selection.version != 1 || selection.digest != self.report.digest {
             return Err(invalid(
                 "The dataset or intake policy changed. Inspect it again",
@@ -199,6 +223,19 @@ impl LocalFile {
             }
             if !layer.warnings.is_empty() && !choice.accept_warnings {
                 return Err(invalid("Review and acknowledge the layer warnings"));
+            }
+            if self.report.kml.is_some() {
+                for required in ["kml_id", "kml_key"] {
+                    if !choice
+                        .fields
+                        .iter()
+                        .any(|f| f.name == required && f.policy == FieldPolicy::Text)
+                    {
+                        return Err(invalid(
+                            "Keep kml_id and kml_key as Text to preserve source identities",
+                        ));
+                    }
+                }
             }
             let columns = choice.columns(layer)?;
             if !layer.bands.is_empty() {
@@ -241,6 +278,7 @@ impl LocalFile {
         stop: &AtomicBool,
     ) -> Result<ImportSummary> {
         self.verify(&LocalSelection {
+            refresh: None,
             version: 1,
             digest: self.report.digest.clone(),
             layers: vec![choice.clone()],
@@ -248,6 +286,7 @@ impl LocalFile {
         let layer = self.layer(choice)?;
         check(stop)?;
         match &self.sources[choice.index as usize] {
+            Source::Kml(data) => data.load(db, table, layer, choice, stop)?,
             Source::Vector(path, index) => {
                 vector::load(db, table, path, *index, layer, choice, stop)?
             }
