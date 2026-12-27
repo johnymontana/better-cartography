@@ -90,8 +90,42 @@ pub struct LocalSnapshot {
     pub features: Vec<Feature>,
 }
 
+/// Input is the per-table authority string from the document, never an
+/// arbitrary user-supplied GDAL path.
+pub fn units(crs: &str) -> (String, Option<f64>) {
+    if let Some(sr) = crs
+        .strip_prefix("EPSG:")
+        .and_then(|s| s.parse().ok())
+        .and_then(|code| gdal::spatial_ref::SpatialRef::from_epsg(code).ok())
+    {
+        if sr.is_projected() {
+            let factor = sr.linear_units();
+            if factor.is_finite()
+                && factor > 0.
+                && let Some(name) = sr.linear_units_name()
+            {
+                return (name, Some(factor));
+            }
+        } else if sr.is_geographic() {
+            return (
+                sr.angular_units_name()
+                    .unwrap_or_else(|| "angular units".into()),
+                None,
+            );
+        }
+    }
+    ("source units".into(), None)
+}
+
+pub struct LocalContext<'a> {
+    pub seed: &'a str,
+    pub metres_per_unit: Option<f64>,
+    pub resolution: Option<&'a Difference>,
+}
+
 #[derive(Clone)]
 pub struct LocalGeneration {
+    pub adjustment: Option<AdjustmentResult>,
     pub input_digest: String,
     pub output: ExtractSnapshot,
     pub family: String,
@@ -216,7 +250,7 @@ impl ExtractInput {
         db: Database,
         table: String,
         edit: &Edit,
-        seed: &str,
+        context: LocalContext<'_>,
         control: &TerrainReadControl,
     ) -> Result<PreparedDerivedVector<LocalGeneration>> {
         if !table.strip_prefix(GENERATION_PREFIX).is_some_and(|suffix| {
@@ -236,6 +270,8 @@ impl ExtractInput {
         let source = self.plan(&db, !fork)?.qualified;
         let target = quote_ident(&table);
         let geom = quote_ident(&self.geometry);
+        let seed = context.seed;
+        let mut adjustment = None;
         let mut before = vec![];
         let mut changed = vec![];
         if fork {
@@ -265,9 +301,24 @@ impl ExtractInput {
                     .map_err(|e| e.to_string())?;
                 decode(&bytes).map_err(|e| e.to_string())
             };
-            let delta = edit
-                .plan(&input.features, |i| fresh(seed, &i.to_string()), union)
-                .map_err(invalid)?;
+            let delta = match edit {
+                Edit::Adjust { change } => {
+                    let (delta, report) = change
+                        .plan(&input.features, context.metres_per_unit)
+                        .map_err(invalid)?;
+                    adjustment = Some(report);
+                    delta
+                }
+                Edit::Resolve { key, choice } => context
+                    .resolution
+                    .filter(|d| d.key == *key)
+                    .ok_or_else(|| invalid("Choose a current source difference."))?
+                    .resolve(choice, &input.features, fresh(seed, "incoming"))
+                    .map_err(invalid)?,
+                _ => edit
+                    .plan(&input.features, |i| fresh(seed, &i.to_string()), union)
+                    .map_err(invalid)?,
+            };
             before = delta.before;
             db.conn()
                 .execute_batch(&format!("CREATE TABLE {target} AS SELECT * FROM {source}"))?;
@@ -280,7 +331,7 @@ impl ExtractInput {
             for feature in &delta.after {
                 if let Some(sample) = input.features.first()
                     && feature.geometry.family() != sample.geometry.family()
-                    && matches!(edit, Edit::Create { .. })
+                    && matches!(edit, Edit::Create { .. } | Edit::Resolve { .. })
                 {
                     return Err(invalid(
                         "Create a feature of the same geometry family as the layer.",
@@ -372,6 +423,22 @@ impl ExtractInput {
                 }
             }
         }
+        // Both coverage checks include all polygons. Requiring the exact
+        // same union also prevents introducing gaps or changing the outside
+        // perimeter. Bound the entire coverage before requesting this work.
+        if matches!(edit, Edit::Adjust {change} if change.neighbor.is_some()) {
+            let sql=format!("WITH original AS (SELECT system.main.list({geom}) AS geoms FROM {source}),
+                changed AS (SELECT system.main.list({geom}) AS geoms FROM {target})
+                SELECT system.main.ST_CoverageInvalidEdges(o.geoms,0.0) IS NULL
+                    AND system.main.ST_CoverageInvalidEdges(n.geoms,0.0) IS NULL
+                    AND system.main.ST_Equals(system.main.ST_CoverageUnion(o.geoms),system.main.ST_CoverageUnion(n.geoms))
+                FROM original o,changed n");
+            if !db.conn().query_row(&sql, [], |r| r.get::<_, bool>(0))? {
+                return Err(invalid(
+                    "A shared edit needs a valid, fully noded coverage before and after, with identical extent and no new gaps or overlaps.",
+                ));
+            }
+        }
         let features_first = features.first().cloned();
         let after = features
             .into_iter()
@@ -392,6 +459,7 @@ impl ExtractInput {
             .filter_map(|f| input.snapshot.features.get(&f.id).map(|s| s.id))
             .collect();
         let descriptor = LocalGeneration {
+            adjustment,
             input_digest: input.snapshot.fingerprint,
             output,
             before,

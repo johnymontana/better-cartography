@@ -35,6 +35,19 @@ struct GeographicEditInspectorTests {
         let first = try #require(model.inspection?.features.first)
         #expect(first.sources == ["a"])
         #expect(model.draft.id == first.id)
+        #expect(model.draft.action == .adjust)
+        let path = try #require(model.inspection?.surface?.paths.first)
+        let location = try #require(path.points.first)
+        let start = CGPoint(x: location[0], y: location[1])
+        let beforeDrag = document.engine.revision()
+        model.draft.drag = (start, CGPoint(x: start.x + 10, y: start.y))
+        await model.preview()?.value
+        #expect(model.adjustment?.affected == [first.id])
+        #expect(document.engine.revision() == beforeDrag)
+        model.discard()
+        #expect(model.adjustment == nil)
+        #expect(!model.apply())
+        model.draft.drag = nil
         model.draft.x = "3"
         model.draft.y = "4"
         await model.preview()?.value
@@ -50,6 +63,32 @@ struct GeographicEditInspectorTests {
         await model.load()?.value
         #expect(model.inspection?.features.first?.id == first.id)
         #expect(try String(contentsOf: input, encoding: .utf8) == source)
+    }
+
+    @Test func adjustmentAndResolutionAreStructuredRequests() throws {
+        var draft = GeographicDraft()
+        draft.action = .adjust
+        draft.id = "west"
+        draft.neighbor = "east"
+        draft.snap = "both"
+        draft.snapUnit = "ground_metres"
+        draft.target = "north"
+        draft.tolerance = "0.25"
+        draft.vertex = 3
+        draft.x = "10"
+        draft.y = "4"
+        let request = try draft.payload(revision: 12, fork: false)
+        #expect(request.contains(#""kind":"coordinate""#))
+        #expect(request.contains(#""neighbor":"east""#))
+        #expect(request.contains(#""targets":["north"]"#))
+        #expect(request.contains(#""unit":"ground_metres""#))
+        #expect(request.contains(#""tolerance":0.25"#))
+        draft.action = .resolve
+        draft.sourceKey = "west"
+        draft.choice = "use_incoming"
+        let decision = try draft.payload(revision: 12, fork: false)
+        #expect(decision.contains(#""choice":"use_incoming""#))
+        #expect(!decision.contains("neighbor"))
     }
 
     @Test func aDraftPreservesLiteralAttributeNamesAndExplicitNulls() throws {

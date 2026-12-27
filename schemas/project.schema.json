@@ -2720,6 +2720,13 @@
             "family": {
               "type": "string"
             },
+            "decisions": {
+              "description": "Per-source-key digest of the last incoming value explicitly reviewed.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
             "operation": {
               "type": "string",
               "const": "editable_v1"

@@ -68,6 +68,44 @@
         {
           "type": "object",
           "properties": {
+            "change": {
+              "$ref": "#/$defs/Adjustment"
+            },
+            "action": {
+              "type": "string",
+              "const": "adjust"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "change"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "choice": {
+              "$ref": "#/$defs/Resolution"
+            },
+            "action": {
+              "type": "string",
+              "const": "resolve"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "key",
+            "choice"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "geometry": {
               "$ref": "#/$defs/Geometry"
             },
@@ -386,6 +424,196 @@
         }
       ]
     },
+    "Adjustment": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/Origin"
+        },
+        "mode": {
+          "$ref": "#/$defs/MoveKind"
+        },
+        "snap": {
+          "$ref": "#/$defs/Snap"
+        },
+        "neighbor": {
+          "description": "Require an exact interior seam with this one adjacent polygon.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "mode",
+        "snap"
+      ]
+    },
+    "Origin": {
+      "oneOf": [
+        {
+          "description": "Logical points of the fitted surface returned by data.editable.get.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "start": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "kind": {
+              "type": "string",
+              "const": "screen"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "start",
+            "end"
+          ]
+        },
+        {
+          "description": "Move this vertex, the segment starting there, or the complete feature\nwith the selected vertex as the handle, to a source XY coordinate.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "at": {
+              "$ref": "#/$defs/Vertex"
+            },
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "kind": {
+              "type": "string",
+              "const": "coordinate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "at",
+            "position"
+          ]
+        }
+      ]
+    },
+    "Vertex": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ring": {
+          "description": "Zero for a line or the exterior. Interior rings start at one.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "A closing coordinate is an alias of index zero, never independently editable.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "ring",
+        "index"
+      ]
+    },
+    "MoveKind": {
+      "type": "string",
+      "enum": [
+        "vertex",
+        "segment",
+        "feature"
+      ]
+    },
+    "Snap": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/SnapMode"
+        },
+        "unit": {
+          "$ref": "#/$defs/SnapUnit"
+        },
+        "tolerance": {
+          "type": "number",
+          "format": "double"
+        },
+        "targets": {
+          "description": "Other feature UUIDs in this editable layer. Empty means all other\nfeatures. Neither the source nor a shared peer can be a snap target.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "unit",
+        "tolerance",
+        "targets"
+      ]
+    },
+    "SnapMode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "vertex",
+        "segment",
+        "both"
+      ]
+    },
+    "SnapUnit": {
+      "type": "string",
+      "enum": [
+        "screen_points",
+        "ground_metres"
+      ]
+    },
+    "Resolution": {
+      "type": "string",
+      "enum": [
+        "keep_local",
+        "use_incoming"
+      ]
+    },
     "Geometry": {
       "oneOf": [
         {
@@ -555,34 +783,6 @@
         }
       ]
     },
-    "Vertex": {
-      "type": "object",
-      "properties": {
-        "part": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "ring": {
-          "description": "Zero for a line or the exterior. Interior rings start at one.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "index": {
-          "description": "A closing coordinate is an alias of index zero, never independently editable.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "part",
-        "ring",
-        "index"
-      ]
-    },
     "EditInspection": {
       "type": "object",
       "properties": {
@@ -613,6 +813,32 @@
         },
         "family": {
           "type": "string"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Surface"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canvas_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "type": "string"
+        },
+        "metres_per_unit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "render_ids": {
           "type": "object",
@@ -653,6 +879,7 @@
         "key_column",
         "columns",
         "family",
+        "units",
         "render_ids",
         "base_snapshot",
         "features",
@@ -674,6 +901,104 @@
       "required": [
         "name",
         "data_type"
+      ]
+    },
+    "Surface": {
+      "type": "object",
+      "properties": {
+        "width_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "height_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "bounds": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Path"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width_pt",
+        "height_pt",
+        "bounds",
+        "paths"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "Path": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "part": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ring": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "part",
+        "ring",
+        "points",
+        "closed"
       ]
     },
     "Feature": {
@@ -830,6 +1155,26 @@
           "format": "uint",
           "minimum": 0
         },
+        "adjustment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdjustmentResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Difference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "warnings": {
           "type": "array",
           "items": {
@@ -882,6 +1227,92 @@
       "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
       "type": "string",
       "format": "uuid"
+    },
+    "AdjustmentResult": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Hit"
+        },
+        "requested": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "snapped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "overlay": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Path"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "requested",
+        "position",
+        "affected",
+        "overlay"
+      ]
+    },
+    "Hit": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/Vertex"
+        },
+        "segment": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "segment",
+        "position"
+      ]
     },
     "EditResult": {
       "type": "object",

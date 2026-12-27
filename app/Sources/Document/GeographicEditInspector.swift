@@ -4,7 +4,7 @@ import CartoEngine
 import SwiftUI
 
 enum GeographicAction: String, CaseIterable, Identifiable {
-    case create, delete, split, merge
+    case adjust, create, delete, split, merge, resolve
     case attributes = "set_attributes"
     case move = "move_vertex"
     case insert = "add_vertex"
@@ -15,7 +15,7 @@ enum GeographicAction: String, CaseIterable, Identifiable {
     case removePart = "remove_part"
 
     var id: String { rawValue }
-    var title: String { rawValue.replacingOccurrences(of: "_", with: " ").capitalized }
+    var title: String { self == .adjust ? "Move with canvas or coordinates" : rawValue.replacingOccurrences(of: "_", with: " ").capitalized }
 }
 
 struct GeographicDraft {
@@ -24,6 +24,19 @@ struct GeographicDraft {
     var action: GeographicAction = .move { didSet { if action != oldValue { clearFields() } } }
     var id = "" { didSet { if id != oldValue { clearFields() } } }
     var secondID = "" { didSet { if secondID != oldValue { clearFields() } } }
+    var mode = "vertex" { didSet { drag = nil; neighbor = "" } }
+    var snap = "off" {
+        didSet {
+            if snap == "off" { target = ""; tolerance = "8"; snapUnit = "screen_points" }
+        }
+    }
+    var snapUnit = "screen_points"
+    var tolerance = "8"
+    var target = ""
+    var neighbor = ""
+    var drag: (start: CGPoint, end: CGPoint)?
+    var sourceKey = ""
+    var choice = "keep_local"
     var part = 0
     var ring = 0
     var vertex = 0
@@ -35,6 +48,9 @@ struct GeographicDraft {
     var nulls: Set<String> = []
 
     private mutating func clearFields() {
+        drag = nil
+        target = ""
+        neighbor = ""
         values.removeAll()
         nulls.removeAll()
     }
@@ -63,6 +79,27 @@ struct GeographicDraft {
             edit = ["action": "fork", "name": name, "key_column": key]
         } else {
             switch action {
+            case .resolve:
+                edit = ["action": "resolve", "key": sourceKey, "choice": choice]
+            case .adjust:
+                var origin: [String: Any] = ["id": id]
+                if let drag {
+                    origin["kind"] = "screen"
+                    origin["start"] = [drag.start.x, drag.start.y]
+                    origin["end"] = [drag.end.x, drag.end.y]
+                } else {
+                    origin["kind"] = "coordinate"
+                    origin["at"] = at
+                    origin["position"] = try position()
+                }
+                guard let distance = Double(tolerance), distance.isFinite else {
+                    throw EngineError.Failed(message: "Enter a finite snapping tolerance.")
+                }
+                let options: [String: Any] = ["mode": snap, "unit": snapUnit, "tolerance": distance,
+                                               "targets": target.isEmpty ? [] : [target]]
+                var change: [String: Any] = ["origin": origin, "mode": mode, "snap": options]
+                if !neighbor.isEmpty { change["neighbor"] = neighbor }
+                edit = ["action": "adjust", "change": change]
             case .create, .addPart:
                 let points: Any = shape == "Point" ? try position() : try path()
                 edit["geometry"] = ["type": shape, "coordinates": points]
@@ -94,6 +131,10 @@ struct GeographicInspection: Decodable, Sendable {
         let key, state: String
         let localIds: [String]
     }
+    let surface: GeographicSurface?
+    let canvasError: String?
+    let units: String
+    let metresPerUnit: Double?
     let family: String
     let features: [Feature]
     let differences: [Conflict]
@@ -111,6 +152,7 @@ final class GeographicEditModel {
     private(set) var fields: [String] = []
     private(set) var crs = ""
     private(set) var inspection: GeographicInspection?
+    private(set) var adjustment: GeographicAdjustment?
     private(set) var review: String?
     private(set) var details: String?
     private(set) var previewSummary = ""
@@ -132,6 +174,7 @@ final class GeographicEditModel {
         job?.cancel()
         job = nil
         review = nil
+        adjustment = nil
     }
 
     private func check() throws {
@@ -177,7 +220,9 @@ final class GeographicEditModel {
                 initial.id = info.features.first?.id ?? ""
                 initial.secondID = info.features.dropFirst().first?.id ?? ""
                 initial.shape = info.family == "point" ? "Point" : (info.family == "line" ? "LineString" : "Polygon")
+                initial.sourceKey = info.differences.first?.key ?? ""
                 if info.features.isEmpty { initial.action = .create }
+                else if info.surface != nil { initial.action = .adjust }
             }
             fields = value.1.filter { !["bc_feature_id", "bc_parents", "bc_sources", "rowid"].contains($0) }
             crs = value.0
@@ -200,6 +245,7 @@ final class GeographicEditModel {
                     try check()
                     struct Preview: Decodable {
                         let rows: Int
+                        let adjustment: GeographicAdjustment?
                         let warnings: [String]
                         let before, after: [GeographicInspection.Feature]
                     }
@@ -207,6 +253,7 @@ final class GeographicEditModel {
                     previewSummary = isFork
                         ? "\(result.rows) features will be copied into \(draft.name)."
                         : "\(draft.action.title) • \(result.before.count) affected before, \(result.after.count) after • \(result.rows) total"
+                    adjustment = result.adjustment
                     warnings = result.warnings
                     review = try Self.pretty(text)
                 }, failure: { [self] error in
@@ -243,15 +290,18 @@ struct GeographicEditInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Geographic Features").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("\(model.name) • \(model.crs) • Source X and Y").font(.headline)
+            Text("Geographic edit mode").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("\(model.name) • \(model.crs) • Source X and Y (\(model.inspection?.units ?? "source units"))").font(.headline)
+            Text("Local geographic data only. Page artwork and symbol offsets use separate tools.").foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let info = model.inspection {
                         Text("Editable local copy • \(info.family) • \(info.features.count) features")
                         if let issue = info.incomingError { Text(issue).foregroundStyle(.orange) }
-                        ForEach(info.differences, id: \.key) { difference in
-                            Text("\(difference.key) • \(difference.state) • \(difference.localIds.count) local versions")
+                        if !info.differences.isEmpty {
+                            Button("Review source changes (\(info.differences.count))") {
+                                model.draft.action = .resolve
+                            }
                         }
                         if let text = model.details {
                             DisclosureGroup("Coordinates, attributes, lineage and source comparison") { report(text) }
@@ -270,6 +320,7 @@ struct GeographicEditInspector: View {
                     if let review = model.review {
                         Text("Review the change").font(.headline)
                         Text(model.previewSummary)
+                        if let result = model.adjustment { GeographicMoveSummary(result: result) }
                         ForEach(model.warnings, id: \.self) { Text($0) }
                         DisclosureGroup("Before and after values") { report(review) }
                     }
@@ -285,6 +336,7 @@ struct GeographicEditInspector: View {
                 } else {
                     Button("Preview") { model.preview() }.disabled(model.crs.isEmpty)
                 }
+                if model.review != nil { Button("Discard") { model.discard() } }
                 Button("Apply") { model.apply() }.disabled(model.review == nil)
                 Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
             }
@@ -311,16 +363,39 @@ struct GeographicEditInspector: View {
         return VStack(alignment: .leading, spacing: 9) {
             Form {
                 Picker("Command", selection: $model.draft.action) {
-                    ForEach(GeographicAction.allCases) { Text($0.title).tag($0) }
+                    ForEach(GeographicAction.allCases.filter { $0 != .resolve || !info.differences.isEmpty }) {
+                        Text($0.title).tag($0)
+                    }
                 }
-                if action != .create { features(action == .merge ? "First" : "Feature", id: $model.draft.id, in: info) }
+                if action != .create && action != .resolve { features(action == .merge ? "First" : "Feature", id: $model.draft.id, in: info) }
                 if action == .merge { features("Second", id: $model.draft.secondID, in: info) }
-                addresses(action)
+                if action == .resolve {
+                    Picker("Source key", selection: $model.draft.sourceKey) {
+                        ForEach(info.differences, id: \.key) { difference in
+                            Text("\(difference.key) • \(difference.state) • \(difference.localIds.count) local versions").tag(difference.key)
+                        }
+                    }
+                    Picker("Resolution", selection: $model.draft.choice) {
+                        Text("Keep local").tag("keep_local")
+                        Text("Use incoming").tag("use_incoming")
+                    }
+                    Text("Review the source comparison above, then Preview. Incoming changes may replace or remove the local feature.")
+                }
+                if action == .adjust { GeographicMoveControls(model: model, info: info) }
+                if model.draft.drag == nil { addresses(action) }
+                else { Button("Use coordinates instead") { model.draft.drag = nil } }
+            }
+            if action == .adjust {
+                if let surface = info.surface {
+                    GeographicEditCanvas(model: model, surface: surface)
+                } else if let issue = info.canvasError { Text(issue) }
             }
             if action == .create || action == .attributes || action == .merge {
                 GeographicAttributeFields(draft: $model.draft, names: model.fields, features: info.features)
             }
-            Text("Use zero-based indexes. Ring zero is the exterior. Editing a boundary here leaves neighbors unchanged.")
+            Text(action == .adjust && !model.draft.neighbor.isEmpty
+                ? "Both polygons must share an interior seam vertex with matching edges."
+                : "Use zero-based indexes. Ring zero is the exterior. Editing a boundary here leaves neighbors unchanged.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -328,16 +403,16 @@ struct GeographicEditInspector: View {
     @ViewBuilder
     private func addresses(_ action: GeographicAction) -> some View {
         let point = model.draft.shape == "Point"
-        if [.move, .insert, .remove, .removePart, .addRing, .removeRing].contains(action) {
+        if [.adjust, .move, .insert, .remove, .removePart, .addRing, .removeRing].contains(action) {
             TextField("Part", value: $model.draft.part, format: .number)
         }
-        if [.move, .insert, .remove, .removeRing].contains(action) {
+        if [.adjust, .move, .insert, .remove, .removeRing].contains(action) {
             TextField("Ring", value: $model.draft.ring, format: .number)
         }
-        if [.move, .insert, .remove, .split].contains(action) {
+        if [.adjust, .move, .insert, .remove, .split].contains(action) {
             TextField(action == .insert ? "After vertex" : "Vertex", value: $model.draft.vertex, format: .number)
         }
-        if action == .move || action == .insert || (action == .create || action == .addPart) && point {
+        if action == .adjust || action == .move || action == .insert || (action == .create || action == .addPart) && point {
             HStack {
                 TextField("X", text: $model.draft.x)
                 TextField("Y", text: $model.draft.y)
