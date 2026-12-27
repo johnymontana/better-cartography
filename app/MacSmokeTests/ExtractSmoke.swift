@@ -124,6 +124,13 @@ final class ExtractSmoke: XCTestCase {
         guard edit({ model.apply() }) else { return XCTFail(model.notice ?? "No extract added") }
         controller.showMap()
         let id = try XCTUnwrap(document.state.selectedLayerID)
+        func savedSource() throws -> DerivedVectorStatus {
+            let rows = try CatalogJSON.decode([DerivedVectorStatus].self, from: document.engine.derivedResults())
+            return try XCTUnwrap(rows.first { $0.layer == id })
+        }
+        let original = try savedSource()
+        XCTAssertFalse(original.stale)
+        XCTAssertFalse(original.snapshot.isEmpty)
         XCTAssertNotEqual(id, source)
         XCTAssertEqual(document.engine.listLayers().count, 2)
         XCTAssertEqual(undo.undoActionName, "Extract Vector")
@@ -141,14 +148,17 @@ final class ExtractSmoke: XCTestCase {
         try await open(id)
         let old = try XCTUnwrap(model.selected)
         XCTAssertTrue(old.stale)
-        XCTAssertEqual(old.snapshot, first.snapshot)
+        XCTAssertEqual(old.snapshot, original.snapshot)
         let rerun = try await preview("extract-rerun")
         XCTAssertEqual(rerun.changed, 2)
-        XCTAssertNotEqual(rerun.snapshot, old.snapshot)
+        XCTAssertNotEqual(rerun.snapshot, first.snapshot)
         guard edit({ model.apply() }) else { return XCTFail(model.notice ?? "Cannot replace") }
         controller.showMap()
         XCTAssertEqual(document.state.selectedLayerID, id)
         XCTAssertEqual(undo.undoActionName, "Replace Extract")
+        let updated = try savedSource()
+        XCTAssertFalse(updated.stale)
+        XCTAssertNotEqual(updated.snapshot, original.snapshot)
         undo.undo()
         try await open(id)
         let restored = try XCTUnwrap(model.selected)
