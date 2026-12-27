@@ -18,7 +18,7 @@ enum GeographicAction: String, CaseIterable, Identifiable {
     var title: String { self == .adjust ? "Move with canvas or coordinates" : rawValue.replacingOccurrences(of: "_", with: " ").capitalized }
 }
 
-struct GeographicDraft {
+struct GeographicDraft: Equatable {
     var name = "Editable copy"
     var key = ""
     var action: GeographicAction = .move { didSet { if action != oldValue { clearFields() } } }
@@ -158,7 +158,7 @@ final class GeographicEditModel {
     private(set) var previewSummary = ""
     private(set) var warnings: [String] = []
     let request = MetadataRequest()
-    var draft = GeographicDraft() { didSet { discard() } }
+    var draft = GeographicDraft() { didSet { if oldValue != draft { discard() } } }
     var message: String?
     var name: String { document.state.layers.first { $0.id == layerID }?.name ?? "Select a vector layer" }
     var isFork: Bool { inspection == nil }
