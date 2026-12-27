@@ -77,6 +77,22 @@ struct GeographicEditInspectorTests {
         #expect(try String(contentsOf: input, encoding: .utf8) == source)
     }
 
+    @Test func reviewingAConflictKeepsDatabaseKeyIdentity() throws {
+        var draft = GeographicDraft()
+        draft.action = .resolve
+        draft.sourceKey = "caf\u{00e9}"
+        let before = draft
+        draft.sourceKey = "cafe\u{0301}"
+        #expect(before.sourceKey == draft.sourceKey)
+        #expect(before != draft)
+        #expect(draft.sourceKeyBytes == Data("cafe\u{0301}".utf8))
+        let payload = try draft.payload(revision: 12, fork: false)
+        let object = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        let edit = try #require(object?["edit"] as? [String: String])
+        let key = try #require(edit["key"])
+        #expect(Data(key.utf8) == draft.sourceKeyBytes)
+    }
+
     @Test func adjustmentAndResolutionAreStructuredRequests() throws {
         var draft = GeographicDraft()
         draft.action = .adjust
