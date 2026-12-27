@@ -2,7 +2,7 @@
 //! file-write argument, never embedded in a recipe or preview.
 use super::derived::controlled;
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
-use crate::{Session, SessionError};
+use crate::{Outcome, Session, SessionError};
 use std::path::Path;
 
 fn info(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -47,10 +47,12 @@ fn export(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> 
     let id = args.get("layer_id")?;
     let path = args.local_path("path")?;
     let done = s.export_prepared_raster(id, Path::new(&path))?;
-    Ok(Reply::value(
-        result_json(&done)?,
-        "Exported the reviewed GeoTIFF",
-    ))
+    // File writes succeed without advancing the document revision.
+    Ok(Reply::Outcome(Outcome::Success {
+        revision: s.revision(),
+        result: result_json(&done)?,
+        summary: "Exported the reviewed GeoTIFF. The file is outside document Undo.".into(),
+    }))
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.raster.get", info),
