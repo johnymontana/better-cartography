@@ -36,6 +36,7 @@ struct GeographicEditInspectorTests {
         #expect(!discarded)
         #expect(document.engine.revision() == revision)
         await model.preview()?.value
+        model.draft.key = "code"
         #expect(model.review != nil)
         let forked = group { model.apply() }
         try #require(forked)
