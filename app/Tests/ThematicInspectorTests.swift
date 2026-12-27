@@ -68,6 +68,38 @@ struct ThematicInspectorTests {
         #expect(model.saved == nil)
     }
 
+    @Test func unchangedBindingsKeepTheInFlightAndCompletedClassification() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.recipe.units = "people"
+        model.draft.cuts = "4"
+        let revision = document.engine.revision()
+        let pending = try #require(model.preview())
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "4"
+        #expect(model.request.isLoading)
+        await pending.value
+        model.draft.recipe.valueSql = "people"
+        #expect(model.report?.summary.counts == [3, 1])
+        #expect(model.message == nil)
+        #expect(document.engine.revision() == revision)
+        let applied = group(undo) { model.commit() }
+        try #require(applied)
+        #expect(model.saved?.counts == [3, 1])
+
+        let obsolete = try #require(model.preview())
+        model.draft.cuts = "5"
+        #expect(!model.request.isLoading)
+        await obsolete.value
+        #expect(model.report == nil)
+        #expect(model.message != nil)
+    }
+
     @Test func stopAndStaleReviewNeverInstallGeneratedRules() async throws {
         let document = try fixture()
         defer { document.close() }
