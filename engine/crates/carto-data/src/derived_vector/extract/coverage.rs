@@ -38,9 +38,19 @@ fn topology(geometry: &Geometry) -> Result<Vec<usize>> {
     Ok(rings)
 }
 
+// The style join exposes both table namespaces. Keep source expressions
+// unambiguous, including ordinary fields like source_key.
+fn reserved(columns: &[carto_core::derived::DerivedColumn]) -> bool {
+    columns.iter().any(|c| {
+        [GEN_GEOM, "__carto_coverage_key", "__carto_coverage_basis"]
+            .iter()
+            .any(|name| c.name.eq_ignore_ascii_case(name))
+    })
+}
+
 fn output_digest(table: &str) -> String {
     format!("(SELECT system.main.sha256(system.main.string_agg(
-        system.main.sha256(source_key) || system.main.sha256(system.main.ST_AsWKB({GEN_GEOM})),'' ORDER BY source_key))
+        system.main.sha256(__carto_coverage_key) || system.main.sha256(system.main.ST_AsWKB({GEN_GEOM})),'' ORDER BY __carto_coverage_key))
         FROM {table})")
 }
 
@@ -67,7 +77,7 @@ impl Database {
             key: v.settings.key_column.clone(),
         };
         let plan = input.estimate(self)?;
-        if plan.rows != v.counts.rows as u64 {
+        if plan.rows != v.counts.rows as u64 || reserved(&plan.columns) {
             return Ok(false);
         }
         let source = plan.qualified;
@@ -76,8 +86,8 @@ impl Database {
         let digest = output_digest(&target);
         let sql = format!(
             "SELECT system.main.count(*)=? AND system.main.count(DISTINCT r.rowid)=?
-            AND system.main.bool_and(r.source_key=CAST(s.{key} AS VARCHAR)
-            AND r.basis=system.main.sha256(system.main.ST_AsWKB(s.{geom}))
+            AND system.main.bool_and(r.__carto_coverage_key=CAST(s.{key} AS VARCHAR)
+            AND r.__carto_coverage_basis=system.main.sha256(system.main.ST_AsWKB(s.{geom}))
             AND s.{geom} IS NOT NULL AND s.{key} IS NOT NULL)
             AND {digest}=? FROM {source} s JOIN {target} r ON s.rowid=r.rowid"
         );
@@ -134,6 +144,11 @@ impl ExtractInput {
         }
         for f in &input.features {
             topology(&f.geometry)?;
+        }
+        if reserved(&input.snapshot.columns) {
+            return Err(invalid(
+                "Rename fields that conflict with reserved coverage rendering columns.",
+            ));
         }
         let before = Surface::for_features(&input.features).map_err(invalid)?;
         let source = self.estimate(&db)?.qualified;
@@ -208,8 +223,8 @@ impl ExtractInput {
         let target = quote_ident(&table);
         let index = quote_ident(&format!("{table}_rtree"));
         db.conn().execute_batch(&format!("CREATE TABLE {target} AS
-            SELECT s.rowid AS rowid, CAST(s.{key} AS VARCHAR) AS source_key,
-                system.main.sha256(system.main.ST_AsWKB(s.{geom})) AS basis,
+            SELECT s.rowid AS rowid, CAST(s.{key} AS VARCHAR) AS __carto_coverage_key,
+                system.main.sha256(system.main.ST_AsWKB(s.{geom})) AS __carto_coverage_basis,
                 CASE WHEN c.k IS NULL THEN s.{geom} ELSE system.main.ST_GeomFromWKB(c.value_wkb) END AS {GEN_GEOM}
             FROM {source} s LEFT JOIN {staging} c ON CAST(s.{key} AS VARCHAR)=c.k;
             DROP TABLE {staging}; CREATE INDEX {index} ON {target} USING RTREE({GEN_GEOM});"))?;
@@ -217,7 +232,7 @@ impl ExtractInput {
         // displacement bound, unambiguous majority area correspondence, and
         // an identical union so no corridor or void can appear or disappear.
         let check=format!("WITH pairs AS (
-            SELECT s.{geom} AS a,r.{GEN_GEOM} AS b,r.source_key AS k
+            SELECT s.{geom} AS a,r.{GEN_GEOM} AS b,r.__carto_coverage_key AS k
             FROM {source} s JOIN {target} r ON s.rowid=r.rowid)
             SELECT system.main.bool_and(system.main.ST_IsValid(b) AND NOT system.main.ST_IsEmpty(b)
                 AND system.main.ST_Area(system.main.ST_Intersection(a,b))*2 > greatest(system.main.ST_Area(a),system.main.ST_Area(b))
