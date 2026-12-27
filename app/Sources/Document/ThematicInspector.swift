@@ -18,7 +18,7 @@ struct ThematicRecipe: Codable, Equatable {
     var invalidColor = "#b14e3c"
 }
 
-struct ThematicDraft {
+struct ThematicDraft: Equatable {
     var recipe = ThematicRecipe()
     var denominator = ""
     var cuts = ""
@@ -79,7 +79,18 @@ final class ThematicInspectorModel {
     private(set) var revision: UInt64?
     private(set) var saved: ThematicReport.Summary?
     private(set) var report: ThematicReport?
-    var draft = ThematicDraft() { didSet { cancel() } }
+    var draft = ThematicDraft() {
+        didSet {
+            // SwiftUI can write back the same value when updating a control.
+            // Only a changed draft invalidates the operation and its review.
+            guard oldValue != draft else { return }
+            let needsPreview = request.isLoading || report != nil
+            cancel()
+            if needsPreview {
+                message = "Classification settings changed. Preview again before applying."
+            }
+        }
+    }
     var message: String?
 
     init(document: MapDocument) {
