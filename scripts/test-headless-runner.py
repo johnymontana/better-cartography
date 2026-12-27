@@ -42,8 +42,8 @@ class Runner:
         self.process.stdin.write((json.dumps(message) + "\n").encode())
         self.process.stdin.flush()
 
-    def wait(self, kind):
-        deadline = time.monotonic() + self.wall_seconds + 5
+    def wait(self, kind, *, timeout=None):
+        deadline = time.monotonic() + (self.wall_seconds + 5 if timeout is None else timeout)
         while time.monotonic() < deadline:
             while b"\n" in self.buffer:
                 line, self.buffer = self.buffer.split(b"\n", 1)
@@ -116,13 +116,16 @@ class ExecutableTests(unittest.TestCase):
         return runner
 
     def test_stop_before_delayed_tool_preserves_actual_document(self):
-        runner = self.runner(mock(delay=5000))
+        # Opening the package and building the full catalog can take over 10 s
+        # alongside XCTest. Allow the same start budget as the two-process case.
+        runner = self.runner(mock(delay=5000), wall_seconds=30)
         runner.wait("ready")
         runner.prompt()
         while runner.wait("event")["event"] != "generation_started":
             pass
         runner.send({"protocol": 1, "type": "stop"})
-        done = runner.wait("done")
+        # Keep the original 10 s + 5 s IPC deadline after Stop.
+        done = runner.wait("done", timeout=15)
         self.assertEqual(runner.process.wait(timeout=5), 0)
         self.assertEqual(done["outcome"], "refused")
         self.assertEqual(done["saved_revision"], 0)
