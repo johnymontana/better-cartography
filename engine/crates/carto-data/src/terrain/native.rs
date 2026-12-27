@@ -375,14 +375,7 @@ fn inspect_dataset(dataset: &Dataset, request: &TerrainSourceRequest) -> Result<
         },
     };
     let raw_unit = band.unit();
-    let detected = match raw_unit.trim().to_ascii_lowercase().as_str() {
-        "m" | "metre" | "metres" | "meter" | "meters" => VerticalUnit::Metres,
-        "ft" | "foot" | "feet" | "international foot" => VerticalUnit::InternationalFeet,
-        "us survey foot" | "us_survey_foot" | "us survey feet" | "ft_us" => {
-            VerticalUnit::UsSurveyFeet
-        }
-        _ => VerticalUnit::Unknown,
-    };
+    let detected = VerticalUnit::from_band(&raw_unit);
     let mut provenance = request.provenance.clone();
     let vertical_unit = request.vertical_unit.unwrap_or(detected);
     if let Some(unit) = request.vertical_unit {

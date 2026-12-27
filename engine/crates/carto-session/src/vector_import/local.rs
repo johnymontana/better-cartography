@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Default)]
 pub struct LocalStop {
     pub(crate) token: Arc<AtomicBool>,
-    publication: CommitControl,
+    pub(crate) publication: CommitControl,
 }
 
 impl LocalStop {

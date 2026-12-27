@@ -42,8 +42,9 @@ const RASTER_PREPARATION_SCHEMA_VERSION: u32 = 26;
 pub(crate) const EDITABLE_SCHEMA_VERSION: u32 = 27;
 const RASTER_SAMPLE_SCHEMA_VERSION: u32 = 28;
 pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
-pub const SCHEMA_VERSION: u32 = COVERAGE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–29";
+pub(crate) const PROFILE_SCHEMA_VERSION: u32 = 30;
+pub const SCHEMA_VERSION: u32 = PROFILE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–30";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -62,6 +63,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(THEMATIC_SCHEMA_VERSION)
         || version == u64::from(RASTER_PREPARATION_SCHEMA_VERSION)
         || version == u64::from(RASTER_SAMPLE_SCHEMA_VERSION)
+        || version == u64::from(PROFILE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -472,13 +474,31 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":COVERAGE_SCHEMA_VERSION}}}));
+    let profile = json!({"$anchor":"routeProfileNode","anyOf":[
+        field("route_profile",json!({"type":"object"})),
+        field("kind",contains("children",json!({"$ref":"#routeProfileNode"})))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert(
+        "if".into(),
+        json!({"anyOf":[
+            contains("pages",contains("items",profile)),
+            contains("symbols",contains("items",json!({"$ref":"#routeProfileNode"})))
+        ]}),
+    );
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":PROFILE_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":PROFILE_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 29))]
+    #[schemars(range(min = 6, max = 30))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -809,6 +829,12 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self
+            .resource_nodes()
+            .any(|node| node.route_profile.is_some())
+        {
+            return PROFILE_SCHEMA_VERSION;
+        }
         if self.layers.iter().any(Layer::uses_coverage) {
             return COVERAGE_SCHEMA_VERSION;
         }

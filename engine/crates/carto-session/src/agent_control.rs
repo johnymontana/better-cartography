@@ -939,6 +939,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "page.tree.add",
     "page.setup.set",
     "art.node.set",
+    // Linked profiles publish one reviewed group edit, with unchanged source layers.
+    "art.route_profile.apply",
+    "art.route_profile.remove_binding",
     "art.path.set_nodes",
     "art.path_node.move",
     "art.path_node.add",

@@ -62,6 +62,7 @@ mod art_path_edit;
 mod art_select;
 // Editable SVG import with a compatibility report (#907).
 mod art_freeze;
+mod art_profile;
 mod art_svg;
 mod art_text;
 // Paragraph and character styles (#867).
@@ -645,6 +646,7 @@ pub fn manifest() -> &'static [Capability] {
             art_boolean::ROWS,
             art_svg::ROWS,
             art_freeze::ROWS,
+            art_profile::ROWS,
             page_frame_grid::ROWS,
             art_path_edit::ROWS,
             art_offset::ROWS,
@@ -1053,9 +1055,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 23] {
+pub fn files() -> [(&'static str, String); 24] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "route-profile.schema.json",
+            crate::profile::schema_file_contents(),
+        ),
         (
             "delivery.schema.json",
             carto_data::delivery::schema_file_contents(),

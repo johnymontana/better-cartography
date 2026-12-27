@@ -115,6 +115,7 @@ pub fn as_point_text(node: &ArtNode) -> Option<ArtNode> {
     }
     Some(ArtNode {
         graphic_style: node.graphic_style,
+        route_profile: None,
         kind: ArtKind::Text {
             content,
             font: text_style.font.clone(),
