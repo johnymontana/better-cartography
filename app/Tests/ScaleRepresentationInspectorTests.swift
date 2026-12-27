@@ -5,6 +5,15 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct ScaleRepresentationInspectorTests {
+    @Test func protectionReviewsRequireTheSameKeyBytes() {
+        var reviewed = ScaleRepresentationSettings()
+        reviewed.protectedKeys = ["caf\u{00e9}"]
+        var changed = reviewed
+        #expect(changed.matchesReview(reviewed))
+        changed.protectedKeys = ["cafe\u{0301}"]
+        #expect(!changed.matchesReview(reviewed))
+    }
+
     @Test func settingsCarryLiteralKeysAndExplicitOptOut() throws {
         var settings = ScaleRepresentationSettings()
         settings.keyColumn = "Area ID"
