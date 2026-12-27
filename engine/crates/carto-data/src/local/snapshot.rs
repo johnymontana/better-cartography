@@ -187,6 +187,13 @@ impl Snapshot {
         };
         let ext = extension(path);
         match ext.as_str() {
+            "gpx" => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| invalid("Expected GPX filename"))?;
+                b.copy(name, regular(path, super::gpx::MAX_BYTES as u64)?)?;
+            }
             "zip" => b.archive(path)?,
             "shp" => b.adjacent(path, SHAPE)?,
             "tif" | "tiff" => b.adjacent(path, TIFF)?,

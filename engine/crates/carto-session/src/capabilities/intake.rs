@@ -9,6 +9,7 @@ const PATH: Parameter = arg(
 );
 const TESTS: &[&str] = &[
     "local_selection_through_registry",
+    "gpx_tracks_round_trip_and_reopen",
     "local_import_checks_sources_and_cancellation",
     "path_arguments_refuse_remote_locations",
 ];
@@ -19,7 +20,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Inspect a bounded local vector, table, shapefile ZIP or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
+        summary: "Inspect a bounded local vector, table, GPX, shapefile ZIP or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
         arguments: &[PATH],
         result: ValueType::Json {
             schema: "intake.schema.json#/$defs/LocalReport",
@@ -47,7 +48,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Action,
-        summary: "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands.",
+        summary: "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands. GPX requires identity/order fields and the suggested types. It archives the complete original, including unselected locations.",
         arguments: &[
             PATH,
             arg(

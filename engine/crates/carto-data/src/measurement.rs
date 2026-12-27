@@ -86,7 +86,7 @@ fn nondegenerate(mut aoi: Bbox) -> Bbox {
     aoi
 }
 
-fn operation(
+pub(crate) fn operation(
     from: &str,
     to: &str,
     aoi: Bbox,
@@ -310,8 +310,12 @@ pub fn inspect_processing_crs(
 
 fn geographic_extent(geometry: &Geometry, horizontal: &Crs) -> Result<Bbox> {
     let e = geometry.envelope();
-    let mut aoi = projection::locate_bounds(horizontal, Bbox::new(e.MinX, e.MinY, e.MaxX, e.MaxY))
-        .map_err(|e| error("extent_transform", e))?;
+    locate_extent(horizontal, Bbox::new(e.MinX, e.MinY, e.MaxX, e.MaxY))
+}
+
+pub(crate) fn locate_extent(horizontal: &Crs, bounds: Bbox) -> Result<Bbox> {
+    let mut aoi =
+        projection::locate_bounds(horizontal, bounds).map_err(|e| error("extent_transform", e))?;
     // A wrapped extent cannot select one planar operation. Ellipsoidal paths
     // still follow the short geodesic across the antimeridian.
     if aoi.max_x < aoi.min_x {

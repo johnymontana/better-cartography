@@ -961,6 +961,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.database.import",
     "data.file.import",
     "data.local.import",
+    // Explicit destination approval, reviewed bytes, and an absent-only publication stage.
+    "data.gpx.export",
     "data.join.apply",
     "data.vector.import",
     "document.package.save",

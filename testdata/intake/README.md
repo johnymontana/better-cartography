@@ -26,3 +26,5 @@ COPY (
 ```
 
 Check expected data and diagnostics with [the version 1 intake matrix](../../docs/local-intake.md).
+
+[walk.gpx](walk.gpx) extends this synthetic set with two waypoints, one two-point route and one track with two two-point segments. It includes Unicode, an escaped ampersand, an explicit zero elevation, missing values, a timestamp offset and an inert extension link to an invalid domain. [GPX checks](../../docs/gpx.md)

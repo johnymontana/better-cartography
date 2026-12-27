@@ -52,6 +52,7 @@ pub use database_read::QueryTestConfiguration;
 pub use database_read::{CompletedDatabaseQuery, DatabaseQueryInvocation};
 pub mod derived;
 pub mod derived_terrain;
+pub mod gpx;
 pub mod map_export;
 pub mod measurement;
 mod pmtiles;
