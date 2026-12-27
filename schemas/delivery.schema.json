@@ -1,0 +1,439 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeliverySchemas",
+  "type": "object",
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/DataExportRequest"
+    },
+    "report": {
+      "$ref": "#/$defs/DataExportReport"
+    }
+  },
+  "required": [
+    "request",
+    "report"
+  ],
+  "$defs": {
+    "DataExportRequest": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/DataFormat"
+        },
+        "csv": {
+          "description": "Required only for CSV. X/Y is limited to single points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CsvGeometry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_crs": {
+          "description": "Optional EPSG code. GeoJSON is always WGS 84 longitude/latitude.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discard_zm": {
+          "description": "All output is horizontal. Require consent if heights or measures exist.",
+          "type": "boolean"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportTable"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "discard_zm",
+        "layers"
+      ]
+    },
+    "DataFormat": {
+      "type": "string",
+      "enum": [
+        "geopackage",
+        "geojson",
+        "csv"
+      ]
+    },
+    "CsvGeometry": {
+      "type": "string",
+      "enum": [
+        "attributes",
+        "xy",
+        "wkt"
+      ]
+    },
+    "ExportTable": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Output table name. Must be unique within this file.",
+          "type": "string"
+        },
+        "row_ids": {
+          "description": "Omit for all features. IDs are the physical IDs of the reviewed snapshot.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportField"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "name",
+        "fields"
+      ]
+    },
+    "ExportField": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "name"
+      ]
+    },
+    "DataExportReport": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "data_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "format": {
+          "$ref": "#/$defs/DataFormat"
+        },
+        "csv": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CsvGeometry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encoding": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportLayerReport"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "review",
+        "revision",
+        "data_revision",
+        "format",
+        "encoding",
+        "layers",
+        "warnings"
+      ]
+    },
+    "ExportLayerReport": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "derived": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportColumn"
+          }
+        },
+        "omitted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoordinateOperation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "families": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "null_geometry": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "z_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "m_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "layer_id",
+        "name",
+        "derived",
+        "rows",
+        "fields",
+        "omitted",
+        "families",
+        "null_geometry",
+        "z_rows",
+        "m_rows",
+        "warnings"
+      ]
+    },
+    "ExportColumn": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_type": {
+          "type": "string"
+        },
+        "output_type": {
+          "type": "string"
+        },
+        "nulls": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "source",
+        "name",
+        "source_type",
+        "output_type",
+        "nulls"
+      ]
+    },
+    "CoordinateOperation": {
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "type": "string"
+        },
+        "target_crs": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "accuracy_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "area_of_use_wgs84": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "required": [
+        "source_crs",
+        "target_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "TerrainProjectionResource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    }
+  }
+}

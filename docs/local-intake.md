@@ -75,3 +75,5 @@ JSON
 ```
 
 The example selects one code column from the GeoJSON fixture. Set `digest` to the inspection result after reviewing the report. A repeated action with the same job key reuses its recorded outcome. [Typed inputs and results](../schemas/intake.schema.json)
+
+To deliver the imported features or tables, see [Export geographic data](geographic-data-export.md).

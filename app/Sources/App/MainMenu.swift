@@ -75,6 +75,7 @@ enum MainMenu {
         m.addItem(withTitle: "Place Linked Image…", action: #selector(MapWindowController.placeLinkedImage(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Place…", action: #selector(MapWindowController.placeImage(_:)), keyEquivalent: "P")
         m.addItem(withTitle: "Export…", action: #selector(MapDocument.exportMap(_:)), keyEquivalent: "E")
+        m.addItem(withTitle: "Export Geographic Data…", action: #selector(MapDocument.exportGeographicData(_:)), keyEquivalent: "")
         return item("File", m)
     }
 

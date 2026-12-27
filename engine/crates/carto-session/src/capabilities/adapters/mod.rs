@@ -86,6 +86,7 @@ mod color_tests;
 #[cfg(test)]
 mod context_page_tests;
 mod data;
+mod delivery;
 mod derived;
 mod document;
 mod elevation;
@@ -162,6 +163,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,
+    delivery::HANDLERS,
     derived::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,

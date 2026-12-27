@@ -821,6 +821,10 @@ class MapDocument: DraftAwareDocument {
         if menuItem.action == #selector(copyAsSVG(_:)) {
             return !state.layers.isEmpty && copySVGTask == nil
         }
+        if menuItem.action == #selector(exportGeographicData(_:)) {
+            let selection = state.layers.filter { state.selectedLayerIDs.contains($0.id) }
+            return (1...16).contains(selection.count) && selection.allSatisfy { $0.kind == "vector" }
+        }
         if menuItem.action == #selector(exportMap(_:)) {
             return !state.layers.isEmpty
         }

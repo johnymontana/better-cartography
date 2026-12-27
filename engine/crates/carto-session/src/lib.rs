@@ -50,6 +50,7 @@ pub use database_files::{default_table_name, import_into_database, query_databas
 #[doc(hidden)]
 pub use database_read::QueryTestConfiguration;
 pub use database_read::{CompletedDatabaseQuery, DatabaseQueryInvocation};
+pub mod delivery;
 pub mod derived;
 pub mod derived_terrain;
 pub mod map_export;

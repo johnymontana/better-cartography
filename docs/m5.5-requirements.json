@@ -700,14 +700,17 @@
         "editorial",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/map_export/mod.rs",
-          "engine/crates/carto-data/src/db/export_rows.rs"
+          "engine/crates/carto-data/src/delivery.rs",
+          "engine/crates/carto-session/src/delivery.rs",
+          "app/Sources/Export/DataExportSheet.swift",
+          "testdata/intake/check_delivery.py",
+          "docs/geographic-data-export.md"
         ],
-        "outstanding": "Independent GIS reimport and schema equivalence, old destination intact after failures."
+        "outstanding": "Run the independent readback on bundled Mac outputs, verify failure and cancellation in the app and retain release qualification evidence."
       }
     },
     {
