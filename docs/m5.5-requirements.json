@@ -271,14 +271,16 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/acquisition/overture.rs",
-          "engine/crates/carto-data/src/join.rs"
+          "engine/crates/carto-data/src/local/parquet.rs",
+          "engine/crates/carto-session/src/vector_import/local/parquet.rs",
+          "app/Sources/Document/ParquetIntake.swift",
+          "testdata/intake/two-geometries.parquet"
         ],
-        "outstanding": "Independent local files beyond Overture and ordinary Parquet joins, checked geometry and metadata."
+        "outstanding": "Qualify peak resource use, cancellation and metadata fidelity on a separately packaged installation and representative customer files."
       }
     },
     {

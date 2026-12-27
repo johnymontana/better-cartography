@@ -46,6 +46,15 @@ impl LocalIntakeJob {
 
 #[uniffi::export]
 impl Engine {
+    pub fn parquet_revision(
+        &self,
+        layer_id: String,
+        job: Arc<LocalIntakeJob>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| s.parquet_revision(&layer_id, &job.path, &job.stop))?;
+        serde_json::to_string(&report).map_err(failed)
+    }
+
     pub fn review_sheet_join(
         &self,
         layer_id: String,

@@ -1,5 +1,6 @@
 //! Selected file intake. A single snapshot owns every sublayer. Even a
 //! failure on the final table leaves the live database and History untouched.
+mod parquet;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -45,7 +46,7 @@ impl LocalStop {
 pub(super) struct Plan<'a> {
     pub file: &'a LocalFile,
     pub selection: &'a LocalSelection,
-    pub stop: &'a AtomicBool,
+    pub stop: &'a Arc<AtomicBool>,
 }
 
 impl Plan<'_> {
@@ -64,8 +65,11 @@ impl Plan<'_> {
             sublayer: layer.name.clone(),
             driver: layer.driver.clone(),
             sha256: self.selection.digest.clone(),
-            selection: serde_json::to_value(choice)
-                .map_err(|e| SessionError::Other(e.to_string()))?,
+            selection: if let Some((column, metadata)) = self.file.parquet_source(choice.index) {
+                serde_json::json!({"choice":choice,"column":column,"metadata":metadata,"crs":layer.crs})
+            } else {
+                serde_json::to_value(choice).map_err(|e| SessionError::Other(e.to_string()))?
+            },
         })
     }
 }

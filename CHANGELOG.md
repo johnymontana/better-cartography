@@ -5,6 +5,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+- Inspect local Parquet tables and GeoParquet geometry columns. Select attributes and a filter, then compare revisions by a stable key before adding a new layer (#438).
+
 ## [0.5.0-m4] - 2026-10-26
 
 - The M4 Data acquisition prerelease `v0.5.0-m4`, app 0.5.0 build 5: find, add and keep data in the native catalog. Ad-hoc signed and not notarized, like M3; macOS 27 or later on Apple silicon. Release notes, scope and known limitations are in `docs/releases/m4-preview.md`; the owner's acceptance walk on #58 is still open.

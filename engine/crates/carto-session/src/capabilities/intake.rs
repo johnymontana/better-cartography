@@ -16,6 +16,41 @@ const TESTS: &[&str] = &[
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "data.parquet.preview",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Reapply saved key, field and geometry choices to a single Parquet revision. Compare stable keys and review warnings before importing the result as a separate layer.",
+        arguments: &[
+            arg(
+                "layer_id",
+                ValueType::LayerId,
+                Unit::None,
+                "Original local Parquet layer with a saved key.",
+            ),
+            PATH,
+        ],
+        result: ValueType::Json {
+            schema: "intake.schema.json#/$defs/ParquetReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: false,
+        undoable: false,
+        owner: "#438",
+        tests: &[
+            "parquet_refresh_by_column_and_stable_key",
+            "parquet_preview_through_registry",
+        ],
+        bindings: Bindings {
+            session: &["Session.parquet_revision"],
+            ffi: &["Engine.parquet_revision"],
+            cli: &["capability invoke"],
+            native: &["LocalIntakeModel.reviewParquet"],
+        },
+    },
+    Capability {
         id: "data.sheet.preview",
         version: 1,
         domain: Domain::Data,
@@ -152,7 +187,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "intake.schema.json#/$defs/LocalSelection",
                 },
                 Unit::None,
-                "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement.",
+                "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement. Parquet indices identify geometry columns. Supply a stable key and optional exact-text filter in parquet.",
             ),
         ],
         result: ValueType::Object {

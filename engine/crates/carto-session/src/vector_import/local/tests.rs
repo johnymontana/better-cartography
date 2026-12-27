@@ -15,6 +15,7 @@ fn all(report: LocalReport) -> LocalSelection {
             .layers
             .into_iter()
             .map(|l| LocalChoice {
+                parquet: None,
                 sheet: None,
                 index: l.index,
                 fields: l
@@ -170,6 +171,126 @@ fn local_import_checks_sources_and_cancellation() {
     assert!(later.prepare(LocalStop::default()).is_err());
     assert_eq!(s.revision(), 1);
     assert_eq!(s.list_layers().len(), 1);
+}
+
+#[test]
+fn reject_unknown_geo_metadata_and_partition_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("part-000.parquet");
+    let mut bytes = std::fs::read(fixture("two-geometries.parquet")).unwrap();
+    let pos = bytes.windows(5).position(|v| v == b"1.1.0").unwrap();
+    bytes[pos..pos + 5].copy_from_slice(b"9.9.9");
+    std::fs::write(&path, bytes).unwrap();
+    let session = Session::new("Invalid metadata");
+    assert!(session.inspect_local(dir.path()).is_err());
+    let message = session.inspect_local(&path).unwrap_err().to_string();
+    assert!(
+        message.contains("Unsupported GeoParquet version"),
+        "{message}"
+    );
+    let limit = session
+        .inspect_local(&fixture("row-limit.parquet"))
+        .unwrap_err()
+        .to_string();
+    assert!(limit.contains("five million rows"), "{limit}");
+    let table = session.inspect_local(&fixture("ordinary.parquet")).unwrap();
+    assert_eq!(table.layers.len(), 1);
+    assert!(table.layers[0].geometry.is_none());
+}
+
+#[test]
+fn parquet_refresh_by_column_and_stable_key() {
+    use carto_data::local::parquet::ParquetRead;
+    let path = fixture("two-geometries.parquet");
+    let mut session = Session::new("Parquet");
+    let mut report = session.inspect_local(&path).unwrap();
+    assert_eq!(report.layers.len(), 2);
+    for layer in &mut report.layers {
+        assert!(
+            layer
+                .fields
+                .iter()
+                .any(|c| c.name == "details" && c.suggested.is_none())
+        );
+        layer.fields.retain(|c| c.suggested.is_some());
+    }
+    let primary = report
+        .layers
+        .iter()
+        .find(|l| l.name.ends_with("/ survey"))
+        .unwrap()
+        .index;
+    let mut plan = all(report);
+    let stop = AtomicBool::new(false);
+    let measured = LocalFile::inspect(&path, &stop).unwrap();
+    assert!(measured.verify(&plan).is_err());
+    plan.layers.retain(|c| c.index == primary);
+    let choice = &mut plan.layers[0];
+    choice.parquet = Some(ParquetRead {
+        stable_key: "code".into(),
+        filter_field: Some("code".into()),
+        filter_equals: Some("18446744073709551615".into()),
+    });
+    let staging = Database::open_local_candidate(None).unwrap();
+    let mut invalid = choice.clone();
+    invalid.parquet.as_mut().unwrap().filter_equals = None;
+    assert!(
+        measured
+            .materialize(&staging, "bad_filter", &invalid, &stop)
+            .is_err()
+    );
+    invalid.parquet.as_mut().unwrap().filter_field = None;
+    invalid.parquet.as_mut().unwrap().stable_key = "note".into();
+    assert!(
+        measured
+            .materialize(&staging, "null_key", &invalid, &stop)
+            .is_err()
+    );
+    measured
+        .materialize(&staging, "subset", choice, &stop)
+        .unwrap();
+    let ok:bool=staging.conn().query_row("SELECT count(*)=1 AND min(code)='18446744073709551615' AND count(note)=0 AND max(ST_Z(geom))=3 AND max(ST_M(geom))=400 FROM subset",[],|r|r.get(0)).unwrap();
+    assert!(ok);
+    choice.parquet = Some(ParquetRead {
+        stable_key: "code".into(),
+        filter_field: None,
+        filter_equals: None,
+    });
+    let input = session
+        .capture_local(&path, plan)
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    let id = session.publish_local(input).unwrap().id;
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("keyed.bcarto");
+    session.save_package(&package).unwrap();
+    drop(session);
+    let mut session = Session::open_package(&package).unwrap();
+    let updated = fixture("revised.parquet");
+    let preview = session
+        .parquet_revision(&id, &updated, &Default::default())
+        .unwrap();
+    assert_eq!(preview.column.as_deref(), Some("survey"));
+    assert_eq!(
+        (preview.retained, preview.added, preview.removed),
+        (1, 1, 1)
+    );
+    let input = session
+        .capture_local(&updated, preview.selection)
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    let new_id = session.publish_local(input).unwrap().id;
+    assert_ne!(id, new_id);
+    session.undo().unwrap();
+    assert!(session.describe_layer(&id).is_ok());
+    assert!(session.describe_layer(&new_id).is_err());
+    session.redo().unwrap();
+    assert!(session.describe_layer(&new_id).is_ok());
+    let stop = LocalStop::default();
+    stop.cancel();
+    assert!(session.parquet_revision(&id, &updated, &stop).is_err());
 }
 
 #[test]

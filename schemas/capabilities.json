@@ -12091,7 +12091,7 @@
           "schema": "intake.schema.json#/$defs/LocalSelection",
           "unit": "none",
           "required": true,
-          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement."
+          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement. Parquet indices identify geometry columns. Supply a stable key and optional exact-text filter in parquet."
         }
       ],
       "result": {
@@ -12132,6 +12132,62 @@
         ],
         "native": [
           "LocalIntakeModel.add"
+        ]
+      }
+    },
+    {
+      "id": "data.parquet.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Reapply saved key, field and geometry choices to a single Parquet revision. Compare stable keys and review warnings before importing the result as a separate layer.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Original local Parquet layer with a saved key."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute local file path or a closed .gdb directory for local inspection and intake."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "intake.schema.json#/$defs/ParquetReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#438",
+      "tests": [
+        "parquet_refresh_by_column_and_stable_key",
+        "parquet_preview_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.parquet_revision"
+        ],
+        "ffi": [
+          "Engine.parquet_revision"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeModel.reviewParquet"
         ]
       }
     },
