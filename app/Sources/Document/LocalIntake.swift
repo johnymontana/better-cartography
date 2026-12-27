@@ -27,7 +27,10 @@ struct LocalInspection: Decodable {
     }
 }
 
-struct LocalSelectionDraft: Equatable {
+/// The sheet can keep a row alive while inspecting a new file snapshot.
+/// A retained control always edits its original draft and matching fields.
+@Observable final class LocalSelectionDraft: Identifiable {
+    let layer: LocalInspection.Layer
     var include: Bool
     var policies: [String]
     var crs = ""
@@ -36,6 +39,7 @@ struct LocalSelectionDraft: Equatable {
     var accepted = false
 
     init(layer: LocalInspection.Layer) {
+        self.layer = layer
         include = layer.blocked == nil && layer.index == 0
         policies = layer.fields.map { $0.name.lowercased() == "geom" ? "" : $0.suggested ?? "" }
     }
@@ -168,7 +172,7 @@ final class LocalIntakeModel {
 
 private struct IntakeLayerView: View {
     let layer: LocalInspection.Layer
-    @Binding var draft: LocalSelectionDraft
+    @Bindable var draft: LocalSelectionDraft
     let mapping: KMLMapping?
 
     var body: some View {
@@ -266,9 +270,10 @@ private struct LocalIntakeView: View {
                         if let preview = report.sheet {
                             TableSamples(preview: preview)
                         }
-                        ForEach(report.layers.indices, id: \.self) { i in
+                        ForEach(model.drafts) { draft in
                             Divider()
-                            IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i], mapping: report.kml?[i])
+                            IntakeLayerView(layer: draft.layer, draft: draft,
+                                            mapping: report.kml?.dropFirst(draft.layer.index).first)
                         }
                     }.disabled(model.request.isLoading || model.table != model.inspectedForm || model.joinResult != nil)
                         .padding(.horizontal, 4)
