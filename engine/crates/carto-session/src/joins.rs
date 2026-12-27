@@ -1,4 +1,5 @@
 //! Undoable imports of file attributes into an existing vector layer.
+mod sheet;
 use std::{collections::HashSet, path::Path};
 
 use crate::{
@@ -161,14 +162,45 @@ impl Session {
         prefix: Option<&str>,
         other_table: String,
     ) -> Result<JoinColumns, SessionError> {
+        self.build_join(
+            id,
+            path,
+            key,
+            other_key,
+            columns,
+            prefix,
+            other_table,
+            None,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_join(
+        &self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+        other_table: String,
+        inspected: Option<Vec<ColumnInfo>>,
+        replacing: &[String],
+    ) -> Result<JoinColumns, SessionError> {
         self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_owned();
         self.check_unlocked(Self::parse_id(id)?)?;
         let link = self.data_link()?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let layer_columns = db.describe(&table)?;
-        let source_columns = db.table_columns(path)?;
+        let mut layer_columns = db.describe(&table)?;
+        layer_columns.retain(|c| !replacing.contains(&c.name));
+        let source_columns = if let Some(inspected) = inspected {
+            inspected
+        } else {
+            db.table_columns(path)?
+        };
         let find = |columns: &[ColumnInfo], name: &str| -> Result<ColumnInfo, SessionError> {
             columns
                 .iter()

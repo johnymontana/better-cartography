@@ -901,6 +901,12 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
                     ..
                 } if derived_vector::is_generation_table(table) => {
                     tables.insert(table.to_ascii_lowercase());
+                    if let Some(carto_core::derived::DerivedRecipe::EditableV1 {
+                        base_table, ..
+                    }) = layer.derived_result.as_deref().map(|d| &d.recipe)
+                    {
+                        tables.insert(base_table.to_ascii_lowercase());
+                    }
                 }
                 LayerKind::Group { children } => visit(children, tables),
                 _ => {}

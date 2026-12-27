@@ -4,6 +4,7 @@ import CartoEngine
 import SwiftUI
 
 struct LocalInspection: Decodable {
+    let sheet: TablePreview?
     let version: Int
     let digest: String
     let bytes: UInt64
@@ -26,7 +27,7 @@ struct LocalInspection: Decodable {
     }
 }
 
-struct LocalSelectionDraft {
+struct LocalSelectionDraft: Equatable {
     var include: Bool
     var policies: [String]
     var crs = ""
@@ -44,19 +45,20 @@ struct LocalSelectionDraft {
     }
 
     struct Choice: Encodable {
+        let sheet: TableOptions?
         let index: Int
         let fields: [Field]
         let missingCrs, x, y: String?
         let acceptWarnings: Bool
     }
 
-    func choice(for layer: LocalInspection.Layer) -> Choice? {
+    func choice(for layer: LocalInspection.Layer, sheet: TableOptions? = nil) -> Choice? {
         guard include else { return nil }
         let fields = zip(layer.fields, policies).compactMap { field, type in
             type.isEmpty ? nil : Field(name: field.name, policy: type)
         }
         let definition = crs.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Choice(index: layer.index, fields: fields,
+        return Choice(sheet: sheet, index: layer.index, fields: fields,
                       missingCrs: definition.isEmpty ? nil : definition,
                       x: x.isEmpty ? nil : x, y: y.isEmpty ? nil : y, acceptWarnings: accepted)
     }
@@ -75,16 +77,26 @@ final class LocalIntakeModel {
     var refreshGroup = ""
     var prior: KMLImport? { imports.first { $0.target.group == refreshGroup } }
     var drafts: [LocalSelectionDraft] = []
+    var table = TableReaderForm()
+    var inspectedForm = TableReaderForm()
+    var worksheets: [String] = []
+    var join = JoinDraft()
+    var joinResult: SheetJoinResult?
+    let destination: String?
+    var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
+    var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
     init(document: MapDocument, path: URL) {
         self.document = document
         self.path = path
+        destination = document.state.selectedLayerID
         owner = document.engine.documentLifecycleControl()
     }
 
     @discardableResult
     func inspect() -> Task<Void, Never> {
         message = nil
+        joinResult = nil
         report = nil
         drafts = []
         imports = []
@@ -92,7 +104,14 @@ final class LocalIntakeModel {
         let engine = document.engine
         let job = engine.localInspector(path: path.path)
         let isKML = ["kml", "kmz"].contains(path.pathExtension.lowercased())
+        let form = table
+        let workbook = isWorkbook
+        let tableSource = isTable
         return request.start(cancelPreparation: { job.cancel() }, prepare: {
+            if tableSource {
+                let options = try form.options(workbook: workbook)
+                return (try job.inspectSheet(options: CatalogJSON.encodeText(options)), "[]")
+            }
             let text = try job.inspect()
             let saved: String
             if isKML { saved = try engine.kmlImports() } else { saved = "[]" }
@@ -100,25 +119,28 @@ final class LocalIntakeModel {
         }, apply: { [self] payload in
             let read = try CatalogJSON.decode(LocalInspection.self, from: payload.0)
             imports = try CatalogJSON.decode([KMLImport].self, from: payload.1)
+            if let preview = read.sheet {
+                worksheets = preview.worksheets
+                table.worksheet = preview.options.worksheet ?? ""
+                inspectedForm = table
+            }
             drafts = read.layers.map(LocalSelectionDraft.init(layer:))
             report = read
         }, failure: { [self] error in message = tableErrorMessage(error) })
     }
 
+    func choices(_ report: LocalInspection) -> IntakeSelection {
+        let layers = zip(report.layers, drafts).compactMap { $1.choice(for: $0, sheet: report.sheet?.options) }
+        return IntakeSelection(refresh: prior?.target, version: report.version, digest: report.digest, layers: layers)
+    }
+
     func selection(_ report: LocalInspection) throws -> String {
-        struct Selection: Encodable {
-            let version: Int
-            let digest: String
-            let layers: [LocalSelectionDraft.Choice]
-            let refresh: KMLTarget?
-        }
-        let layers = zip(report.layers, drafts).compactMap { $1.choice(for: $0) }
-        return try CatalogJSON.encodeText(Selection(version: report.version, digest: report.digest, layers: layers, refresh: prior?.target))
+        try CatalogJSON.encodeText(choices(report))
     }
 
     @discardableResult
     func add() -> Task<Void, Never>? {
-        guard let report, !request.isLoading else { return nil }
+        guard let report, !request.isLoading, table == inspectedForm else { return nil }
         do {
             message = nil
             let job = try document.engine.localImport(path: path.path, selectionJson: selection(report))
@@ -179,24 +201,33 @@ private struct IntakeLayerView: View {
 
     private var fields: some View {
         VStack(alignment: .leading) {
-            Text("Choose columns and output types").font(.headline)
-            Text("Use text for IDs. Conversion to a real number uses double precision and can round large integers.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(layer.driver == "GPX" ? "Keep identity and order fields. Other fields are optional." : "Choose columns and output types")
+                .font(.headline)
+            if layer.driver != "GPX" {
+                Text("Use text for IDs. Conversion to a real number uses double precision and can round large integers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(layer.fields.indices, id: \.self) { i in
                 let field = layer.fields[i]
                 HStack {
                     Text(field.name)
                     Text(field.sourceType).foregroundStyle(.secondary)
                     Spacer()
-                    Picker("Import \(field.name) as", selection: $draft.policies[i]) {
-                        Text("Omit").tag("")
-                        Text("Text").tag("text")
-                        Text("Integer").tag("integer")
-                        Text("Real").tag("real")
-                        Text("Boolean").tag("boolean")
-                    }.labelsHidden().frame(width: 146)
-                        .disabled(field.suggested == nil || field.name.lowercased() == "geom"
-                                  || (mapping != nil && ["kml_key", "kml_id"].contains(field.name)))
+                    if layer.driver == "GPX" {
+                        Toggle("Keep \(field.name)", isOn: Binding(
+                            get: { !draft.policies[i].isEmpty },
+                            set: { draft.policies[i] = $0 ? (field.suggested ?? "") : "" }
+                        )).disabled(["gpx_id", "gpx_order", "gpx_parent", "gpx_segment", "gpx_point"].contains(field.name))
+                    } else {
+                        Picker("Import \(field.name) as", selection: $draft.policies[i]) {
+                            Text("Omit").tag("")
+                            Text("Text").tag("text")
+                            Text("Integer").tag("integer")
+                            Text("Real").tag("real")
+                            Text("Boolean").tag("boolean")
+                        }.labelsHidden().frame(width: 146)
+                            .disabled(field.suggested == nil || field.name.lowercased() == "geom" || (mapping != nil && ["kml_key", "kml_id"].contains(field.name)))
+                    }
                 }
             }
         }
@@ -224,19 +255,29 @@ private struct LocalIntakeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import Local Data").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(model.path.lastPathComponent).font(.headline)
+            if model.isTable {
+                TableReadControls(model: model).disabled(model.request.isLoading || model.joinResult != nil)
+            }
             if let report = model.report {
                 Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
                 ScrollView {
                     LazyVStack(alignment: .leading) {
                         if report.kml != nil { KMLRefreshPicker(model: model, report: report) }
+                        if let preview = report.sheet {
+                            TableSamples(preview: preview)
+                        }
                         ForEach(report.layers.indices, id: \.self) { i in
                             Divider()
                             IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i], mapping: report.kml?[i])
                         }
-                    }.disabled(model.request.isLoading).padding(.horizontal, 4)
+                    }.disabled(model.request.isLoading || model.table != model.inspectedForm || model.joinResult != nil)
+                        .padding(.horizontal, 4)
                 }
             } else {
                 Spacer()
+            }
+            if model.isTable, model.destination != nil {
+                JoinControls(model: model).disabled(model.request.isLoading)
             }
             if let message = model.message {
                 Text(message).textSelection(.enabled).foregroundStyle(.red)
@@ -244,7 +285,7 @@ private struct LocalIntakeView: View {
             HStack {
                 if model.request.isLoading {
                     ProgressView(model.report == nil ? "Inspecting…" : "Preparing layers…").controlSize(.small)
-                } else {
+                } else if model.joinResult == nil {
                     Button("Inspect Again") { model.inspect() }
                 }
                 Spacer()
@@ -252,10 +293,15 @@ private struct LocalIntakeView: View {
                     model.request.cancel()
                     model.host?.dismiss(nil)
                 }.keyboardShortcut(.cancelAction)
-                Button(model.prior == nil ? "Import" : "Refresh KML") { model.add() }.keyboardShortcut(.defaultAction)
-                    .disabled(model.request.isLoading || !model.drafts.contains(where: \.include))
+                if let result = model.joinResult {
+                    Button("Apply Join") { model.applyJoin() }
+                        .disabled(!result.review.diagnostics.allowed || model.request.isLoading)
+                } else {
+                    Button(model.prior == nil ? "Import" : "Refresh KML") { model.add() }.keyboardShortcut(.defaultAction)
+                        .disabled(model.request.isLoading || model.table != model.inspectedForm || !model.drafts.contains(where: \.include))
+                }
             }
-        }.padding(20).frame(width: 620, height: 590)
+        }.padding(20).frame(width: 640, height: model.isTable ? 650 : 590)
             .onAppear { model.inspect() }
             .onDisappear { model.request.cancel() }
     }
@@ -265,8 +311,9 @@ extension MapDocument {
     @IBAction func inspectLocalData(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Inspect and Import Local Data"
-        panel.message = "Choose a GeoPackage, GeoJSON, KML, KMZ, shapefile, shapefile ZIP, CSV, TSV, Parquet or GeoTIFF."
-        panel.canChooseDirectories = false
+        panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, GPX, KML, KMZ, Parquet or GeoTIFF."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
         guard panel.runModal() == .OK, let file = panel.url else { return }
         inspectLocalFile(file)
     }

@@ -75,6 +75,7 @@ enum MainMenu {
         m.addItem(withTitle: "Place Linked Image…", action: #selector(MapWindowController.placeLinkedImage(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Place…", action: #selector(MapWindowController.placeImage(_:)), keyEquivalent: "P")
         m.addItem(withTitle: "Export…", action: #selector(MapDocument.exportMap(_:)), keyEquivalent: "E")
+        m.addItem(withTitle: "Export GPX…", action: #selector(MapDocument.exportGPX(_:)), keyEquivalent: "")
         return item("File", m)
     }
 
@@ -157,6 +158,7 @@ enum MainMenu {
         m.addItem(withTitle: "Visibility Analysis Settings…", action: #selector(MapDocument.showVisibilitySettings(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Measurement Inspector…", action: #selector(MapDocument.showMeasurementInspector(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Thematic Classification…", action: #selector(MapDocument.showThematicInspector(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Geographic Features…", action: #selector(MapDocument.showGeographicFeatures(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Ask Assistant", action: #selector(MapWindowController.askAssistant(_:)), keyEquivalent: "k")
         m.addItem(withTitle: "Apply Assistant Proposal", action: #selector(MapWindowController.applyAssistantProposal(_:)), keyEquivalent: "\r")

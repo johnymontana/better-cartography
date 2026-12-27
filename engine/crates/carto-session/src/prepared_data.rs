@@ -32,6 +32,12 @@ pub(crate) struct PreparedDataPublication {
 }
 impl Session {
     pub(crate) fn prepare_data_publication(&self) -> Result<PreparedDataPublication, SessionError> {
+        self.stage_publication(false)
+    }
+    pub(crate) fn stage_publication(
+        &self,
+        offline: bool,
+    ) -> Result<PreparedDataPublication, SessionError> {
         let live = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let directory = Arc::new(
             tempfile::Builder::new()
@@ -44,7 +50,11 @@ impl Session {
         let recovery = directory_path.clone();
         let result = (|| {
             live.copy_to_file(&path)?;
-            let mut database = Database::open(&path)?;
+            let mut database = if offline {
+                Database::open_local_candidate(Some(&path))?
+            } else {
+                Database::open(&path)?
+            };
             database.retain_directory(directory);
             let linked = database.try_clone()?;
             let (link, published) = DataLink::staged(database.try_clone()?, self.data.clone());

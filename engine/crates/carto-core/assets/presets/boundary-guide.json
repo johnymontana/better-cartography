@@ -1,0 +1,29 @@
+{
+  "id": "boundary-guide",
+  "name": "Boundary guide",
+  "description": "Long and short violet dashes distinguish administrative boundaries.",
+  "geometry": "line",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#715674",
+              "width": 1.1,
+              "dash": [
+                5.0,
+                1.5,
+                1.0,
+                1.5
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

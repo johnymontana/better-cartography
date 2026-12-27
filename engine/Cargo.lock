@@ -621,6 +621,7 @@ dependencies = [
  "carto-terrain",
  "carto-testkit",
  "cc",
+ "chrono",
  "duckdb",
  "flate2",
  "gdal",

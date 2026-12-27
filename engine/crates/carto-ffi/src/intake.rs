@@ -27,6 +27,10 @@ impl LocalIntakeJob {
     pub fn inspect(&self) -> Result<String, EngineError> {
         serde_json::to_string(&self.stop.inspect(&self.path)?).map_err(failed)
     }
+    pub fn inspect_sheet(&self, options: String) -> Result<String, EngineError> {
+        let options = serde_json::from_str(&options).map_err(failed)?;
+        serde_json::to_string(&self.stop.inspect_with(&self.path, Some(&options))?).map_err(failed)
+    }
     pub fn prepare(&self) -> Result<(), EngineError> {
         let input = self
             .input
@@ -45,6 +49,35 @@ impl Engine {
     pub fn kml_imports(&self) -> Result<String, EngineError> {
         let batches = self.with(|s| Ok(s.kml_imports()))?;
         serde_json::to_string(&batches).map_err(failed)
+    }
+
+    pub fn review_sheet_join(
+        &self,
+        layer_id: String,
+        job: Arc<LocalIntakeJob>,
+        mapping_json: Option<String>,
+    ) -> Result<String, EngineError> {
+        let mapping = mapping_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(failed)?;
+        let report =
+            self.with(|s| s.review_sheet_join(&layer_id, &job.path, mapping, &job.stop))?;
+        serde_json::to_string(&report).map_err(failed)
+    }
+
+    pub fn apply_sheet_join_native(
+        &self,
+        admission: Arc<NativeEditAdmission>,
+        layer_id: String,
+        path: String,
+        report_json: String,
+    ) -> Result<(), EngineError> {
+        let report = serde_json::from_str(&report_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.apply_sheet_join(&layer_id, &PathBuf::from(path), &report)
+        })
     }
 
     pub fn local_inspector(&self, path: String) -> Arc<LocalIntakeJob> {

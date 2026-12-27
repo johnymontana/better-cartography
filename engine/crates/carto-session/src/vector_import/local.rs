@@ -6,12 +6,14 @@ mod tests;
 use super::*;
 use crate::{JobRequest, Started};
 use carto_core::{LayerSource, RasterSource, RasterStyle, command::CommitControl};
+pub use carto_data::join::sheet::{SheetMapping, SheetReview};
+pub use carto_data::local::sheet::TableRead;
 pub use carto_data::local::{LocalChoice, LocalFile, LocalReport, LocalSelection};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Default)]
 pub struct LocalStop {
-    token: Arc<AtomicBool>,
+    pub(crate) token: Arc<AtomicBool>,
     publication: CommitControl,
 }
 
@@ -20,7 +22,7 @@ impl LocalStop {
         self.publication.stop();
         self.token.store(true, Ordering::Release);
     }
-    fn check(&self) -> Result<(), SessionError> {
+    pub(crate) fn check(&self) -> Result<(), SessionError> {
         if self.token.load(Ordering::Acquire) || self.publication.is_stopped() {
             Err(SessionError::Cancelled)
         } else {
@@ -28,7 +30,14 @@ impl LocalStop {
         }
     }
     pub fn inspect(&self, path: &Path) -> Result<LocalReport, SessionError> {
-        let file = LocalFile::inspect(path, &self.token)?;
+        self.inspect_with(path, None)
+    }
+    pub fn inspect_with(
+        &self,
+        path: &Path,
+        options: Option<&TableRead>,
+    ) -> Result<LocalReport, SessionError> {
+        let file = LocalFile::inspect_with(path, options, &self.token)?;
         self.check()?;
         Ok(file.report)
     }
@@ -38,6 +47,7 @@ pub(super) struct Plan<'a> {
     pub file: &'a LocalFile,
     pub selection: &'a LocalSelection,
     pub stop: &'a AtomicBool,
+    pub archive: String,
 }
 
 impl Plan<'_> {
@@ -47,6 +57,11 @@ impl Plan<'_> {
         choice: &LocalChoice,
     ) -> Result<LayerSource, SessionError> {
         let layer = self.file.layer(choice)?;
+        let mut selection =
+            serde_json::to_value(choice).map_err(|e| SessionError::Other(e.to_string()))?;
+        if let Some(origin) = self.file.gpx_provenance(&self.archive) {
+            selection["gpx"] = origin;
+        }
         Ok(LayerSource::LocalFileV1 {
             file: path
                 .file_name()
@@ -56,8 +71,7 @@ impl Plan<'_> {
             sublayer: layer.name.clone(),
             driver: layer.driver.clone(),
             sha256: self.selection.digest.clone(),
-            selection: serde_json::to_value(choice)
-                .map_err(|e| SessionError::Other(e.to_string()))?,
+            selection,
         })
     }
 }
@@ -85,12 +99,14 @@ impl LocalCapture {
     pub fn prepare(self, stop: LocalStop) -> Result<LocalPrepared, SessionError> {
         stop.check()?;
         let path = &self.basis.source;
-        let file = LocalFile::inspect(path, &stop.token)?;
+        let options = self.selection.layers.first().and_then(|c| c.sheet.as_ref());
+        let file = LocalFile::inspect_with(path, options, &stop.token)?;
         file.verify(&self.selection)?;
         let plan = Plan {
             file: &file,
             selection: &self.selection,
             stop: &stop.token,
+            archive: format!("__carto_gpx_{}", uuid::Uuid::new_v4().simple()),
         };
         let outcome = if let Some(info) = file.raster() {
             let choice = &self.selection.layers[0];
@@ -128,12 +144,19 @@ impl LocalCapture {
 
 impl Session {
     pub fn inspect_local(&self, path: &Path) -> Result<LocalReport, SessionError> {
+        self.inspect_sheet(path, None)
+    }
+    pub fn inspect_sheet(
+        &self,
+        path: &Path,
+        options: Option<&TableRead>,
+    ) -> Result<LocalReport, SessionError> {
         let stop = LocalStop::default();
         let _lease = self
             .active_agent_run()
             .map(|agent| agent.track_read_cancellation(&stop.token))
             .transpose()?;
-        stop.inspect(path)
+        stop.inspect_with(path, options)
     }
 
     pub fn capture_local(
