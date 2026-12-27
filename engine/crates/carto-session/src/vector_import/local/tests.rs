@@ -177,13 +177,16 @@ fn local_import_checks_sources_and_cancellation() {
 #[test]
 fn reject_unknown_geo_metadata_and_partition_directories() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("part-000.parquet");
+    let path = dir.path().join("future.parquet");
+    let partition = dir.path().join("part-000.parquet");
+    std::fs::copy(fixture("ordinary.parquet"), &partition).unwrap();
     let mut bytes = std::fs::read(fixture("two-geometries.parquet")).unwrap();
     let pos = bytes.windows(5).position(|v| v == b"1.1.0").unwrap();
     bytes[pos..pos + 5].copy_from_slice(b"9.9.9");
     std::fs::write(&path, bytes).unwrap();
     let session = Session::new("Invalid metadata");
     assert!(session.inspect_local(dir.path()).is_err());
+    assert!(session.inspect_local(&partition).is_err());
     let message = session.inspect_local(&path).unwrap_err().to_string();
     assert!(
         message.contains("Unsupported GeoParquet version"),
