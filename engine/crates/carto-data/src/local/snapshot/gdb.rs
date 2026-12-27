@@ -48,7 +48,7 @@ impl Builder<'_> {
             let mut root = None;
             for i in 0..zip.len() {
                 check(self.stop)?;
-                let item = zip.by_index(i).map_err(io)?;
+                let mut item = zip.by_index(i).map_err(io)?;
                 let Some((directory, name)) = item.name().split_once('/') else {
                     return Err(invalid(
                         "Archive must contain a single top-level .gdb folder",
@@ -71,7 +71,8 @@ impl Builder<'_> {
                 if !item.is_file() || item.size() > MAX_BYTES - self.bytes {
                     return Err(invalid("Invalid FileGDB member type or size"));
                 }
-                self.copy(&name.to_owned(), item)?;
+                let member = name.to_owned();
+                self.copy(&member, &mut item)?;
             }
         } else {
             if !path.symlink_metadata().map_err(io)?.is_dir() {
