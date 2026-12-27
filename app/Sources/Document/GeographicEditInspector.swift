@@ -18,23 +18,33 @@ enum GeographicAction: String, CaseIterable, Identifiable {
     var title: String { self == .adjust ? "Move with canvas or coordinates" : rawValue.replacingOccurrences(of: "_", with: " ").capitalized }
 }
 
-struct GeographicDraft {
+struct GeographicDraft: Equatable {
     var name = "Editable copy"
     var key = ""
     var action: GeographicAction = .move { didSet { if action != oldValue { clearFields() } } }
     var id = "" { didSet { if id != oldValue { clearFields() } } }
     var secondID = "" { didSet { if secondID != oldValue { clearFields() } } }
-    var mode = "vertex" { didSet { drag = nil; neighbor = "" } }
+    var mode = "vertex" {
+        didSet {
+            if mode != oldValue {
+                drag = nil
+                neighbor = ""
+            }
+        }
+    }
     var snap = "off" {
         didSet {
-            if snap == "off" { target = ""; tolerance = "8"; snapUnit = "screen_points" }
+            if snap != oldValue && snap == "off" { target = ""; tolerance = "8"; snapUnit = "screen_points" }
         }
     }
     var snapUnit = "screen_points"
     var tolerance = "8"
     var target = ""
     var neighbor = ""
-    var drag: (start: CGPoint, end: CGPoint)?
+    struct Movement: Equatable {
+        let start, end: CGPoint
+    }
+    var drag: Movement?
     var sourceKey = ""
     var choice = "keep_local"
     var part = 0
@@ -158,7 +168,7 @@ final class GeographicEditModel {
     private(set) var previewSummary = ""
     private(set) var warnings: [String] = []
     let request = MetadataRequest()
-    var draft = GeographicDraft() { didSet { discard() } }
+    var draft = GeographicDraft() { didSet { if oldValue != draft { discard() } } }
     var message: String?
     var name: String { document.state.layers.first { $0.id == layerID }?.name ?? "Select a vector layer" }
     var isFork: Bool { inspection == nil }
