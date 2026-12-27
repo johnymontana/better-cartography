@@ -25,7 +25,10 @@ struct LocalInspection: Decodable {
     }
 }
 
-struct LocalSelectionDraft {
+/// The sheet can keep a row alive while inspecting a new file snapshot.
+/// A retained control always edits its original draft and matching fields.
+@Observable final class LocalSelectionDraft: Identifiable {
+    let layer: LocalInspection.Layer
     var include: Bool
     var policies: [String]
     var crs = ""
@@ -34,6 +37,7 @@ struct LocalSelectionDraft {
     var accepted = false
 
     init(layer: LocalInspection.Layer) {
+        self.layer = layer
         include = layer.blocked == nil && layer.index == 0
         policies = layer.fields.map { $0.name.lowercased() == "geom" ? "" : $0.suggested ?? "" }
     }
@@ -132,7 +136,7 @@ final class LocalIntakeModel {
 
 private struct IntakeLayerView: View {
     let layer: LocalInspection.Layer
-    @Binding var draft: LocalSelectionDraft
+    @Bindable var draft: LocalSelectionDraft
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -211,9 +215,9 @@ private struct LocalIntakeView: View {
                 Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
                 ScrollView {
                     LazyVStack(alignment: .leading) {
-                        ForEach(report.layers.indices, id: \.self) { i in
+                        ForEach(model.drafts) { draft in
                             Divider()
-                            IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i])
+                            IntakeLayerView(layer: draft.layer, draft: draft)
                         }
                     }.disabled(model.request.isLoading).padding(.horizontal, 4)
                 }
