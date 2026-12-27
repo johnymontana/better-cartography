@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, DataError>;
 
-fn decode(bytes: &[u8]) -> Result<Geometry> {
+pub(super) fn decode(bytes: &[u8]) -> Result<Geometry> {
     let g = Ogr::from_wkb(bytes).map_err(|e| invalid(e.to_string()))?;
     let point = |p: &Ogr, i| {
         let (x, y, _) = p.get_point(i);

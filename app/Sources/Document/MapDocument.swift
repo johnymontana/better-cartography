@@ -421,16 +421,16 @@ class MapDocument: DraftAwareDocument {
     @IBAction func importData(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Import Data"
-        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, GPX…) "
+        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, KMZ, GPX…) "
             + "or a raster (GeoTIFF, JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid, PNG or JPEG with a world file)"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Self.importableTypes
         guard panel.runModal() == .OK else { return }
-        if let file = panel.urls.first(where: { $0.pathExtension.lowercased() == "gpx" }) {
+        if let file = panel.urls.first(where: { Self.requiresImportReview($0) }) {
             guard panel.urls.count == 1 else {
                 let alert = NSAlert()
-                alert.messageText = "Choose one GPX file at a time to review its layers and metadata."
+                alert.messageText = "Choose one GPX, KML, KMZ or Parquet file at a time to review its layers and metadata."
                 alert.informativeText = "No files were imported."
                 alert.runModal()
                 return
@@ -479,6 +479,10 @@ class MapDocument: DraftAwareDocument {
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
     func importFile(at url: URL) {
+        if Self.requiresImportReview(url) {
+            inspectLocalFile(url)
+            return
+        }
         do {
             let admission = try beginNativeEngineEdit()
             defer { admission.finish() }
@@ -822,6 +826,10 @@ class MapDocument: DraftAwareDocument {
         if menuItem.action == #selector(copyAsSVG(_:)) {
             return !state.layers.isEmpty && copySVGTask == nil
         }
+        if menuItem.action == #selector(exportGeographicData(_:)) {
+            let selection = state.layers.filter { state.selectedLayerIDs.contains($0.id) }
+            return (1...16).contains(selection.count) && selection.allSatisfy { $0.kind == "vector" }
+        }
         if menuItem.action == #selector(exportGPX(_:)) {
             return state.layers.contains { $0.id == state.selectedLayerID && $0.kind == "vector" }
         }
@@ -845,11 +853,16 @@ class MapDocument: DraftAwareDocument {
         return true
     }
 
+    static func requiresImportReview(_ url: URL) -> Bool {
+        ["kml", "kmz", "gpx", "parquet", "geoparquet"].contains(url.pathExtension.lowercased())
+    }
+
     private static let importableTypes: [UTType] = [
         .json, .commaSeparatedText,
         UTType(filenameExtension: "geojson"), UTType(filenameExtension: "gpkg"),
         UTType(filenameExtension: "shp"), UTType(filenameExtension: "parquet"),
-        UTType(filenameExtension: "fgb"), UTType(filenameExtension: "kml"),
+        UTType(filenameExtension: "geoparquet"),
+        UTType(filenameExtension: "fgb"), UTType(filenameExtension: "kml"), UTType(filenameExtension: "kmz"),
         UTType(filenameExtension: "gpx"), UTType(filenameExtension: "gml"),
     ].compactMap { $0 } + RasterOptions.rasterExtensions.compactMap { UTType(filenameExtension: $0) }
 }

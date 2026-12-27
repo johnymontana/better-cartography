@@ -1,5 +1,5 @@
 //! Undoable imports of file attributes into an existing vector layer.
-mod sheet;
+pub(crate) mod sheet;
 use std::{collections::HashSet, path::Path};
 
 use crate::{
@@ -162,45 +162,45 @@ impl Session {
         prefix: Option<&str>,
         other_table: String,
     ) -> Result<JoinColumns, SessionError> {
-        self.build_join(
-            id,
+        self.require_mutable_vector_data(id)?;
+        let (table, _, _) = self.layer_table(id)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        Self::build_join(
+            db,
+            self.data_link()?,
+            table.to_owned(),
+            Self::parse_id(id)?,
             path,
             key,
             other_key,
             columns,
             prefix,
             other_table,
-            None,
+            db.table_columns(path)?,
             &[],
         )
     }
 
+    /// Shared checks for file joins and detached workbook snapshots. The
+    /// caller validates the destination's identity and edit permissions.
     #[allow(clippy::too_many_arguments)]
     fn build_join(
-        &self,
-        id: &str,
+        db: &Database,
+        link: crate::data_commands::DataLink,
+        table: String,
+        layer: carto_core::LayerId,
         path: &Path,
         key: &str,
         other_key: &str,
         columns: Option<&[String]>,
         prefix: Option<&str>,
         other_table: String,
-        inspected: Option<Vec<ColumnInfo>>,
+        source_columns: Vec<ColumnInfo>,
         replacing: &[String],
     ) -> Result<JoinColumns, SessionError> {
-        self.require_mutable_vector_data(id)?;
-        let (table, _, _) = self.layer_table(id)?;
-        let table = table.to_owned();
-        self.check_unlocked(Self::parse_id(id)?)?;
-        let link = self.data_link()?;
-        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let mut layer_columns = db.describe(&table)?;
         layer_columns.retain(|c| !replacing.contains(&c.name));
-        let source_columns = if let Some(inspected) = inspected {
-            inspected
-        } else {
-            db.table_columns(path)?
-        };
         let find = |columns: &[ColumnInfo], name: &str| -> Result<ColumnInfo, SessionError> {
             columns
                 .iter()
@@ -258,7 +258,7 @@ impl Session {
         }
         Ok(JoinColumns {
             link,
-            layer: Self::parse_id(id)?,
+            layer,
             table,
             key: key.name,
             other_table,

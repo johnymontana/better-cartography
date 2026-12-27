@@ -1,5 +1,7 @@
 //! Selected file intake. A single snapshot owns every sublayer. Even a
 //! failure on the final table leaves the live database and History untouched.
+mod kml;
+mod parquet;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -13,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Default)]
 pub struct LocalStop {
     pub(crate) token: Arc<AtomicBool>,
-    publication: CommitControl,
+    pub(crate) publication: CommitControl,
 }
 
 impl LocalStop {
@@ -45,7 +47,7 @@ impl LocalStop {
 pub(super) struct Plan<'a> {
     pub file: &'a LocalFile,
     pub selection: &'a LocalSelection,
-    pub stop: &'a AtomicBool,
+    pub stop: &'a Arc<AtomicBool>,
     pub archive: String,
 }
 
@@ -60,6 +62,8 @@ impl Plan<'_> {
             serde_json::to_value(choice).map_err(|e| SessionError::Other(e.to_string()))?;
         if let Some(origin) = self.file.gpx_provenance(&self.archive) {
             selection["gpx"] = origin;
+        } else if let Some((column, metadata)) = self.file.parquet_source(choice.index) {
+            selection = serde_json::json!({"choice":choice,"column":column,"metadata":metadata,"crs":layer.crs});
         }
         Ok(LayerSource::LocalFileV1 {
             file: path
@@ -163,6 +167,9 @@ impl Session {
         path: &Path,
         selection: LocalSelection,
     ) -> Result<LocalCapture, SessionError> {
+        if let Some(target) = &selection.refresh {
+            self.kml_refresh_target(target)?;
+        }
         Ok(LocalCapture {
             basis: self.snapshot_vector_import(path, None)?,
             incarnation: self.agent_document_control().incarnation_id().to_string(),
@@ -187,11 +194,14 @@ impl Session {
         }
         stop.check()?;
         match outcome {
-            Pending::Vector(p) => self.commit_vector_import_with_job(
-                *p,
-                "Import Local Data".into(),
-                Some(&stop.publication),
-            ),
+            Pending::Vector(p) => {
+                let label = if p.kml_refresh.is_some() {
+                    "Refresh KML"
+                } else {
+                    "Import Local Data"
+                };
+                self.commit_vector_import_with_job(*p, label.into(), Some(&stop.publication))
+            }
             Pending::Raster(layer, view) => {
                 let id = layer.id;
                 if self.db.is_none() {

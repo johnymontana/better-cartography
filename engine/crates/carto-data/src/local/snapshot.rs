@@ -187,6 +187,22 @@ impl Snapshot {
             stop,
         };
         let ext = extension(path);
+        if matches!(ext.as_str(), "parquet" | "geoparquet")
+            && (path.is_dir()
+                || path.ancestors().skip(1).any(|p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|name| name.contains('='))
+                })
+                || path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n.starts_with("part-")))
+        {
+            return Err(invalid(
+                "Choose a standalone Parquet file. Directories, Hive partitions and part files are unsupported.",
+            ));
+        }
         let geodatabase = ext == "gdb"
             || (ext == "zip"
                 && path
@@ -196,6 +212,18 @@ impl Snapshot {
             b.geodatabase(path, ext == "zip")?;
         } else {
             match ext.as_str() {
+                "kml" | "kmz" => {
+                    let limit = if ext == "kml" { 8 << 20 } else { 16 << 20 };
+                    b.copy(
+                        path.file_name()
+                            .and_then(|s| s.to_str())
+                            .ok_or_else(|| invalid("Missing KML filename"))?,
+                        regular(path, limit)?,
+                    )?;
+                    if b.bytes > limit {
+                        return Err(invalid("KML or KMZ grew beyond its import limit"));
+                    }
+                }
                 "gpx" => {
                     let name = path
                         .file_name()

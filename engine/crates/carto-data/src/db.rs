@@ -517,6 +517,7 @@ impl Database {
     /// render makes of the old table while the file is read is dropped
     /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        crate::vector::guard_kml(path)?;
         check_user_identifier(table)?;
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());

@@ -1,8 +1,10 @@
 //! Version 1 of the file intake matrix (#433). The digest binds the entire
 //! reviewed input, including sidecars. Never accept a caller's schema or SQL.
+mod kml;
+pub use kml::{KmlBatch, KmlInfo, KmlRefresh, KmlSaved};
 mod filegdb;
 pub mod gpx;
-mod parquet;
+pub mod parquet;
 pub mod sheet;
 mod snapshot;
 mod vector;
@@ -31,6 +33,9 @@ fn check(stop: &AtomicBool) -> Result<()> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalReport {
+    /// Per-layer folder and rendering choices, aligned with layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kml: Option<Vec<KmlInfo>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<sheet::SheetFacts>,
     pub version: u32,
@@ -87,6 +92,9 @@ impl FieldPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalSelection {
+    /// Reinspect a KML/KMZ snapshot as a new version of this group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<KmlRefresh>,
     pub version: u32,
     pub digest: String,
     pub layers: Vec<LocalChoice>,
@@ -95,6 +103,8 @@ pub struct LocalSelection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parquet: Option<parquet::ParquetRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<sheet::TableRead>,
     pub index: u32,
@@ -116,6 +126,8 @@ pub struct FieldChoice {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct IntakeSchemas {
+    imports: Vec<KmlBatch>,
+    parquet: parquet::ParquetReview,
     join: crate::join::sheet::SheetReview,
     report: LocalReport,
     selection: LocalSelection,
@@ -132,11 +144,12 @@ pub fn schema_file_contents() -> String {
 
 #[derive(Debug)]
 enum Source {
+    Kml(kml::Table),
     Gpx(Box<gpx::Table>),
     Table(sheet::Cells),
     Vector(PathBuf, usize),
     Raster(Box<RasterInfo>),
-    Parquet(PathBuf, Option<String>),
+    Parquet(Box<parquet::ParquetColumn>),
 }
 
 pub struct LocalFile {
@@ -166,6 +179,7 @@ impl LocalFile {
             check(stop)?;
             let file = snapshot.root.path().join(name);
             let entries = match extension(&file).as_str() {
+                "kml" | "kmz" => kml::inspect(&file, stop)?,
                 "gpx" => gpx::inspect(&file, stop)?,
                 "xlsx" | "csv" | "tsv" => {
                     let (layer, cells, report) =
@@ -195,6 +209,13 @@ impl LocalFile {
         if layers.is_empty() {
             return Err(invalid("No supported layers in the dataset"));
         }
+        let kml = sources
+            .iter()
+            .map(|source| match source {
+                Source::Kml(table) => Some(table.info.clone()),
+                _ => None,
+            })
+            .collect();
         let digest = if let Some(f) = &facts {
             use sha2::{Digest, Sha256};
             let mut hash = Sha256::new();
@@ -207,6 +228,7 @@ impl LocalFile {
         };
         let report = LocalReport {
             sheet: facts,
+            kml,
             version: 1,
             digest,
             bytes: snapshot.bytes,
@@ -220,6 +242,11 @@ impl LocalFile {
     }
 
     pub fn verify(&self, selection: &LocalSelection) -> Result<()> {
+        if selection.refresh.is_some() && self.report.kml.is_none() {
+            return Err(invalid(
+                "A KML refresh requires an inspected KML or KMZ file",
+            ));
+        }
         if selection.version != 1 || selection.digest != self.report.digest {
             return Err(invalid(
                 "The dataset or intake policy changed. Inspect it again",
@@ -234,6 +261,11 @@ impl LocalFile {
                 return Err(invalid("Repeated layer index"));
             }
             let layer = self.layer(choice)?;
+            if choice.parquet.is_some()
+                && !matches!(self.sources[choice.index as usize], Source::Parquet(_))
+            {
+                return Err(invalid("Parquet choices require a Parquet source"));
+            }
             if let Some(opts) = &choice.sheet
                 && self
                     .report
@@ -248,6 +280,19 @@ impl LocalFile {
             }
             if !layer.warnings.is_empty() && !choice.accept_warnings {
                 return Err(invalid("Review and acknowledge the layer warnings"));
+            }
+            if self.report.kml.is_some() {
+                for required in ["kml_id", "kml_key"] {
+                    if !choice
+                        .fields
+                        .iter()
+                        .any(|f| f.name == required && f.policy == FieldPolicy::Text)
+                    {
+                        return Err(invalid(
+                            "Keep kml_id and kml_key as Text to preserve source identities",
+                        ));
+                    }
+                }
             }
             let columns = choice.columns(layer)?;
             if let Source::Gpx(_) = &self.sources[choice.index as usize] {
@@ -283,6 +328,19 @@ impl LocalFile {
         }
     }
 
+    pub fn materialize_interruptible(
+        &self,
+        db: &Database,
+        table: &str,
+        choice: &LocalChoice,
+        stop: &std::sync::Arc<AtomicBool>,
+    ) -> Result<ImportSummary> {
+        let _cancel =
+            crate::interrupt_guard::InterruptGuard::new(db.conn(), stop.clone(), "local-file")
+                .map_err(|e| invalid(e.to_string()))?;
+        self.materialize(db, table, choice, stop)
+    }
+
     /// Populate one *fresh* table on a private candidate database. The caller
     /// discards the entire database on failure, including failed conversions.
     pub fn materialize(
@@ -293,6 +351,7 @@ impl LocalFile {
         stop: &AtomicBool,
     ) -> Result<ImportSummary> {
         self.verify(&LocalSelection {
+            refresh: None,
             version: 1,
             digest: self.report.digest.clone(),
             layers: vec![choice.clone()],
@@ -300,12 +359,17 @@ impl LocalFile {
         let layer = self.layer(choice)?;
         check(stop)?;
         match &self.sources[choice.index as usize] {
+            Source::Kml(data) => data.load(db, table, layer, choice, stop)?,
             Source::Gpx(data) => data.load(db, table, layer, choice, stop)?,
             Source::Table(cells) => cells.load(db, table, layer, choice, stop)?,
             Source::Vector(path, index) => {
                 vector::load(db, table, path, *index, layer, choice, stop)?
             }
-            Source::Parquet(path, geom) => parquet::load(db, table, path, geom.as_deref(), choice)?,
+            Source::Parquet(column) => {
+                let rows = column.load(db, table, layer, choice, stop)?;
+                check(stop)?;
+                return db.finish_local(table, rows, choice.crs(layer)?);
+            }
             Source::Raster(_) => return Err(invalid("Use raster intake for GeoTIFF")),
         }
         check(stop)?;

@@ -11533,6 +11533,181 @@
       }
     },
     {
+      "id": "data.coverage.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Apply a reviewed named scale representation in one history step. The original remains authoritative for geographic export.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "review",
+          "type": "json",
+          "schema": "coverage.schema.json#/$defs/CoverageReview",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review from data.coverage.preview for this layer, document and revision."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "coverage.schema.json#/$defs/CoverageResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#448",
+      "tests": [
+        "coverage_variants_preserve_shared_edges_and_authoritative_source",
+        "scale_variants_convert_paper_tolerance_and_enforce_ranges"
+      ],
+      "bindings": {
+        "session": [
+          "Session.coverage_apply",
+          "Session.insert_coverage"
+        ],
+        "ffi": [
+          "Engine.commit_coverage_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showScaleRepresentations",
+          "ScaleRepresentationInspector",
+          "ScaleRepresentationModel"
+        ]
+      }
+    },
+    {
+      "id": "data.coverage.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect named coverage representations on this layer, their scale ranges and stale sources.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "coverage.schema.json#/$defs/CoverageInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#448",
+      "tests": [
+        "coverage_variants_preserve_shared_edges_and_authoritative_source",
+        "scale_variants_convert_paper_tolerance_and_enforce_ranges"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_coverage",
+          "Session.coverage_get"
+        ],
+        "ffi": [
+          "Engine.prepare_coverage",
+          "CoverageJob.run",
+          "CoverageJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showScaleRepresentations",
+          "ScaleRepresentationInspector",
+          "ScaleRepresentationModel"
+        ]
+      }
+    },
+    {
+      "id": "data.coverage.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Validate a projected polygon coverage. Preview interior edge simplification, protected features, before and after geometry, tolerance and counts.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "coverage.schema.json#/$defs/CoverageRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Expected document revision, name, stable key, inclusive scale denominators, target scale, ground metres or paper millimetres, protected keys, gap check and enabled state."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "coverage.schema.json#/$defs/CoveragePreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#448",
+      "tests": [
+        "coverage_variants_preserve_shared_edges_and_authoritative_source",
+        "scale_variants_convert_paper_tolerance_and_enforce_ranges"
+      ],
+      "bindings": {
+        "session": [
+          "Session.coverage_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_coverage",
+          "CoverageJob.run",
+          "CoverageJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showScaleRepresentations",
+          "ScaleRepresentationInspector",
+          "ScaleRepresentationModel"
+        ]
+      }
+    },
+    {
       "id": "data.database.import",
       "version": 1,
       "domain": "data",
@@ -12504,6 +12679,49 @@
       }
     },
     {
+      "id": "data.kml.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "List current KML and KMZ import groups, prior digest, selected fields, folder paths, style mapping and recorded losses. Use the returned target for an explicit refresh.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "intake.schema.json#/$defs/KmlBatch"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#436",
+      "tests": [
+        "kml_layers_through_registry",
+        "refresh_preserves_prior_kml_groups_and_checks_locks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.kml_imports"
+        ],
+        "ffi": [
+          "Engine.kml_imports"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeModel.inspect"
+        ]
+      }
+    },
+    {
       "id": "data.layer.describe",
       "version": 1,
       "domain": "data",
@@ -12561,7 +12779,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Inspect a bounded local vector, table, GPX, shapefile ZIP, FileGDB directory or .gdb.zip, or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
+      "summary": "Inspect a bounded local vector, table, KML, KMZ, GPX, shapefile ZIP, FileGDB directory or .gdb.zip, or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
       "arguments": [
         {
           "name": "path",
@@ -12596,6 +12814,7 @@
       "tests": [
         "filegdb_keeps_object_ids_and_refuses_curve_loss",
         "local_selection_through_registry",
+        "kml_layers_through_registry",
         "gpx_tracks_round_trip_and_reopen",
         "local_import_checks_sources_and_cancellation",
         "path_arguments_refuse_remote_locations"
@@ -12625,7 +12844,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands. GPX requires identity/order fields and the suggested types. It archives the complete original, including unselected locations.",
+      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands. KML refresh keeps the previous group hidden. GPX requires identity/order fields and the suggested types. It archives the complete original, including unselected locations.",
       "arguments": [
         {
           "name": "path",
@@ -12640,7 +12859,7 @@
           "schema": "intake.schema.json#/$defs/LocalSelection",
           "unit": "none",
           "required": true,
-          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement."
+          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement. Parquet indices identify geometry columns. Supply a stable key and optional exact-text filter in parquet. Keep kml_id and kml_key as text for KML. To refresh, set selection.refresh to the exact target from data.kml.list after reviewing the new hierarchy and schema."
         }
       ],
       "result": {
@@ -12661,6 +12880,7 @@
       "tests": [
         "filegdb_keeps_object_ids_and_refuses_curve_loss",
         "local_selection_through_registry",
+        "kml_layers_through_registry",
         "gpx_tracks_round_trip_and_reopen",
         "local_import_checks_sources_and_cancellation",
         "path_arguments_refuse_remote_locations"
@@ -12682,6 +12902,62 @@
         ],
         "native": [
           "LocalIntakeModel.add"
+        ]
+      }
+    },
+    {
+      "id": "data.parquet.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Reapply saved key, field and geometry choices to a single Parquet revision. Compare stable keys and review warnings before importing the result as a separate layer.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Original local Parquet layer with a saved key."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute local file path or a closed .gdb directory for local inspection and intake."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "intake.schema.json#/$defs/ParquetReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#438",
+      "tests": [
+        "parquet_refresh_by_column_and_stable_key",
+        "parquet_preview_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.parquet_revision"
+        ],
+        "ffi": [
+          "Engine.parquet_revision"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "LocalIntakeModel.reviewParquet"
         ]
       }
     },
@@ -13270,13 +13546,17 @@
       "owner": "#434",
       "tests": [
         "sheet_review_through_registry",
-        "refresh_preserves_mapping_and_guards_edits"
+        "refresh_preserves_mapping_and_guards_edits",
+        "staged_sheet_join_rejects_cancel_and_stale_publication"
       ],
       "bindings": {
         "session": [
-          "Session.apply_sheet_join"
+          "Session.apply_sheet_join",
+          "Session.capture_sheet_join",
+          "Session.publish_sheet_join"
         ],
         "ffi": [
+          "Engine.prepare_sheet_join",
           "Engine.apply_sheet_join_native"
         ],
         "cli": [
@@ -13352,6 +13632,80 @@
       }
     },
     {
+      "id": "data.vector.export",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Write the reviewed geographic data as one atomic external file. Never appends. Replacement removes all previous contents, including unrelated GeoPackage tables. Document Undo cannot reverse it.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "delivery.schema.json#/$defs/DataExportRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Choose a GeoPackage with up to 16 layers, a WGS 84 GeoJSON or CSV (attributes, point XY or WKT). Provide local layer IDs, output table names, optional row IDs, field mappings, optional EPSG target and explicit Z/M loss policy. Uses table geometry only, including when a derived table is chosen."
+        },
+        {
+          "name": "review",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review digest from data.vector.preview for this request and source revision."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute path outside the document ending in .gpkg, .geojson or .csv."
+        },
+        {
+          "name": "replace",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicitly authorize full replacement of an existing regular file. False requires a new filename."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "delivery.schema.json#/$defs/DataExportReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#452",
+      "tests": [
+        "geographic_export_through_registry",
+        "source_coordinates_survive_display_edits",
+        "geographic_export_refuses_stale_and_cancelled_writes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.publish_data_export",
+          "Session.export_data_job"
+        ],
+        "ffi": [
+          "DataExportJob.stage",
+          "Engine.publish_data_export"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "DataExportModel.export"
+        ]
+      }
+    },
+    {
       "id": "data.vector.import",
       "version": 1,
       "domain": "data",
@@ -13411,6 +13765,60 @@
           "add"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "data.vector.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Review geographic data export counts, geometry families, null and dimension loss, source and target CRS, pinned transformation, schema, encoding and precision before writing.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "delivery.schema.json#/$defs/DataExportRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Choose a GeoPackage with up to 16 layers, a WGS 84 GeoJSON or CSV (attributes, point XY or WKT). Provide local layer IDs, output table names, optional row IDs, field mappings, optional EPSG target and explicit Z/M loss policy. Uses table geometry only, including when a derived table is chosen."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "delivery.schema.json#/$defs/DataExportReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#452",
+      "tests": [
+        "geographic_export_through_registry",
+        "source_coordinates_survive_display_edits",
+        "geographic_export_refuses_stale_and_cancelled_writes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_data_export",
+          "Session.describe_data_export"
+        ],
+        "ffi": [
+          "Engine.prepare_data_export",
+          "DataExportJob.preview",
+          "DataExportJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.exportGeographicData",
+          "DataExportModel.preview"
+        ]
       }
     },
     {

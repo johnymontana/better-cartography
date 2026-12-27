@@ -3,6 +3,15 @@
   "title": "IntakeSchemas",
   "type": "object",
   "properties": {
+    "imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/KmlBatch"
+      }
+    },
+    "parquet": {
+      "$ref": "#/$defs/ParquetReview"
+    },
     "join": {
       "$ref": "#/$defs/SheetReview"
     },
@@ -14,11 +23,454 @@
     }
   },
   "required": [
+    "imports",
+    "parquet",
     "join",
     "report",
     "selection"
   ],
   "$defs": {
+    "KmlBatch": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/KmlRefresh"
+        },
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KmlSaved"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "name",
+        "file",
+        "layers"
+      ]
+    },
+    "KmlRefresh": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "description": "Stable enclosing group UUID, visible snapshot group UUID and prior source digest.",
+          "type": "string"
+        },
+        "batch": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "batch",
+        "digest"
+      ]
+    },
+    "KmlSaved": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "$ref": "#/$defs/KmlInfo"
+        },
+        "choice": {
+          "$ref": "#/$defs/LocalChoice"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mapping",
+        "choice",
+        "rows",
+        "warnings"
+      ]
+    },
+    "KmlInfo": {
+      "type": "object",
+      "properties": {
+        "folders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KmlFolder"
+          }
+        },
+        "family": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/$defs/KmlStyle"
+        },
+        "ignored_assets": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "folders",
+        "family",
+        "style",
+        "ignored_assets"
+      ]
+    },
+    "KmlFolder": {
+      "type": "object",
+      "properties": {
+        "ordinal": {
+          "description": "Identity within this exact snapshot. Equally named folders stay separate.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "original_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "name"
+      ]
+    },
+    "KmlStyle": {
+      "description": "KML stores alpha-blue-green-red. Width is in screen pixels, mapped\nnominally to 72 pt/in at 96 px/in. We never decode an icon reference.",
+      "type": "object",
+      "properties": {
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "diameter_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "LocalChoice": {
+      "type": "object",
+      "properties": {
+        "parquet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParquetRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FieldChoice"
+          }
+        },
+        "missing_crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "description": "Pair X (longitude/easting) and Y (latitude/northing) in a table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accept_warnings": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "fields",
+        "accept_warnings"
+      ]
+    },
+    "ParquetRead": {
+      "type": "object",
+      "properties": {
+        "stable_key": {
+          "type": "string"
+        },
+        "filter_field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter_equals": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stable_key"
+      ]
+    },
+    "TableRead": {
+      "type": "object",
+      "properties": {
+        "worksheet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "header_row": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
+        "encoding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Encoding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "delimiter": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Encoding": {
+      "type": "string",
+      "enum": [
+        "utf8",
+        "latin1",
+        "utf16_le",
+        "utf16_be"
+      ]
+    },
+    "FieldChoice": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/FieldPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "policy"
+      ]
+    },
+    "FieldPolicy": {
+      "type": "string",
+      "enum": [
+        "text",
+        "integer",
+        "real",
+        "boolean"
+      ]
+    },
+    "ParquetReview": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "$ref": "#/$defs/LocalSelection"
+        },
+        "column": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "retained": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "added": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "removed": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selection",
+        "key",
+        "rows",
+        "retained",
+        "added",
+        "removed",
+        "warnings"
+      ]
+    },
+    "LocalSelection": {
+      "type": "object",
+      "properties": {
+        "refresh": {
+          "description": "Reinspect a KML/KMZ snapshot as a new version of this group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KmlRefresh"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalChoice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "layers"
+      ]
+    },
     "SheetReview": {
       "type": "object",
       "properties": {
@@ -119,166 +571,6 @@
         "selection"
       ]
     },
-    "LocalSelection": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "digest": {
-          "type": "string"
-        },
-        "layers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LocalChoice"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "version",
-        "digest",
-        "layers"
-      ]
-    },
-    "LocalChoice": {
-      "type": "object",
-      "properties": {
-        "sheet": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TableRead"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "index": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "fields": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FieldChoice"
-          }
-        },
-        "missing_crs": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "x": {
-          "description": "Pair X (longitude/easting) and Y (latitude/northing) in a table.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "y": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "accept_warnings": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "index",
-        "fields",
-        "accept_warnings"
-      ]
-    },
-    "TableRead": {
-      "type": "object",
-      "properties": {
-        "worksheet": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "range": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "header_row": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0,
-          "default": null
-        },
-        "encoding": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Encoding"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "delimiter": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "Encoding": {
-      "type": "string",
-      "enum": [
-        "utf8",
-        "latin1",
-        "utf16_le",
-        "utf16_be"
-      ]
-    },
-    "FieldChoice": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "policy": {
-          "$ref": "#/$defs/FieldPolicy"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "policy"
-      ]
-    },
-    "FieldPolicy": {
-      "type": "string",
-      "enum": [
-        "text",
-        "integer",
-        "real",
-        "boolean"
-      ]
-    },
     "SheetDiagnostics": {
       "type": "object",
       "properties": {
@@ -345,6 +637,16 @@
     "LocalReport": {
       "type": "object",
       "properties": {
+        "kml": {
+          "description": "Per-layer folder and rendering choices, aligned with layers.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/KmlInfo"
+          }
+        },
         "sheet": {
           "anyOf": [
             {

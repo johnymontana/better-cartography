@@ -895,6 +895,12 @@ impl Command for PublishDerived {
 pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String> {
     fn visit(layers: &[Layer], tables: &mut BTreeSet<String>) {
         for layer in layers {
+            tables.extend(
+                layer
+                    .coverage
+                    .iter()
+                    .map(|variant| variant.table.to_ascii_lowercase()),
+            );
             match &layer.kind {
                 LayerKind::Vector {
                     source: VectorSource::Table { table, .. },

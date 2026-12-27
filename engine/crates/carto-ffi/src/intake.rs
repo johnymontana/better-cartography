@@ -1,7 +1,7 @@
 //! One detached read or import per job. Cancel closes both the worker
 //! token and History publication permit, including after preparation.
 use crate::{Engine, EngineError, NativeEditAdmission};
-use carto_session::local::{LocalCapture, LocalPrepared, LocalStop};
+use carto_session::local::{LocalCapture, LocalPrepared, LocalStop, PreparedSheetJoin};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -44,8 +44,29 @@ impl LocalIntakeJob {
     }
 }
 
+/// One sealed join, with the inspection job's cancellation token. Moving
+/// this handle to the native edit never reopens the source workbook.
+#[derive(uniffi::Object)]
+pub struct SheetJoinJob {
+    prepared: Mutex<Option<PreparedSheetJoin>>,
+}
+
 #[uniffi::export]
 impl Engine {
+    pub fn parquet_revision(
+        &self,
+        layer_id: String,
+        job: Arc<LocalIntakeJob>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| s.parquet_revision(&layer_id, &job.path, &job.stop))?;
+        serde_json::to_string(&report).map_err(failed)
+    }
+
+    pub fn kml_imports(&self) -> Result<String, EngineError> {
+        let batches = self.with(|s| Ok(s.kml_imports()))?;
+        serde_json::to_string(&batches).map_err(failed)
+    }
+
     pub fn review_sheet_join(
         &self,
         layer_id: String,
@@ -57,22 +78,37 @@ impl Engine {
             .map(serde_json::from_str)
             .transpose()
             .map_err(failed)?;
-        let report =
-            self.with(|s| s.review_sheet_join(&layer_id, &job.path, mapping, &job.stop))?;
+        let capture = self.with(|s| s.capture_sheet_join(&layer_id))?;
+        let report = capture.review(&job.path, mapping, &job.stop)?;
         serde_json::to_string(&report).map_err(failed)
+    }
+
+    pub fn prepare_sheet_join(
+        &self,
+        layer_id: String,
+        job: Arc<LocalIntakeJob>,
+        report_json: String,
+    ) -> Result<Arc<SheetJoinJob>, EngineError> {
+        let report = serde_json::from_str(&report_json).map_err(failed)?;
+        let capture = self.with(|s| s.capture_sheet_join(&layer_id))?;
+        let prepared = capture.prepare(&job.path, &report, &job.stop)?;
+        Ok(Arc::new(SheetJoinJob {
+            prepared: Mutex::new(Some(prepared)),
+        }))
     }
 
     pub fn apply_sheet_join_native(
         &self,
         admission: Arc<NativeEditAdmission>,
-        layer_id: String,
-        path: String,
-        report_json: String,
+        job: Arc<SheetJoinJob>,
     ) -> Result<(), EngineError> {
-        let report = serde_json::from_str(&report_json).map_err(failed)?;
-        self.with_native_edit(&admission, |s| {
-            s.apply_sheet_join(&layer_id, &PathBuf::from(path), &report)
-        })
+        let prepared = job
+            .prepared
+            .lock()
+            .map_err(failed)?
+            .take()
+            .ok_or_else(|| failed("Prepare the spreadsheet join again"))?;
+        self.with_native_edit(&admission, |s| s.publish_sheet_join(prepared))
     }
 
     pub fn local_inspector(&self, path: String) -> Arc<LocalIntakeJob> {

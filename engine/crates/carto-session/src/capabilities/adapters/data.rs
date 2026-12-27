@@ -133,6 +133,27 @@ fn objection(found: Option<String>) -> Value {
     found.map_or(Value::Null, Value::from)
 }
 
+fn parquet_preview(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let path = args.local_path("path")?;
+    let report = s.parquet_revision(&id, Path::new(&path), &Default::default())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "{} keys retained, {} added and {} removed",
+            report.retained, report.added, report.removed
+        ),
+    ))
+}
+
+fn kml_imports(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let batches = s.kml_imports();
+    Ok(Reply::value(
+        result_json(&batches)?,
+        format!("{} KML import groups", batches.len()),
+    ))
+}
+
 fn inspect_local(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
     let sheet = args.opt("sheet")?;
@@ -512,7 +533,9 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.database.query", database_query),
     ("data.file.describe", file_describe),
     ("data.file.import", file_import),
+    ("data.kml.list", kml_imports),
     ("data.local.describe", inspect_local),
+    ("data.parquet.preview", parquet_preview),
     ("data.local.import", import_local),
     ("data.sheet.preview", sheet_review),
     ("data.sheet.apply", sheet_apply),
@@ -696,7 +719,16 @@ pub(super) mod tests {
         assert_eq!(existing["layer_id"], json!(id));
         assert_eq!(existing["existing"], json!(true));
         assert!(existing["job_id"].is_string());
-        assert_eq!(s.list_layers().len(), 1, "{operation}: a duplicate layer");
+        assert_eq!(
+            s.project().layers.len(),
+            1,
+            "{operation}: a duplicate root layer"
+        );
+        assert_eq!(
+            s.list_layers().len(),
+            d.list_layers().len(),
+            "{operation}: different group size after retry"
+        );
         assert!(s.take_change_events().is_empty());
         (s, id)
     }
@@ -732,6 +764,63 @@ pub(super) mod tests {
             "data.vector.import",
             json!({"path": file, "name": "Again"}),
         );
+    }
+
+    #[test]
+    fn parquet_preview_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/ordinary.parquet");
+        let mut s = Session::new("Parquet");
+        let initial = s.inspect_local(&path).unwrap();
+        assert!(initial.layers[0].geometry.is_none());
+        let selection =
+            serde_json::from_value(json!({"version":1,"digest":initial.digest,"layers":[{
+              "index":0,"fields":[{"name":"code","policy":"text"}],"accept_warnings":true,
+              "parquet":{"stable_key":"code"}
+            }]}))
+            .unwrap();
+        let staged = s
+            .capture_local(&path, selection)
+            .unwrap()
+            .prepare(Default::default())
+            .unwrap();
+        let id = s.publish_local(staged).unwrap().id;
+        let report = s.parquet_revision(&id, &path, &Default::default()).unwrap();
+        assert_eq!(report.retained, 1);
+        let args = json!({"layer_id":id,"path":path});
+        assert_inspect_matches(&mut s, "data.parquet.preview", args.clone(), json!(report));
+        assert_reads_every_argument(&mut s, "data.parquet.preview", args);
+    }
+
+    #[test]
+    fn kml_layers_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/trails.kmz");
+        let mut s = Session::new("KML");
+        let report = s.inspect_local(&path).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "data.local.describe",
+            json!({"path":path}),
+            json!(report),
+        );
+        let selection:crate::local::LocalSelection=serde_json::from_value(json!({
+            "version":1,"digest":report.digest,"layers":[{"index":0,"accept_warnings":true,
+            "fields":[{"name":"kml_id","policy":"text"},{"name":"kml_key","policy":"text"},{"name":"name","policy":"text"}]}]
+        })).unwrap();
+        let args = json!({"path":path,"selection":selection});
+        let (mut called, _) = assert_import_matches("data.local.import", args, |direct| {
+            let plan = direct
+                .capture_local(&path, selection)
+                .unwrap()
+                .prepare(Default::default())
+                .unwrap();
+            direct.publish_local(plan).unwrap()
+        });
+        let saved = called.kml_imports();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].target.digest, report.digest);
+        assert_inspect_matches(&mut called, "data.kml.list", json!({}), json!(saved));
     }
 
     #[test]
@@ -1334,6 +1423,47 @@ pub(super) mod tests {
         );
         assert_reads_every_argument(&mut s, "data.sheet.apply", apply);
         assert_eq!(s.revision(), 2);
+    }
+
+    #[test]
+    fn staged_sheet_join_rejects_cancel_and_stale_publication() {
+        let (mut s, dir, id) = places_session();
+        let path = csv(dir.path());
+        let mapping = sheet_mapping(&s, &path);
+        let stop = crate::local::LocalStop::default();
+        let review = s
+            .review_sheet_join(&id, &path, Some(mapping), &stop)
+            .unwrap();
+        let original = s.describe_layer(&id).unwrap().columns;
+        let version = s.vector_import_version();
+        let prepare = |stop: &crate::local::LocalStop| {
+            let capture = s.capture_sheet_join(&id).unwrap();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| capture.prepare(&path, &review, stop))
+                    .join()
+                    .unwrap()
+                    .unwrap()
+            })
+        };
+        // Both candidates have already run the SQL. Neither has published.
+        let cancelled = prepare(&stop);
+        let stale = prepare(&Default::default());
+        assert_eq!(s.describe_layer(&id).unwrap().columns, original);
+        stop.cancel();
+        assert!(s.publish_sheet_join(cancelled).is_err());
+        assert_eq!(s.revision(), review.revision);
+        assert_eq!(s.vector_import_version(), version);
+        s.rename_layer(&id, "Renamed during preparation").unwrap();
+        let changed = s.revision();
+        assert!(s.publish_sheet_join(stale).is_err());
+        assert_eq!(s.revision(), changed);
+        assert_eq!(s.vector_import_version(), version);
+        assert_eq!(s.describe_layer(&id).unwrap().columns, original);
+        assert!(
+            s.review_sheet_join(&id, &path, None, &Default::default())
+                .is_err()
+        );
     }
 
     #[test]

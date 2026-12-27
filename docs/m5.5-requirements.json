@@ -223,14 +223,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/vector.rs",
-          "engine/crates/carto-session/src/acquisition/credential_tests.rs"
+          "engine/crates/carto-data/src/local/kml.rs",
+          "engine/crates/carto-session/src/vector_import/local/kml.rs",
+          "app/Sources/Document/KMLIntake.swift",
+          "app/Tests/LocalIntakeTests.swift",
+          "docs/local-intake.md"
         ],
-        "outstanding": "Permissioned mixed folder/archive and malformed resource examples; explicit omission reports and network-denied behavior."
+        "outstanding": "Repeat offline intake, refresh and visual checks with the bundled Mac app and record independent qualification evidence."
       }
     },
     {
@@ -280,14 +283,16 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/acquisition/overture.rs",
-          "engine/crates/carto-data/src/join.rs"
+          "engine/crates/carto-data/src/local/parquet.rs",
+          "engine/crates/carto-session/src/vector_import/local/parquet.rs",
+          "app/Sources/Document/ParquetIntake.swift",
+          "testdata/intake/two-geometries.parquet"
         ],
-        "outstanding": "Independent local files beyond Overture and ordinary Parquet joins, checked geometry and metadata."
+        "outstanding": "Qualify peak resource use, cancellation and metadata fidelity on a separately packaged installation and representative customer files."
       }
     },
     {
@@ -624,12 +629,19 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/generalization.rs",
-          "engine/crates/carto-session/src/feature_override.rs"
+          "engine/crates/carto-core/src/coverage.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/coverage.rs",
+          "engine/crates/carto-session/src/derived/coverage.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "engine/crates/carto-render/src/scene.rs",
+          "app/Sources/Document/ScaleRepresentationInspector.swift",
+          "app/Tests/ScaleRepresentationInspectorTests.swift",
+          "schemas/coverage.schema.json",
+          "docs/scale-representations.md"
         ],
         "outstanding": "Independent topology and coverage checks at both scales and in reimported data."
       }
@@ -764,14 +776,17 @@
         "editorial",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/map_export/mod.rs",
-          "engine/crates/carto-data/src/db/export_rows.rs"
+          "engine/crates/carto-data/src/delivery.rs",
+          "engine/crates/carto-session/src/delivery.rs",
+          "app/Sources/Export/DataExportSheet.swift",
+          "testdata/intake/check_delivery.py",
+          "docs/geographic-data-export.md"
         ],
-        "outstanding": "Independent GIS reimport and schema equivalence, old destination intact after failures."
+        "outstanding": "Run the independent readback on bundled Mac outputs, verify failure and cancellation in the app and retain release qualification evidence."
       }
     },
     {
