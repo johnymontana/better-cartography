@@ -58,6 +58,20 @@ fn controlled<T>(
     })
 }
 
+fn check(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = args.get("request")?;
+    let report = controlled(session, |s, cancel| {
+        s.geometry_check_with_cancel(request, cancel)
+    })?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "{} invalid geometries and {} total diagnostics",
+            report.findings.invalid, report.findings.problem_count
+        ),
+    ))
+}
+
 fn preview(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let request = args.get("request")?;
     let report = controlled(session, |s, cancel| {
@@ -88,6 +102,7 @@ fn apply(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionEr
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.geometry.check", check),
     ("data.derived.list", list),
     ("data.derived.describe", describe),
     ("data.derived.preview", preview),
@@ -104,6 +119,45 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn geometry_check_through_the_registry() {
+        let (mut s, _dir, id) = session_with_layer();
+        let input = crate::derived::GeometryCheckRequest {
+            source: id.parse().unwrap(),
+            key_column: "name".into(),
+            coverage_tolerance: Some(0.),
+        };
+        let expected = s.geometry_check(input.clone()).unwrap();
+        assert!(expected.findings.coverage_checked);
+        let args = json!({"request":input});
+        assert_inspect_matches(&mut s, "data.geometry.check", args.clone(), json!(expected));
+        assert_reads_every_argument(&mut s, "data.geometry.check", args);
+    }
+
+    #[test]
+    fn vector_tools_through_the_registry() {
+        let (mut s, _dir, id) = session_with_layer();
+        let input:DerivedRequest=serde_json::from_value(json!({
+            "source":id,"name":"Projected","key_column":"name","process":{
+                "processing_epsg":3857,"decimal_places":3,"operation":{"kind":"extract","filter":{"field":"name","comparison":"equal","value":"a"}}
+            }
+        })).unwrap();
+        let report = s.derived_prepare(input.clone()).unwrap();
+        assert_eq!(report.rows, 1);
+        assert_eq!(report.crs, "EPSG:3857");
+        assert_inspect_matches(
+            &mut s,
+            "data.derived.preview",
+            json!({"request":input}),
+            json!(report),
+        );
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new("data.derived.apply", json!({"report":report})),
+        );
+        assert!(matches!(outcome, Outcome::Success { .. }));
+    }
+
+    #[test]
     fn derived_extract_round_trip_through_the_registry() {
         let (mut s, _dir, id) = session_with_layer();
         let input = DerivedRequest {
@@ -112,6 +166,8 @@ mod tests {
             keys: Some(vec!["a".into()]),
             name: "Selected squares".into(),
             replace: None,
+            repair: false,
+            process: None,
         };
         let args = json!({"request":input});
         let estimate = s.derived_estimate(input.clone()).unwrap();

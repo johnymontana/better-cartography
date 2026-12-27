@@ -1,0 +1,1 @@
+Use View → Geoprocessing → Check and Repair Geometry to locate invalid or repeated features and inspect shared polygon edges. Preview how MakeValid changes individual shapes before adding a separate, undoable layer. The source stays intact.

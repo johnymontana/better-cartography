@@ -1,6 +1,9 @@
 //! Bounded, keyed snapshots for spatial materialization. Inspect only an
 //! existing local base table, never a view, replacement scan or supplied SQL.
 //! The same digest machinery checks live inputs and previous generations.
+pub mod geometry;
+pub mod process;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -48,8 +51,16 @@ pub struct ExtractSnapshot {
     pub bytes: u64,
 }
 
+pub enum VectorTask<'a> {
+    Extract,
+    Repair,
+    Process(process::ProcessSources<'a>),
+}
+
 #[derive(Clone)]
 pub struct ExtractComparison {
+    pub process: Option<process::ProcessComparison>,
+    pub repair: Option<geometry::RepairReview>,
     pub input: ExtractSnapshot,
     pub previous: Option<ExtractSnapshot>,
     pub output: ExtractSnapshot,
@@ -72,7 +83,7 @@ fn key_type(data: &str) -> bool {
 
 impl ExtractInput {
     pub fn estimate(&self, db: &Database) -> Result<ExtractPlan, DataError> {
-        self.plan(db, false)
+        self.plan(db, is_generation_table(&self.table))
     }
 
     fn plan(&self, db: &Database, generated: bool) -> Result<ExtractPlan, DataError> {
@@ -190,7 +201,7 @@ impl ExtractInput {
         db: &Database,
         control: &TerrainReadControl,
     ) -> Result<ExtractSnapshot, DataError> {
-        self.read(db, control, false)
+        self.read(db, control, is_generation_table(&self.table))
     }
 
     fn read(
@@ -297,6 +308,7 @@ impl ExtractInput {
         table: String,
         keys: Option<&[String]>,
         previous: Option<&ExtractInput>,
+        task: VectorTask<'_>,
         control: &TerrainReadControl,
     ) -> Result<PreparedDerivedVector<ExtractComparison>, DataError> {
         if !table.strip_prefix(GENERATION_PREFIX).is_some_and(|suffix| {
@@ -333,24 +345,61 @@ impl ExtractInput {
             }
             Some(_) => return Err(invalid("unsupported selection length")),
         };
-        let source = self.plan(&db, false)?.qualified;
+        let source = self.estimate(&db)?.qualified;
         let target = quote_ident(&table);
-        let id = self.id_expr();
         let index = quote_ident(&format!("{table}_rtree"));
         let geom = quote_ident(&self.geometry);
         cancelled()?;
-        db.conn().execute_batch(&format!(
-            "CREATE TABLE {target} AS SELECT {id} AS rowid, * FROM {source} {filter} ORDER BY {key}; \
-             CREATE INDEX {index} ON {target} USING RTREE ({geom})"
-        ))?;
-        let result = Self {
-            table: table.clone(),
-            ..self.clone()
+        let repair = matches!(task, VectorTask::Repair);
+        let mut process = None;
+        let result = if let VectorTask::Process(sources) = task {
+            process = Some(process::materialize(
+                process::Stage {
+                    db: &db,
+                    input: self,
+                    snapshot: &input,
+                    filter: &filter,
+                    target: &table,
+                    control,
+                },
+                sources,
+            )?);
+            Self {
+                table: table.clone(),
+                geometry: carto_core::derived::process::RESULT_GEOMETRY.into(),
+                key: carto_core::derived::process::RESULT_KEY.into(),
+            }
+        } else {
+            let id = self.id_expr();
+            let projection = if repair {
+                geometry::repair_projection(&db, &source, &geom, &filter)?
+            } else {
+                "*".into()
+            };
+            db.conn().execute_batch(&format!(
+                "CREATE TABLE {target} AS SELECT {id} AS rowid, {projection} FROM {source} {filter} ORDER BY {key}"
+            ))?;
+            Self {
+                table: table.clone(),
+                ..self.clone()
+            }
         };
+        db.conn().execute_batch(&format!(
+            "CREATE INDEX {index} ON {target} USING RTREE ({})",
+            quote_ident(&result.geometry)
+        ))?;
         let output = result.read(&db, control, true)?;
+        if let Some(comp) = &mut process {
+            comp.review.fields = output.columns.clone();
+        }
+        let repair = repair
+            .then(|| geometry::repair_review(&db, &source, &target, &quote_ident(&self.key), &geom))
+            .transpose()?;
         cancelled()?;
         drop(guard);
         let descriptor = ExtractComparison {
+            process,
+            repair,
             input,
             previous,
             output,

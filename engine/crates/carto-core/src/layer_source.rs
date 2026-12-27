@@ -47,6 +47,15 @@ impl TerrainSurfaceRecipe {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayerSource {
+    /// Content identity, displayed file name and the exact reviewed choices.
+    /// Local paths stay out of provenance and no source is reopened on load.
+    LocalFileV1 {
+        file: String,
+        driver: String,
+        sublayer: String,
+        sha256: String,
+        selection: serde_json::Value,
+    },
     /// A group built in Geoprocessing (#760); versioned independently of
     /// the editable child layers and their current visual styles.
     TerrainSurfaceV1 { recipe: TerrainSurfaceRecipe },

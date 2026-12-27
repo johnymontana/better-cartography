@@ -15,6 +15,7 @@ pub mod gml;
 // Bounded, cancellable HTTP GET for data acquisition (#336).
 pub mod http;
 pub mod join;
+pub mod local;
 // OGC service CRS identifiers, axis order and units (#348).
 pub mod ogc_crs;
 pub use join::JoinSummary;

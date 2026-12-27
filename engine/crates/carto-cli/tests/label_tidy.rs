@@ -83,6 +83,38 @@ fn list(package: &Path, id: &str) -> Vec<String> {
         .collect()
 }
 #[test]
+fn label_inspect_reads_the_actual_arrangement_without_starting_a_proposal() {
+    let root = tempfile::tempdir().unwrap();
+    let (package, id) = overlapping_package(root.path());
+    let before = std::fs::read(package.join("project.json")).unwrap();
+    let output = cli(&[
+        "label",
+        "inspect",
+        package.to_str().unwrap(),
+        "--width",
+        "640",
+        "--height",
+        "480",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: carto_session::LabelPlacementDiagnostics =
+        serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.placement.placed, 2);
+    assert_eq!(report.collisions.len(), 1);
+    assert!(
+        report
+            .placement
+            .decisions
+            .iter()
+            .all(|r| r.layer_id.to_string() == id && r.overridden)
+    );
+    assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+}
+#[test]
 fn label_tidy_preview_decision_writes_before_after_and_saves_nothing() {
     let root = tempfile::tempdir().unwrap();
     let (package, id) = overlapping_package(root.path());

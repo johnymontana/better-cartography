@@ -30,3 +30,7 @@ python3 testdata/m5.5/check.py --gnis-source /path/to/MT_Features_20210825.txt
 ```
 
 The reference set excludes production customer publications. Independent-reader round trips, native operations, target-hardware measurements, local-model trials and human reviews remain open in the requirement matrix. Compare product outputs with the frozen tolerances in the manifest. Changes to inputs or tolerances require an explicit revision of the pack.
+
+## Additional geometry checks
+
+[Geometry check fixtures and expected results](../../docs/geometry-check.md#native-verification) cover individual validity, collapsed parts, exact duplicates and shared edges in two synthetic CC0 files. They are exercised directly by the Rust geometry tests alongside the five original seed cases.

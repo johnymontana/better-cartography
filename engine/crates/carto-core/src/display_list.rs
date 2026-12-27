@@ -12,6 +12,8 @@ use crate::color::ColorValue;
 use crate::project::LayerId;
 use crate::style::Color;
 
+mod label_diagnostics;
+pub use label_diagnostics::{LabelDecision, LabelDiagnostics, LabelReason, LabelState};
 mod image_pixels;
 pub use image_pixels::{ImagePixels, TerrainImageOrigin};
 
@@ -26,6 +28,8 @@ pub struct DisplayList {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
+    /// Only set on a compiled map root. Inspection metadata, never painted.
+    pub label_diagnostics: Option<Arc<LabelDiagnostics>>,
     /// Stable id (layer id, feature id…) carried into SVG/PDF output.
     pub id: Option<String>,
     pub name: Option<String>,
@@ -156,6 +160,7 @@ pub const IDENTITY_TRANSFORM: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 impl Default for Group {
     fn default() -> Self {
         Group {
+            label_diagnostics: None,
             id: None,
             name: None,
             knockout: false,
