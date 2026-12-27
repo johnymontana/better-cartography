@@ -1,0 +1,412 @@
+//! Finite, materialized vector results. Capture is cheap and can be moved to
+//! a worker. A preview owns a private database transaction, never a public
+//! layer. All clients publish through the same history and cancellation gates.
+mod publication;
+mod receipt;
+#[cfg(test)]
+mod tests;
+mod types;
+
+pub(crate) use types::schema_file_contents;
+pub use types::*;
+
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+use carto_core::command::CommitControl;
+use carto_core::derived::{
+    DerivedDescriptor, DerivedRecipe, GENERATION_PREFIX, MAX_DERIVED_BYTES, MAX_SELECTED_KEYS,
+};
+use carto_core::feature_override::validate_key;
+use carto_core::{Layer, LayerId, LayerKind, Project, VectorSource};
+use carto_data::Database;
+use carto_data::derived_vector::{
+    PreparedDerivedVector,
+    extract::{ExtractComparison, ExtractInput},
+};
+use carto_terrain::TerrainReadControl;
+use uuid::Uuid;
+
+use crate::{JobHandle, JobRequest, JobSpec, JobTicket, Session, SessionError};
+
+fn invalid(reason: impl Into<String>) -> SessionError {
+    SessionError::Other(reason.into())
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), SessionError> {
+    if cancel.load(Ordering::Acquire) {
+        Err(SessionError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn extract_input(layer: &Layer, key: &str) -> Result<ExtractInput, SessionError> {
+    let LayerKind::Vector {
+        source:
+            VectorSource::Table {
+                table,
+                geometry_column,
+                derived: None,
+                ..
+            },
+        ..
+    } = &layer.kind
+    else {
+        return Err(invalid("Extract requires an imported vector layer"));
+    };
+    Ok(ExtractInput {
+        table: table.clone(),
+        geometry: geometry_column.clone(),
+        key: key.to_owned(),
+    })
+}
+
+fn source_layer(project: &Project, id: LayerId) -> Result<&Layer, SessionError> {
+    let source = project
+        .layer(id)
+        .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+    if source.derived_result.is_some() {
+        return Err(invalid(
+            "Choose an imported source. Chaining derived results is unsupported",
+        ));
+    }
+    Ok(source)
+}
+
+fn source_crs(layer: &Layer) -> Result<String, SessionError> {
+    match &layer.kind {
+        LayerKind::Vector {
+            source: VectorSource::Table { crs, .. },
+            ..
+        } => Ok(crs.to_auth_string()),
+        _ => Err(invalid("Extract requires a vector table with a known CRS")),
+    }
+}
+
+impl DerivedRequest {
+    fn saved(layer: &Layer, descriptor: &DerivedDescriptor) -> Self {
+        let DerivedRecipe::ExtractV1 {
+            source,
+            key_column,
+            keys,
+        } = &descriptor.recipe;
+        Self {
+            source: *source,
+            key_column: key_column.clone(),
+            keys: keys.clone(),
+            name: layer.name.clone(),
+            replace: Some(layer.id),
+        }
+    }
+
+    fn validate(&mut self, project: &Project) -> Result<(), SessionError> {
+        if self.name.trim().is_empty()
+            || self.name.len() > 256
+            || self.name.chars().any(char::is_control)
+        {
+            return Err(invalid("Enter a result name of 1 to 256 printable bytes"));
+        }
+        validate_key(&self.key_column, false).map_err(invalid)?;
+        if let Some(keys) = &mut self.keys {
+            if keys.is_empty() || keys.len() > MAX_SELECTED_KEYS {
+                return Err(invalid(
+                    "Select 1 to 4096 unique feature keys or choose all features",
+                ));
+            }
+            for key in keys.iter() {
+                validate_key(key, false).map_err(invalid)?;
+            }
+            keys.sort_unstable();
+            if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(invalid("The selection contains duplicate feature keys"));
+            }
+        }
+        source_layer(project, self.source)?;
+        if let Some(id) = self.replace {
+            let layer = project
+                .layer(id)
+                .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+            let descriptor = layer
+                .derived_result
+                .as_ref()
+                .ok_or_else(|| invalid("Only a saved extract can be rerun"))?;
+            descriptor.validate_for(layer).map_err(invalid)?;
+            if *self != Self::saved(layer, descriptor) {
+                return Err(invalid(
+                    "Rerun the saved recipe unchanged or create a separate result",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Stage on the worker connection. The session is not held while reading,
+/// hashing or building the new index.
+pub struct DerivedCapture {
+    request: DerivedRequest,
+    project: Project,
+    db: Database,
+    data_revision: u64,
+    incarnation: String,
+    job: JobHandle,
+    worker_cancel: Arc<OnceLock<Arc<AtomicBool>>>,
+    control: CommitControl,
+}
+
+pub struct PreparedDerived {
+    generation: PreparedDerivedVector<ExtractComparison>,
+    report: DerivedReport,
+    layer: Layer,
+    data_revision: u64,
+    incarnation: String,
+    cancel: Arc<AtomicBool>,
+}
+
+impl PreparedDerived {
+    pub fn report(&self) -> &DerivedReport {
+        &self.report
+    }
+}
+
+impl DerivedCapture {
+    pub fn prepare(self, cancel: Arc<AtomicBool>) -> Result<PreparedDerived, SessionError> {
+        let Self {
+            request,
+            project,
+            db,
+            data_revision,
+            incarnation,
+            job,
+            worker_cancel,
+            control,
+        } = self;
+        let _ = worker_cancel.set(Arc::clone(&cancel));
+        let run = || {
+            job.start_unless_cancelled(&|| cancel.load(Ordering::Acquire))?;
+            control.check()?;
+            check_cancel(&cancel)?;
+            job.progress("Inspecting source keys", 0, Some(2));
+            let input =
+                extract_input(source_layer(&project, request.source)?, &request.key_column)?;
+            let previous = request
+                .replace
+                .and_then(|id| project.layer(id))
+                .map(|layer| extract_input(layer, &request.key_column))
+                .transpose()?;
+            let read =
+                TerrainReadControl::with_cancellation(MAX_DERIVED_BYTES, Arc::clone(&cancel))?;
+            let table = format!("{GENERATION_PREFIX}{}", Uuid::new_v4().simple());
+            let generation =
+                input.prepare(db, table, request.keys.as_deref(), previous.as_ref(), &read)?;
+            check_cancel(&cancel)?;
+            job.progress("Comparing result generations", 1, Some(2));
+            let (report, layer) = receipt::review(project, request, &generation)?;
+            check_cancel(&cancel)?;
+            job.progress("Ready for review", 2, Some(2));
+            Ok(PreparedDerived {
+                generation,
+                report,
+                layer,
+                data_revision,
+                incarnation,
+                cancel: Arc::clone(&cancel),
+            })
+        };
+        let result = run();
+        // DuckDB reports an interrupt as a query error. Surface cancellation
+        // consistently, including when stopped before worker admission.
+        let result = check_cancel(&cancel).and(result);
+        job.finish(result, vec![], None)
+    }
+}
+
+fn results(project: &Project) -> Vec<(&Layer, &DerivedDescriptor)> {
+    fn visit<'a>(layers: &'a [Layer], out: &mut Vec<(&'a Layer, &'a DerivedDescriptor)>) {
+        for layer in layers {
+            if let Some(descriptor) = &layer.derived_result {
+                out.push((layer, descriptor));
+            }
+            if let Some(children) = layer.children() {
+                visit(children, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(&project.layers, &mut out);
+    out
+}
+
+impl Session {
+    /// Check schema and cardinality without materializing a feature or index.
+    pub fn derived_estimate(
+        &self,
+        mut request: DerivedRequest,
+    ) -> Result<DerivedEstimate, SessionError> {
+        request.validate(&self.project)?;
+        let layer = source_layer(&self.project, request.source)?;
+        let plan = extract_input(layer, &request.key_column)?
+            .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
+        Ok(DerivedEstimate {
+            source_rows: plan.rows,
+            maximum_rows: request
+                .keys
+                .as_ref()
+                .map_or(plan.rows, |keys| plan.rows.min(keys.len() as u64)),
+            max_output_bytes: MAX_DERIVED_BYTES,
+            crs: source_crs(layer)?,
+            columns: plan.candidates,
+        })
+    }
+
+    pub fn capture_derived(
+        &self,
+        mut request: DerivedRequest,
+    ) -> Result<DerivedCapture, SessionError> {
+        request.validate(&self.project)?;
+        self.check_unlocked(request.source)?;
+        if let Some(id) = request.replace {
+            self.check_unlocked(id)?;
+        }
+        let db = self
+            .database()
+            .ok_or(SessionError::NoDatabase)?
+            .try_clone()?;
+        let worker_cancel = Arc::new(OnceLock::<Arc<AtomicBool>>::new());
+        let control = CommitControl::default();
+        let stop = control.clone();
+        let token = Arc::clone(&worker_cancel);
+        let spec = JobSpec::import("data.derived.preview", JobRequest::default())
+            .labelled("Prepare vector extract")
+            .for_layer(request.source)
+            .run_inline()
+            .on_cancel(move || {
+                stop.stop();
+                if let Some(cancel) = token.get() {
+                    cancel.store(true, Ordering::Release);
+                }
+            });
+        let JobTicket::New(job) = self.register_job(spec)? else {
+            return Err(invalid("The extract preview could not be registered"));
+        };
+        Ok(DerivedCapture {
+            request,
+            project: self.project.clone(),
+            db,
+            data_revision: self.data_revision,
+            incarnation: self.agent_document_control().incarnation_id().to_string(),
+            job,
+            worker_cancel,
+            control,
+        })
+    }
+
+    pub fn derived_prepare(&self, request: DerivedRequest) -> Result<DerivedReport, SessionError> {
+        self.derived_prepare_with_cancel(request, Arc::default())
+    }
+
+    pub fn derived_prepare_with_cancel(
+        &self,
+        request: DerivedRequest,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<DerivedReport, SessionError> {
+        Ok(self.capture_derived(request)?.prepare(cancel)?.report)
+    }
+
+    pub fn derived_apply(
+        &mut self,
+        receipt: &DerivedReport,
+    ) -> Result<DerivedResult, SessionError> {
+        self.derived_apply_with_cancel(receipt, Arc::default())
+    }
+
+    /// CLI and agent rebuild the reviewed transaction and verify every field.
+    /// A successful retry resolves to the same layer without reopening history.
+    pub fn derived_apply_with_cancel(
+        &mut self,
+        receipt: &DerivedReport,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<DerivedResult, SessionError> {
+        check_cancel(&cancel)?;
+        if let Some(applied) = self.committed_extract(receipt)? {
+            return Ok(applied);
+        }
+        if receipt.revision != self.revision() {
+            return Err(SessionError::StaleRevision {
+                expected: receipt.revision,
+                actual: self.revision(),
+            });
+        }
+        let prepared = self
+            .capture_derived(receipt.request.clone())?
+            .prepare(cancel)?;
+        if prepared.report() != receipt {
+            return Err(invalid(
+                "The extract or its sources changed. Review a new preview",
+            ));
+        }
+        self.insert_derived(prepared)
+    }
+
+    fn committed_extract(
+        &self,
+        receipt: &DerivedReport,
+    ) -> Result<Option<DerivedResult>, SessionError> {
+        if receipt.document_id != self.document_id()
+            || receipt.operation_id != receipt::operation_id(receipt)?
+        {
+            return Err(invalid(
+                "The reviewed receipt was changed or belongs to another document",
+            ));
+        }
+        Ok(results(&self.project)
+            .into_iter()
+            .find(|(_, d)| d.operation_id == receipt.operation_id)
+            .map(|(layer, _)| DerivedResult {
+                layer: layer.id,
+                report: receipt.clone(),
+            }))
+    }
+
+    /// Re-evaluate inputs on demand. Losing a source never removes a saved
+    /// generation. Its snapshot remains inspectable even when reruns cannot run.
+    pub fn derived_list(&self) -> Result<Vec<DerivedStatus>, SessionError> {
+        let read = TerrainReadControl::with_cancellation(MAX_DERIVED_BYTES, Arc::default())?;
+        let mut inspected = std::collections::BTreeMap::new();
+        let mut statuses = vec![];
+        for (layer, descriptor) in results(&self.project) {
+            let request = DerivedRequest::saved(layer, descriptor);
+            let mut warnings = descriptor.warnings.clone();
+            let current = inspected
+                .entry((request.source.to_string(), request.key_column.clone()))
+                .or_insert_with(|| {
+                    let source = source_layer(&self.project, request.source)?;
+                    let input = extract_input(source, &request.key_column)?;
+                    let snapshot =
+                        input.snapshot(self.database().ok_or(SessionError::NoDatabase)?, &read)?;
+                    receipt::source_snapshot(source, &snapshot)
+                });
+            let stale = match current {
+                Ok(snapshot) => *snapshot != descriptor.source_snapshot,
+                Err(error) => {
+                    warnings.push(format!("Cannot verify the source. {error}"));
+                    true
+                }
+            };
+            statuses.push(DerivedStatus {
+                layer: layer.id,
+                request,
+                stale,
+                rows: descriptor.rows,
+                warnings,
+                snapshot: descriptor.source_snapshot.clone(),
+                crs: descriptor.crs.clone(),
+                version: descriptor.version,
+            });
+        }
+        Ok(statuses)
+    }
+}

@@ -968,6 +968,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.column.add",
     "data.column.remove",
     "data.column.set",
+    // A rechecked, single History publication. Reruns name their protected
+    // destination in the report (policy::layer_ids_of).
+    "data.derived.apply",
     "data.raster.import",
     "data.raster_url.import",
     "document.history.redo",

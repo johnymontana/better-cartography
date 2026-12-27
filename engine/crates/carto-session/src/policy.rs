@@ -252,6 +252,15 @@ fn is_layer_id(value: &ValueType) -> bool {
 /// its layer-id arguments (and arrays of them) other than
 /// [`READ_ONLY_LAYER_ARGUMENTS`] and, for [`STEPPED_ROWS`], each step's.
 fn layer_ids_of(row: &Capability, arguments: &Value, out: &mut Vec<String>) {
+    // The source is read-only. On rerun the layer being changed is named
+    // inside the reviewed report rather than by a top-level argument.
+    if row.id == "data.derived.apply"
+        && let Some(id) = arguments
+            .pointer("/report/request/replace")
+            .and_then(Value::as_str)
+    {
+        out.push(id.to_owned());
+    }
     fn collect(value: &Value, out: &mut Vec<String>) {
         match value {
             Value::String(s) => out.push(s.clone()),

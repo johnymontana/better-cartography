@@ -1332,6 +1332,22 @@ fn user_event_replay_tracking_is_bounded_without_reviving_older_events() {
     );
 }
 
+#[test]
+fn extract_policy_targets_the_replacement_and_leaves_the_source_read_only() {
+    let (mut session, _dir, source, result) = two_layers();
+    session
+        .set_layer_assistant_protected(&source, true)
+        .unwrap();
+    session
+        .set_layer_assistant_protected(&result, true)
+        .unwrap();
+    let row = find("data.derived.apply").unwrap();
+    let args = json!({"report": {"request": {"source": source, "replace": result}}});
+    assert_eq!(protected_layer_targets(&session, row, &args), vec![result]);
+    let args = json!({"report": {"request": {"source": source, "replace": null}}});
+    assert!(protected_layer_targets(&session, row, &args).is_empty());
+}
+
 /// #508: an assistant edit of a layer the user protected stops at one
 /// question; Allow Once runs exactly that call and the protection holds.
 #[test]

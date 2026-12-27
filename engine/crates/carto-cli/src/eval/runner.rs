@@ -7,7 +7,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,52 +23,7 @@ use serde_json::{Value, json};
 const MAX_LINE: usize = 1 << 20;
 const MAX_LOG: usize = 8 << 20;
 const MAX_MESSAGES: usize = 20_000;
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn interrupt_runner(_: libc::c_int) {
-    INTERRUPTED.store(true, Ordering::Relaxed);
-}
-
-/// CLI-owned OS cancellation. The handler performs only a lock-free flag store;
-/// the normal control flow sends Stop, preserves any partial receipt and reaps
-/// the exact spawned process group. Terminal Ctrl-C cannot orphan the runner.
-pub(super) struct SignalGuard([(libc::c_int, libc::sighandler_t); 2]);
-impl SignalGuard {
-    pub(super) fn install() -> Result<Self> {
-        INTERRUPTED.store(false, Ordering::Relaxed);
-        let previous = unsafe {
-            libc::signal(
-                libc::SIGINT,
-                interrupt_runner as *const () as libc::sighandler_t,
-            )
-        };
-        if previous == libc::SIG_ERR {
-            bail!("could not install eval interrupt handling");
-        }
-        let terminate = unsafe {
-            libc::signal(
-                libc::SIGTERM,
-                interrupt_runner as *const () as libc::sighandler_t,
-            )
-        };
-        if terminate == libc::SIG_ERR {
-            unsafe {
-                libc::signal(libc::SIGINT, previous);
-            }
-            bail!("could not install eval termination handling");
-        }
-        Ok(Self([(libc::SIGINT, previous), (libc::SIGTERM, terminate)]))
-    }
-}
-impl Drop for SignalGuard {
-    fn drop(&mut self) {
-        for (signal, previous) in self.0 {
-            unsafe {
-                libc::signal(signal, previous);
-            }
-        }
-    }
-}
+pub(super) use crate::interrupt::{SignalGuard, interrupted};
 
 pub(super) struct Options {
     pub task: PathBuf,
@@ -77,10 +31,6 @@ pub(super) struct Options {
     pub arguments: Vec<OsString>,
     pub output: Option<PathBuf>,
     pub root: Option<PathBuf>,
-}
-
-pub(super) fn interrupted() -> bool {
-    INTERRUPTED.load(Ordering::Relaxed)
 }
 
 pub(super) fn run(options: Options) -> Result<()> {
@@ -439,7 +389,7 @@ impl RunnerProcess {
 
     fn next(&mut self, deadline: Instant) -> Result<PipeEvent> {
         let event = loop {
-            if !self.ignore_interrupts && INTERRUPTED.load(Ordering::Relaxed) {
+            if !self.ignore_interrupts && interrupted() {
                 bail!("runner invocation interrupted");
             }
             let remaining = deadline

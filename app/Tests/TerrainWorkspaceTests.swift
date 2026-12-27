@@ -25,10 +25,15 @@ struct TerrainWorkspaceTests {
         #expect(workspace.sourceID == nil)
         workspace.goal = "Generate Contours and compute viewshed"
         workspace.draftGoal()
-        #expect(workspace.goalFeedback?.contains("No available terrain recipe") == true)
+        #expect(workspace.goalFeedback?.contains("No available recipe") == true)
         #expect(workspace.recipe == .contours)
+        workspace.goal = "Extract Vector"
+        workspace.draftGoal()
+        #expect(workspace.recipe == .extract)
+        #expect(!workspace.derived.canEstimate)
         controller.showCatalog()
         #expect(controller.isCatalogVisible && !workspace.active)
+        #expect(!workspace.derived.listing.isLoading)
         controller.showMap()
         #expect(controller.inspector?.workspaceOverride == nil)
         #expect(document.engine.revision() == revision)
