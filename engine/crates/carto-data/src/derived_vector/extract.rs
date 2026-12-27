@@ -4,6 +4,7 @@
 pub mod editable;
 pub mod geometry;
 pub mod process;
+pub mod profile;
 pub mod sampling;
 
 use std::collections::{BTreeMap, BTreeSet};

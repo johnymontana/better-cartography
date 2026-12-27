@@ -160,6 +160,9 @@ impl Remapping {
         assets: &BTreeMap<String, String>,
     ) -> Result<(), String> {
         visit_mut(items, &mut |node| {
+            // A cross-document paste has no authority over the original
+            // layers. Keep all editable marks and detach the data link.
+            node.route_profile = None;
             if let Some(source) = &mut node.provenance {
                 // Credits and historical lineage survive. Movement of an
                 // unrelated frame in another document must never move it.

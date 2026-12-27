@@ -116,6 +116,14 @@ pub enum VerticalUnit {
     Unknown,
 }
 impl VerticalUnit {
+    pub fn from_band(unit: &str) -> Self {
+        match unit.trim().to_ascii_lowercase().as_str() {
+            "m" | "metre" | "metres" | "meter" | "meters" => Self::Metres,
+            "ft" | "foot" | "feet" | "international foot" => Self::InternationalFeet,
+            "us survey foot" | "us_survey_foot" | "us survey feet" | "ft_us" => Self::UsSurveyFeet,
+            _ => Self::Unknown,
+        }
+    }
     pub fn metres_per_unit(self) -> Option<f64> {
         match self {
             Self::Metres => Some(1.0),

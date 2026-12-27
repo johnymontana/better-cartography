@@ -11,6 +11,7 @@ struct LayoutPageInspector: View {
     @Bindable var model: LayoutWorkspaceModel
     /// Edit each margin on its own; otherwise one value sets all four.
     @State private var separateMargins = false
+    @State private var profile: RouteProfileModel?
     @State private var showingSwatches = false
 
     var body: some View {
@@ -21,6 +22,11 @@ struct LayoutPageInspector: View {
                 Button("Swatches & Color Settings…", systemImage: "swatchpalette") { showingSwatches = true }
                     .disabled(model.textDraft != nil || model.typographyDraftPending || model.penDraft != nil)
                     .sheet(isPresented: $showingSwatches) { LayoutSwatches(layout: model) }
+                Button("Route Profile…", systemImage: "chart.xyaxis.line") {
+                    profile = RouteProfileModel(layout: model, pageID: page.id)
+                }
+                .disabled(model.textDraft != nil || model.typographyDraftPending || model.penDraft != nil)
+                .sheet(item: $profile) { RouteProfileSheet(model: $0) }
                 if model.selectedText != nil || model.typographyDraftPending {
                     if let target = model.typographyTarget(), let library = model.typeLibrary(),
                        library.revision == target.record.revision {

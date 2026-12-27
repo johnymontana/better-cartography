@@ -60,6 +60,7 @@ mod art_select;
 mod art_select_tests;
 // Editable SVG import (#907).
 mod art_freeze;
+mod art_profile;
 mod art_svg;
 #[cfg(test)]
 mod art_svg_tests;
@@ -211,6 +212,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art_mask::HANDLERS,
     art_svg::HANDLERS,
     art_freeze::HANDLERS,
+    art_profile::HANDLERS,
     page_frame_grid::HANDLERS,
     page_legend::HANDLERS,
     measurement::HANDLERS,

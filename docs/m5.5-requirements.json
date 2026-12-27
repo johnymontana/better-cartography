@@ -797,14 +797,20 @@
         "trail-visitor",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/art/path.rs",
-          "engine/crates/carto-session/src/art/text.rs"
+          "engine/crates/carto-core/src/art/route_profile.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/profile.rs",
+          "engine/crates/carto-data/tests/route_profile.rs",
+          "engine/crates/carto-session/src/profile/artwork.rs",
+          "engine/crates/carto-session/src/profile/tests.rs",
+          "app/Sources/Layout/RouteProfileSheet.swift",
+          "app/Tests/RouteProfileTests.swift",
+          "docs/route-profile.md"
         ],
-        "outstanding": "Known 1D profile with true gaps and DPI-invariant metrics; native edit, refresh and SVG/PDF review."
+        "outstanding": "Independent real-route and DEM checks, native editing and cancellation measurements, external SVG and PDF inspection, and local-model qualification."
       }
     },
     {

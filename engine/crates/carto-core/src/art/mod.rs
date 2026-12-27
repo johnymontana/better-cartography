@@ -71,6 +71,7 @@
 mod appearance;
 pub mod attribution;
 pub mod marker;
+pub mod route_profile;
 pub mod stroke_detail;
 pub mod surface_paint;
 // Compound paths and the four path booleans (#873).
@@ -375,6 +376,9 @@ pub struct ArtNode {
     pub appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Box<FrozenSource>>,
+    /// A profile remains ordinary editable group artwork.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_profile: Option<Box<route_profile::RouteProfile>>,
     /// Materialised appearance follows this shared style until detached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graphic_style: Option<DefinitionId>,
@@ -1081,6 +1085,9 @@ impl ArtNode {
     }
 
     pub(crate) fn required_reader(&self) -> u32 {
+        if self.route_profile.is_some() {
+            return crate::project::PROFILE_SCHEMA_VERSION;
+        }
         if matches!(
             self.kind,
             ArtKind::Ellipse { .. }
@@ -1121,6 +1128,7 @@ impl ArtNode {
             transform: IDENTITY,
             appearance: Appearance::none(),
             provenance: None,
+            route_profile: None,
             graphic_style: None,
             kind,
         }
@@ -1134,6 +1142,17 @@ impl ArtNode {
     /// [`ArtField::Transform`].
     pub fn validate(&self) -> Result<(), ArtError> {
         check_name("artwork", &self.name)?;
+        if let Some(profile) = &self.route_profile {
+            if !matches!(self.kind, ArtKind::Group { .. }) || self.provenance.is_some() {
+                return Err(ArtError::new(
+                    ArtField::Items,
+                    "A route profile must be a standalone artwork group",
+                ));
+            }
+            profile
+                .validate()
+                .map_err(|m| ArtError::new(ArtField::Items, m))?;
+        }
         if let Some(source) = &self.provenance
             && (source.snapshot.len() != 64
                 || !source.snapshot.bytes().all(|b| b.is_ascii_hexdigit())
