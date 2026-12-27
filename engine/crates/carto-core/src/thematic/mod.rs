@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod breaks;
+pub mod magnitude;
 pub use breaks::estimate;
 
 pub const MAX_ROWS: usize = 100_000;
@@ -53,10 +54,16 @@ pub struct ThematicSpec {
     pub reverse: bool,
     pub null_color: Color,
     pub invalid_color: Color,
+    /// Magnitude circle sizes, in addition to class colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<magnitude::SizeSpec>,
 }
 
 impl ThematicSpec {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(size) = &self.size {
+            size.validate(self)?;
+        }
         let expression = |s: &str| !s.trim().is_empty() && s.len() <= 512 && !s.contains('\0');
         if !expression(&self.value_sql)
             || self
@@ -171,6 +178,8 @@ pub struct Binding {
     pub density: Option<Density>,
     pub classes: Vec<ThematicClass>,
     pub summary: Summary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<magnitude::SizeReport>,
     /// The original symbol, including labels and the scale range, is
     /// retained for recalculation without ever touching the table.
     pub template: Rule,
@@ -293,7 +302,7 @@ impl Binding {
         {
             return Err("Invalid thematic thresholds, colours or identities.".into());
         }
-        Ok(())
+        self.validate_sizes()
     }
 }
 
@@ -375,6 +384,8 @@ pub struct Preview {
     pub review: Review,
     pub classes: Vec<ThematicClass>,
     pub summary: Summary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<magnitude::SizeReport>,
     pub previous: Option<Summary>,
     /// Count where the fixed and proposed classes differ over today's
     /// rows, only meaningful when expression and normalization agree.
@@ -384,6 +395,8 @@ pub struct Preview {
 
 #[derive(JsonSchema)]
 pub struct ThematicSchema {
+    pub probe: magnitude::SizeProbe,
+    pub effective_sizes: magnitude::EffectiveSizes,
     pub inspection: Inspection,
     pub spec: ThematicSpec,
     pub binding: Binding,

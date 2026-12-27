@@ -21812,7 +21812,7 @@
       "version": 1,
       "domain": "style",
       "kind": "action",
-      "summary": "Install the exact reviewed classes and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
+      "summary": "Install the exact reviewed classes, optional magnitude samples and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
       "arguments": [
         {
           "name": "layer_id",
@@ -21849,6 +21849,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],
@@ -21901,6 +21902,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],
@@ -21940,7 +21942,7 @@
           "schema": "thematic.schema.json#/$defs/ThematicSpec",
           "unit": "none",
           "required": true,
-          "doc": "SQL field or scalar expression, method, class count, optional cuts and normalization, units and ramp endpoint, null and invalid colors. Exact cut values enter the higher class. Density uses square kilometres under the document measurement policy."
+          "doc": "SQL value, method, classes, optional lower-inclusive cuts and normalization, units, ramp, null and invalid colors. Optional size maps numeric values to area, linear or graduated circles. Specify reference value and point length, radius or diameter, limits, special policies, decimals and optional samples."
         }
       ],
       "result": {
@@ -21961,6 +21963,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],
@@ -21980,6 +21983,65 @@
         "native": [
           "ThematicInspector",
           "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.query_sizes",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Check effective circle diameters in points, classes, labels, and clipping or omission for normalized values under a saved magnitude mapping.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "probe",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/SizeProbe",
+          "unit": "none",
+          "required": true,
+          "doc": "One to 128 normalized numbers in classification units, or nulls to test missing values."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/EffectiveSizes"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#440",
+      "tests": [
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "magnitude_sizes_ffi_uses_saved_reference",
+        "magnitude_cli_checks_physical_size_without_writing_the_package"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_sizes"
+        ],
+        "ffi": [
+          "Engine.thematic_sizes"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MagnitudeControls",
+          "ThematicInspector"
         ]
       }
     },
@@ -22023,6 +22085,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],

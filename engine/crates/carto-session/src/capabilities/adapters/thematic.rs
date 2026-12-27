@@ -3,6 +3,12 @@ use crate::{
     capabilities::registry::{Arguments, Handler, Reply, result_json},
 };
 
+fn sizes(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.thematic_sizes(&a.layer_id("layer_id")?, a.get("probe")?)?)?,
+        "Effective magnitude sizes",
+    ))
+}
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(
         result_json(&s.thematic_inspect(&a.layer_id("layer_id")?)?)?,
@@ -29,6 +35,7 @@ fn detach(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("style.thematic.get", get),
+    ("style.thematic.query_sizes", sizes),
     ("style.thematic.preview", preview),
     ("style.thematic.apply", apply),
     ("style.thematic.remove_binding", detach),

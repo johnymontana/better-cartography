@@ -191,6 +191,7 @@ mod tests {
     fn spec(method: Method) -> ThematicSpec {
         ThematicSpec {
             value_sql: "people".into(),
+            size: None,
             method,
             classes: 3,
             breaks: Vec::new(),
@@ -315,6 +316,7 @@ mod persistence {
         let original = VectorStyle::default_polygon();
         let binding = Binding {
             algorithm_version: VERSION,
+            sizes: None,
             break_policy: BreakPolicy::Fixed,
             input_revision: 0,
             spec,

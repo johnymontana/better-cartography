@@ -321,12 +321,16 @@
         "editorial",
         "multiscale"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-core/src/art/legend.rs",
-          "engine/crates/carto-session/src/art/legend.rs"
+          "engine/crates/carto-core/src/thematic/magnitude.rs",
+          "engine/crates/carto-data/src/thematic.rs",
+          "engine/crates/carto-render/src/page/legend/tests.rs",
+          "engine/crates/carto-session/src/art/legend/tests.rs",
+          "app/Sources/Document/MagnitudeControls.swift",
+          "docs/thematic-classification.md"
         ],
         "outstanding": "Independent geometry checks on shared map and legend samples across DPI and exports."
       }
