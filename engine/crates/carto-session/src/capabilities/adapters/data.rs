@@ -785,6 +785,7 @@ pub(super) mod tests {
             .prepare(Default::default())
             .unwrap();
         let id = s.publish_local(staged).unwrap().id;
+        assert_eq!(s.take_change_events().len(), 1, "one fixture import");
         let report = s.parquet_revision(&id, &path, &Default::default()).unwrap();
         assert_eq!(report.retained, 1);
         let args = json!({"layer_id":id,"path":path});
