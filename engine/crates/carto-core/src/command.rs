@@ -1433,6 +1433,10 @@ pub struct SetStyle {
     pub id: LayerId,
     pub style: VectorStyle,
     previous: Option<VectorStyle>,
+    // None denotes an ordinary style edit. Some(None) explicitly detaches
+    // classified rules. Capture the old recipe for the same undo transaction.
+    classification: Option<Option<Box<crate::thematic::Binding>>>,
+    previous_binding: Option<Box<crate::thematic::Binding>>,
     redraw_legends: bool,
     previous_overrides: Vec<(crate::PageId, crate::ArtId, crate::art::LegendOverrides)>,
 }
@@ -1443,8 +1447,21 @@ impl SetStyle {
             id,
             style,
             previous: None,
+            classification: None,
+            previous_binding: None,
             redraw_legends: false,
             previous_overrides: Vec::new(),
+        }
+    }
+
+    pub fn for_classification(
+        id: LayerId,
+        style: VectorStyle,
+        binding: Option<Box<crate::thematic::Binding>>,
+    ) -> Self {
+        Self {
+            classification: Some(binding),
+            ..Self::new(id, style)
         }
     }
 
@@ -1482,8 +1499,21 @@ impl Command for SetStyle {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if self.classification.is_none()
+            && project.layer(self.id).is_some_and(|l| l.thematic.is_some())
+        {
+            return Err(CommandError::Other(
+                "Detach the thematic classification before editing its generated style.".into(),
+            ));
+        }
         let style = Self::style_mut(project, self.id)?;
         let before = std::mem::replace(style, self.style.clone());
+        if let Some(binding) = &self.classification {
+            self.previous_binding = std::mem::replace(
+                &mut project.layer_mut(self.id).unwrap().thematic,
+                binding.clone(),
+            );
+        }
         self.previous_overrides.clear();
         self.redraw_legends = false;
         for page in &mut project.pages {
@@ -1528,6 +1558,9 @@ impl Command for SetStyle {
         let style = Self::style_mut(project, self.id)?;
         if let Some(prev) = self.previous.take() {
             *style = prev;
+        }
+        if self.classification.is_some() {
+            project.layer_mut(self.id).unwrap().thematic = self.previous_binding.take();
         }
         for (page, id, saved) in self.previous_overrides.drain(..) {
             if let Some(crate::ArtNode {

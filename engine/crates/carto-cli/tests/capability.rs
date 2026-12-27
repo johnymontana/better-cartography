@@ -668,3 +668,78 @@ fn measurement_record_uses_the_shared_ellipsoid_and_keeps_the_project_unchanged(
     assert_eq!(record["recipe"]["source"]["type"], "wkt");
     assert_eq!(std::fs::read(file).unwrap(), original);
 }
+
+#[test]
+fn thematic_cli_replays_an_editorial_review_across_package_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Editorial.bcarto");
+    let package = path.to_str().unwrap();
+    let source = dir.path().join("rates.geojson");
+    let rows = [
+        (Some(0), 10),
+        (Some(2), 10),
+        (Some(4), 10),
+        (None, 10),
+        (Some(3), 0),
+    ];
+    let features: Vec<_> = rows
+        .into_iter()
+        .map(|(n, d)| {
+            serde_json::json!({
+                "type":"Feature","properties":{"numerator":n,"denominator":d},
+                "geometry":{"type":"Point","coordinates":[0,1]}
+            })
+        })
+        .collect();
+    std::fs::write(
+        &source,
+        serde_json::json!({"type":"FeatureCollection","features":features}).to_string(),
+    )
+    .unwrap();
+    let mut s = carto_session::Session::new("Editorial");
+    let id = s.import_vector(&source, None).unwrap().id;
+    s.save_package(&path).unwrap();
+    drop(s);
+    let args = serde_json::json!({"layer_id":id,"spec":{
+        "value_sql":"numerator","denominator_sql":"denominator","method":"manual","classes":3,
+        "breaks":[0.2,0.4],"units":"rate","low":"#afeeee","high":"#234567","null_color":"#999999","invalid_color":"#cccccc"
+    }});
+    let before = std::fs::read(path.join("project.json")).unwrap();
+    let report = &lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "style.thematic.preview",
+            "--args",
+            "-",
+        ],
+        Some(&args.to_string()),
+    )))[0]["result"];
+    assert_eq!(report["summary"]["counts"], serde_json::json!([1, 1, 1]));
+    assert_eq!(report["summary"]["nulls"], 1);
+    assert_eq!(report["summary"]["zero_denominators"], 1);
+    assert_eq!(std::fs::read(path.join("project.json")).unwrap(), before);
+    let args = serde_json::json!({"layer_id":id,"review":report["review"]});
+    ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "style.thematic.apply",
+            "--args",
+            "-",
+        ],
+        Some(&args.to_string()),
+    ));
+    let reopened = carto_session::Session::open_package(&path).unwrap();
+    let binding = reopened.thematic_inspect(&id).unwrap().binding.unwrap();
+    assert_eq!(
+        serde_json::to_value(&binding.classes).unwrap(),
+        report["classes"]
+    );
+    assert_eq!(
+        serde_json::to_value(&binding.summary).unwrap(),
+        report["summary"]
+    );
+}

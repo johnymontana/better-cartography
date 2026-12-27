@@ -58,6 +58,7 @@ mod terrain_assets;
 pub mod terrain_execution;
 pub mod terrain_masks;
 pub mod terrain_render;
+pub mod thematic;
 pub use terrain_assets::{
     ManagedAssetLease, TerrainAssetStore, TerrainSourceCheck, TerrainSourceOwnership,
     TerrainSourceVerification,

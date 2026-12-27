@@ -747,3 +747,60 @@ fn manual_legend_entries_follow_their_rule_or_require_reconciliation() {
     s.redo().unwrap();
     assert_eq!(labels(&s.legend_get(&id).unwrap())[0], "Contour, 50 m");
 }
+
+#[test]
+fn thematic_compatible_legend_edits_survive_recalculation_and_round_trip() {
+    let (mut session, _dir, layer) = crate::capabilities::conformance::session_with_layer();
+    let page = page(&mut session);
+    let frame = session
+        .add_frame(
+            &page,
+            frame_spec("Area", [40., 40.], [515., 300.], 180_000_000.),
+        )
+        .unwrap()
+        .node
+        .id;
+    let legend = session
+        .add_legend(&page, spec(&frame.to_string()))
+        .unwrap()
+        .record
+        .node
+        .id;
+    let id = legend.to_string();
+    let mut recipe:carto_core::thematic::ThematicSpec=serde_json::from_value(serde_json::json!({
+        "value_sql":"name","method":"categorical","classes":3,"units":"","low":"#abc","high":"#456","null_color":"#999","invalid_color":"#ccc"
+    })).unwrap();
+    let first = session.thematic_preview(&layer, recipe.clone()).unwrap();
+    assert_eq!(first.affected_legends, [legend]);
+    session.thematic_apply(&layer, first.review).unwrap();
+    let entry = session.legend_overrides(&id).unwrap().list.entries[0]
+        .entry_id
+        .clone();
+    session
+        .edit_legend_override(
+            &id,
+            session.revision(),
+            crate::LegendOverrideAction::Set {
+                entry_id: entry,
+                label: Some(Some("Manual category".into())),
+                hidden: None,
+            },
+        )
+        .unwrap();
+    recipe.reverse = true;
+    let second = session.thematic_preview(&layer, recipe).unwrap();
+    assert_eq!(second.membership_changes, Some(0));
+    session.thematic_apply(&layer, second.review).unwrap();
+    assert_eq!(
+        labels(&session.legend_get(&id).unwrap())[0],
+        "Manual category"
+    );
+    let mut reopened = Session::new("Reopened");
+    reopened
+        .load_project_json(&session.project_json().unwrap())
+        .unwrap();
+    assert_eq!(
+        labels(&reopened.legend_get(&id).unwrap())[0],
+        "Manual category"
+    );
+}

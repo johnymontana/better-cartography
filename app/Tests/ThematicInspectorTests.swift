@@ -1,0 +1,120 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Foundation
+import Testing
+
+@MainActor @Suite(.serialized)
+struct ThematicInspectorTests {
+    private func group<T>(_ undo: UndoManager, _ edit: () -> T) -> T {
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping() }
+        return edit()
+    }
+
+    private func fixture(manualUndo: Bool = false) throws -> MapDocument {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let features = [-4, 2, 2, 80].map { value in
+            #"{"type":"Feature","properties":{"people":\#(value)},"geometry":{"type":"Point","coordinates":[1,2]}}"#
+        }
+        try #"{"type":"FeatureCollection","features":[\#(features.joined(separator: ","))]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument()
+        if manualUndo {
+            let undo = try #require(document.undoManager)
+            undo.groupsByEvent = false
+            group(undo) { document.importFile(at: source) }
+        } else {
+            document.importFile(at: source)
+        }
+        document.state.selectedLayerIDs = [try #require(document.state.layers.first?.id)]
+        return document
+    }
+
+    @Test func previewIsReadOnlyAndFixedClassesCanBeDetachedAndUndone() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "3"
+        let initial = try document.engine.projectJson()
+        await model.preview()?.value
+        let report = try #require(model.report)
+        #expect(report.summary.counts == [3, 1])
+        #expect(report.summary.negative == 1)
+        #expect(try document.engine.projectJson() == initial)
+        model.draft.recipe.reverse = true
+        #expect(model.report == nil)
+        let unreviewed = group(undo) { model.commit() }
+        #expect(!unreviewed)
+        await model.preview()?.value
+        let applied = group(undo) { model.commit() }
+        try #require(applied)
+        #expect(model.saved?.counts == [3, 1])
+        #expect(model.draft.recipe.reverse)
+        let detached = group(undo) { model.commit(detach: true) }
+        try #require(detached)
+        #expect(undo.undoActionName == "Detach Classification")
+        #expect(model.saved == nil)
+        undo.undo()
+        model.reload()
+        #expect(model.saved?.counts == [3, 1])
+        undo.redo()
+        model.reload()
+        #expect(model.saved == nil)
+    }
+
+    @Test func unchangedBindingsKeepTheInFlightAndCompletedClassification() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.recipe.units = "people"
+        model.draft.cuts = "4"
+        let revision = document.engine.revision()
+        let pending = try #require(model.preview())
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "4"
+        #expect(model.request.isLoading)
+        await pending.value
+        model.draft.recipe.valueSql = "people"
+        #expect(model.report?.summary.counts == [3, 1])
+        #expect(model.message == nil)
+        #expect(document.engine.revision() == revision)
+        let applied = group(undo) { model.commit() }
+        try #require(applied)
+        #expect(model.saved?.counts == [3, 1])
+
+        let obsolete = try #require(model.preview())
+        model.draft.cuts = "5"
+        #expect(!model.request.isLoading)
+        await obsolete.value
+        #expect(model.report == nil)
+        #expect(model.message != nil)
+    }
+
+    @Test func stopAndStaleReviewNeverInstallGeneratedRules() async throws {
+        let document = try fixture()
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        let pending = model.preview()
+        model.cancel()
+        await pending?.value
+        #expect(model.report == nil)
+        await model.preview()?.value
+        #expect(model.report != nil)
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        let revision = document.engine.revision()
+        #expect(!model.commit())
+        #expect(model.message != nil)
+        #expect(document.engine.revision() == revision)
+    }
+}
