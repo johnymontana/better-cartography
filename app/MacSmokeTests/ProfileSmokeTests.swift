@@ -13,10 +13,7 @@ final class ProfileSmokeTests: XCTestCase {
          "geometry":{"type":"MultiLineString","coordinates":[[[10.015,50.075],[10.035,50.075]],
          [[10.045,50.075],[10.065,50.075]]]}}]}
         """#)
-        let source = URL(filePath: #filePath).deletingLastPathComponent()
-            .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
-        let raster = host.journey.root.appendingPathComponent("ridge-profile.tif")
-        try FileManager.default.copyItem(at: source, to: raster)
+        let raster = try host.fixture("catalog-fixtures/raster/dem-nodata.tif")
         try host.add(route, name: "Ridge trail")
         try host.add(raster, name: "Ridge elevations", raster: true)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "route-review-\(UUID().uuidString)"))
@@ -33,6 +30,7 @@ final class ProfileSmokeTests: XCTestCase {
         presenter.presentAsSheet(review)
         _ = try await host.sheet()
         let revision = host.document.engine.revision()
+        try await host.settle()
         await model.preview()
         let sample = try XCTUnwrap(model.review, model.errorMessage ?? "No profile")
         XCTAssertEqual(sample.report.metrics.segments, 2)

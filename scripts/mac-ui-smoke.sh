@@ -61,9 +61,9 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 7
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 24
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly seven passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 24 passed Mac smoke tests, with no failures or skips")
 core = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
         "export", "extract", "extract-rerun"]
 milestone = [

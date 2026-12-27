@@ -14,22 +14,124 @@ final class MilestoneSmokeTests: XCTestCase {
         try await host.localData()
     }
 
-    @MainActor func testProcessing() async throws {
+    @MainActor func testWorkbook() async throws {
         let host = try MilestoneHost()
         defer { host.document.close() }
-        try await host.processing()
+        try await host.workbook()
     }
 
-    @MainActor func testExchangeAndScale() async throws {
+    @MainActor func testJoin() async throws {
         let host = try MilestoneHost()
         defer { host.document.close() }
-        try await host.exchangeAndScale()
+        try await host.join()
     }
 
-    @MainActor func testCartography() async throws {
+    @MainActor func testTracks() async throws {
         let host = try MilestoneHost()
         defer { host.document.close() }
-        try await host.cartography()
+        try await host.tracks()
+    }
+
+    @MainActor func testFileGDB() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.fileGDB()
+    }
+
+    @MainActor func testAlpine() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.alpine()
+    }
+
+    @MainActor func testSurvey() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.survey()
+    }
+
+    @MainActor func testRepresentations() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.representations()
+    }
+
+    @MainActor func testDeliveries() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.deliveries()
+    }
+
+    @MainActor func testMeasurement() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.measurement()
+    }
+
+    @MainActor func testLabels() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.labels()
+    }
+
+    @MainActor func testClassification() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.classification()
+    }
+
+    @MainActor func testMagnitude() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.magnitude()
+    }
+
+    @MainActor func testPreset() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.preset()
+    }
+
+    @MainActor func testBoundaries() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.boundaries()
+    }
+
+    @MainActor func testRepair() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.repair()
+    }
+
+    @MainActor func testFilter() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.filter()
+    }
+
+    @MainActor func testBuffer() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.buffer()
+    }
+
+    @MainActor func testLocation() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.location()
+    }
+
+    @MainActor func testSample() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.sample()
+    }
+
+    @MainActor func testPrepareRaster() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.prepareRaster()
     }
 }
 
@@ -48,6 +150,7 @@ extension NSHostingController: MilestoneSheet {
 @MainActor
 final class MilestoneHost {
     let journey: Journey
+    private let inputs: URL
     let document: MapDocument
     let controller: MapWindowController
     let window: NSWindow
@@ -57,7 +160,11 @@ final class MilestoneHost {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate else { throw CocoaError(.featureUnsupported) }
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
-        journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        journey = Journey(root: root)
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        inputs = directory
         let doc = MapDocument()
         document = doc
         NSDocumentController.shared.addDocument(doc)
@@ -74,7 +181,7 @@ final class MilestoneHost {
     }
 
     func file(_ name: String, _ text: String) throws -> URL {
-        let url = journey.root.appendingPathComponent(name)
+        let url = inputs.appendingPathComponent(name)
         try Data(text.utf8).write(to: url, options: .withoutOverwriting)
         return url
     }
@@ -82,7 +189,7 @@ final class MilestoneHost {
     func fixture(_ relative: String) throws -> URL {
         let source = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../testdata/" + relative).standardized
-        let destination = journey.root.appendingPathComponent(source.lastPathComponent)
+        let destination = inputs.appendingPathComponent(source.lastPathComponent)
         try FileManager.default.copyItem(at: source, to: destination)
         return destination
     }
@@ -106,6 +213,21 @@ final class MilestoneHost {
         let id = try XCTUnwrap(document.state.layers.first { $0.name == name }?.id)
         document.state.selectedLayerIDs = [id]
         return id
+    }
+
+    // Let SwiftUI deliver bindings and onChange callbacks before advancing
+    // to the next action. Actual jobs still have explicit completion checks.
+    func settle() async throws {
+        await Task.yield()
+        (window.attachedSheet ?? window).contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(180))
+    }
+
+    func complete(_ pending: Task<Void, Never>?, _ action: String, _ reason: String?,
+                  file: StaticString = #filePath, line: UInt = #line) async throws {
+        let task = try XCTUnwrap(pending, "\(action) did not start. \(reason ?? "No model diagnostic.")",
+                                 file: file, line: line)
+        await task.value
     }
 
     func sheet() async throws -> NSWindow {
@@ -153,11 +275,12 @@ final class MilestoneHost {
     }
 
     func publish(_ intake: LocalIntakeModel) async throws {
-        undo.beginUndoGrouping()
-        let pending = intake.add()
-        await pending?.value
-        undo.endUndoGrouping()
-        XCTAssertNotNil(pending)
+        try await settle()
+        do {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            try await complete(intake.add(), "Import local data", intake.message)
+        }
         XCTAssertNil(intake.message)
         try await closeSheet(alreadyClosing: true)
     }
@@ -178,39 +301,55 @@ final class MilestoneHost {
         XCTAssertTrue(document.engine.listLayers().isEmpty)
         undo.redo()
         document.state.selectedLayerIDs = [layer]
+        XCTAssertEqual(try document.engine.describeLayer(layerId: layer).rowCount, 2)
+    }
 
+    func workbook() async throws {
         let workbook = try await inspect(fixture("intake/counts.xlsx"))
         let sheet = try XCTUnwrap(workbook.report?.sheet)
         XCTAssertFalse(sheet.columns.isEmpty)
         try await capture("434-workbook")
         try await closeSheet()
+    }
 
+    func join() async throws {
+        // The join must remain testable even if coordinate import fails.
+        let layer = try add(file("join-stations.geojson", #"""
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"code":"001"},"geometry":{"type":"Point","coordinates":[1,1]}},
+          {"type":"Feature","properties":{"code":"002"},"geometry":{"type":"Point","coordinates":[2,2]}}
+        ]}
+        """#), name: "Field stations")
         let names = try file("station-names.csv", "id,label\n001,Alpha\n003,Bravo\n")
         let join = try await inspect(names)
         join.table.header = "1"
         join.table.delimiter = ","
         join.table.range = "A1:B3"
+        try await settle()
         await join.inspect().value
         let preview = try XCTUnwrap(join.report?.sheet)
         XCTAssertEqual(preview.columns.first?.samples, ["001", "003"])
         join.drafts[0].accepted = true
         join.join.key = "code"
         join.join.otherKey = "id"
-        await join.reviewJoin(refresh: false)?.value
+        try await settle()
+        try await complete(join.reviewJoin(refresh: false), "Spreadsheet join review", join.message)
         let review = try XCTUnwrap(join.joinResult?.review, join.message ?? "No join")
         XCTAssertEqual(review.diagnostics.matched, 1)
         XCTAssertEqual(review.diagnostics.unmatchedSheet, 1)
         XCTAssertEqual(review.diagnostics.unmatchedLayer, 1)
         try await capture("434-join")
-        undo.beginUndoGrouping()
-        let applying = join.applyJoin()
-        await applying?.value
-        undo.endUndoGrouping()
-        XCTAssertNotNil(applying)
+        do {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            try await complete(join.applyJoin(), "Apply spreadsheet join", join.message)
+        }
         XCTAssertNil(join.message)
         try await closeSheet(alreadyClosing: true)
         XCTAssertTrue(try document.engine.describeLayer(layerId: layer).columns.contains { $0.name == "sheet_label" })
+    }
 
+    func tracks() async throws {
         let tracks = try await inspect(fixture("m5.5/visitor.gpx"))
         let layers = try XCTUnwrap(tracks.report?.layers)
         let track = try XCTUnwrap(layers.firstIndex { $0.name == "Tracks" })
@@ -225,19 +364,22 @@ final class MilestoneHost {
         try await journey.wait("Load track fields", timeout: .seconds(20)) {
             !exporter.request.isLoading && (exporter.schema != nil || exporter.message != nil)
         }
-        await exporter.preview()?.value
+        try await settle()
+        try await complete(exporter.preview(), "GPX preview", exporter.message)
         let trackReview = try XCTUnwrap(exporter.review, exporter.message ?? "No GPX review")
         XCTAssertEqual(trackReview.positions, 5)
         XCTAssertEqual(trackReview.segments, 2)
         XCTAssertEqual(trackReview.timestamps, 5)
         try await capture("435-export", end: true)
         let output = journey.root.appendingPathComponent("reviewed-track.gpx")
-        await exporter.export(to: output)?.value
+        try await complete(exporter.export(to: output), "Publish GPX", exporter.message)
         XCTAssertEqual(exporter.output, output)
         let xml = try String(contentsOf: output, encoding: .utf8)
         XCTAssertEqual(xml.components(separatedBy: "<trkseg>").count, 3)
         try await closeSheet(alreadyClosing: true)
+    }
 
+    func fileGDB() async throws {
         let fileGDB = try fixture("intake/survey.gdb.zip")
         let before = try Data(contentsOf: fileGDB)
         let database = try await inspect(fileGDB)
@@ -250,6 +392,6 @@ final class MilestoneHost {
         try await capture("437-filegdb")
         try await closeSheet()
         XCTAssertEqual(try Data(contentsOf: fileGDB), before)
-        try journey.log("Verified local import and Undo, workbook and join, GPX segment export and read-only FileGDB inspection.")
+        try journey.log("Verified read-only FileGDB inspection.")
     }
 }

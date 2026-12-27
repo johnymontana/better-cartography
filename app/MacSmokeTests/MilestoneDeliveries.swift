@@ -5,14 +5,7 @@ import XCTest
 @testable import BetterCartography
 
 extension MilestoneHost {
-    func exchangeAndScale() async throws {
-        try await alpine()
-        try await survey()
-        try await representations()
-        try await deliveries()
-    }
-
-    private func alpine() async throws {
+    func alpine() async throws {
         let first = try await inspect(fixture("intake/trails.kmz"))
         let report = try XCTUnwrap(first.report)
         let point = try XCTUnwrap(report.kml?.first)
@@ -52,7 +45,7 @@ extension MilestoneHost {
         try journey.log("436 verified KMZ hierarchy, ignored resources and reversible KML refresh.")
     }
 
-    private func survey() async throws {
+    func survey() async throws {
         let first = try await inspect(fixture("intake/two-geometries.parquet"))
         let layers = try XCTUnwrap(first.report?.layers)
         XCTAssertEqual(layers.count, 2)
@@ -67,7 +60,8 @@ extension MilestoneHost {
         let original = try XCTUnwrap(document.state.selectedLayerID)
         let update = try await inspect(fixture("intake/revised.parquet"))
         let before = document.engine.revision()
-        await update.reviewParquet()?.value
+        try await settle()
+        try await complete(update.reviewParquet(), "Parquet revision preview", update.message)
         let result = try XCTUnwrap(update.revisionPreview?.counts, update.message ?? "No Parquet review")
         XCTAssertEqual(result.column, "survey")
         XCTAssertEqual(result.retained, 1)
@@ -86,7 +80,7 @@ extension MilestoneHost {
 
     /// Same metres and keys as m5.5/shared-seam.csv. Supply the source CRS
     /// to GDAL explicitly so the intake sheet can verify the projected units.
-    private func representations() async throws {
+    func representations() async throws {
         let input = try file("districts.geojson", #"""
         {"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::3857"}},"features":[
          {"type":"Feature","properties":{"area_id":"west"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[11,2],[9,4],[11,6],[9,8],[10,10],[0,10],[0,0]]]}},
@@ -110,7 +104,8 @@ extension MilestoneHost {
         XCTAssertTrue(info.variants.isEmpty)
         let before = document.engine.revision()
         model.settings.keyColumn = "area_id"
-        await model.preview()?.value
+        try await settle()
+        try await complete(model.preview(), "Overview preview", model.message)
         let overview = try XCTUnwrap(model.review, model.message ?? "No simplified seam")
         XCTAssertEqual(overview.groundMetres, 3)
         XCTAssertEqual(overview.counts.changed, 2)
@@ -123,7 +118,8 @@ extension MilestoneHost {
         XCTAssertEqual(model.info?.variants.first?.settings.name, "Overview")
         XCTAssertEqual(undo.undoActionName, "Set Scale Representation")
         model.settings.protectedKeys = ["west"]
-        await model.preview()?.value
+        try await settle()
+        try await complete(model.preview(), "Protected seam preview", model.message)
         let protected = try XCTUnwrap(model.review, model.message ?? "No protected seam")
         XCTAssertEqual(protected.counts.changed, 0)
         XCTAssertEqual(protected.counts.resultVertices, 18)
@@ -165,7 +161,8 @@ extension MilestoneHost {
     @discardableResult
     private func write(_ model: DataExportModel, name: String, evidence: String? = nil) async throws -> URL {
         let revision = document.engine.revision()
-        await model.preview()?.value
+        try await settle()
+        try await complete(model.preview(), "Export review for \(name)", model.message)
         let review = try XCTUnwrap(model.review, model.message ?? "No export review")
         XCTAssertEqual(review.revision, revision)
         XCTAssertEqual(review.layers.count, model.draft.layers.count)
@@ -180,8 +177,8 @@ extension MilestoneHost {
             try await capture(evidence, end: true)
         }
         let output = journey.root.appendingPathComponent(name)
-        await model.export(to: output, replace: false)?.value
-        await model.publication?.value
+        try await complete(model.export(to: output, replace: false), "Stage \(name)", model.message)
+        try await complete(model.publication, "Publish \(name)", model.message)
         XCTAssertEqual(model.output, output, model.message ?? "No published file")
         XCTAssertEqual(document.engine.revision(), revision)
         try await closeSheet(alreadyClosing: true)
@@ -190,7 +187,7 @@ extension MilestoneHost {
 
     /// Exercise the documented independent readback recipe. The smoke script
     /// passes all three outputs to testdata/intake/check_delivery.py.
-    private func deliveries() async throws {
+    func deliveries() async throws {
         func load(_ name: String) async throws -> String {
             let intake = try await inspect(fixture("intake/" + name))
             let layer = try XCTUnwrap(intake.report?.layers.first)
