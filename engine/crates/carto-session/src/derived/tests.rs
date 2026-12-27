@@ -627,7 +627,7 @@ fn geographic_edit_review_uses_stable_ids_across_history_and_refresh() {
             values: [("population".into(), Some("77".into()))].into(),
         },
     );
-    assert_eq!(changed.feature_ids, [first.clone()]);
+    assert_eq!(changed.feature_ids, std::slice::from_ref(&first));
     apply(&mut reopened, Edit::Delete { id: first.clone() });
     let second = apply(&mut reopened, create.clone()).feature_ids.remove(0);
     assert_ne!(first, second);
