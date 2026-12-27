@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 21
+      "maximum": 23
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -189,85 +189,49 @@
     "if": {
       "type": "object",
       "properties": {
-        "pages": {
+        "layers": {
           "type": "array",
           "contains": {
-            "type": "object",
-            "properties": {
-              "items": {
-                "type": "array",
-                "contains": {
-                  "$anchor": "indicatorNode",
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "object",
-                          "properties": {
-                            "view": {
-                              "type": "object",
-                              "properties": {
-                                "extent_indicators": {
-                                  "type": "array",
-                                  "minItems": 1
-                                }
-                              },
-                              "required": [
-                                "extent_indicators"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "view"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "kind"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "object",
-                          "properties": {
-                            "children": {
-                              "type": "array",
-                              "contains": {
-                                "$ref": "#indicatorNode"
-                              }
-                            }
-                          },
-                          "required": [
-                            "children"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "kind"
-                      ]
+            "$anchor": "derivedLayer",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "derived_result": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "derived_result"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "children": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#derivedLayer"
                     }
-                  ]
-                }
+                  }
+                },
+                "required": [
+                  "children"
+                ]
               }
-            },
-            "required": [
-              "items"
             ]
           }
         }
       },
       "required": [
-        "pages"
+        "layers"
       ]
     },
     "then": {
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 21
+          "const": 22
         }
       },
       "required": [
@@ -276,112 +240,87 @@
     },
     "else": {
       "if": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "pages": {
-                "type": "array",
-                "contains": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "contains": {
-                        "$anchor": "shapeNode",
-                        "anyOf": [
-                          {
+        "type": "object",
+        "properties": {
+          "pages": {
+            "type": "array",
+            "contains": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "contains": {
+                    "$anchor": "indicatorNode",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
                             "type": "object",
                             "properties": {
-                              "kind": {
+                              "view": {
                                 "type": "object",
                                 "properties": {
-                                  "type": {
-                                    "enum": [
-                                      "ellipse",
-                                      "polygon",
-                                      "star",
-                                      "line"
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "type"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "kind"
-                            ]
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "object",
-                                "properties": {
-                                  "children": {
+                                  "extent_indicators": {
                                     "type": "array",
-                                    "contains": {
-                                      "$ref": "#shapeNode"
-                                    }
+                                    "minItems": 1
                                   }
                                 },
                                 "required": [
-                                  "children"
+                                  "extent_indicators"
                                 ]
                               }
                             },
                             "required": [
-                              "kind"
+                              "view"
                             ]
                           }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "object",
+                            "properties": {
+                              "children": {
+                                "type": "array",
+                                "contains": {
+                                  "$ref": "#indicatorNode"
+                                }
+                              }
+                            },
+                            "required": [
+                              "children"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
                         ]
                       }
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ]
+                    ]
+                  }
                 }
-              }
-            },
-            "required": [
-              "pages"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "symbols": {
-                "type": "array",
-                "contains": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "contains": {
-                        "$ref": "#shapeNode"
-                      }
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ]
-                }
-              }
-            },
-            "required": [
-              "symbols"
-            ]
+              },
+              "required": [
+                "items"
+              ]
+            }
           }
+        },
+        "required": [
+          "pages"
         ]
       },
       "then": {
         "type": "object",
         "properties": {
           "schema_version": {
-            "const": 20
+            "const": 21
           }
         },
         "required": [
@@ -402,55 +341,30 @@
                       "items": {
                         "type": "array",
                         "contains": {
-                          "$anchor": "stopNode",
+                          "$anchor": "shapeNode",
                           "anyOf": [
                             {
                               "type": "object",
                               "properties": {
-                                "appearance": {
+                                "kind": {
                                   "type": "object",
                                   "properties": {
-                                    "slots": {
-                                      "type": "array",
-                                      "contains": {
-                                        "type": "object",
-                                        "properties": {
-                                          "paint": {
-                                            "type": "object",
-                                            "properties": {
-                                              "stops": {
-                                                "type": "array",
-                                                "contains": {
-                                                  "type": "object",
-                                                  "properties": {
-                                                    "swatch": {
-                                                      "type": "string"
-                                                    }
-                                                  },
-                                                  "required": [
-                                                    "swatch"
-                                                  ]
-                                                }
-                                              }
-                                            },
-                                            "required": [
-                                              "stops"
-                                            ]
-                                          }
-                                        },
-                                        "required": [
-                                          "paint"
-                                        ]
-                                      }
+                                    "type": {
+                                      "enum": [
+                                        "ellipse",
+                                        "polygon",
+                                        "star",
+                                        "line"
+                                      ]
                                     }
                                   },
                                   "required": [
-                                    "slots"
+                                    "type"
                                   ]
                                 }
                               },
                               "required": [
-                                "appearance"
+                                "kind"
                               ]
                             },
                             {
@@ -462,7 +376,7 @@
                                     "children": {
                                       "type": "array",
                                       "contains": {
-                                        "$ref": "#stopNode"
+                                        "$ref": "#shapeNode"
                                       }
                                     }
                                   },
@@ -500,7 +414,7 @@
                       "items": {
                         "type": "array",
                         "contains": {
-                          "$ref": "#stopNode"
+                          "$ref": "#shapeNode"
                         }
                       }
                     },
@@ -513,66 +427,6 @@
               "required": [
                 "symbols"
               ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "graphic_styles": {
-                  "type": "array",
-                  "contains": {
-                    "type": "object",
-                    "properties": {
-                      "appearance": {
-                        "type": "object",
-                        "properties": {
-                          "slots": {
-                            "type": "array",
-                            "contains": {
-                              "type": "object",
-                              "properties": {
-                                "paint": {
-                                  "type": "object",
-                                  "properties": {
-                                    "stops": {
-                                      "type": "array",
-                                      "contains": {
-                                        "type": "object",
-                                        "properties": {
-                                          "swatch": {
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "swatch"
-                                        ]
-                                      }
-                                    }
-                                  },
-                                  "required": [
-                                    "stops"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "paint"
-                              ]
-                            }
-                          }
-                        },
-                        "required": [
-                          "slots"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "appearance"
-                    ]
-                  }
-                }
-              },
-              "required": [
-                "graphic_styles"
-              ]
             }
           ]
         },
@@ -580,7 +434,7 @@
           "type": "object",
           "properties": {
             "schema_version": {
-              "const": 19
+              "const": 20
             }
           },
           "required": [
@@ -593,30 +447,6 @@
               {
                 "type": "object",
                 "properties": {
-                  "symbols": {
-                    "type": "array",
-                    "minItems": 1
-                  }
-                },
-                "required": [
-                  "symbols"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "graphic_styles": {
-                    "type": "array",
-                    "minItems": 1
-                  }
-                },
-                "required": [
-                  "graphic_styles"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
                   "pages": {
                     "type": "array",
                     "contains": {
@@ -625,36 +455,55 @@
                         "items": {
                           "type": "array",
                           "contains": {
-                            "$anchor": "libraryNode",
+                            "$anchor": "stopNode",
                             "anyOf": [
                               {
                                 "type": "object",
                                 "properties": {
-                                  "graphic_style": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "graphic_style"
-                                ]
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
+                                  "appearance": {
                                     "type": "object",
                                     "properties": {
-                                      "type": {
-                                        "const": "symbol_instance"
+                                      "slots": {
+                                        "type": "array",
+                                        "contains": {
+                                          "type": "object",
+                                          "properties": {
+                                            "paint": {
+                                              "type": "object",
+                                              "properties": {
+                                                "stops": {
+                                                  "type": "array",
+                                                  "contains": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "swatch": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "swatch"
+                                                    ]
+                                                  }
+                                                }
+                                              },
+                                              "required": [
+                                                "stops"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "paint"
+                                          ]
+                                        }
                                       }
                                     },
                                     "required": [
-                                      "type"
+                                      "slots"
                                     ]
                                   }
                                 },
                                 "required": [
-                                  "kind"
+                                  "appearance"
                                 ]
                               },
                               {
@@ -666,7 +515,7 @@
                                       "children": {
                                         "type": "array",
                                         "contains": {
-                                          "$ref": "#libraryNode"
+                                          "$ref": "#stopNode"
                                         }
                                       }
                                     },
@@ -692,6 +541,91 @@
                 "required": [
                   "pages"
                 ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "symbols": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "contains": {
+                            "$ref": "#stopNode"
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "symbols"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "graphic_styles": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "properties": {
+                        "appearance": {
+                          "type": "object",
+                          "properties": {
+                            "slots": {
+                              "type": "array",
+                              "contains": {
+                                "type": "object",
+                                "properties": {
+                                  "paint": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stops": {
+                                        "type": "array",
+                                        "contains": {
+                                          "type": "object",
+                                          "properties": {
+                                            "swatch": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "swatch"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "stops"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "paint"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "slots"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "appearance"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "graphic_styles"
+                ]
               }
             ]
           },
@@ -699,7 +633,7 @@
             "type": "object",
             "properties": {
               "schema_version": {
-                "const": 18
+                "const": 19
               }
             },
             "required": [
@@ -708,70 +642,117 @@
           },
           "else": {
             "if": {
-              "type": "object",
-              "properties": {
-                "pages": {
-                  "type": "array",
-                  "contains": {
-                    "type": "object",
-                    "properties": {
-                      "items": {
-                        "type": "array",
-                        "contains": {
-                          "$anchor": "frozenNode",
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "provenance": {
-                                  "type": "object"
-                                }
-                              },
-                              "required": [
-                                "provenance"
-                              ]
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "symbols": {
+                      "type": "array",
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "symbols"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "graphic_styles": {
+                      "type": "array",
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "graphic_styles"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "pages": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "contains": {
+                              "$anchor": "libraryNode",
+                              "anyOf": [
+                                {
                                   "type": "object",
                                   "properties": {
-                                    "children": {
-                                      "type": "array",
-                                      "contains": {
-                                        "$ref": "#frozenNode"
-                                      }
+                                    "graphic_style": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
-                                    "children"
+                                    "graphic_style"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "const": "symbol_instance"
+                                        }
+                                      },
+                                      "required": [
+                                        "type"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "object",
+                                      "properties": {
+                                        "children": {
+                                          "type": "array",
+                                          "contains": {
+                                            "$ref": "#libraryNode"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "children"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
                                   ]
                                 }
-                              },
-                              "required": [
-                                "kind"
                               ]
                             }
-                          ]
-                        }
+                          }
+                        },
+                        "required": [
+                          "items"
+                        ]
                       }
-                    },
-                    "required": [
-                      "items"
-                    ]
-                  }
+                    }
+                  },
+                  "required": [
+                    "pages"
+                  ]
                 }
-              },
-              "required": [
-                "pages"
               ]
             },
             "then": {
               "type": "object",
               "properties": {
                 "schema_version": {
-                  "const": 17
+                  "const": 18
                 }
               },
               "required": [
@@ -779,15 +760,88 @@
               ]
             },
             "else": {
-              "type": "object",
-              "properties": {
-                "schema_version": {
-                  "maximum": 16
-                }
+              "if": {
+                "type": "object",
+                "properties": {
+                  "pages": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "contains": {
+                            "$anchor": "frozenNode",
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "provenance": {
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "provenance"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "object",
+                                    "properties": {
+                                      "children": {
+                                        "type": "array",
+                                        "contains": {
+                                          "$ref": "#frozenNode"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "children"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "pages"
+                ]
               },
-              "required": [
-                "schema_version"
-              ]
+              "then": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "const": 17
+                  }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              },
+              "else": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "maximum": 16
+                  }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              }
             }
           }
         }
@@ -1973,6 +2027,13 @@
     {
       "properties": {
         "schema_version": {
+          "const": 22
+        }
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
           "const": 23
         }
       }
@@ -2120,6 +2181,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/LayerSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "derived_result": {
+          "description": "A managed spatial result, stored with its layer for Undo and deletion.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DerivedDescriptor"
             },
             {
               "type": "null"
@@ -2339,6 +2411,261 @@
         "z_factor",
         "fill_small_voids",
         "contour_interval_m"
+      ]
+    },
+    "DerivedDescriptor": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "recipe": {
+          "$ref": "#/$defs/DerivedRecipe"
+        },
+        "lineage": {
+          "$ref": "#/$defs/DerivedLineage"
+        },
+        "source_snapshot": {
+          "description": "Digest of the complete keyed input, schema, CRS and provenance.",
+          "type": "string"
+        },
+        "catalog_snapshot": {
+          "description": "A catalog source's immutable attribution at materialization time."
+        },
+        "crs": {
+          "type": "string"
+        },
+        "measurement_policy": {
+          "description": "No measurement is performed by Extract. Preserve the document's\ndeclared policy for inspection instead of inventing a ground unit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeasurementPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedColumn"
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "content_snapshot": {
+          "type": "string"
+        },
+        "operation_id": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "result_id",
+        "recipe",
+        "lineage",
+        "source_snapshot",
+        "crs",
+        "schema",
+        "rows",
+        "content_snapshot",
+        "operation_id",
+        "warnings"
+      ]
+    },
+    "DerivedRecipe": {
+      "description": "A recipe has a closed set of parameters. Extract v1 copies source geometry\nand fields unchanged, without measuring, simplifying or reprojecting.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "key_column": {
+              "type": "string"
+            },
+            "keys": {
+              "description": "None means the whole snapshot. A selection is canonical key order.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "extract_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "source",
+            "key_column"
+          ]
+        }
+      ]
+    },
+    "DerivedLineage": {
+      "description": "Key contract for matching edits. Only one-to-one is produced by Extract.\nA split must identify the particular part, and an aggregate its membership.\nMoving between any two such groups requires review, never an ordinal match.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "one_to_one"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key_column"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "part_column": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "split"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key_column",
+            "part_column"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "members_column": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "aggregate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key_column",
+            "members_column"
+          ]
+        }
+      ]
+    },
+    "MeasurementPolicy": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "processing_crs": {
+          "description": "For planar measurement and future operations that construct geometry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance_m": {
+          "description": "Physical comparison tolerance. Inspections retain full precision.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_accuracy_m": {
+          "description": "Optional maximum published operation accuracy, in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "tolerance_m",
+        "vertical_unit"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "metres",
+        "international_feet",
+        "us_survey_feet"
+      ]
+    },
+    "DerivedColumn": {
+      "description": "A named output column with the precise database type, including any CRS.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
       ]
     },
     "FeatureOverrides": {
@@ -2857,65 +3184,6 @@
         "policy",
         "source_crs",
         "geometry_column"
-      ]
-    },
-    "MeasurementPolicy": {
-      "type": "object",
-      "properties": {
-        "method": {
-          "$ref": "#/$defs/MeasurementMethod"
-        },
-        "processing_crs": {
-          "description": "For planar measurement and future operations that construct geometry.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tolerance_m": {
-          "description": "Physical comparison tolerance. Inspections retain full precision.",
-          "type": "number",
-          "format": "double"
-        },
-        "max_accuracy_m": {
-          "description": "Optional maximum published operation accuracy, in metres.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "vertical_unit": {
-          "$ref": "#/$defs/VerticalUnit"
-        },
-        "vertical_datum": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "method",
-        "tolerance_m",
-        "vertical_unit"
-      ]
-    },
-    "MeasurementMethod": {
-      "type": "string",
-      "enum": [
-        "ellipsoidal",
-        "planar"
-      ]
-    },
-    "VerticalUnit": {
-      "type": "string",
-      "enum": [
-        "unknown",
-        "metres",
-        "international_feet",
-        "us_survey_feet"
       ]
     },
     "ThematicClass": {

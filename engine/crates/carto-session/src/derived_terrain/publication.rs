@@ -6,19 +6,22 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use carto_core::derived_terrain::DerivedTerrainVector;
 use carto_data::derived_vector::PreparedDerivedVector;
 use carto_terrain::TerrainReadError;
 
 #[derive(Clone)]
-pub(super) struct PreparedGenerationPublication(Arc<PendingGeneration>);
+pub(crate) struct PreparedGenerationPublication<D = DerivedTerrainVector>(
+    Arc<PendingGeneration<D>>,
+);
 
-struct PendingGeneration {
-    generation: Mutex<Option<PreparedDerivedVector>>,
+struct PendingGeneration<D> {
+    generation: Mutex<Option<PreparedDerivedVector<D>>>,
     retain: AtomicBool,
 }
 
-impl PreparedGenerationPublication {
-    pub(super) fn new(generation: PreparedDerivedVector) -> Self {
+impl<D> PreparedGenerationPublication<D> {
+    pub(crate) fn new(generation: PreparedDerivedVector<D>) -> Self {
         Self(Arc::new(PendingGeneration {
             generation: Mutex::new(Some(generation)),
             retain: AtomicBool::new(false),
@@ -26,7 +29,7 @@ impl PreparedGenerationPublication {
     }
 
     /// Command application performs SQL before entering final admission.
-    pub(super) fn commit(&mut self) -> Result<(), TerrainReadError> {
+    pub(crate) fn commit(&mut self) -> Result<(), TerrainReadError> {
         self.0
             .generation
             .lock()
@@ -39,12 +42,12 @@ impl PreparedGenerationPublication {
     /// Called at successful final publication, or afterward when an actual
     /// failed compensation left a visible reference that must keep its data.
     /// This fact retains SQL data; it never turns an error into completion.
-    pub(super) fn retain(&self) {
+    pub(crate) fn retain(&self) {
         self.0.retain.store(true, Ordering::Release);
     }
 }
 
-impl Drop for PendingGeneration {
+impl<D> Drop for PendingGeneration<D> {
     fn drop(&mut self) {
         if let Some(mut generation) = self
             .generation

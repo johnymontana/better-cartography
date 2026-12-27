@@ -11,6 +11,7 @@ pub mod assets;
 pub mod color;
 pub mod color_profile;
 pub mod command;
+pub mod derived;
 pub mod derived_terrain;
 pub mod display_list;
 pub mod eval;

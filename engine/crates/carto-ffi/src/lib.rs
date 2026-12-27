@@ -3671,6 +3671,8 @@ mod art_svg;
 // Prepare and insert a layer as editable page artwork (#906).
 mod art_freeze;
 pub use art_freeze::FreezeOperation;
+mod derived;
+pub use derived::DerivedResultJob;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;
 mod visibility;

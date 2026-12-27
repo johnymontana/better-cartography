@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod publication;
-use publication::PreparedGenerationPublication;
+pub(crate) use publication::PreparedGenerationPublication;
 
 use crate::terrain::TerrainJobLease;
 use crate::{
@@ -296,6 +296,11 @@ impl Session {
             .project
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| error("layer does not exist"))?;
+        if layer.derived_result.is_some() {
+            return Err(error(
+                "generated spatial data is immutable; edit its source and review a rerun",
+            ));
+        }
         if matches!(
             &layer.kind,
             LayerKind::Vector {
