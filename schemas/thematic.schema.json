@@ -3,6 +3,12 @@
   "title": "ThematicSchema",
   "type": "object",
   "properties": {
+    "probe": {
+      "$ref": "#/$defs/SizeProbe"
+    },
+    "effective_sizes": {
+      "$ref": "#/$defs/EffectiveSizes"
+    },
     "inspection": {
       "$ref": "#/$defs/Inspection"
     },
@@ -20,6 +26,8 @@
     }
   },
   "required": [
+    "probe",
+    "effective_sizes",
     "inspection",
     "spec",
     "binding",
@@ -27,6 +35,84 @@
     "review"
   ],
   "$defs": {
+    "SizeProbe": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "description": "Normalized values in the saved classification units. Null probes\nthe missing-value policy.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "values"
+      ]
+    },
+    "EffectiveSizes": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SizeExample"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ]
+    },
+    "SizeExample": {
+      "type": "object",
+      "properties": {
+        "class_id": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "diameter_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "status": {
+          "$ref": "#/$defs/SizeStatus"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "class_id",
+        "diameter_pt",
+        "status",
+        "label"
+      ]
+    },
+    "SizeStatus": {
+      "type": "string",
+      "enum": [
+        "mapped",
+        "omitted",
+        "minimum",
+        "capped"
+      ]
+    },
     "Inspection": {
       "type": "object",
       "properties": {
@@ -89,6 +175,16 @@
         },
         "summary": {
           "$ref": "#/$defs/Summary"
+        },
+        "sizes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "template": {
           "description": "The original symbol, including labels and the scale range, is\nretained for recalculation without ever touching the table.",
@@ -169,6 +265,17 @@
         },
         "invalid_color": {
           "$ref": "#/$defs/Color"
+        },
+        "size": {
+          "description": "Magnitude circle sizes, in addition to class colours.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -198,6 +305,113 @@
       "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "SizeSpec": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "description": "Area scales the diameter by sqrt(value/reference_value). Linear\nscales the diameter itself. Graduated uses one length per class.",
+          "$ref": "#/$defs/Mapping",
+          "default": "area"
+        },
+        "measure": {
+          "$ref": "#/$defs/Measure",
+          "default": "radius"
+        },
+        "reference_value": {
+          "type": "number",
+          "format": "double"
+        },
+        "reference_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "minimum_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "maximum_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "outside": {
+          "$ref": "#/$defs/Outside",
+          "default": "clamp"
+        },
+        "zero": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "negative": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "missing": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "samples": {
+          "description": "One optional override per resulting class. Omit for automatic samples.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 24
+        },
+        "graduated_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 24
+        },
+        "decimals": {
+          "description": "Decimal places in the legend. Units come from the classification.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 8
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "reference_value",
+        "reference_pt",
+        "minimum_pt",
+        "maximum_pt",
+        "decimals"
+      ]
+    },
+    "Mapping": {
+      "type": "string",
+      "enum": [
+        "area",
+        "linear",
+        "graduated"
+      ]
+    },
+    "Measure": {
+      "type": "string",
+      "enum": [
+        "radius",
+        "diameter"
+      ]
+    },
+    "Outside": {
+      "type": "string",
+      "enum": [
+        "clamp",
+        "omit"
+      ]
+    },
+    "Special": {
+      "type": "string",
+      "enum": [
+        "omit",
+        "minimum"
+      ]
     },
     "Density": {
       "type": "object",
@@ -409,6 +623,53 @@
         "excluded",
         "histogram",
         "counts"
+      ]
+    },
+    "SizeReport": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "description": "Class order followed by missing and invalid.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SizeExample"
+          }
+        },
+        "omitted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "minimum": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "capped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "zero": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "omitted",
+        "minimum",
+        "capped",
+        "zero",
+        "warnings"
       ]
     },
     "Rule": {
@@ -1317,6 +1578,16 @@
         },
         "summary": {
           "$ref": "#/$defs/Summary"
+        },
+        "sizes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "previous": {
           "anyOf": [

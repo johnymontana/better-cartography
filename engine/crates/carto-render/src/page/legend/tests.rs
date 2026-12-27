@@ -559,3 +559,86 @@ fn the_heading_aligns_and_a_missing_font_warns() {
         dl.warnings
     );
 }
+
+#[test]
+fn magnitude_legend_and_map_use_the_same_diameters_at_two_scales_and_dpis() {
+    use carto_core::thematic::{
+        Binding, BreakPolicy, Observation, ThematicSpec, VERSION, estimate,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    let spec: ThematicSpec = serde_json::from_value(serde_json::json!({
+        "value_sql":"n","method":"manual","classes":2,"breaks":[4],"units":"people",
+        "low":"#f00","high":"#f00","null_color":"#999","invalid_color":"#ccc",
+        "size":{"reference_value":4,"reference_pt":6,"minimum_pt":1,"maximum_pt":10,
+            "samples":[1,4],"decimals":0}
+    }))
+    .unwrap();
+    let rows = [Observation::Number(1.), Observation::Number(4.)];
+    let (classes, summary) = estimate(&spec, &rows, &AtomicBool::default()).unwrap();
+    let mut original = VectorStyle::default_point();
+    original.generalize = false;
+    let SymbolLayer::Marker(marker) = &mut original.rules[0].symbol.layers[0] else {
+        panic!()
+    };
+    marker.stroke = None;
+    let mut binding = Binding {
+        algorithm_version: VERSION,
+        break_policy: BreakPolicy::Fixed,
+        input_revision: 0,
+        spec,
+        density: None,
+        classes,
+        summary,
+        sizes: None,
+        template: original.rules[0].clone(),
+    };
+    binding.sizes = binding.size_report(&rows).unwrap();
+    let style = carto_data::thematic::generated_style(&binding, &original).unwrap();
+    let mut layer = Layer::vector("People", table("people"), style);
+    layer.thematic = Some(Box::new(binding));
+    let (mut p, legend) = project(vec![layer], 1, None);
+    let db = carto_data::Database::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE people AS SELECT ST_Point(0,0) AS geom, 4 AS n")
+        .unwrap();
+    for denominator in [500_000., 5_000_000.] {
+        let ArtKind::Frame { view, .. } = &mut p.pages[0].items[0].kind else {
+            panic!()
+        };
+        view.scale_denominator = denominator;
+        let layout = laid(&p, &legend);
+        assert_eq!(layout.entries[1].label, "4 people");
+        let [x0, y0, x1, y1] = layout.entries[1].sample_box_pt;
+        assert!(y1 - y0 >= 12.);
+        let dl =
+            compile_page(&p, Some(&db), p.pages[0].id, &PageCompileOptions::default()).unwrap();
+        let circles = samples(legend_group_of(&dl));
+        for (index, expected) in [6., 12.].into_iter().enumerate() {
+            let bounds = paths(circles[index])[0].path.bounds().unwrap();
+            assert!((bounds[2] - bounds[0] - expected).abs() < 1e-4);
+        }
+        for dpi in [72., 144.] {
+            let scale = dpi / 72.;
+            let (w, h) = ((380. * scale) as u32, (450. * scale) as u32);
+            let mut pixels = Vec::new();
+            crate::render_tiled(&dl, scale, (w, h), Some(Color::WHITE), 2048, &mut |strip| {
+                pixels.extend_from_slice(&strip.rgba);
+                Ok(true)
+            })
+            .unwrap();
+            for (x, y) in [(190., 140.), (40. + (x0 + x1) / 2., 260. + (y0 + y1) / 2.)] {
+                let y = (y * scale) as u32;
+                let count = (((x - 10.) * scale) as u32..((x + 10.) * scale) as u32)
+                    .filter(|col| {
+                        let i = ((y * w + col) * 4) as usize;
+                        pixels[i] > 150 && pixels[i + 1] < 120 && pixels[i + 2] < 120
+                    })
+                    .count();
+                assert!(
+                    (count as f64 - 12. * scale).abs() <= 1.,
+                    "{count} pixels at {dpi} dpi and 1:{denominator}, ({x},{y})"
+                );
+            }
+        }
+    }
+}

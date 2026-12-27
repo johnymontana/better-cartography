@@ -66,6 +66,18 @@ impl Session {
         })
     }
 
+    pub fn thematic_sizes(
+        &self,
+        id: &str,
+        probe: thematic::magnitude::SizeProbe,
+    ) -> Result<thematic::magnitude::EffectiveSizes, SessionError> {
+        let binding = self
+            .thematic_inspect(id)?
+            .binding
+            .ok_or_else(|| invalid("Choose a layer with a saved magnitude mapping."))?;
+        binding.inspect_sizes(probe).map_err(invalid)
+    }
+
     pub fn capture_thematic(
         &self,
         id: &str,
@@ -247,7 +259,8 @@ impl ThematicCapture {
         snapshot.validate()?;
         drop(snapshot);
         let (classes, summary) = thematic::estimate(&self.spec, &rows, &cancel).map_err(invalid)?;
-        let binding = Binding {
+        let mut binding = Binding {
+            sizes: None,
             algorithm_version: thematic::VERSION,
             break_policy: BreakPolicy::Fixed,
             input_revision: self.project.revision,
@@ -257,6 +270,7 @@ impl ThematicCapture {
             summary,
             template,
         };
+        binding.sizes = binding.size_report(&rows).map_err(invalid)?;
         let new_style = data::generated_style(&binding, style).map_err(invalid)?;
         style_patch::validate_style_semantics(&new_style).map_err(SessionError::Validation)?;
         let membership_changes = previous
@@ -286,6 +300,7 @@ impl ThematicCapture {
             membership_changes,
         ))?);
         let preview = Preview {
+            sizes: binding.sizes.clone(),
             review: Review {
                 document_id: self.project.document_id,
                 layer_id: self.id,

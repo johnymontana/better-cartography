@@ -131,6 +131,13 @@ impl std::error::Error for LegendError {}
 enum Sample {
     /// The rule's symbol, with its `color_ramp` fills as these stops.
     Symbol(Symbol, Option<Vec<GradientStop>>),
+    /// A linked circle uses the rule's paints and the saved physical size
+    /// at the chosen value, bypassing SQL fallback on the synthetic point.
+    Magnitude {
+        symbol: Symbol,
+        outside_pt: f64,
+        source_label: String,
+    },
     /// A ramp bar.
     Bar(Vec<GradientStop>),
 }
@@ -261,6 +268,44 @@ fn rule_candidate(
         "legend “{legend}”: rule “{}” of layer “{}”",
         rule.name, layer.name
     );
+    if let Some(report) = layer.thematic.as_ref().and_then(|b| b.sizes.as_ref()) {
+        let Some(entry) = report.entries.get(index) else {
+            diagnostics.push(format!(
+                "{who} has a stale magnitude sample. Review this classification."
+            ));
+            return None;
+        };
+        let mut symbol = rule.symbol.clone();
+        let Ok(marker) = carto_core::thematic::magnitude::circle(&mut symbol) else {
+            diagnostics.push(format!(
+                "{who} no longer has a compatible point symbol. Review its magnitude sample."
+            ));
+            return None;
+        };
+        marker.size = entry.diameter_pt.into();
+        let outline = marker
+            .stroke
+            .as_ref()
+            .and_then(|s| s.width.constant())
+            .copied()
+            .unwrap_or_default();
+        let outside_pt = if entry.diameter_pt == 0. {
+            0.
+        } else {
+            entry.diameter_pt + outline
+        };
+        return Some(Candidate {
+            id,
+            layer_name: layer.name.clone(),
+            label: entry.label.clone(),
+            kind: SampleKind::Marker,
+            sample: Sample::Magnitude {
+                symbol,
+                outside_pt,
+                source_label: entry.label.clone(),
+            },
+        });
+    }
     let Some(shape) = legend_sample::shape_of(&rule.symbol) else {
         diagnostics.push(format!(
             "{who} draws only labels; it has no sample and is not listed"
@@ -337,6 +382,11 @@ fn candidates(
                 candidates(legend, children, policy, scale, drawn, out, diagnostics)
             }
             LayerKind::Vector { style, .. } if shown => {
+                if let Some(report) = layer.thematic.as_ref().and_then(|b| b.sizes.as_ref()) {
+                    diagnostics.extend(report.warnings.iter().map(|warning| {
+                        format!("Legend “{legend}”, layer “{}”: {warning}", layer.name)
+                    }));
+                }
                 for (index, rule) in style.rules.iter().enumerate() {
                     if policy == LegendPolicy::VisibleInFrame && !rule.applies_at(scale) {
                         continue;
@@ -535,7 +585,9 @@ pub fn override_list(
             if let Some(key) = id {
                 orphans.remove(&key);
             }
-            let source_label = if c.id.rule_name.trim().is_empty() {
+            let source_label = if let Sample::Magnitude { source_label, .. } = &c.sample {
+                source_label.clone()
+            } else if c.id.rule_name.trim().is_empty() {
                 c.layer_name.clone()
             } else {
                 c.id.rule_name.clone()
@@ -608,7 +660,26 @@ fn lay_out<'a>(
     style: &'a AttributionTextStyle,
 ) -> Plan<'a> {
     let font = &style.font;
-    let g = model::geometry(font.size_pt);
+    let mut g = model::geometry(font.size_pt);
+    // Reserve room for the true diameter plus stroke. Never shrink a large
+    // sample to the font's swatch box. Overflow remains a layout warning.
+    let old_height = g.sample_h;
+    for candidate in &all {
+        if let Sample::Magnitude {
+            outside_pt,
+            source_label,
+            ..
+        } = &candidate.sample
+        {
+            g.sample_w = g.sample_w.max(*outside_pt);
+            g.sample_h = g.sample_h.max(*outside_pt);
+            if source_label != &candidate.label {
+                diagnostics.push(format!("Manual label “{}” retained for magnitude sample “{source_label}”. Check its value and units.",candidate.label));
+            }
+        }
+    }
+    g.row_pitch += g.sample_h - old_height;
+    g.label_baseline += (g.sample_h - old_height) * 0.5;
     // The heading's block: its first line's top at 0.
     let (heading_anchor_y, heading_w, top) = match heading {
         Some(text) => {
@@ -795,6 +866,22 @@ pub(super) fn legend_group(
                 c.id.layer_id,
                 ramp.as_deref(),
             ),
+            Sample::Magnitude {
+                symbol, outside_pt, ..
+            } => {
+                if *outside_pt == 0. {
+                    Group::default()
+                } else {
+                    legend_sample::sample_items(
+                        symbol,
+                        assets,
+                        g.sample_w,
+                        g.sample_h,
+                        c.id.layer_id,
+                        None,
+                    )
+                }
+            }
             Sample::Bar(stops) => {
                 legend_sample::ramp_bar(stops, g.sample_w, g.sample_h, c.id.layer_id)
             }

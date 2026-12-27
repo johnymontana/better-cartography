@@ -68,4 +68,47 @@ struct ThematicInspectorTests {
         #expect(model.message != nil)
         #expect(document.engine.revision() == revision)
     }
+
+    @Test func magnitudeShowsReviewedAndEffectiveDimensions() async throws {
+        let document = try fixture()
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "4"
+        model.draft.magnitude.enabled = true
+        model.draft.magnitude.samples = "2, 4"
+        await model.preview()?.value
+        let sizes = try #require(model.report?.sizes)
+        #expect(sizes.entries[1].diameterPt == 12)
+        #expect(!sizes.warnings.isEmpty)
+        #expect(model.commit())
+        #expect(model.savedSizes?.entries[1].diameterPt == 12)
+        let revision = document.engine.revision()
+        model.probe = "0, 1, 4, null, -1, 80"
+        model.inspectSizes()
+        try #require(model.measured.count == 6)
+        #expect(model.measured[1].diameterPt == 6)
+        #expect(model.measured[2].diameterPt == 12)
+        #expect(model.measured[3].status == "omitted")
+        #expect(model.measured[4].status == "omitted")
+        #expect(model.measured[5].status == "capped")
+        #expect(document.engine.revision() == revision)
+        model.draft.magnitude.samples = "4, 8"
+        await model.preview()?.value
+        #expect(model.report == nil)
+        #expect(model.message != nil)
+        #expect(document.engine.revision() == revision)
+        model.reload()
+        model.draft.magnitude.mapping = "graduated"
+        model.draft.magnitude.measure = "diameter"
+        model.draft.magnitude.lengths = "5, 9"
+        await model.preview()?.value
+        #expect(model.report?.sizes?.entries[1].diameterPt == 9)
+        #expect(model.commit())
+        document.undoManager?.undo()
+        model.reload()
+        #expect(model.savedSizes?.entries[1].diameterPt == 12)
+    }
 }

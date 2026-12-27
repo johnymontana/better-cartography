@@ -16,15 +16,18 @@ struct ThematicRecipe: Codable, Equatable {
     var reverse = false
     var nullColor = "#dddddd"
     var invalidColor = "#b14e3c"
+    var size: MagnitudeRecipe?
 }
 
 struct ThematicDraft {
     var recipe = ThematicRecipe()
     var denominator = ""
     var cuts = ""
+    var magnitude = MagnitudeDraft()
 
     init(_ recipe: ThematicRecipe = .init()) {
         self.recipe = recipe
+        magnitude = MagnitudeDraft(recipe.size)
         denominator = recipe.denominatorSql ?? ""
         cuts = recipe.breaks.map { String($0) }.joined(separator: ", ")
     }
@@ -43,6 +46,7 @@ struct ThematicDraft {
                 return number
             }
         }
+        value.size = try magnitude.payload()
         return try CatalogJSON.encodeText(value)
     }
 }
@@ -64,6 +68,7 @@ struct ThematicReport: Decodable {
     let summary: Summary
     let classes: [Entry]
     let previous: Summary?
+    let sizes: MagnitudeReport?
     let membershipChanges: Int?
     let affectedLegends: [String]
 }
@@ -79,6 +84,9 @@ final class ThematicInspectorModel {
     private(set) var revision: UInt64?
     private(set) var saved: ThematicReport.Summary?
     private(set) var report: ThematicReport?
+    private(set) var savedSizes: MagnitudeReport?
+    var probe = "0, 1, 4, null" { didSet { measured = [] } }
+    private(set) var measured: [MagnitudeEntry] = []
     var draft = ThematicDraft() { didSet { cancel() } }
     var message: String?
 
@@ -100,6 +108,7 @@ final class ThematicInspectorModel {
             struct Classification: Decodable {
                 let spec: ThematicRecipe
                 let summary: ThematicReport.Summary
+                let sizes: MagnitudeReport?
             }
             let revision: UInt64
             let binding: Classification?
@@ -107,13 +116,37 @@ final class ThematicInspectorModel {
         cancel()
         revision = nil
         saved = nil
+        savedSizes = nil
+        measured = []
         do {
             try checkOwner()
             guard !layerID.isEmpty else { throw EngineError.Failed(message: "Select one imported vector layer first.") }
             let state = try CatalogJSON.decode(Inspection.self, from: document.engine.thematicInspect(layerId: layerID))
             revision = state.revision
             saved = state.binding?.summary
+            savedSizes = state.binding?.sizes
             draft = ThematicDraft(state.binding?.spec ?? .init())
+            message = nil
+        } catch { message = tableErrorMessage(error) }
+    }
+
+    func inspectSizes() {
+        struct Probe: Encodable { let values: [Double?] }
+        struct Response: Decodable { let entries: [MagnitudeEntry] }
+        measured = []
+        do {
+            try checkOwner()
+            guard revision == document.engine.revision() else {
+                throw EngineError.Failed(message: "The mapping changed. Reload the saved classification.")
+            }
+            let values = try probe.split(separator: ",", omittingEmptySubsequences: false).map { text -> Double? in
+                let item = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if item.lowercased() == "null" { return nil }
+                return try MagnitudeDraft.number(item)
+            }
+            let request = try CatalogJSON.encodeText(Probe(values: values))
+            let result = try document.engine.thematicSizes(layerId: layerID, probeJson: request)
+            measured = try CatalogJSON.decode(Response.self, from: result).entries
             message = nil
         } catch { message = tableErrorMessage(error) }
     }
@@ -178,10 +211,23 @@ struct ThematicInspector: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     controls.disabled(model.revision == nil)
+                    if model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled {
+                        MagnitudeControls(draft: $model.draft.magnitude)
+                    }
                     if let report = model.report { review(report) }
                     else if let saved = model.saved {
                         Text("Fixed breaks • \(saved.domain) • \(saved.rows) rows at last classification")
+                        if let sizes = model.savedSizes { MagnitudeReadout(report: sizes) }
                         Text("Preview to recalculate. Detach to edit the generated rules directly.").foregroundStyle(.secondary)
+                    }
+                    if model.savedSizes != nil {
+                        Divider()
+                        Text("Inspect the saved mapping").font(.headline)
+                        HStack {
+                            TextField("Normalized values or null", text: $model.probe)
+                            Button("Check Sizes") { model.inspectSizes() }
+                        }
+                        MagnitudeEntries(entries: model.measured)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -255,6 +301,7 @@ struct ThematicInspector: View {
                 let entry = review.classes[index]
                 Text("\(entry.label) · \(s.counts[index]) features · \(entry.color)")
             }
+            if let sizes = review.sizes { MagnitudeReadout(report: sizes) }
             Text("Legends affected • \(review.affectedLegends.isEmpty ? "None" : review.affectedLegends.joined(separator: ", "))")
         }.textSelection(.enabled)
     }
