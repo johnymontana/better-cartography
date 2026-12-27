@@ -21,7 +21,7 @@ struct ThematicRecipe: Codable, Equatable {
     var fixedDomain: ThematicDomain?
 }
 
-struct ThematicDraft {
+struct ThematicDraft: Equatable {
     var recipe = ThematicRecipe()
     var denominator = ""
     var cuts = ""
@@ -91,7 +91,18 @@ final class ThematicInspectorModel {
     private(set) var savedSizes: MagnitudeReport?
     var probe = "0, 1, 4, null" { didSet { measured = [] } }
     private(set) var measured: [MagnitudeEntry] = []
-    var draft = ThematicDraft() { didSet { cancel() } }
+    var draft = ThematicDraft() {
+        didSet {
+            // SwiftUI can write back the same value when updating a control.
+            // Only a changed draft invalidates the operation and its review.
+            guard oldValue != draft else { return }
+            let needsPreview = request.isLoading || report != nil
+            cancel()
+            if needsPreview {
+                message = "Classification settings changed. Preview again before applying."
+            }
+        }
+    }
     var message: String?
 
     init(document: MapDocument) {

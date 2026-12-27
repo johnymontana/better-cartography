@@ -23,7 +23,7 @@ struct MagnitudeReport: Decodable {
     let warnings: [String]
 }
 
-struct MagnitudeDraft {
+struct MagnitudeDraft: Equatable {
     var enabled = false
     var mapping = "area"
     var measure = "radius"
