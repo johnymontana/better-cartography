@@ -49,7 +49,17 @@ fn request(source: LayerId, operation: SpatialOperation) -> DerivedRequest {
         sample: None,
         process: Some(SpatialProcess {
             processing_epsg: 3857,
-            decimal_places: Some(3),
+            decimal_places: if matches!(
+                operation,
+                SpatialOperation::Buffer { .. }
+                    | SpatialOperation::Measure { .. }
+                    | SpatialOperation::NearestJoin { .. }
+                    | SpatialOperation::Nearest { .. }
+            ) {
+                None
+            } else {
+                Some(3)
+            },
             operation,
         }),
     }
@@ -287,3 +297,6 @@ fn spatial_refusals_cancellation_and_portable_recipe_round_trip() {
     );
     assert!(s.derived_list().unwrap()[0].stale);
 }
+
+mod distance_tests;
+mod location_tests;

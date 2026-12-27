@@ -291,7 +291,7 @@ pub(super) fn review(
         // A reduction can drop any input field used by the original style.
         let style = if matches!(
             report.request.process.as_ref().map(|p| &p.operation),
-            Some(SpatialOperation::Dissolve { .. })
+            Some(SpatialOperation::Buffer { .. } | SpatialOperation::Dissolve { .. })
         ) {
             match report.process.as_ref().and_then(|p| p.dimension) {
                 Some(0) => carto_core::VectorStyle::default_point(),
@@ -341,7 +341,16 @@ pub(super) fn review(
         source_snapshot: input,
         catalog_snapshot,
         crs: report.crs.clone(),
-        measurement_policy: project.measurement_policy.clone(),
+        measurement_policy: report
+            .process
+            .as_ref()
+            .and_then(|p| p.distance.as_ref())
+            .map(|details| carto_core::measurement::MeasurementPolicy {
+                method: details.method,
+                processing_crs: details.projection.as_ref().map(|p| p.target_crs.clone()),
+                ..Default::default()
+            })
+            .or_else(|| project.measurement_policy.clone()),
         schema: data.output.columns.clone(),
         rows,
         content_snapshot: data.output.fingerprint.clone(),

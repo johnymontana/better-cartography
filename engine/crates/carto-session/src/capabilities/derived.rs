@@ -7,6 +7,8 @@ const TESTS: &[&str] = &[
     "vector_tools_through_the_registry",
     "raster_samples_through_the_registry",
     "sampled_attributes_preserve_keys_and_detect_stale_inputs",
+    "measurement_tools_through_the_registry",
+    "spatial_join_through_the_registry",
     "projected_overlays_preserve_parent_keys_and_exact_attributes",
     "extraction_retries_reopens_and_undoes",
     "cancelled_or_stale_preparation_keeps_the_project",
@@ -18,10 +20,155 @@ const REQUEST: &[Parameter] = &[arg(
         schema: "derived.schema.json#/$defs/DerivedRequest",
     },
     Unit::None,
-    "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name, optional point sample (raster layer UUID, one-based band, nearest or bilinear sampling, preserve or apply scaling, prefix, reject or suffix collisions), repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace.",
+    "Source UUID, unique text or integer key column, selected keys (null for all), name and optional replacement UUID. Choose a point sample (raster UUID, one-based band, nearest or bilinear, raw or scaled values, prefix and reject or suffix collisions), repair, extract or typed projected process. Use a comparison, merge, clip, intersect, difference, dissolve or by_location with a named primary-to-secondary predicate and extract, one_to_many or summary output. Choose a second layer and key, field prefix or aggregates, and whether to keep unmatched rows. For fixed, field or arithmetic buffers, length/area, nearest distance or nearest_join set full precision and units. Nearest requires planar method, projected EPSG and optional inclusive maximum. Equal distances use the first text key for attributes and retain all tied keys.",
 )];
 
 pub(super) const ROWS: &[Capability] = &[
+    Capability {
+        id: "data.editable.get",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Inspect local features in native XY, their stable identities, attribute schema, parent and source keys, base snapshot and differences from refreshed source data.",
+        arguments: &[LAYER],
+        result: ValueType::Json {
+            schema: "editable.schema.json#/$defs/EditInspection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#446",
+        tests: &[
+            "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+            "geographic_edits_preserve_all_versions_and_validate_shapes",
+        ],
+        bindings: Bindings {
+            session: &["Session.capture_editable", "Session.editable_get"],
+            ffi: &[
+                "Engine.prepare_editable",
+                "EditableJob.run",
+                "EditableJob.cancel",
+            ],
+            cli: &["capability invoke"],
+            native: &[
+                "MapDocument.showGeographicFeatures",
+                "GeographicEditInspector",
+                "GeographicEditModel",
+            ],
+        },
+    },
+    Capability {
+        id: "data.editable.preview",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Review a local fork, create, delete, split, merge, attribute, vertex, ring or multipart edit on one layer. Geometry uses native XY only. Review the changed features before Apply.",
+        arguments: &[
+            LAYER,
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "editable.schema.json#/$defs/EditRequest",
+                },
+                Unit::None,
+                "Expected document revision and one typed edit. Fork uses a stable source key. All other edits use the local feature UUID.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "editable.schema.json#/$defs/EditPreview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#446",
+        tests: &[
+            "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+            "geographic_edits_preserve_all_versions_and_validate_shapes",
+        ],
+        bindings: Bindings {
+            session: &["Session.editable_preview"],
+            ffi: &[
+                "Engine.prepare_editable",
+                "EditableJob.run",
+                "EditableJob.cancel",
+            ],
+            cli: &["capability invoke"],
+            native: &["GeographicEditInspector", "GeographicEditModel"],
+        },
+    },
+    Capability {
+        id: "data.editable.apply",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Action,
+        summary: "Apply the unchanged geographic edit review as a single undo step on an editable local copy. No changes are written to the original provider.",
+        arguments: &[
+            LAYER,
+            arg(
+                "review",
+                ValueType::Json {
+                    schema: "editable.schema.json#/$defs/EditReview",
+                },
+                Unit::None,
+                "Exact review from data.editable.preview for this layer, document and revision.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "editable.schema.json#/$defs/EditResult",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: true,
+        owner: "#446",
+        tests: &[
+            "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+            "geographic_edits_preserve_all_versions_and_validate_shapes",
+        ],
+        bindings: Bindings {
+            session: &["Session.editable_apply", "Session.insert_editable"],
+            ffi: &["Engine.commit_editable_native"],
+            cli: &["capability invoke"],
+            native: &["GeographicEditInspector", "GeographicEditModel"],
+        },
+    },
+    Capability {
+        id: "data.projection.describe",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Suggest a local projected CRS for the complete source extent, including the sampled scale error. Review and set processing_epsg explicitly before processing.",
+        arguments: &[
+            LAYER,
+            arg(
+                "key_column",
+                ValueType::String,
+                Unit::None,
+                "Unique non-null text or integer key column on the source.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "derived.schema.json#/$defs/SpatialProjection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#444",
+        tests: &["measurement_tools_through_the_registry"],
+        bindings: Bindings {
+            session: &["Session.suggest_spatial_crs"],
+            ffi: &["Engine.suggest_spatial_crs"],
+            cli: &["derived projection"],
+            native: &["DerivedVectorRecipeModel.suggestProjection"],
+        },
+    },
     Capability {
         id: "data.geometry.check",
         version: 1,
@@ -119,7 +266,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Preview raster values and missing reasons for up to 4096 keyed points, a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+        summary: "Preview raster values and missing reasons for up to 4096 points, a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review selected primary keys, match counts, excluded nulls, ties, geometry changes, snapshot, output fields, affected overrides and conflicts. Discard the report to keep the current layer.",
         arguments: REQUEST,
         result: ValueType::Json {
             schema: "derived.schema.json#/$defs/DerivedReport",
@@ -145,6 +292,7 @@ pub(super) const ROWS: &[Capability] = &[
             cli: &["derived preview"],
             native: &[
                 "DerivedVectorRecipeModel.run",
+                "DerivedVectorRecipeModel.selectMatches",
                 "DerivedVectorRecipeModel.discard",
             ],
         },

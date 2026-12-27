@@ -1,6 +1,8 @@
 //! Bounded spatial operators on two captured database inputs. Working tables
 //! are connection-local, typed in the requested coordinate system and indexed.
 //! Only the immutable output table survives the owning worker connection.
+pub mod distance;
+pub mod location;
 use super::*;
 use carto_core::Crs;
 use carto_core::derived::process::*;
@@ -35,6 +37,10 @@ pub struct SpatialReview {
     pub fields: Vec<DerivedColumn>,
     pub empty_omitted: u64,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<distance::DistanceReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<location::LocationReview>,
 }
 
 #[derive(Clone)]
@@ -49,6 +55,7 @@ struct Working {
     dimension: Option<i32>,
     fields: Vec<DerivedColumn>,
     bytes: u64,
+    coverage: Option<carto_core::Bbox>,
 }
 
 fn numeric(data: &str) -> bool {
@@ -204,6 +211,7 @@ fn working(
             "Choose an input with a declared EPSG coordinate system",
         ));
     };
+    let coverage = distance::validate_extent(db, spec, &qualified, &geom, &filter, crs, count)?;
     let target = spec.processing_epsg;
     let projected = if code == target {
         geom
@@ -217,7 +225,7 @@ fn working(
     let key = source.key_expr();
     let columns = attrs(&fields, "src");
     db.conn().execute_batch(&format!(
-        "CREATE TEMP TABLE {table} AS SELECT {key} AS bc_feature,
+        "CREATE TEMP TABLE {table} AS SELECT {key} AS bc_feature,src.rowid AS bc_source_rowid,
          {shape}::GEOMETRY('EPSG:{target}') AS bc_shape {columns}
          FROM {qualified} src {filter} ORDER BY {key};
          CREATE INDEX {index} ON {table} USING RTREE (bc_shape)"
@@ -234,6 +242,7 @@ fn working(
         dimension,
         fields,
         bytes: snapshot.bytes,
+        coverage,
     })
 }
 
@@ -250,6 +259,28 @@ fn unique(names: &mut BTreeSet<String>, name: &str) -> Result<(), DataError> {
         )));
     }
     Ok(())
+}
+
+fn primary_names(left: &Working) -> BTreeSet<String> {
+    left.fields
+        .iter()
+        .map(|f| f.name.to_ascii_lowercase())
+        .collect()
+}
+
+fn prefixed(left: &Working, right: &Working, prefix: &str) -> Result<String, DataError> {
+    let mut names = primary_names(left);
+    let mut extra = String::new();
+    for f in &right.fields {
+        let name = format!("{prefix}{}", f.name);
+        unique(&mut names, &name)?;
+        extra.push_str(&format!(
+            ", b.{} AS {}",
+            quote_ident(&f.name),
+            quote_ident(&name)
+        ));
+    }
+    Ok(extra)
 }
 
 fn reductions(
@@ -366,21 +397,7 @@ fn query(
     let dimension = left.dimension.unwrap_or(2) + 1;
     let pairs = "system.main.ST_Intersects(a.bc_shape,b.bc_shape)";
     if let Intersect { prefix, .. } = &spec.operation {
-        let mut names: BTreeSet<_> = left
-            .fields
-            .iter()
-            .map(|f| f.name.to_ascii_lowercase())
-            .collect();
-        let mut extra = String::new();
-        for f in &right.fields {
-            let name = format!("{prefix}{}", f.name);
-            unique(&mut names, &name)?;
-            extra.push_str(&format!(
-                ", b.{} AS {}",
-                quote_ident(&f.name),
-                quote_ident(&name)
-            ));
-        }
+        let extra = prefixed(left, right, prefix)?;
         return Ok(format!("SELECT {SINGLE_LEFT} AS bc_left_ids,{SINGLE_RIGHT} AS bc_right_ids,
             system.main.ST_CollectionExtract(system.main.ST_Intersection(a.bc_shape,b.bc_shape),{dimension}) AS bc_result
             {columns}{extra} FROM {a} a JOIN {b} b ON {pairs}"));
@@ -455,14 +472,33 @@ pub(super) fn materialize(
             "The spatial pairing exceeds 100,000 candidates or the 64 MiB working budget. Select a smaller area.",
         ));
     }
-    let sql = query(spec, &left, right.as_ref())?;
+    let (sql, distance, location) = if let SpatialOperation::ByLocation {
+        predicate, output, ..
+    } = &spec.operation
+    {
+        let right = right
+            .as_ref()
+            .ok_or_else(|| invalid("Choose a second layer for a spatial join"))?;
+        let (sql, review) = location::prepare(&stage, &left, right, *predicate, output)?;
+        (sql, None, Some(review))
+    } else if let Some((sql, review)) =
+        distance::prepare(&stage, spec, &sources.primary_crs, &left, right.as_ref())?
+    {
+        (sql, Some(review), None)
+    } else {
+        (query(spec, &left, right.as_ref())?, None, None)
+    };
     let raw = quote_ident(&format!("{}_computed", stage.target));
     let target = quote_ident(stage.target);
     let epsg = spec.processing_epsg;
     let shape = snap("bc_result".into(), spec);
     let pair = matches!(
         spec.operation,
-        SpatialOperation::Merge { .. } | SpatialOperation::Intersect { .. }
+        SpatialOperation::ByLocation {
+            output: LocationOutput::OneToMany { .. },
+            ..
+        } | SpatialOperation::Merge { .. }
+            | SpatialOperation::Intersect { .. }
     );
     let identity = if pair {
         "system.main.to_json([bc_left_ids,bc_right_ids])::VARCHAR"
@@ -474,7 +510,7 @@ pub(super) fn materialize(
         "CREATE TEMP TABLE {raw} AS SELECT system.main.sha256({identity}) AS bc_id, * EXCLUDE(bc_result),
          {shape}::GEOMETRY('EPSG:{epsg}') AS bc_geometry FROM ({sql})"
     ))?;
-    let empty_omitted=db.conn().query_row(&format!(
+    let mut empty_omitted:u64=db.conn().query_row(&format!(
         "SELECT system.main.count(*) FROM {raw} WHERE bc_geometry IS NULL OR system.main.ST_IsEmpty(bc_geometry)"
     ),[],|r|r.get(0))?;
     cancelled()?;
@@ -487,10 +523,29 @@ pub(super) fn materialize(
     if matches!(spec.operation, SpatialOperation::Dissolve { .. }) {
         warnings.push("Null grouping values form one group per combination. Aggregates skip nulls. Sum and mean use ordered double precision.".into());
     }
+    if let Some(match_review) = &location {
+        warnings.push(format!("{} primary rows matched multiple features. Only matched non-null field values contribute to summaries.",match_review.multiple));
+    }
+    if matches!(spec.operation, SpatialOperation::NearestJoin { .. }) {
+        warnings.push("For equal nearest distances the first key in ascending text order supplies the attributes. All tied keys remain in bc_right_ids.".into());
+    }
+    if let Some(details) = &distance {
+        empty_omitted += details.collapsed_keys.len() as u64;
+        warnings.push("Measurements use original horizontal coordinates. Display offsets, scale and generalization are ignored.".into());
+        if details.max_chord_error.is_some() {
+            warnings.push("Planar buffer approximation excludes projection distortion. Flat caps produce empty buffers for points.".into());
+        }
+    }
     Ok(ProcessComparison {
         other,
         review: SpatialReview {
-            dimension: dimension.or(left.dimension),
+            dimension: if matches!(spec.operation, SpatialOperation::Buffer { .. }) {
+                Some(2)
+            } else {
+                dimension.or(left.dimension)
+            },
+            distance,
+            location,
             left_rows: left.count,
             right_rows,
             fields: vec![],

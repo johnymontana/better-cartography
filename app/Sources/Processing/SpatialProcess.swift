@@ -24,6 +24,13 @@ struct SpatialOperationInput: Codable, Equatable, Sendable {
     var other: SpatialInput?
     var filter: FieldFilterInput?
     var prefix: String?
+    var settings: BufferInput?
+    var method: String?
+    var unit: String?
+    var maximum: Double?
+    var predicate: String?
+    var output: LocationOutputInput?
+    var keepUnmatched: Bool?
     var groupBy: [String]?
     var aggregates: [SpatialAggregate]?
 }
@@ -40,6 +47,8 @@ struct SpatialReviewDetails: Decodable, Sendable {
     }
     let leftRows, rightRows, emptyOmitted: UInt64
     let fields: [Field]
+    let distance: DistanceDetails?
+    let location: LocationDetails?
 }
 
 struct SpatialOptions: Equatable {
@@ -54,7 +63,10 @@ struct SpatialOptions: Equatable {
     var literal = ""
     var groups: [String] = []
     var aggregates: [SpatialAggregate] = []
-    var needsOther: Bool { ["merge", "clip", "intersect", "difference"].contains(kind) }
+    var distance = DistanceOptions()
+    var location = LocationOptions()
+    var usesDistance: Bool { ["buffer", "nearest", "nearest_join", "measure"].contains(kind) }
+    var needsOther: Bool { ["nearest", "nearest_join", "by_location", "merge", "clip", "intersect", "difference"].contains(kind) }
     var needsLiteral: Bool { !["is_null", "is_not_null"].contains(comparison) }
 
     var input: SpatialProcessInput? {
@@ -67,12 +79,21 @@ struct SpatialOptions: Equatable {
         if kind == "extract", !filterField.isEmpty {
             op.filter = FieldFilterInput(field: filterField, comparison: comparison, value: needsLiteral ? literal : nil)
         }
+        if usesDistance && !distance.configure(&op) { return nil }
+        if kind == "by_location" {
+            op.predicate = location.predicate
+            op.output = location.output
+        }
+        if kind == "nearest_join" {
+            op.prefix = location.prefix
+            op.keepUnmatched = location.keepUnmatched
+        }
         if kind == "intersect" { op.prefix = prefix }
         if kind == "dissolve" {
             op.groupBy = groups
             op.aggregates = aggregates
         }
-        return SpatialProcessInput(processingEpsg: code, decimalPlaces: UInt8(exactly: decimals), operation: op)
+        return SpatialProcessInput(processingEpsg: code, decimalPlaces: usesDistance ? nil : UInt8(exactly: decimals), operation: op)
     }
 }
 
@@ -95,18 +116,29 @@ struct SpatialProcessForm: View {
                     Text("Intersect with polygons").tag("intersect")
                     Text("Difference from polygons").tag("difference")
                     Text("Dissolve by field").tag("dissolve")
+                    Text("Buffer").tag("buffer")
+                    Text("Measure length and area").tag("measure")
+                    Text("Nearest distance").tag("nearest")
+                    Section("Spatial joins") {
+                        Text("Select or join by location").tag("by_location")
+                        Text("Join nearest feature").tag("nearest_join")
+                    }
                 }
                 LabeledContent("Projected EPSG code") {
                     TextField("Projected EPSG code", text: $options.epsg, prompt: Text("e.g. 32612"))
                 }
-                Picker("Coordinate precision", selection: $options.decimals) {
-                    Text("Full precision").tag(-1)
-                    ForEach(0...8, id: \.self) { digits in
-                        Text("\(digits) decimal places").tag(digits)
+                if options.usesDistance {
+                    DistanceControls(model: model, options: $options, fields: primary)
+                } else {
+                    Picker("Coordinate precision", selection: $options.decimals) {
+                        Text("Full precision").tag(-1)
+                        ForEach(0...8, id: \.self) { digits in
+                            Text("\(digits) decimal places").tag(digits)
+                        }
                     }
+                    Text("Precision is applied in the projected CRS before and after processing. Collapsed input features are refused.")
+                        .font(.caption)
                 }
-                Text("Precision is applied in the projected CRS before and after processing. Collapsed input features are refused.")
-                    .font(.caption)
                 if options.needsOther { secondary }
                 if options.kind == "extract" { fieldFilter }
                 if options.kind == "dissolve" { grouping }
@@ -129,10 +161,16 @@ struct SpatialProcessForm: View {
         if options.kind == "intersect" {
             LabeledContent("Field prefix") { TextField("Field prefix", text: $options.prefix) }
         }
-        Text(options.kind == "merge"
-            ? "Choose the same geometry family and identical field names and types."
-            : "Use a polygon mask. Intersect includes both sets of attributes. Clip and Difference keep the primary attributes.")
-            .font(.caption)
+        if options.kind == "by_location" || options.kind == "nearest_join" {
+            LocationForm(options: $options.location, fields: fields(options.other), nearest: options.kind == "nearest_join")
+        } else if options.kind == "nearest" {
+            Text("Choose any geometry family. Distance is measured to the closest point on each feature.").font(.caption)
+        } else {
+            Text(options.kind == "merge"
+                ? "Choose the same geometry family and identical field names and types."
+                : "Use a polygon mask. Intersect includes both sets of attributes. Clip and Difference keep the primary attributes.")
+                .font(.caption)
+        }
     }
 
     private func loadOther() {
@@ -204,6 +242,7 @@ struct SpatialReview: View {
     let details: SpatialReviewDetails
     var body: some View {
         Group {
+            if let distance = details.distance { DistancePreview(details: distance) }
             LabeledContent("Primary rows", value: details.leftRows.formatted())
             LabeledContent("Secondary rows", value: details.rightRows.formatted())
             LabeledContent("Empty results omitted", value: details.emptyOmitted.formatted())

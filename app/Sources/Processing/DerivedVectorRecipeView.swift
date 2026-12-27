@@ -191,7 +191,15 @@ struct DerivedVectorRecipeResults: View {
             if let report = model.preview {
                 Text(model.sampleMode ? "Point samples" : model.processMode ? "Staged result" : model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
                 if let sample = report.sample { RasterSampleReview(report: sample) }
-                if let details = report.process { SpatialReview(details: details) }
+                if let details = report.process {
+                    LabeledContent("Source revision", value: report.revision.formatted())
+                    SpatialReview(details: details)
+                    if let matches = details.location {
+                        LocationPreview(details: matches)
+                        Button("Select Matched Features on Map") { model.selectMatches() }
+                            .disabled(matches.selectedRowIds.isEmpty)
+                    }
+                }
                 if let repair = report.repair { GeometryChanges(review: repair) }
                 LabeledContent("Source features", value: report.sourceRows.formatted())
                 LabeledContent("Output features", value: report.rows.formatted())

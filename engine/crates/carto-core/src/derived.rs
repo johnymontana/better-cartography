@@ -26,6 +26,15 @@ pub struct DerivedColumn {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DerivedRecipe {
+    /// An immutable sequence of local revisions. The first generation is a
+    /// persistent three-way comparison base. Source attribution is retained.
+    EditableV1 {
+        source: LayerId,
+        source_key: String,
+        base_table: String,
+        base_digest: String,
+        family: String,
+    },
     ExtractV1 {
         source: LayerId,
         key_column: String,
@@ -77,6 +86,7 @@ impl DerivedRecipe {
     }
     pub fn input(&self) -> (LayerId, &str, Option<&[String]>) {
         match self {
+            Self::EditableV1 { source, .. } => (*source, crate::editable::FEATURE, None),
             Self::RasterSampleV1 {
                 source,
                 key_column,
@@ -109,6 +119,8 @@ impl DerivedRecipe {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DerivedLineage {
+    /// Immutable UUID, immediate parent UUIDs and transitive original keys.
+    Editable,
     OneToOne {
         key_column: String,
     },
@@ -239,15 +251,45 @@ impl DerivedDescriptor {
             }
         };
         let key_column = self.recipe.output_key();
+        let valid_lineage = match (&self.recipe, &self.lineage) {
+            (
+                DerivedRecipe::EditableV1 {
+                    source_key,
+                    base_table,
+                    base_digest,
+                    family,
+                    ..
+                },
+                DerivedLineage::Editable,
+            ) => {
+                validate_key(source_key, false)?;
+                matches!(family.as_str(), "point" | "line" | "polygon")
+                    && valid_digest(base_digest)
+                    && base_table
+                        .strip_prefix(GENERATION_PREFIX)
+                        .is_some_and(|name| {
+                            name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    && [
+                        source_key.as_str(),
+                        crate::editable::PARENTS,
+                        crate::editable::SOURCES,
+                    ]
+                    .iter()
+                    .all(|k| self.schema.iter().any(|c| c.name == *k))
+            }
+            (DerivedRecipe::EditableV1 { .. }, _) => false,
+            _ => self.lineage == expected,
+        };
         if source == layer.id
-            || self.lineage != expected
+            || !valid_lineage
             || geometry_column == key_column
             || !self.schema.iter().any(|c| c.name == key_column)
             || !self.schema.iter().any(|c| c.name == *geometry_column)
             || (!layer.feature_overrides.is_empty()
                 && layer.feature_overrides.key_column.as_deref() != Some(key_column))
         {
-            return Err("invalid extract source or one-to-one key contract".into());
+            return Err("invalid derived source or feature identity contract".into());
         }
         if let Some(keys) = keys {
             if keys.is_empty()

@@ -498,3 +498,345 @@ fn repair_checks_cancellation_locks_revisions_and_unsupported_inputs() {
     );
     assert_eq!(generations(&s), 0);
 }
+
+#[test]
+fn geographic_edit_review_uses_stable_ids_across_history_and_refresh() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, Outcome};
+    use carto_core::editable::*;
+    use serde_json::{Value, json};
+    let (mut s, input, dir) = fixture();
+    let source = input.source.to_string();
+    let bytes = std::fs::read(dir.path().join("towns.geojson")).unwrap();
+    let call = |session: &mut Session, operation: &str, args: Value| {
+        let outcome = invoke_approved(session, InvokeRequest::new(operation, args));
+        let Outcome::Success { result, .. } = outcome else {
+            panic!("{operation}: {}", outcome.to_json())
+        };
+        result
+    };
+    let fork = EditRequest {
+        expected_revision: s.revision(),
+        edit: Edit::Fork {
+            name: "Local towns".into(),
+            key_column: "code".into(),
+        },
+    };
+    assert!(
+        s.editable_preview(&source, fork.clone(), Arc::new(AtomicBool::new(true)))
+            .is_err()
+    );
+    let reviewed = call(
+        &mut s,
+        "data.editable.preview",
+        json!({"layer_id":source,"request":fork}),
+    );
+    assert_eq!(generations(&s), 0);
+    let created = call(
+        &mut s,
+        "data.editable.apply",
+        json!({"layer_id":source,"review":reviewed["review"]}),
+    );
+    let id = created["layer_id"].as_str().unwrap();
+    assert_eq!(s.project().schema_version, 27);
+    assert_ne!(source, id);
+    assert!(s.require_mutable_vector_data(id).is_err());
+    let read = |s: &Session| s.editable_get(id, Arc::default()).unwrap();
+    let original = read(&s);
+    assert_eq!(
+        call(&mut s, "data.editable.get", json!({"layer_id":id})),
+        json!(original)
+    );
+    assert!(original.differences.is_empty());
+    let a = original
+        .features
+        .iter()
+        .find(|f| f.sources.contains("a"))
+        .unwrap();
+    let change = EditRequest {
+        expected_revision: s.revision(),
+        edit: Edit::MoveVertex {
+            id: a.id.clone(),
+            at: Vertex {
+                part: 0,
+                ring: 0,
+                index: 0,
+            },
+            position: [3., 4.],
+        },
+    };
+    let preview = s
+        .editable_preview(id, change.clone(), Arc::default())
+        .unwrap();
+    let mut forged = preview.review.clone();
+    forged.fingerprint.clear();
+    assert!(s.editable_apply(id, forged, Arc::default()).is_err());
+    let stale = s
+        .capture_editable(id)
+        .unwrap()
+        .prepare(change.clone(), Arc::default())
+        .unwrap();
+    s.editable_apply(id, preview.review, Arc::default())
+        .unwrap();
+    assert!(s.insert_editable(stale).is_err());
+    let moved = read(&s);
+    assert_eq!(moved.render_ids, original.render_ids);
+    assert_eq!(
+        moved
+            .features
+            .iter()
+            .find(|f| f.id == a.id)
+            .unwrap()
+            .geometry,
+        Geometry::Point([3., 4.])
+    );
+    s.undo().unwrap();
+    assert_eq!(read(&s).features, original.features);
+    s.redo().unwrap();
+    assert_eq!(read(&s).features, moved.features);
+    s.set_column(&source, "population", "population + 1")
+        .unwrap();
+    let comparison = read(&s);
+    assert_eq!(comparison.differences[0].state, RefreshState::Conflict);
+    assert_eq!(
+        comparison.differences[1].state,
+        RefreshState::IncomingChanged
+    );
+    assert_eq!(comparison.features, moved.features);
+    let path = dir.path().join("edited.bcarto");
+    s.save_package(&path).unwrap();
+    drop(s);
+    let mut reopened = Session::open_package(&path).unwrap();
+    assert_eq!(read(&reopened).differences, comparison.differences);
+    let create = Edit::Create {
+        geometry: Geometry::Point([0., 0.]),
+        attributes: [("code".into(), Some("new".into()))].into(),
+    };
+    let apply = |s: &mut Session, edit: Edit| {
+        let request = EditRequest {
+            expected_revision: s.revision(),
+            edit,
+        };
+        let preview = s.editable_preview(id, request, Arc::default()).unwrap();
+        s.editable_apply(id, preview.review, Arc::default())
+            .unwrap()
+    };
+    let first = apply(&mut reopened, create.clone()).feature_ids.remove(0);
+    let changed = apply(
+        &mut reopened,
+        Edit::SetAttributes {
+            id: first.clone(),
+            values: [("population".into(), Some("77".into()))].into(),
+        },
+    );
+    assert_eq!(changed.feature_ids, [first.clone()]);
+    apply(&mut reopened, Edit::Delete { id: first.clone() });
+    let second = apply(&mut reopened, create.clone()).feature_ids.remove(0);
+    assert_ne!(first, second);
+    reopened.set_layer_locked(id, true).unwrap();
+    let initial = reopened.project_json().unwrap();
+    assert!(
+        reopened
+            .editable_preview(
+                id,
+                EditRequest {
+                    expected_revision: reopened.revision(),
+                    edit: create
+                },
+                Arc::default()
+            )
+            .is_err()
+    );
+    assert_eq!(reopened.project_json().unwrap(), initial);
+    assert_eq!(
+        std::fs::read(dir.path().join("towns.geojson")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn geographic_vertices_split_and_polygon_union_keep_lineage() {
+    use carto_core::editable::*;
+    use serde_json::json;
+    fn apply(s: &mut Session, id: &str, edit: Edit) -> EditResult {
+        let req = EditRequest {
+            expected_revision: s.revision(),
+            edit,
+        };
+        let prepared = s
+            .capture_editable(id)
+            .unwrap()
+            .prepare(req, Arc::default())
+            .unwrap();
+        s.insert_editable(prepared).unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::new("Local boundaries");
+    let fork = |s: &mut Session, name: &str, shapes: Vec<Geometry>| {
+        let path = dir.path().join(format!("{name}.geojson"));
+        let features:Vec<_>=shapes.into_iter().enumerate().map(|(i,g)|json!({"type":"Feature","properties":{"code":format!("item{i}"),"owner":"Lee"},"geometry":g})).collect();
+        std::fs::write(
+            &path,
+            json!({"type":"FeatureCollection","features":features}).to_string(),
+        )
+        .unwrap();
+        let source = s.import_vector(&path, None).unwrap().id;
+        apply(
+            s,
+            &source,
+            Edit::Fork {
+                name: "Editable".into(),
+                key_column: "code".into(),
+            },
+        )
+        .layer_id
+        .to_string()
+    };
+    let lines = fork(
+        &mut session,
+        "routes",
+        vec![Geometry::LineString(vec![[0., 0.], [2., 2.]])],
+    );
+    let line = session
+        .editable_get(&lines, Arc::default())
+        .unwrap()
+        .features
+        .remove(0);
+    let at = Vertex {
+        part: 0,
+        ring: 0,
+        index: 0,
+    };
+    let add = Edit::AddVertex {
+        id: line.id.clone(),
+        after: at,
+        position: [1., 1.],
+    };
+    apply(&mut session, &lines, add.clone());
+    apply(
+        &mut session,
+        &lines,
+        Edit::RemoveVertex {
+            id: line.id.clone(),
+            at: Vertex { index: 1, ..at },
+        },
+    );
+    apply(&mut session, &lines, add);
+    let split = apply(
+        &mut session,
+        &lines,
+        Edit::Split {
+            id: line.id.clone(),
+            vertex: 1,
+        },
+    );
+    assert_eq!(split.feature_ids.len(), 2);
+    let children = session.editable_get(&lines, Arc::default()).unwrap();
+    assert!(
+        children
+            .features
+            .iter()
+            .all(|f| f.parents.contains(&line.id) && f.attributes == line.attributes)
+    );
+    let square = |x: f64| vec![[x, 0.], [x + 5., 0.], [x + 5., 5.], [x, 5.], [x, 0.]];
+    let polygons = fork(
+        &mut session,
+        "districts",
+        vec![
+            Geometry::Polygon(vec![square(0.)]),
+            Geometry::Polygon(vec![square(5.)]),
+        ],
+    );
+    let initial = session.editable_get(&polygons, Arc::default()).unwrap();
+    let (a, b) = (&initial.features[0], &initial.features[1]);
+    let mut resolve = Attributes::new();
+    for (k, v) in &a.attributes {
+        if b.attributes.get(k) != Some(v) {
+            resolve.insert(k.clone(), v.clone());
+        }
+    }
+    let merged = apply(
+        &mut session,
+        &polygons,
+        Edit::Merge {
+            left: a.id.clone(),
+            right: b.id.clone(),
+            resolve,
+        },
+    );
+    let id = merged.feature_ids[0].clone();
+    let before = session.project_json().unwrap();
+    let invalid = Edit::AddRing {
+        id: id.clone(),
+        part: 0,
+        ring: square(20.),
+    };
+    assert!(
+        session
+            .editable_preview(
+                &polygons,
+                EditRequest {
+                    expected_revision: session.revision(),
+                    edit: invalid
+                },
+                Arc::default()
+            )
+            .is_err()
+    );
+    assert_eq!(session.project_json().unwrap(), before);
+    apply(
+        &mut session,
+        &polygons,
+        Edit::AddRing {
+            id: id.clone(),
+            part: 0,
+            ring: vec![[1., 1.], [1., 2.], [2., 2.], [2., 1.], [1., 1.]],
+        },
+    );
+    apply(
+        &mut session,
+        &polygons,
+        Edit::RemoveRing {
+            id: id.clone(),
+            part: 0,
+            ring: 1,
+        },
+    );
+    apply(
+        &mut session,
+        &polygons,
+        Edit::AddPart {
+            id: id.clone(),
+            geometry: Geometry::Polygon(vec![square(20.)]),
+        },
+    );
+    apply(
+        &mut session,
+        &polygons,
+        Edit::RemovePart {
+            id: id.clone(),
+            part: 1,
+        },
+    );
+    let state = session.editable_get(&polygons, Arc::default()).unwrap();
+    assert_eq!(state.features[0].parents.len(), 2);
+    assert_eq!(state.features[0].sources.len(), 2);
+    let package = dir.path().join("local.bcarto");
+    session.save_package(&package).unwrap();
+    drop(session);
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(
+        reopened
+            .editable_get(&polygons, Arc::default())
+            .unwrap()
+            .features,
+        state.features
+    );
+    assert_eq!(
+        reopened
+            .editable_get(&lines, Arc::default())
+            .unwrap()
+            .features,
+        children.features
+    );
+}

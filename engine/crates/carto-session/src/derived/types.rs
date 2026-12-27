@@ -1,10 +1,16 @@
 //! Versioned, bounded Extract receipts shared by native, CLI and agent.
 pub use carto_core::derived::process::{
-    Aggregate, Comparison, FieldFilter, Reduction, SecondaryLayer, SpatialOperation, SpatialProcess,
+    Aggregate, BufferJoin, BufferSettings, Comparison, DistanceUnit, EndCap, FieldFilter,
+    LocationOutput, Radius, Reduction, SecondaryLayer, SpatialOperation, SpatialPredicate,
+    SpatialProcess,
 };
 pub use carto_core::raster_sampling::SampleOptions;
 use carto_core::{DocumentId, LayerId};
-pub use carto_data::derived_vector::extract::process::SpatialReview;
+pub use carto_data::derived_vector::extract::process::{
+    SpatialReview,
+    distance::{DistanceReview, DistanceSample, SpatialProjection},
+    location::{LocationReview, NullSummary},
+};
 pub use carto_data::derived_vector::extract::sampling::SampleReview;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -86,8 +92,8 @@ pub struct DerivedResult {
 pub struct DerivedStatus {
     pub layer: LayerId,
     /// Immutable band facts and field names stay inspectable without the input file.
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    pub sample:Option<carto_core::raster_sampling::SampleRecipe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<carto_core::raster_sampling::SampleRecipe>,
     /// Includes the current layer name and result id for a rerun.
     pub request: DerivedRequest,
     pub stale: bool,
@@ -126,6 +132,7 @@ pub struct GeometryCheckReport {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct DerivedSchemas {
+    projection: SpatialProjection,
     geometry_request: GeometryCheckRequest,
     geometry_report: GeometryCheckReport,
     request: DerivedRequest,

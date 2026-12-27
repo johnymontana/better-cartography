@@ -1,6 +1,9 @@
 //! Closed, versioned spatial operations. Field names are identifiers, never
 //! query fragments. Feature selections and this recipe travel together.
 use super::*;
+mod distance;
+use crate::measurement::MeasurementMethod;
+pub use distance::*;
 
 pub const RESULT_KEY: &str = "bc_id";
 pub const LEFT_KEYS: &str = "bc_left_ids";
@@ -65,9 +68,71 @@ pub enum Reduction {
     Mean,
 }
 
+/// The primary geometry is the left operand of every predicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpatialPredicate {
+    Intersects,
+    Within,
+    CoveredBy,
+    Contains,
+    Covers,
+    Touches,
+    Overlaps,
+    Crosses,
+    Equals,
+}
+
+fn retain_unmatched() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LocationOutput {
+    Extract,
+    OneToMany {
+        prefix: String,
+        #[serde(default = "retain_unmatched")]
+        keep_unmatched: bool,
+    },
+    Summary {
+        aggregates: Vec<Aggregate>,
+        #[serde(default = "retain_unmatched")]
+        keep_unmatched: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpatialOperation {
+    ByLocation {
+        other: SecondaryLayer,
+        predicate: SpatialPredicate,
+        output: LocationOutput,
+    },
+    NearestJoin {
+        other: SecondaryLayer,
+        method: MeasurementMethod,
+        unit: DistanceUnit,
+        maximum: Option<f64>,
+        prefix: String,
+        #[serde(default = "retain_unmatched")]
+        keep_unmatched: bool,
+    },
+    Buffer {
+        settings: BufferSettings,
+    },
+    Measure {
+        method: MeasurementMethod,
+        unit: DistanceUnit,
+    },
+    Nearest {
+        other: SecondaryLayer,
+        method: MeasurementMethod,
+        unit: DistanceUnit,
+        maximum: Option<f64>,
+    },
     Extract {
         filter: Option<FieldFilter>,
     },
@@ -93,20 +158,33 @@ pub enum SpatialOperation {
 impl SpatialOperation {
     pub fn other(&self) -> Option<&SecondaryLayer> {
         match self {
-            Self::Merge { other }
+            Self::ByLocation { other, .. }
+            | Self::NearestJoin { other, .. }
+            | Self::Nearest { other, .. }
+            | Self::Merge { other }
             | Self::Clip { other }
             | Self::Intersect { other, .. }
             | Self::Difference { other } => Some(other),
-            Self::Extract { .. } | Self::Dissolve { .. } => None,
+            Self::Measure { .. }
+            | Self::Buffer { .. }
+            | Self::Extract { .. }
+            | Self::Dissolve { .. } => None,
         }
     }
     pub fn lineage(&self) -> DerivedLineage {
         match self {
-            Self::Intersect { .. } => DerivedLineage::Split {
+            Self::ByLocation {
+                output: LocationOutput::OneToMany { .. },
+                ..
+            }
+            | Self::Intersect { .. } => DerivedLineage::Split {
                 key_column: RESULT_KEY.into(),
                 part_column: RIGHT_KEYS.into(),
             },
-            Self::Dissolve { .. } => DerivedLineage::Aggregate {
+            Self::Buffer {
+                settings: BufferSettings { dissolve: true, .. },
+            }
+            | Self::Dissolve { .. } => DerivedLineage::Aggregate {
                 key_column: RESULT_KEY.into(),
                 members_column: LEFT_KEYS.into(),
             },
@@ -135,7 +213,39 @@ impl SpatialProcess {
             }
             validate_key(&other.key_column, false)?;
         }
+        if matches!(
+            self.operation,
+            SpatialOperation::Buffer { .. }
+                | SpatialOperation::Measure { .. }
+                | SpatialOperation::NearestJoin { .. }
+                | SpatialOperation::Nearest { .. }
+        ) && self.decimal_places.is_some()
+        {
+            return Err("choose full precision for buffers, distances and measurements".into());
+        }
         match &self.operation {
+            SpatialOperation::Buffer { settings } => settings.validate()?,
+            SpatialOperation::ByLocation { output, .. } => match output {
+                LocationOutput::Extract => {}
+                LocationOutput::OneToMany { prefix, .. } => validate_key(prefix, false)?,
+                LocationOutput::Summary { aggregates, .. } => validate_aggregates(aggregates)?,
+            },
+            SpatialOperation::NearestJoin {
+                method, maximum, ..
+            }
+            | SpatialOperation::Nearest {
+                method, maximum, ..
+            } => {
+                if let SpatialOperation::NearestJoin { prefix, .. } = &self.operation {
+                    validate_key(prefix, false)?;
+                }
+                if *method != MeasurementMethod::Planar {
+                    return Err("nearest distance requires an explicit local planar method".into());
+                }
+                if maximum.is_some_and(|v| !v.is_finite() || v < 0.) {
+                    return Err("a maximum distance must be finite and non-negative".into());
+                }
+            }
             SpatialOperation::Extract {
                 filter: Some(filter),
             } => {
