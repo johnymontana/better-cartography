@@ -168,6 +168,32 @@ def check_study(case, gdal, tolerance):
                     and min(distances.values()) == expected["tie_distance_m"], "Centroid ties")
     require((covers, contains) == (expected["covers_A"], expected["contains_A"]), "Boundary policy")
 
+    # The application, CLI and registry all use these EPSG:3857 copies.
+    # Check coordinates against the original CSV and count pairs by hand.
+    points = json.loads((PACK / "join-points.geojson").read_text())
+    areas = json.loads((PACK / "join-zones.geojson").read_text())
+    for source in (points, areas):
+        require(source["crs"]["properties"]["name"] == "EPSG:3857", "Join coordinate units")
+    xy = {f["properties"]["point_id"]: f["geometry"]["coordinates"] for f in points["features"]}
+    require(xy == {r["point_id"]: [float(r["x_m"]), float(r["y_m"])]
+                   for r in records("study-points.csv")}, "Join point positions")
+    rings = {f["properties"]["area_id"]: f["geometry"]["coordinates"][0] for f in areas["features"]}
+    require(rings == {k: [list(x) for x in ring] for k, ring in zones.items()}, "Join zone shapes")
+    values = {f["properties"]["area_id"]: f["properties"]["value"] for f in areas["features"]}
+    require(values == {"A": 12, "B": None}, "Joined quantities")
+    hits = Counter()
+    nulls = within = 0
+    for key, (x, y) in xy.items():
+        for zone, (west, south, east, north) in zip(zones, boxes):
+            if west <= x <= east and south <= y <= north:
+                hits[key] += 1
+                nulls += values[zone] is None
+                within += west < x < east and south < y < north
+    require(expected["spatial_join"] == {
+        "pairs": sum(hits.values()), "matched": len(hits), "multiple": sum(n > 1 for n in hits.values()),
+        "unmatched": len(xy) - len(hits), "excluded_nulls": nulls, "within_pairs": within
+    }, "Location join multiplicity")
+
     if gdal:
         for sample in expected["raster_samples"]:
             path = str(ROOT / sample["path"])

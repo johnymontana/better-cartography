@@ -184,6 +184,57 @@ mod tests {
     }
 
     #[test]
+    fn spatial_join_through_the_registry() {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/m5.5");
+        let mut s = crate::Session::new("Location joins");
+        let id = s
+            .import_vector(&fixtures.join("join-points.geojson"), Some("Sites"))
+            .unwrap()
+            .id;
+        let second = s
+            .import_vector(&fixtures.join("join-zones.geojson"), Some("Zones"))
+            .unwrap()
+            .id;
+        s.take_change_events();
+        let input:DerivedRequest=serde_json::from_value(json!({
+            "source":id,"name":"Spatial join","key_column":"point_id","process":{
+                "processing_epsg":3857,"operation":{"kind":"by_location","predicate":"covered_by",
+                "other":{"layer":second,"key_column":"area_id"},"output":{"mode":"summary","aggregates":[
+                  {"field":"value","function":"sum","output":"zone_sum"}
+                ]}}
+            }
+        })).unwrap();
+        let report = s.derived_prepare(input.clone()).unwrap();
+        let matches = report.process.as_ref().unwrap().location.as_ref().unwrap();
+        assert_eq!(matches.selected_keys, ["corner", "edge", "inside", "tie"]);
+        assert_eq!(
+            (
+                matches.pairs,
+                matches.multiple,
+                matches.unmatched,
+                matches.nulls[0].excluded
+            ),
+            (6, 2, 1, 2)
+        );
+        assert_eq!(report.rows, 5);
+        assert_inspect_matches(
+            &mut s,
+            "data.derived.preview",
+            json!({"request":input}),
+            json!(report),
+        );
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new("data.derived.apply", json!({"report":report})),
+        );
+        let Outcome::Success { result, .. } = outcome else {
+            panic!("approved join failed")
+        };
+        assert_eq!(result["report"], json!(report));
+    }
+
+    #[test]
     fn vector_tools_through_the_registry() {
         let (mut s, _dir, id) = session_with_layer();
         let input:DerivedRequest=serde_json::from_value(json!({

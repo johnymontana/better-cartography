@@ -302,4 +302,56 @@ struct DerivedVectorRecipeTests {
         undo.undo()
         #expect(document.engine.listLayers().map(\.id) == [layer])
     }
+
+    @Test func spatialJoinSelectsCurrentRowsAndSummarizesTheSharedStudyArea() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        undo.groupsByEvent = false
+        let directory = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/m5.5").standardized
+        for name in ["join-points", "join-zones"] {
+            let file = directory.appending(path: name + ".geojson")
+            let imported = step(undo) {
+                document.performEngineEdit("Import", changesSchema: true, onError: { Issue.record($0) }) { engine in
+                    _ = try engine.importVector(path: file.path, name: name)
+                    return true
+                }
+            }
+            try #require(imported)
+        }
+        let primary = try #require(document.state.layers.first { $0.name == "join-points" }?.id)
+        let secondary = try #require(document.state.layers.first { $0.name == "join-zones" }?.id)
+        let model = DerivedVectorRecipeModel(document: document)
+        model.setRepairMode(false, process: true)
+        let refresh = try #require(model.refresh(selecting: primary))
+        await refresh.value
+        model.keyColumn = "point_id"
+        model.spatial.kind = "by_location"
+        model.spatial.epsg = "3857"
+        model.spatial.other = secondary
+        model.spatial.otherKey = "area_id"
+        model.spatial.location.predicate = "covered_by"
+        model.spatial.location.mode = "summary"
+        model.spatial.location.aggregates = [SpatialAggregate(field: "value", function: "sum", output: "zone_sum")]
+        let estimate = try #require(model.estimate())
+        await estimate.value
+        let run = try #require(model.run())
+        await run.value
+        let review = try #require(model.preview?.process?.location, "\(model.notice ?? "No join preview")")
+        #expect(review.selectedKeys == ["corner", "edge", "inside", "tie"])
+        #expect(review.pairs == 6 && review.multiple == 2 && review.unmatched == 1)
+        #expect(review.nulls.first?.excluded == 2 && model.preview?.rows == 5)
+        model.selectMatches()
+        #expect(document.state.selectedFeatureLayerID == primary)
+        #expect(document.state.selectedFeatureIDs == Set(review.selectedRowIds))
+        let added = step(undo) { model.apply() }
+        try #require(added)
+        let result = try #require(document.state.selectedLayerID)
+        let query = TableQuery(offset: 0, limit: 10, sort: nil, filter: "bc_match_count = 2 AND zone_sum = 12")
+        #expect(try document.engine.queryTable(layerId: result, query: query).total == 2)
+        undo.undo()
+        #expect(document.engine.listLayers().count == 2)
+    }
 }

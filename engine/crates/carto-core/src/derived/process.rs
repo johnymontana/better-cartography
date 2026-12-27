@@ -68,9 +68,58 @@ pub enum Reduction {
     Mean,
 }
 
+/// The primary geometry is the left operand of every predicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpatialPredicate {
+    Intersects,
+    Within,
+    CoveredBy,
+    Contains,
+    Covers,
+    Touches,
+    Overlaps,
+    Crosses,
+    Equals,
+}
+
+fn retain_unmatched() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LocationOutput {
+    Extract,
+    OneToMany {
+        prefix: String,
+        #[serde(default = "retain_unmatched")]
+        keep_unmatched: bool,
+    },
+    Summary {
+        aggregates: Vec<Aggregate>,
+        #[serde(default = "retain_unmatched")]
+        keep_unmatched: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpatialOperation {
+    ByLocation {
+        other: SecondaryLayer,
+        predicate: SpatialPredicate,
+        output: LocationOutput,
+    },
+    NearestJoin {
+        other: SecondaryLayer,
+        method: MeasurementMethod,
+        unit: DistanceUnit,
+        maximum: Option<f64>,
+        prefix: String,
+        #[serde(default = "retain_unmatched")]
+        keep_unmatched: bool,
+    },
     Buffer {
         settings: BufferSettings,
     },
@@ -109,7 +158,9 @@ pub enum SpatialOperation {
 impl SpatialOperation {
     pub fn other(&self) -> Option<&SecondaryLayer> {
         match self {
-            Self::Nearest { other, .. }
+            Self::ByLocation { other, .. }
+            | Self::NearestJoin { other, .. }
+            | Self::Nearest { other, .. }
             | Self::Merge { other }
             | Self::Clip { other }
             | Self::Intersect { other, .. }
@@ -122,7 +173,11 @@ impl SpatialOperation {
     }
     pub fn lineage(&self) -> DerivedLineage {
         match self {
-            Self::Intersect { .. } => DerivedLineage::Split {
+            Self::ByLocation {
+                output: LocationOutput::OneToMany { .. },
+                ..
+            }
+            | Self::Intersect { .. } => DerivedLineage::Split {
                 key_column: RESULT_KEY.into(),
                 part_column: RIGHT_KEYS.into(),
             },
@@ -162,6 +217,7 @@ impl SpatialProcess {
             self.operation,
             SpatialOperation::Buffer { .. }
                 | SpatialOperation::Measure { .. }
+                | SpatialOperation::NearestJoin { .. }
                 | SpatialOperation::Nearest { .. }
         ) && self.decimal_places.is_some()
         {
@@ -169,9 +225,20 @@ impl SpatialProcess {
         }
         match &self.operation {
             SpatialOperation::Buffer { settings } => settings.validate()?,
-            SpatialOperation::Nearest {
+            SpatialOperation::ByLocation { output, .. } => match output {
+                LocationOutput::Extract => {}
+                LocationOutput::OneToMany { prefix, .. } => validate_key(prefix, false)?,
+                LocationOutput::Summary { aggregates, .. } => validate_aggregates(aggregates)?,
+            },
+            SpatialOperation::NearestJoin {
+                method, maximum, ..
+            }
+            | SpatialOperation::Nearest {
                 method, maximum, ..
             } => {
+                if let SpatialOperation::NearestJoin { prefix, .. } = &self.operation {
+                    validate_key(prefix, false)?;
+                }
                 if *method != MeasurementMethod::Planar {
                     return Err("nearest distance requires an explicit local planar method".into());
                 }

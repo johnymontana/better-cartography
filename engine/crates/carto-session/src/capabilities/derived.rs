@@ -6,6 +6,7 @@ const TESTS: &[&str] = &[
     "repair_preview_preserves_attributes_and_originals",
     "vector_tools_through_the_registry",
     "measurement_tools_through_the_registry",
+    "spatial_join_through_the_registry",
     "projected_overlays_preserve_parent_keys_and_exact_attributes",
     "extraction_retries_reopens_and_undoes",
     "cancelled_or_stale_preparation_keeps_the_project",
@@ -17,7 +18,7 @@ const REQUEST: &[Parameter] = &[arg(
         schema: "derived.schema.json#/$defs/DerivedRequest",
     },
     Unit::None,
-    "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference, dissolve with named aggregates, planar buffer with fixed, field or arithmetic radius and curve settings, planar or ellipsoidal length and area, or planar nearest distance with optional maximum. Specify distance units, projected EPSG code and full precision for measurement and buffer operations), and optional result UUID to replace.",
+    "Source UUID, unique text or integer key column, selected keys (null for all), name and optional replacement UUID. Choose a repair, extract or typed projected process. Use a comparison, merge, clip, intersect, difference, dissolve or by_location with a named primary-to-secondary predicate and extract, one_to_many or summary output. Choose a second layer and key, field prefix or aggregates, and whether to keep unmatched rows. For fixed, field or arithmetic buffers, length/area, nearest distance or nearest_join set full precision and units. Nearest requires planar method, projected EPSG and optional inclusive maximum. Equal distances use the first text key for attributes and retain all tied keys.",
 )];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -150,7 +151,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Preview a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+        summary: "Preview a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review selected primary keys, match counts, excluded nulls, ties, geometry changes, snapshot, output fields, affected overrides and conflicts. Discard the report to keep the current layer.",
         arguments: REQUEST,
         result: ValueType::Json {
             schema: "derived.schema.json#/$defs/DerivedReport",
@@ -176,6 +177,7 @@ pub(super) const ROWS: &[Capability] = &[
             cli: &["derived preview"],
             native: &[
                 "DerivedVectorRecipeModel.run",
+                "DerivedVectorRecipeModel.selectMatches",
                 "DerivedVectorRecipeModel.discard",
             ],
         },

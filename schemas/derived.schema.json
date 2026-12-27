@@ -332,6 +332,71 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "by_location"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "predicate": {
+              "$ref": "#/$defs/SpatialPredicate"
+            },
+            "output": {
+              "$ref": "#/$defs/LocationOutput"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "predicate",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nearest_join"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "method",
+            "unit",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "buffer"
             },
             "settings": {
@@ -521,6 +586,148 @@
         }
       ]
     },
+    "SecondaryLayer": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "key_column"
+      ]
+    },
+    "SpatialPredicate": {
+      "description": "The primary geometry is the left operand of every predicate.",
+      "type": "string",
+      "enum": [
+        "intersects",
+        "within",
+        "covered_by",
+        "contains",
+        "covers",
+        "touches",
+        "overlaps",
+        "crosses",
+        "equals"
+      ]
+    },
+    "LocationOutput": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "extract"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "one_to_many"
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "summary"
+            },
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Aggregate"
+              }
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "aggregates"
+          ]
+        }
+      ]
+    },
+    "Aggregate": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Leave empty only for a count of matching rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "function": {
+          "$ref": "#/$defs/Reduction"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "output"
+      ]
+    },
+    "Reduction": {
+      "type": "string",
+      "enum": [
+        "count",
+        "sum",
+        "min",
+        "max",
+        "mean"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "DistanceUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "feet",
+        "us_survey_feet"
+      ]
+    },
     "BufferSettings": {
       "type": "object",
       "properties": {
@@ -623,14 +830,6 @@
         }
       ]
     },
-    "DistanceUnit": {
-      "type": "string",
-      "enum": [
-        "metres",
-        "feet",
-        "us_survey_feet"
-      ]
-    },
     "EndCap": {
       "type": "string",
       "enum": [
@@ -645,30 +844,6 @@
         "round",
         "mitre",
         "bevel"
-      ]
-    },
-    "MeasurementMethod": {
-      "type": "string",
-      "enum": [
-        "ellipsoidal",
-        "planar"
-      ]
-    },
-    "SecondaryLayer": {
-      "type": "object",
-      "properties": {
-        "layer": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "key_column": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer",
-        "key_column"
       ]
     },
     "FieldFilter": {
@@ -705,39 +880,6 @@
         "at_least",
         "is_null",
         "is_not_null"
-      ]
-    },
-    "Aggregate": {
-      "type": "object",
-      "properties": {
-        "field": {
-          "description": "Leave empty only for a count of matching rows.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "function": {
-          "$ref": "#/$defs/Reduction"
-        },
-        "output": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "function",
-        "output"
-      ]
-    },
-    "Reduction": {
-      "type": "string",
-      "enum": [
-        "count",
-        "sum",
-        "min",
-        "max",
-        "mean"
       ]
     },
     "DerivedEstimate": {
@@ -1058,6 +1200,16 @@
               "type": "null"
             }
           ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1195,6 +1347,87 @@
       "additionalProperties": false,
       "required": [
         "key"
+      ]
+    },
+    "LocationReview": {
+      "type": "object",
+      "properties": {
+        "pairs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "multiple": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unmatched": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unused_secondary": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nulls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NullSummary"
+          }
+        },
+        "selected_keys": {
+          "description": "Stable primary keys in ascending text order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selected_row_ids": {
+          "description": "Corresponding table row IDs only for the exact inspected revision.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pairs",
+        "matched",
+        "multiple",
+        "unmatched",
+        "unused_secondary",
+        "nulls",
+        "selected_keys",
+        "selected_row_ids"
+      ]
+    },
+    "NullSummary": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "excluded": {
+          "description": "Null values among matched pairs, excluding unmatched primaries.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "excluded"
       ]
     },
     "DerivedResult": {

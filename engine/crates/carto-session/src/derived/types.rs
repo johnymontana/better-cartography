@@ -1,12 +1,14 @@
 //! Versioned, bounded Extract receipts shared by native, CLI and agent.
 pub use carto_core::derived::process::{
-    Aggregate, BufferJoin, BufferSettings, Comparison, DistanceUnit, EndCap, FieldFilter, Radius,
-    Reduction, SecondaryLayer, SpatialOperation, SpatialProcess,
+    Aggregate, BufferJoin, BufferSettings, Comparison, DistanceUnit, EndCap, FieldFilter,
+    LocationOutput, Radius, Reduction, SecondaryLayer, SpatialOperation, SpatialPredicate,
+    SpatialProcess,
 };
 use carto_core::{DocumentId, LayerId};
 pub use carto_data::derived_vector::extract::process::{
     SpatialReview,
     distance::{DistanceReview, DistanceSample, SpatialProjection},
+    location::{LocationReview, NullSummary},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
