@@ -94,7 +94,7 @@ fn sampled_attributes_preserve_keys_and_detect_stale_inputs() {
     let mut s = Session::open_package(&path).unwrap();
     let saved = s.derived_list().unwrap().pop().unwrap();
     assert_eq!(saved.request.sample, r.sample);
-    assert_eq!(saved.sample.as_ref(),Some(&samples.recipe));
+    assert_eq!(saved.sample.as_ref(), Some(&samples.recipe));
     assert!(!saved.stale);
     let table = carto_data::quote_ident(
         &extract_input(s.project().layer(result.layer).unwrap(), "code")
