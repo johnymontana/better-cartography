@@ -75,6 +75,10 @@ struct ManifestFixtureTests {
     ///   `targets` dictionary (assignment ID to replacement artwork UUID) is JSON text.
     /// - Clipboard payloads contain keyed assets and frame and legend overrides.
     ///   These dictionaries fall back individually inside the typed payload.
+    /// - Local edits have layer-specific attribute dictionaries in create,
+    ///   set_attributes and merge. The edit and its review stay typed.
+    /// - Sheet reviews carry inferred field names and policies as tuples.
+    ///   Only the inferred array needs JSON text.
     ///
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
@@ -92,6 +96,9 @@ struct ManifestFixtureTests {
         "art.clipboard.apply payload",
         "art.node.set extent_indicators",
         "catalog.refresh.apply mapping",
+        "data.editable.apply review",
+        "data.editable.preview request",
+        "data.sheet.apply report",
         "export.preset.run review",
         "host.context.set context",
         "layer.style.set_patch patch",
@@ -128,6 +135,8 @@ struct ManifestFixtureTests {
         let reviewedExport = try #require(catalog.tool(named: "export_preset_run"))
         #expect(!reviewedExport.bridged.jsonTextProperties.contains("review"))
         #expect(reviewedExport.bridged.nestedJSONTextSchemas["review"]?.isEmpty == false)
+        try checkEditableDictionaries(catalog)
+        try checkInferredSheetColumns(catalog)
         // The SDK can still type the disposition and its action. Only the dictionary
         // with keys from this particular page's dependency report needs decoding.
         let removal = try #require(catalog.tool(named: "page_tree_remove"))
@@ -147,6 +156,53 @@ struct ManifestFixtureTests {
             let tool = try #require(catalog.tool(named: CapabilityManifest.toolName(for: fallback.operationID)))
             #expect(tool.bridged.jsonTextProperties.contains(fallback.argument)
                 || tool.bridged.nestedJSONTextSchemas[fallback.argument]?.isEmpty == false)
+        }
+    }
+
+    private func checkInferredSheetColumns(_ catalog: ToolCatalog) throws {
+        let tool = try #require(catalog.tool(named: "data_sheet_apply"))
+        #expect(!tool.bridged.jsonTextProperties.contains("report"))
+        #expect(tool.bridged.nestedJSONTextSchemas["report"]?.isEmpty == false)
+        let columns = JSONValue.array([.array([.string("station code"), .string("text")])])
+        func input(_ value: JSONValue) -> String {
+            JSONValue.object(["report": .object(["revision": .integer(1), "inferred": value])]).jsonText
+        }
+        let expected = input(columns)
+        for text in [expected, input(.string(columns.jsonText))] {
+            #expect(ArgumentNormalizer.normalize(text, bridged: tool.bridged) == .arguments(expected))
+        }
+        let invalid = ArgumentNormalizer.normalize(input(.string("[")), bridged: tool.bridged)
+        guard case .invalid(let problems) = invalid else {
+            Issue.record("Malformed inferred-column JSON accepted")
+            return
+        }
+        #expect(problems.first?.path == "/report/inferred" && problems.first?.code == "invalid_json")
+    }
+
+    private func checkEditableDictionaries(_ catalog: ToolCatalog) throws {
+        let id = JSONValue.string("00000000-0000-4000-8000-000000000002")
+        let attributes = JSONValue.object(["code": .string("001"), "name": .null])
+        for (toolName, field) in [("data_editable_preview", "request"), ("data_editable_apply", "review")] {
+            let tool = try #require(catalog.tool(named: toolName))
+            #expect(!tool.bridged.jsonTextProperties.contains(field))
+            #expect(tool.bridged.nestedJSONTextSchemas[field]?.isEmpty == false)
+            func input(_ value: JSONValue) -> String {
+                let edit = JSONValue.object(["action": .string("set_attributes"), "id": id, "values": value])
+                let request = JSONValue.object(["expected_revision": .integer(3), "edit": edit])
+                let payload: JSONValue = field == "review" ? .object(["request": request]) : request
+                return JSONValue.object(["layer_id": id, field: payload]).jsonText
+            }
+            let expected = input(attributes)
+            for text in [expected, input(.string(attributes.jsonText))] {
+                #expect(ArgumentNormalizer.normalize(text, bridged: tool.bridged) == .arguments(expected))
+            }
+            let invalid = ArgumentNormalizer.normalize(input(.string("{")), bridged: tool.bridged)
+            guard case .invalid(let problems) = invalid else {
+                Issue.record("Malformed attribute JSON accepted by \(toolName)")
+                continue
+            }
+            let path = field == "review" ? "/review/request/edit/values" : "/request/edit/values"
+            #expect(problems.first?.path == path && problems.first?.code == "invalid_json")
         }
     }
 
