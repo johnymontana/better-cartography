@@ -36,6 +36,61 @@ fn all(report: LocalReport) -> LocalSelection {
 }
 
 #[test]
+fn first_scale_representation_changes_local_reader_only_on_commit() {
+    use carto_core::coverage::{CoverageRequest, CoverageSettings, ToleranceUnit};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("districts.geojson");
+    std::fs::write(
+        &path,
+        r#"{"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::3857"}},"features":[
+          {"type":"Feature","properties":{"area_id":"west"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[11,5],[10,10],[0,10],[0,0]]]}},
+          {"type":"Feature","properties":{"area_id":"east"},"geometry":{"type":"Polygon","coordinates":[[[10,0],[20,0],[20,10],[10,10],[11,5],[10,0]]]}}
+        ]}"#,
+    ).unwrap();
+    let mut s = Session::new("Districts");
+    let input = s
+        .capture_local(&path, all(s.inspect_local(&path).unwrap()))
+        .unwrap();
+    let id = s
+        .publish_local(input.prepare(LocalStop::default()).unwrap())
+        .unwrap()
+        .id;
+    let check_reader = |s: &Session, version| {
+        assert_eq!(s.project().schema_version, version);
+        s.project().validate_terrain_storage().unwrap();
+    };
+    check_reader(&s, 25);
+    let request = CoverageRequest {
+        expected_revision: s.revision(),
+        settings: CoverageSettings {
+            name: "Overview".into(),
+            key_column: "area_id".into(),
+            min_scale: 5000.,
+            target_scale: 10000.,
+            max_scale: 20000.,
+            unit: ToleranceUnit::GroundMetres,
+            tolerance: 3.,
+            protected_keys: Default::default(),
+            gap_metres: 0.,
+            enabled: true,
+        },
+    };
+    let prepared = s
+        .capture_coverage(&id)
+        .unwrap()
+        .prepare(request, Arc::default())
+        .unwrap();
+    check_reader(&s, 25);
+    s.insert_coverage(prepared).unwrap();
+    check_reader(&s, 29);
+    s.undo().unwrap();
+    check_reader(&s, 25);
+    s.redo().unwrap();
+    check_reader(&s, 29);
+}
+
+#[test]
 fn filegdb_keeps_object_ids_and_refuses_curve_loss() {
     let stop = AtomicBool::new(false);
     let path = fixture("survey.gdb.zip");
