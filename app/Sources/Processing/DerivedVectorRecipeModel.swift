@@ -116,6 +116,7 @@ final class DerivedVectorRecipeModel {
         let input: DerivedVectorRequest
     }
     private var review: Review?
+    @ObservationIgnored private var listingOwner: (history: DocumentLifecycleControl, revision: UInt64)?
 
     var resultID = "" { didSet { if oldValue != resultID { inputsChanged() } } }
     var sourceID = "" {
@@ -180,6 +181,7 @@ final class DerivedVectorRecipeModel {
         let engine = document.engine
         let owner = engine.documentLifecycleControl()
         let revision = engine.revision()
+        listingOwner = (owner, revision)
         return listing.start(prepare: {
             try CatalogJSON.decode([DerivedVectorStatus].self, from: engine.derivedResults())
         }, apply: { rows in
@@ -202,8 +204,24 @@ final class DerivedVectorRecipeModel {
         })
     }
 
+    /// An edit can refresh DocumentState immediately and then deliver the
+    /// corresponding history snapshot after the user opens this workspace.
+    /// Only a different document or revision invalidates that new review.
+    func documentRefreshed() {
+        guard let owner = listingOwner else { return }
+        let documentOwner = document.engine.documentLifecycleControl()
+        guard !owner.history.isClosed(), !documentOwner.isClosed(),
+              owner.history.incarnationId() == documentOwner.incarnationId(),
+              owner.history.sharesHistoryWith(other: documentOwner),
+              document.state.revision == Int(clamping: owner.revision) else {
+            mapChanged()
+            return
+        }
+    }
+
     func mapChanged() {
         projection = nil
+        listingOwner = nil
         listing.cancel()
         discard()
         allResults = []
@@ -226,6 +244,7 @@ final class DerivedVectorRecipeModel {
     }
 
     func retire() {
+        listingOwner = nil
         listing.cancel()
         discard()
     }
