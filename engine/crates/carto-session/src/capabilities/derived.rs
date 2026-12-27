@@ -4,6 +4,8 @@ use super::prelude::*;
 const TESTS: &[&str] = &[
     "derived_extract_round_trip_through_the_registry",
     "repair_preview_preserves_attributes_and_originals",
+    "vector_tools_through_the_registry",
+    "projected_overlays_preserve_parent_keys_and_exact_attributes",
     "extraction_retries_reopens_and_undoes",
     "cancelled_or_stale_preparation_keeps_the_project",
 ];
@@ -14,7 +16,7 @@ const REQUEST: &[Parameter] = &[arg(
         schema: "derived.schema.json#/$defs/DerivedRequest",
     },
     Unit::None,
-    "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace.",
+    "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace.",
 )];
 
 pub(super) const ROWS: &[Capability] = &[
@@ -65,7 +67,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "List saved vector extracts and geometry repairs with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+        summary: "List saved vector processing results with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
         arguments: &[],
         result: ValueType::Array {
             of: &ValueType::Json {
@@ -91,7 +93,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Estimate a vector extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
+        summary: "Estimate a vector operation, extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
         arguments: REQUEST,
         result: ValueType::Json {
             schema: "derived.schema.json#/$defs/DerivedEstimate",
@@ -115,7 +117,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Preview a keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+        summary: "Preview a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
         arguments: REQUEST,
         result: ValueType::Json {
             schema: "derived.schema.json#/$defs/DerivedReport",
@@ -150,7 +152,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Action,
-        summary: "Recheck the complete reviewed vector extract or geometry repair, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+        summary: "Recheck the complete reviewed vector result, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
         arguments: &[arg(
             "report",
             ValueType::Json {

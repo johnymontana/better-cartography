@@ -293,7 +293,7 @@ impl Session {
             }
             overrides.key_column.clone()
         } else if let Some(descriptor) = &layer.derived_result {
-            Some(descriptor.recipe.input().1.to_owned())
+            Some(descriptor.recipe.output_key().to_owned())
         } else {
             let catalog = self
                 .layer_source(layer_id)

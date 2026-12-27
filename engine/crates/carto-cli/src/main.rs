@@ -389,7 +389,7 @@ enum Command {
         #[command(subcommand)]
         action: freeze::Action,
     },
-    /// Check geometry and preview or publish a vector extract or repair.
+    /// Check geometry and preview or publish a vector process, extract or repair.
     Derived {
         #[command(subcommand)]
         action: derived::Action,

@@ -11,6 +11,7 @@ struct DerivedVectorRequest: Codable, Equatable, Sendable {
     let name: String
     let replace: String?
     let repair: Bool?
+    let process: SpatialProcessInput?
 }
 
 struct DerivedVectorStatus: Decodable, Sendable {
@@ -39,6 +40,7 @@ struct DerivedVectorReport: Decodable, Sendable {
     let affectedLabels, affectedOverrides: UInt64
     let warnings, conflicts: [String]
     let repair: GeometryRepairReview?
+    let process: SpatialReviewDetails?
 }
 
 /// Stop may arrive while the engine is still capturing the job. Never hold
@@ -94,10 +96,14 @@ final class DerivedVectorRecipeModel {
     let request = MetadataRequest()
     private var allResults: [DerivedVectorStatus] = []
     private(set) var repairMode = false
+    private(set) var processMode = false
+    var spatial = SpatialOptions() { didSet { if oldValue != spatial { inputsChanged() } } }
     private(set) var inspection: GeometryInspection?
     var coverage = false { didSet { if oldValue != coverage { inputsChanged() } } }
     var tolerance = "0" { didSet { if oldValue != tolerance { inputsChanged() } } }
-    var saved: [DerivedVectorStatus] { allResults.filter { ($0.request.repair == true) == repairMode } }
+    var saved: [DerivedVectorStatus] {
+        allResults.filter { ($0.request.repair == true) == repairMode && ($0.request.process != nil) == processMode }
+    }
     private(set) var listingError: String?
     private(set) var plan: DerivedVectorEstimate?
     private(set) var preview: DerivedVectorReport?
@@ -127,18 +133,20 @@ final class DerivedVectorRecipeModel {
 
     init(document: MapDocument) { self.document = document }
 
-    func setRepairMode(_ repair: Bool) {
-        guard repair != repairMode else { return }
+    func setRepairMode(_ repair: Bool, process: Bool = false) {
+        guard repair != repairMode || process != processMode else { return }
         retire()
         repairMode = repair
+        processMode = process
+        spatial = SpatialOptions()
         resultID = ""
         sourceID = ""
-        name = repair ? "Repaired geometry" : "Vector extract"
+        name = process ? "Processed features" : (repair ? "Repaired geometry" : "Vector extract")
         useKeys = false
     }
 
     var sources: [LayerSummary] {
-        let results = Set(allResults.map(\.layer))
+        let results = Set(allResults.filter { !processMode || $0.request.repair != true }.map(\.layer))
         return document.state.layers.filter { $0.kind == "vector" && !results.contains($0.id) }
     }
     var selected: DerivedVectorStatus? { saved.first { $0.layer == resultID } }
@@ -155,8 +163,9 @@ final class DerivedVectorRecipeModel {
         // silently falls back to all features.
         let values = useKeys ? keys.split(whereSeparator: \.isNewline).map(String.init) : nil
         guard values?.isEmpty != true else { return nil }
+        if processMode, spatial.input == nil || (spatial.needsOther && spatial.other == sourceID) { return nil }
         return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil,
-                                    repair: repairMode ? true : nil)
+                                    repair: repairMode ? true : nil, process: processMode ? spatial.input : nil)
     }
 
     /// Comparing the current inputs with saved snapshots can read source
@@ -335,7 +344,8 @@ final class DerivedVectorRecipeModel {
         guard current(review) else { mapChanged(); return false }
         let replacing = review.input.replace != nil
         var layerID = ""
-        let action = review.input.repair == true ? "Repair Geometry" : (replacing ? "Replace Extract" : "Extract Vector")
+        let action = processMode ? "Prepare Vector Layer" :
+            (review.input.repair == true ? "Repair Geometry" : (replacing ? "Replace Extract" : "Extract Vector"))
         let changed = document.performScopedEngineEdit(action,
             changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {
                 engine, admission in

@@ -242,6 +242,17 @@
         "repair": {
           "description": "True runs MakeValid Linework on invalid geometries. Never modifies the source.",
           "type": "boolean"
+        },
+        "process": {
+          "description": "A finite projected operation. Mutually exclusive with repair.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpatialProcess"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -249,6 +260,247 @@
         "source",
         "key_column",
         "name"
+      ]
+    },
+    "SpatialProcess": {
+      "type": "object",
+      "properties": {
+        "processing_epsg": {
+          "description": "Explicitly projected EPSG coordinate system used to compute and store the result.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "decimal_places": {
+          "description": "None retains double precision. Otherwise snap to 10^-n source coordinate units.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "operation": {
+          "$ref": "#/$defs/SpatialOperation"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "processing_epsg",
+        "operation"
+      ]
+    },
+    "SpatialOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "extract"
+            },
+            "filter": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FieldFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clip"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "intersect"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "prefix": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "difference"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dissolve"
+            },
+            "group_by": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Aggregate"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "group_by",
+            "aggregates"
+          ]
+        }
+      ]
+    },
+    "FieldFilter": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "comparison": {
+          "$ref": "#/$defs/Comparison"
+        },
+        "value": {
+          "description": "Exact text for equality. Ordered comparisons use a finite numeric value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "comparison"
+      ]
+    },
+    "Comparison": {
+      "type": "string",
+      "enum": [
+        "equal",
+        "not_equal",
+        "less",
+        "at_most",
+        "greater",
+        "at_least",
+        "is_null",
+        "is_not_null"
+      ]
+    },
+    "SecondaryLayer": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "key_column"
+      ]
+    },
+    "Aggregate": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Leave empty only for a count of matching rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "function": {
+          "$ref": "#/$defs/Reduction"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "output"
+      ]
+    },
+    "Reduction": {
+      "type": "string",
+      "enum": [
+        "count",
+        "sum",
+        "min",
+        "max",
+        "mean"
       ]
     },
     "DerivedEstimate": {
@@ -375,6 +627,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/RepairReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpatialReview"
             },
             {
               "type": "null"
@@ -511,6 +773,70 @@
         "pieces",
         "area",
         "length"
+      ]
+    },
+    "SpatialReview": {
+      "type": "object",
+      "properties": {
+        "left_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dimension": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "right_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedColumn"
+          }
+        },
+        "empty_omitted": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "left_rows",
+        "right_rows",
+        "fields",
+        "empty_omitted",
+        "warnings"
+      ]
+    },
+    "DerivedColumn": {
+      "description": "A named output column with the precise database type, including any CRS.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
       ]
     },
     "DerivedResult": {
