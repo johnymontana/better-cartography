@@ -171,17 +171,24 @@ extension LocalIntakeModel {
         }
     }
 
-    func applyJoin() {
+    @discardableResult
+    func applyJoin() -> Task<Void, Never>? {
         guard let destination, let result = joinResult, result.review.diagnostics.allowed,
-              !request.isLoading else { return }
+              !request.isLoading else { return nil }
         message = nil
-        let ok = document.performScopedEngineEdit("Join Spreadsheet", changesSchema: true,
-            expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
-                try engine.applySheetJoinNative(admission: admission, layerId: destination, path: path.path,
-                                                reportJson: result.text)
-                return true
-            }
-        if ok { host?.dismiss(nil) }
+        let engine = document.engine
+        let job = engine.localInspector(path: path.path)
+        let report = result.text
+        return request.start(cancelPreparation: { job.cancel() }, prepare: {
+            try engine.prepareSheetJoin(layerId: destination, job: job, reportJson: report)
+        }, apply: { [self] prepared in
+            let ok = document.performScopedEngineEdit("Join Spreadsheet", changesSchema: true,
+                expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
+                    try engine.applySheetJoinNative(admission: admission, job: prepared)
+                    return true
+                }
+            if ok { host?.dismiss(nil) }
+        }, failure: { [self] error in message = tableErrorMessage(error) })
     }
 }
 

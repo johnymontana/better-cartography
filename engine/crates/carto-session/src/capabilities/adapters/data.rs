@@ -1337,6 +1337,47 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn staged_sheet_join_rejects_cancel_and_stale_publication() {
+        let (mut s, dir, id) = places_session();
+        let path = csv(dir.path());
+        let mapping = sheet_mapping(&s, &path);
+        let stop = crate::local::LocalStop::default();
+        let review = s
+            .review_sheet_join(&id, &path, Some(mapping), &stop)
+            .unwrap();
+        let original = s.describe_layer(&id).unwrap().columns;
+        let version = s.vector_import_version();
+        let prepare = |stop: &crate::local::LocalStop| {
+            let capture = s.capture_sheet_join(&id).unwrap();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| capture.prepare(&path, &review, stop))
+                    .join()
+                    .unwrap()
+                    .unwrap()
+            })
+        };
+        // Both candidates have already run the SQL. Neither has published.
+        let cancelled = prepare(&stop);
+        let stale = prepare(&Default::default());
+        assert_eq!(s.describe_layer(&id).unwrap().columns, original);
+        stop.cancel();
+        assert!(s.publish_sheet_join(cancelled).is_err());
+        assert_eq!(s.revision(), review.revision);
+        assert_eq!(s.vector_import_version(), version);
+        s.rename_layer(&id, "Renamed during preparation").unwrap();
+        let changed = s.revision();
+        assert!(s.publish_sheet_join(stale).is_err());
+        assert_eq!(s.revision(), changed);
+        assert_eq!(s.vector_import_version(), version);
+        assert_eq!(s.describe_layer(&id).unwrap().columns, original);
+        assert!(
+            s.review_sheet_join(&id, &path, None, &Default::default())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn refresh_preserves_mapping_and_guards_edits() {
         let (mut s, dir, id) = places_session();
         let path = csv(dir.path());
