@@ -182,11 +182,18 @@ private struct InspectorDataView: View {
                     LabeledContent("Kind", value: layer.kind.capitalized)
                     if layer.kind == "vector" {
                         Button("Show Attribute Table", action: showAttributes)
+                        Button("Check and Repair Geometry…") {
+                            let controller = document.windowForSheet?.windowController as? MapWindowController
+                            controller?.showProcessing(.repair, sourceID: layer.id)
+                        }
+                        .help("Find geometry and shared-edge problems. Preview repairs on a separate layer.")
                         Button("Open Extract Recipe…") {
                             let controller = document.windowForSheet?.windowController as? MapWindowController
                             controller?.showProcessing(.extract, sourceID: layer.id)
                         }
                         .help("Inspect and rerun a saved extract, or start an extract from this layer.")
+                        LabelDiagnosticsView(document: document, layerID: layer.id)
+                            .id(layer.id)
                         ForEach(document.state.schemas.columns[layer.id] ?? [], id: \.name) { column in
                             LabeledContent(column.name, value: column.dataType).font(.caption)
                         }

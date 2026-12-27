@@ -21,6 +21,11 @@ pub fn measurement() -> Schema {
     root::<crate::measurement::MeasurementSchema>()
 }
 
+/// Request and review contracts for fixing classification thresholds.
+pub fn thematic() -> Schema {
+    root::<crate::thematic::ThematicSchema>()
+}
+
 /// The schema of `project.json` in a `.bcarto` package.
 pub fn project() -> Schema {
     root::<Project>()
@@ -61,9 +66,10 @@ pub fn eval_fixture() -> Schema {
 pub type Generate = fn() -> Schema;
 
 /// Each schema file under `schemas/` and what generates it.
-pub const FILES: [(&str, Generate); 8] = [
+pub const FILES: [(&str, Generate); 9] = [
     ("project.schema.json", project),
     ("measurement.schema.json", measurement),
+    ("thematic.schema.json", thematic),
     ("style.schema.json", style),
     ("preset.schema.json", preset),
     ("terrain.schema.json", terrain),

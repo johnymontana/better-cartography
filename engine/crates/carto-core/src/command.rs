@@ -1433,6 +1433,10 @@ pub struct SetStyle {
     pub id: LayerId,
     pub style: VectorStyle,
     previous: Option<VectorStyle>,
+    // None denotes an ordinary style edit. Some(None) explicitly detaches
+    // classified rules. Capture the old recipe for the same undo transaction.
+    classification: Option<Option<Box<crate::thematic::Binding>>>,
+    previous_binding: Option<Box<crate::thematic::Binding>>,
     redraw_legends: bool,
     previous_overrides: Vec<(crate::PageId, crate::ArtId, crate::art::LegendOverrides)>,
 }
@@ -1443,8 +1447,21 @@ impl SetStyle {
             id,
             style,
             previous: None,
+            classification: None,
+            previous_binding: None,
             redraw_legends: false,
             previous_overrides: Vec::new(),
+        }
+    }
+
+    pub fn for_classification(
+        id: LayerId,
+        style: VectorStyle,
+        binding: Option<Box<crate::thematic::Binding>>,
+    ) -> Self {
+        Self {
+            classification: Some(binding),
+            ..Self::new(id, style)
         }
     }
 
@@ -1482,8 +1499,21 @@ impl Command for SetStyle {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if self.classification.is_none()
+            && project.layer(self.id).is_some_and(|l| l.thematic.is_some())
+        {
+            return Err(CommandError::Other(
+                "Detach the thematic classification before editing its generated style.".into(),
+            ));
+        }
         let style = Self::style_mut(project, self.id)?;
         let before = std::mem::replace(style, self.style.clone());
+        if let Some(binding) = &self.classification {
+            self.previous_binding = std::mem::replace(
+                &mut project.layer_mut(self.id).unwrap().thematic,
+                binding.clone(),
+            );
+        }
         self.previous_overrides.clear();
         self.redraw_legends = false;
         for page in &mut project.pages {
@@ -1521,6 +1551,7 @@ impl Command for SetStyle {
             }
         }
         self.previous = Some(before);
+        project.refresh_schema_version();
         Ok(())
     }
 
@@ -1528,6 +1559,9 @@ impl Command for SetStyle {
         let style = Self::style_mut(project, self.id)?;
         if let Some(prev) = self.previous.take() {
             *style = prev;
+        }
+        if self.classification.is_some() {
+            project.layer_mut(self.id).unwrap().thematic = self.previous_binding.take();
         }
         for (page, id, saved) in self.previous_overrides.drain(..) {
             if let Some(crate::ArtNode {
@@ -1542,6 +1576,7 @@ impl Command for SetStyle {
                 *overrides = saved;
             }
         }
+        project.refresh_schema_version();
         Ok(())
     }
 }
@@ -3139,6 +3174,30 @@ mod tests {
             .execute(&mut p, Box::new(SetRasterStyle::new(a_id, stepped)))
             .unwrap_err();
         assert_eq!(err.to_string(), "layer “A” is not a raster layer");
+    }
+
+    #[test]
+    fn shield_and_duplicate_policy_require_a_reader_that_preserves_them() {
+        for choice in [r#""shield":"trail""#, r#""suppress_duplicates":true"#] {
+            let mut p = Project::new("Visitor map");
+            let a = layer("Trails");
+            let id = a.id;
+            p.layers.push(Layer::group("Group", vec![a]));
+            let mut h = History::new();
+            let style=VectorStyle::from_json(&r#"{"rules":[{"name":"Local","symbol":{"layers":[{"type":"label","text":"École",EXTRA}]}}]}"#.replace("EXTRA",choice)).unwrap();
+            h.execute(&mut p, Box::new(SetStyle::new(id, style)))
+                .unwrap();
+            assert_eq!(p.schema_version, 24);
+            let json = p.to_json().unwrap();
+            assert_eq!(Project::from_json(&json).unwrap(), p);
+            let mut older: serde_json::Value = serde_json::from_str(&json).unwrap();
+            older["schema_version"] = 21.into();
+            assert!(Project::from_json(&older.to_string()).is_err());
+            h.undo(&mut p).unwrap();
+            assert_eq!(p.schema_version, crate::project::BASE_SCHEMA_VERSION);
+            h.redo(&mut p).unwrap();
+            assert_eq!(p.schema_version, 24);
+        }
     }
 
     #[test]

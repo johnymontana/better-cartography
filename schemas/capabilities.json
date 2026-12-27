@@ -11448,7 +11448,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the complete reviewed vector extract, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+      "summary": "Recheck the complete reviewed vector extract or geometry repair, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
       "arguments": [
         {
           "name": "report",
@@ -11475,6 +11475,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11500,7 +11501,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Estimate a vector extract before running it. Report source rows, output limits, coordinate system and columns.",
+      "summary": "Estimate a vector extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
       "arguments": [
         {
           "name": "request",
@@ -11508,7 +11509,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11527,6 +11528,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11550,7 +11552,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "List saved vector extracts with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+      "summary": "List saved vector extracts and geometry repairs with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
       "arguments": [],
       "result": {
         "type": "array",
@@ -11571,6 +11573,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11594,7 +11597,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Preview a keyed extract or rerun without changing the map. Review snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+      "summary": "Preview a keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
       "arguments": [
         {
           "name": "request",
@@ -11602,7 +11605,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11621,6 +11624,7 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11753,6 +11757,59 @@
         "native": [
           "MapDocument",
           "LayerDropDelegate"
+        ]
+      }
+    },
+    {
+      "id": "data.geometry.check",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Check keyed feature validity and duplicate coordinates. Optionally inspect shared polygon edges, overlaps and narrow gaps. Does not infer network connectivity.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/GeometryCheckRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Source layer UUID and stable key column. Null coverage_tolerance skips polygon coverage. Set zero for edge agreement or a positive gap width in raw layer coordinates."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/GeometryCheckReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#442",
+      "tests": [
+        "geometry_check_through_the_registry",
+        "coverage_distinguishes_gaps_overlaps_and_contacts"
+      ],
+      "bindings": {
+        "session": [
+          "Session.geometry_check",
+          "Session.geometry_check_with_cancel",
+          "Session.capture_geometry"
+        ],
+        "ffi": [
+          "Engine.prepare_geometry_check",
+          "GeometryCheckJob.run",
+          "GeometryCheckJob.cancel"
+        ],
+        "cli": [
+          "derived check"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.checkGeometry"
         ]
       }
     },
@@ -16710,7 +16767,7 @@
       "version": 1,
       "domain": "label",
       "kind": "inspect",
-      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels and glyph collision pairs in preview pixels; refused once the document revision moved. Measured glyph boxes, not a look at the image.",
+      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels, glyph collision pairs and placement report in preview pixels. Includes up to 256 feature/class decisions with reasons and blocker IDs. Narrow the preview extent to inspect a crowded region. Hidden and duplicate labels are intentional. Inspection is refused once the document revision moved. Measured glyph boxes, not a look at the image.",
       "arguments": [
         {
           "name": "preview_id",
@@ -16736,22 +16793,29 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "label_preview_is_revision_bound_and_leaves_history_unchanged",
+        "first_nonblank_name_tracks_refresh_and_keeps_hand_edits_across_reopen",
+        "label_inspect_reads_the_actual_arrangement_without_starting_a_proposal",
         "label_placed_and_anchor_need_a_drawn_frame",
         "placed_labels_and_anchors_come_from_the_last_canvas_frame"
       ],
       "bindings": {
         "session": [
           "Session.placed_labels",
-          "Session.label_placement_diagnostics"
+          "Session.label_placement_diagnostics",
+          "Session.canvas_label_diagnostics"
         ],
         "ffi": [
-          "Engine.placed_labels"
+          "Engine.placed_labels",
+          "Engine.canvas_label_diagnostics"
         ],
         "cli": [
-          "capability invoke"
+          "capability invoke",
+          "label inspect"
         ],
         "native": [
-          "CanvasLabelEditor"
+          "CanvasLabelEditor",
+          "LabelDiagnosticsView"
         ]
       }
     },
@@ -21740,6 +21804,304 @@
         "native": [
           "StyleEditor",
           "SymbolLayerStack"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.apply",
+      "version": 1,
+      "domain": "style",
+      "kind": "action",
+      "summary": "Install the exact reviewed classes, optional magnitude samples and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "review",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/Review",
+          "unit": "none",
+          "required": true,
+          "doc": "Unchanged review from style.thematic.preview for the same layer and revision."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "database",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#439",
+      "tests": [
+        "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "thematic_native_review_is_single_use_and_cancellable",
+        "thematic_cli_replays_an_editorial_review_across_package_opens"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_apply",
+          "Session.insert_thematic"
+        ],
+        "ffi": [
+          "Engine.thematic_apply"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicInspector",
+          "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.get",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Read the fixed recipe, class identities, counts, revision and original symbol, or a null binding.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/Inspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#439",
+      "tests": [
+        "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "thematic_native_review_is_single_use_and_cancellable",
+        "thematic_cli_replays_an_editorial_review_across_package_opens"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_inspect"
+        ],
+        "ffi": [
+          "Engine.thematic_inspect"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicInspector",
+          "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.preview",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Preview classes, counts and membership changes on up to 100000 rows. Reuse the returned review verbatim for apply. No source or style is modified.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "spec",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/ThematicSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "SQL value, method, classes, optional lower-inclusive cuts and normalization, units, ramp, null and invalid colors. Optional size maps numeric values to area, linear or graduated circles. Specify reference value and point length, radius or diameter, limits, special policies, decimals and optional samples."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/Preview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "database"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#439",
+      "tests": [
+        "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "thematic_native_review_is_single_use_and_cancellable",
+        "thematic_cli_replays_an_editorial_review_across_package_opens"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_thematic",
+          "Session.thematic_preview"
+        ],
+        "ffi": [
+          "Engine.thematic_capture",
+          "ThematicOperation.prepare",
+          "ThematicOperation.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicInspector",
+          "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.query_sizes",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Check effective circle diameters in points, classes, labels, and clipping or omission for normalized values under a saved magnitude mapping.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "probe",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/SizeProbe",
+          "unit": "none",
+          "required": true,
+          "doc": "One to 128 normalized numbers in classification units, or nulls to test missing values."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/EffectiveSizes"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#440",
+      "tests": [
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "magnitude_sizes_ffi_uses_saved_reference",
+        "magnitude_cli_checks_physical_size_without_writing_the_package"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_sizes"
+        ],
+        "ffi": [
+          "Engine.thematic_sizes"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MagnitudeControls",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.remove_binding",
+      "version": 1,
+      "domain": "style",
+      "kind": "action",
+      "summary": "Remove the classification binding and keep the generated rules for direct editing.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Revision from style.thematic.get."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#439",
+      "tests": [
+        "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "thematic_native_review_is_single_use_and_cancellable",
+        "thematic_cli_replays_an_editorial_review_across_package_opens"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_detach"
+        ],
+        "ffi": [
+          "Engine.thematic_detach"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicInspector",
+          "MapDocument.showThematicInspector"
         ]
       }
     },

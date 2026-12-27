@@ -109,6 +109,9 @@ public struct PhaseRanking: Sendable {
         }
         add(rows.map(\.id).filter { request.requestedOperationIDs.contains($0) })
         add(citedRows(in: text).map(\.id))
+        if Self.needsLabelPlacement(words) {
+            add(["label.preview.render", "label.placed.list", "label.override.list"])
+        }
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
         // Keep the setter beside the layer read when a request explicitly locks a layer.
         // Other operations can mention locked layers in their capability descriptions.
@@ -179,6 +182,11 @@ public struct PhaseRanking: Sendable {
         return Array(tools.prefix(max(0, limit)))
     }
 
+    private static func needsLabelPlacement(_ words: Set<String>) -> Bool {
+        !words.isDisjoint(with: ["label", "labels"]) &&
+            !words.isDisjoint(with: ["unplaced", "clipped", "missing", "suppressed", "diagnostics", "placement"])
+    }
+
     /// The read-only rows that show the current value a hinted or cited step row
     /// would change, in a stable order. Routing only; the engine still refuses any
     /// direct mutation on the proposal route.
@@ -186,11 +194,17 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if needsLabelPlacement(words) {
+            add("label.preview.render")
+            add("label.placed.list")
+            add("label.override.list")
+        }
         if !words.isDisjoint(with: ["layout", "artwork", "page", "title", "treatments", "variants"]) {
             add("art.tree.list"); add("page.tree.list"); add("art.text.get")
         }
         for id in hinted {
             switch id {
+            case "style.thematic.apply", "style.thematic.remove_binding": add("style.thematic.get")
             case "style.simple.set": add("style.simple.get")
             case "label.simple.set", "label.simple.get": add("label.simple.get")
             case "layer.style.set", "layer.style.set_patch": add("layer.style.get")

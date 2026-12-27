@@ -101,3 +101,47 @@ impl Engine {
         })
     }
 }
+
+/// A one-shot, read-only inspection on its own connection. The UI can stop
+/// the worker independently of the document's session lock.
+#[derive(uniffi::Object)]
+pub struct GeometryCheckJob {
+    cancel: Arc<AtomicBool>,
+    capture: Mutex<Option<carto_session::derived::GeometryCapture>>,
+}
+
+#[uniffi::export]
+impl GeometryCheckJob {
+    pub fn run(&self) -> Result<String, EngineError> {
+        let work = self
+            .capture
+            .lock()
+            .map_err(failed)?
+            .take()
+            .ok_or_else(|| failed("Geometry check cancelled or already started"))?;
+        serde_json::to_string(&work.run()?).map_err(failed)
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+        if let Ok(mut work) = self.capture.lock() {
+            work.take();
+        }
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    pub fn prepare_geometry_check(
+        &self,
+        request_json: String,
+    ) -> Result<Arc<GeometryCheckJob>, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        let cancel = Arc::default();
+        let capture = self.with(|s| s.capture_geometry(request, Arc::clone(&cancel)))?;
+        Ok(Arc::new(GeometryCheckJob {
+            cancel,
+            capture: Mutex::new(Some(capture)),
+        }))
+    }
+}

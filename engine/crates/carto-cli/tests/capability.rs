@@ -668,3 +668,117 @@ fn measurement_record_uses_the_shared_ellipsoid_and_keeps_the_project_unchanged(
     assert_eq!(record["recipe"]["source"]["type"], "wkt");
     assert_eq!(std::fs::read(file).unwrap(), original);
 }
+
+#[test]
+fn thematic_cli_replays_an_editorial_review_across_package_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Editorial.bcarto");
+    let package = path.to_str().unwrap();
+    let source = dir.path().join("rates.geojson");
+    let rows = [
+        (Some(0), 10),
+        (Some(2), 10),
+        (Some(4), 10),
+        (None, 10),
+        (Some(3), 0),
+    ];
+    let features: Vec<_> = rows
+        .into_iter()
+        .map(|(n, d)| {
+            serde_json::json!({
+                "type":"Feature","properties":{"numerator":n,"denominator":d},
+                "geometry":{"type":"Point","coordinates":[0,1]}
+            })
+        })
+        .collect();
+    std::fs::write(
+        &source,
+        serde_json::json!({"type":"FeatureCollection","features":features}).to_string(),
+    )
+    .unwrap();
+    let mut s = carto_session::Session::new("Editorial");
+    let id = s.import_vector(&source, None).unwrap().id;
+    s.save_package(&path).unwrap();
+    drop(s);
+    let args = serde_json::json!({"layer_id":id,"spec":{
+        "value_sql":"numerator","denominator_sql":"denominator","method":"manual","classes":3,
+        "breaks":[0.2,0.4],"units":"rate","low":"#afeeee","high":"#234567","null_color":"#999999","invalid_color":"#cccccc"
+    }});
+    let before = std::fs::read(path.join("project.json")).unwrap();
+    let report = &lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "style.thematic.preview",
+            "--args",
+            "-",
+        ],
+        Some(&args.to_string()),
+    )))[0]["result"];
+    assert_eq!(report["summary"]["counts"], serde_json::json!([1, 1, 1]));
+    assert_eq!(report["summary"]["nulls"], 1);
+    assert_eq!(report["summary"]["zero_denominators"], 1);
+    assert_eq!(std::fs::read(path.join("project.json")).unwrap(), before);
+    let args = serde_json::json!({"layer_id":id,"review":report["review"]});
+    ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "style.thematic.apply",
+            "--args",
+            "-",
+        ],
+        Some(&args.to_string()),
+    ));
+    let reopened = carto_session::Session::open_package(&path).unwrap();
+    let binding = reopened.thematic_inspect(&id).unwrap().binding.unwrap();
+    assert_eq!(
+        serde_json::to_value(&binding.classes).unwrap(),
+        report["classes"]
+    );
+    assert_eq!(
+        serde_json::to_value(&binding.summary).unwrap(),
+        report["summary"]
+    );
+}
+
+#[test]
+fn magnitude_cli_checks_physical_size_without_writing_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("People.bcarto");
+    let source = dir.path().join("values.geojson");
+    std::fs::write(&source,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":4},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#).unwrap();
+    let mut s = carto_session::Session::new("People");
+    let id = s.import_vector(&source, None).unwrap().id;
+    let spec = serde_json::from_value(serde_json::json!({
+        "value_sql":"n","method":"quantile","classes":1,"units":"people",
+        "low":"#abc","high":"#456","null_color":"#999","invalid_color":"#ccc",
+        "size":{"reference_value":4,"reference_pt":6,"minimum_pt":1,"maximum_pt":12,"decimals":0}
+    }))
+    .unwrap();
+    let preview = s.thematic_preview(&id, spec).unwrap();
+    s.thematic_apply(&id, preview.review).unwrap();
+    s.save_package(&path).unwrap();
+    drop(s);
+    let before = std::fs::read(path.join("project.json")).unwrap();
+    let args = serde_json::json!({"layer_id":id,"probe":{"values":[0,1,4,null]}});
+    let out = carto(
+        &[
+            "capability",
+            "invoke",
+            path.to_str().unwrap(),
+            "style.thematic.query_sizes",
+            "--args",
+            "-",
+        ],
+        Some(&args.to_string()),
+    );
+    let result = &lines(ok(&out))[0]["result"]["entries"];
+    assert_eq!(result[0]["status"], "omitted");
+    assert_eq!(result[1]["diameter_pt"], 6.0);
+    assert_eq!(result[2]["diameter_pt"], 12.0);
+    assert_eq!(result[3]["status"], "omitted");
+    assert_eq!(std::fs::read(path.join("project.json")).unwrap(), before);
+}
