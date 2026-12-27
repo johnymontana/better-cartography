@@ -87,6 +87,7 @@ mod feature_override;
 mod feature_override_conflict;
 mod fonts;
 mod host;
+mod intake;
 mod label;
 mod layer;
 mod layer_source;
@@ -581,6 +582,7 @@ pub fn manifest() -> &'static [Capability] {
             context::ROWS,
             data::ROWS,
             derived::ROWS,
+            intake::ROWS,
             document::ROWS,
             eval::ROWS,
             export::ROWS,
@@ -1045,9 +1047,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 19] {
+pub fn files() -> [(&'static str, String); 20] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "intake.schema.json",
+            carto_data::local::schema_file_contents(),
+        ),
         (
             "derived.schema.json",
             crate::derived::schema_file_contents(),

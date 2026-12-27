@@ -121,14 +121,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/vector_import.rs",
-          "engine/crates/carto-data/src/import_diagnostics.rs"
+          "engine/crates/carto-session/src/vector_import/local.rs",
+          "engine/crates/carto-data/src/local.rs",
+          "app/Sources/Document/LocalIntake.swift",
+          "docs/local-intake.md",
+          "testdata/intake/README.md"
         ],
-        "outstanding": "Native inspection of each required format in the variant table with saved source mapping and independent decode."
+        "outstanding": "Repeat the compatibility matrix on an independent packaged installation. Specialist formats and refresh have separate owners."
       }
     },
     {
