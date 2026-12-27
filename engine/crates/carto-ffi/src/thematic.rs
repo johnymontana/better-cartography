@@ -50,6 +50,33 @@ impl ThematicOperation {
 
 #[uniffi::export]
 impl Engine {
+    pub fn thematic_catalog(&self, layer_id: String) -> Result<String, EngineError> {
+        self.with(|s| Ok(serde_json::to_string(&s.thematic_catalog(&layer_id)?)?))
+    }
+
+    pub fn thematic_preset(&self, layer_id: String) -> Result<String, EngineError> {
+        self.with(|s| {
+            Ok(serde_json::to_string_pretty(
+                &s.thematic_preset(&layer_id)?,
+            )?)
+        })
+    }
+
+    pub fn thematic_rebind(
+        &self,
+        layer_id: String,
+        spec_json: String,
+        request_json: String,
+    ) -> Result<String, EngineError> {
+        let spec = serde_json::from_str(&spec_json).map_err(failed)?;
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        self.with(|s| {
+            Ok(serde_json::to_string(
+                &s.thematic_rebind(&layer_id, spec, request)?,
+            )?)
+        })
+    }
+
     pub fn thematic_inspect(&self, layer_id: String) -> Result<String, EngineError> {
         self.with(|s| Ok(serde_json::to_string(&s.thematic_inspect(&layer_id)?)?))
     }

@@ -1,0 +1,8 @@
+{
+  "type": "FeatureCollection",
+  "crs": {"type":"name","properties":{"name":"EPSG:3857"}},
+  "features": [
+    {"type":"Feature","properties":{"area_id":"A","value":12},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+    {"type":"Feature","properties":{"area_id":"B","value":null},"geometry":{"type":"Polygon","coordinates":[[[5,0],[15,0],[15,10],[5,10],[5,0]]]}}
+  ]
+}

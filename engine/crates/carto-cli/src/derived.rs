@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use carto_session::{
     Session,
-    derived::{DerivedReport, DerivedRequest, GeometryCheckRequest},
+    derived::{DerivedReport, DerivedRequest, GeometryCheckRequest, SpatialProcess},
 };
 use clap::{Args, Subcommand};
 
@@ -32,6 +32,12 @@ pub(crate) struct Recipe {
     /// Run MakeValid Linework on invalid 2D polygons and lines in the selection.
     #[arg(long, conflicts_with = "rerun")]
     repair: bool,
+    /// Projected spatial operation JSON (SpatialProcess in derived.schema.json).
+    #[arg(long,conflicts_with_all=["repair","rerun"])]
+    process: Option<PathBuf>,
+    /// SampleOptions JSON for a local GeoTIFF band at point coordinates.
+    #[arg(long,conflicts_with_all=["repair","process","rerun"])]
+    sample: Option<PathBuf>,
     /// Name of the layer to create.
     #[arg(long, required_unless_present = "rerun", conflicts_with = "rerun")]
     name: Option<String>,
@@ -51,6 +57,31 @@ impl Recipe {
                 .map(|status| status.request)
                 .context("That layer has no saved extract recipe");
         }
+        let process = if let Some(path) = self.process {
+            ensure!(path.is_file(), "Expected a regular process JSON file");
+            let mut data = vec![];
+            std::fs::File::open(path)?
+                .take(65537)
+                .read_to_end(&mut data)?;
+            ensure!(data.len() <= 65536, "Spatial recipe exceeds 64 KiB");
+            Some(
+                serde_json::from_slice::<SpatialProcess>(&data)
+                    .context("Expected a SpatialProcess JSON object")?,
+            )
+        } else {
+            None
+        };
+        let sample = if let Some(path) = self.sample {
+            ensure!(path.is_file(), "Expected a regular sampling JSON file");
+            let mut data = vec![];
+            std::fs::File::open(path)?
+                .take(65537)
+                .read_to_end(&mut data)?;
+            ensure!(data.len() <= 65536, "Sampling recipe exceeds 64 KiB");
+            Some(serde_json::from_slice(&data).context("Expected a SampleOptions JSON object")?)
+        } else {
+            None
+        };
         Ok(DerivedRequest {
             source: resolve_layer(s, &self.source.context("missing source")?)?.parse()?,
             key_column: self.key_column.context("missing key column")?,
@@ -58,12 +89,24 @@ impl Recipe {
             name: self.name.context("missing output name")?,
             replace: None,
             repair: self.repair,
+            sample,
+            process,
         })
     }
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Action {
+    /// Suggest a projected CRS covering the full extent of a layer.
+    Projection {
+        package: PathBuf,
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        key_column: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Check individual geometries and optionally shared polygon edges.
     Check {
         package: PathBuf,
@@ -120,12 +163,12 @@ fn read_report(path: &Path) -> Result<DerivedReport> {
     serde_json::from_slice(&data).context("Expected the JSON output of derived preview")
 }
 
-fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> {
+pub(crate) fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> {
     let token = Arc::new(AtomicBool::new(interrupt::interrupted()));
     let cancel = token.clone();
     let (done, rx) = mpsc::channel::<()>();
     let watcher = std::thread::Builder::new()
-        .name("extract-stop".into())
+        .name("preparation-stop".into())
         .spawn(move || {
             while !interrupt::interrupted() {
                 if !matches!(
@@ -141,14 +184,29 @@ fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> 
     drop(done);
     watcher
         .join()
-        .map_err(|_| anyhow::anyhow!("Extract cancellation worker failed"))?;
-    ensure!(!interrupt::interrupted(), "Extract cancelled");
+        .map_err(|_| anyhow::anyhow!("Preparation cancellation worker failed"))?;
+    ensure!(!interrupt::interrupted(), "Preparation cancelled");
     result
 }
 
 pub(crate) fn run(action: Action, events: bool) -> Result<()> {
     let _signals = interrupt::SignalGuard::install()?;
     match action {
+        Action::Projection {
+            package,
+            source,
+            key_column,
+            json,
+        } => {
+            let session = open_cli_session(&package)?;
+            let suggestion = session
+                .suggest_spatial_crs(resolve_layer(&session, &source)?.parse()?, &key_column)?;
+            if json {
+                println!("{}", serde_json::to_string(&suggestion)?);
+            } else {
+                println!("{} — {}", suggestion.target_crs, suggestion.reason);
+            }
+        }
         Action::Check {
             package,
             source,
@@ -242,6 +300,72 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
                     "{} labels and {} overrides affected",
                     report.affected_labels, report.affected_overrides
                 );
+                if let Some(review) = report.sample {
+                    println!(
+                        "{} of {} points valid. Output fields {}",
+                        review.valid,
+                        review.rows.len(),
+                        review.recipe.fields.join(", ")
+                    );
+                    for row in review.rows {
+                        println!(
+                            "{:?}  {}",
+                            row.key,
+                            row.value.map_or_else(
+                                || row.reason.map_or("unknown", |v| v.code()).to_owned(),
+                                |v| v.to_string()
+                            )
+                        );
+                    }
+                }
+                if let Some(review) = report.process {
+                    println!(
+                        "Processing in {} — {} primary rows, {} secondary rows, {} empty results omitted",
+                        report.crs, review.left_rows, review.right_rows, review.empty_omitted
+                    );
+                    if let Some(matches) = review.location {
+                        println!(
+                            "{} pairs, {} matched primary rows, {} with multiple matches, {} unmatched, {} unused secondary rows",
+                            matches.pairs,
+                            matches.matched,
+                            matches.multiple,
+                            matches.unmatched,
+                            matches.unused_secondary
+                        );
+                        println!(
+                            "Selected source keys {}",
+                            serde_json::to_string(&matches.selected_keys)?
+                        );
+                        for field in matches.nulls {
+                            println!("{} — {} null values excluded", field.field, field.excluded);
+                        }
+                    }
+                    if let Some(distance) = review.distance {
+                        println!(
+                            "Source revision {} — {:?} in {:?}",
+                            report.revision, distance.method, distance.unit
+                        );
+                        if let Some(p) = distance.projection {
+                            println!("{}", p.reason);
+                        }
+                        if let Some(error) = distance.max_chord_error {
+                            println!(
+                                "Maximum chord error {error}, collapsed keys {:?}",
+                                distance.collapsed_keys
+                            );
+                        }
+                        println!(
+                            "{} unmatched rows, {} rows with nearest ties",
+                            distance.unmatched, distance.tied
+                        );
+                        for item in distance.samples {
+                            println!("{}", serde_json::to_string(&item)?);
+                        }
+                    }
+                    for field in review.fields {
+                        println!("{}  {}", field.name, field.data_type);
+                    }
+                }
                 if let Some(review) = report.repair {
                     println!(
                         "{} — {} repairs, {} with collapsed pieces, {} empty or missing",
@@ -300,6 +424,37 @@ mod tests {
     #[test]
     fn rerun_and_new_extract_are_mutually_exclusive() {
         for (args, valid) in [
+            (
+                vec![
+                    "preview",
+                    "p",
+                    "--source",
+                    "a",
+                    "--key-column",
+                    "id",
+                    "--name",
+                    "result",
+                    "--process",
+                    "op.json",
+                ],
+                true,
+            ),
+            (
+                vec![
+                    "preview",
+                    "p",
+                    "--source",
+                    "a",
+                    "--key-column",
+                    "id",
+                    "--name",
+                    "result",
+                    "--process",
+                    "op.json",
+                    "--repair",
+                ],
+                false,
+            ),
             (
                 vec![
                     "check",

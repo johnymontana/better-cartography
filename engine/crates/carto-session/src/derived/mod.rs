@@ -1,10 +1,15 @@
 //! Finite, materialized vector results. Capture is cheap and can be moved to
 //! a worker. A preview owns a private database transaction, never a public
 //! layer. All clients publish through the same history and cancellation gates.
+pub mod editable;
 mod geometry;
+#[cfg(test)]
+mod sample_tests;
 pub use geometry::GeometryCapture;
 mod publication;
 mod receipt;
+#[cfg(test)]
+mod spatial_tests;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -26,7 +31,10 @@ use carto_core::{Layer, LayerId, LayerKind, Project, VectorSource};
 use carto_data::Database;
 use carto_data::derived_vector::{
     PreparedDerivedVector,
-    extract::{ExtractComparison, ExtractInput},
+    extract::{
+        ExtractComparison, ExtractInput, VectorTask,
+        process::{ProcessSources, validate_crs},
+    },
 };
 use carto_terrain::TerrainReadControl;
 use uuid::Uuid;
@@ -70,7 +78,11 @@ fn source_layer(project: &Project, id: LayerId) -> Result<&Layer, SessionError> 
     let source = project
         .layer(id)
         .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
-    if source.derived_result.is_some() {
+    if source
+        .derived_result
+        .as_ref()
+        .is_some_and(|d| !matches!(d.recipe, DerivedRecipe::MakeValidV1 { .. }))
+    {
         return Err(invalid(
             "Choose an imported source. Chaining derived results is unsupported",
         ));
@@ -96,6 +108,8 @@ impl DerivedRequest {
             key_column: key_column.to_owned(),
             keys: keys.map(<[String]>::to_vec),
             repair: matches!(descriptor.recipe, DerivedRecipe::MakeValidV1 { .. }),
+            process: descriptor.recipe.process().cloned(),
+            sample: descriptor.recipe.sample().map(|s| s.options.clone()),
             name: layer.name.clone(),
             replace: Some(layer.id),
         }
@@ -123,7 +137,30 @@ impl DerivedRequest {
                 return Err(invalid("The selection contains duplicate feature keys"));
             }
         }
-        source_layer(project, self.source)?;
+        let primary = source_layer(project, self.source)?;
+        if let Some(options) = &self.sample {
+            options.validate().map_err(invalid)?;
+            if self.repair || self.process.is_some() || options.raster == self.source {
+                return Err(invalid(
+                    "Choose a point layer and a separate raster. Review geometry edits and spatial operations separately.",
+                ));
+            }
+        }
+        if let Some(process) = &self.process {
+            if self.repair {
+                return Err(invalid(
+                    "Review repairs separately before spatial processing",
+                ));
+            }
+            process.validate(self.source).map_err(invalid)?;
+            if let Some(other) = process.operation.other() {
+                source_layer(project, other.layer)?;
+            }
+        } else if primary.derived_result.is_some() {
+            return Err(invalid(
+                "Choose an imported source or a projected operation",
+            ));
+        }
         if let Some(id) = self.replace {
             let layer = project
                 .layer(id)
@@ -133,6 +170,11 @@ impl DerivedRequest {
                 .as_ref()
                 .ok_or_else(|| invalid("Only a saved extract can be rerun"))?;
             descriptor.validate_for(layer).map_err(invalid)?;
+            if matches!(descriptor.recipe, DerivedRecipe::EditableV1 { .. }) {
+                return Err(invalid(
+                    "Editable forks are changed only by reviewed geographic edits.",
+                ));
+            }
             if *self != Self::saved(layer, descriptor) {
                 return Err(invalid(
                     "Rerun the saved recipe unchanged or create a separate result",
@@ -153,11 +195,13 @@ pub struct DerivedCapture {
     incarnation: String,
     job: JobHandle,
     worker_cancel: Arc<OnceLock<Arc<AtomicBool>>>,
+    raster: Option<crate::raster_prepare::Input>,
     control: CommitControl,
 }
 
 pub struct PreparedDerived {
     generation: PreparedDerivedVector<ExtractComparison>,
+    raster_stamp: Option<std::fs::Metadata>,
     report: DerivedReport,
     layer: Layer,
     data_revision: u64,
@@ -181,6 +225,7 @@ impl DerivedCapture {
             incarnation,
             job,
             worker_cancel,
+            raster,
             control,
         } = self;
         let _ = worker_cancel.set(Arc::clone(&cancel));
@@ -188,32 +233,94 @@ impl DerivedCapture {
             job.start_unless_cancelled(&|| cancel.load(Ordering::Acquire))?;
             control.check()?;
             check_cancel(&cancel)?;
-            job.progress("Inspecting source keys", 0, Some(2));
+            job.progress("Inspecting source keys", 0, Some(3));
             let input =
                 extract_input(source_layer(&project, request.source)?, &request.key_column)?;
             let previous = request
                 .replace
                 .and_then(|id| project.layer(id))
-                .map(|layer| extract_input(layer, &request.key_column))
+                .map(|layer| {
+                    extract_input(
+                        layer,
+                        if request.process.is_some() {
+                            carto_core::derived::process::RESULT_KEY
+                        } else {
+                            &request.key_column
+                        },
+                    )
+                })
                 .transpose()?;
             let read =
                 TerrainReadControl::with_cancellation(MAX_DERIVED_BYTES, Arc::clone(&cancel))?;
             let table = format!("{GENERATION_PREFIX}{}", Uuid::new_v4().simple());
+            let mut raster_stamp = None;
+            let task = if let Some(options) = &request.sample {
+                job.progress("Reading the selected raster band", 1, Some(3));
+                let LayerKind::Vector {
+                    source: VectorSource::Table { crs, .. },
+                    ..
+                } = &source_layer(&project, request.source)?.kind
+                else {
+                    return Err(invalid("A point layer is required"));
+                };
+                let raster = raster
+                    .as_ref()
+                    .ok_or_else(|| invalid("Missing raster source"))?;
+                let (raster_sha256, state) = raster.identify(&cancel)?;
+                raster_stamp = Some(state);
+                VectorTask::Sample(
+                    carto_data::derived_vector::extract::sampling::SampleSources {
+                        options,
+                        path: &raster.path,
+                        point_crs: crs.clone(),
+                        raster_sha256,
+                    },
+                )
+            } else if let Some(spec) = &request.process {
+                let primary_crs = source_crs(source_layer(&project, request.source)?)?;
+                let other = if let Some(other) = spec.operation.other() {
+                    let layer = source_layer(&project, other.layer)?;
+                    Some((extract_input(layer, &other.key_column)?, source_crs(layer)?))
+                } else {
+                    None
+                };
+                job.progress("Computing projected features", 1, Some(3));
+                VectorTask::Process(ProcessSources {
+                    spec,
+                    primary_crs,
+                    other,
+                })
+            } else if request.repair {
+                VectorTask::Repair
+            } else {
+                VectorTask::Extract
+            };
             let generation = input.prepare(
                 db,
                 table,
                 request.keys.as_deref(),
                 previous.as_ref(),
-                request.repair,
+                task,
                 &read,
             )?;
             check_cancel(&cancel)?;
-            job.progress("Comparing result generations", 1, Some(2));
+            if let (Some(raster), Some(before)) = (&raster, &raster_stamp)
+                && !crate::terrain_assets::same_file_state(
+                    before,
+                    &crate::raster_prepare::stamp(&raster.path)?,
+                )
+            {
+                return Err(invalid(
+                    "The raster changed while sampling. Prepare a fresh preview.",
+                ));
+            }
+            job.progress("Comparing result generations", 2, Some(3));
             let (report, layer) = receipt::review(project, request, &generation)?;
             check_cancel(&cancel)?;
-            job.progress("Ready for review", 2, Some(2));
+            job.progress("Ready for review", 3, Some(3));
             Ok(PreparedDerived {
                 generation,
+                raster_stamp,
                 report,
                 layer,
                 data_revision,
@@ -232,7 +339,9 @@ impl DerivedCapture {
 fn results(project: &Project) -> Vec<(&Layer, &DerivedDescriptor)> {
     fn visit<'a>(layers: &'a [Layer], out: &mut Vec<(&'a Layer, &'a DerivedDescriptor)>) {
         for layer in layers {
-            if let Some(descriptor) = &layer.derived_result {
+            if let Some(descriptor) = &layer.derived_result
+                && !matches!(descriptor.recipe, DerivedRecipe::EditableV1 { .. })
+            {
                 out.push((layer, descriptor));
             }
             if let Some(children) = layer.children() {
@@ -246,6 +355,24 @@ fn results(project: &Project) -> Vec<(&Layer, &DerivedDescriptor)> {
 }
 
 impl Session {
+    /// Suggest a local CRS for the full source extent.
+    pub fn suggest_spatial_crs(
+        &self,
+        id: LayerId,
+        key_column: &str,
+    ) -> Result<SpatialProjection, SessionError> {
+        validate_key(key_column, false).map_err(invalid)?;
+        let layer = source_layer(&self.project, id)?;
+        let input = extract_input(layer, key_column)?;
+        Ok(
+            carto_data::derived_vector::extract::process::distance::suggest(
+                self.database().ok_or(SessionError::NoDatabase)?,
+                &input,
+                &source_crs(layer)?,
+            )?,
+        )
+    }
+
     /// Check schema and cardinality without materializing a feature or index.
     pub fn derived_estimate(
         &self,
@@ -255,7 +382,7 @@ impl Session {
         let layer = source_layer(&self.project, request.source)?;
         let plan = extract_input(layer, &request.key_column)?
             .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
-        let maximum_rows = request
+        let mut maximum_rows = request
             .keys
             .as_ref()
             .map_or(plan.rows, |keys| plan.rows.min(keys.len() as u64));
@@ -263,11 +390,62 @@ impl Session {
         {
             return Err(invalid("Select at most 4,096 features for a repair"));
         }
+        if let Some(options) = &request.sample {
+            if maximum_rows == 0
+                || maximum_rows > carto_core::raster_sampling::MAX_SAMPLE_ROWS as u64
+            {
+                return Err(invalid("Choose 1 to 4096 point features"));
+            }
+            if plan.columns.len() + 3 > carto_core::derived::MAX_DERIVED_COLUMNS {
+                return Err(invalid("Reserve three fields within the 128-column limit"));
+            }
+            options.fields(&plan.columns).map_err(invalid)?;
+            let raster = self.raster_input(options.raster)?;
+            if raster
+                .bands
+                .get(options.band as usize - 1)
+                .is_none_or(|b| b.alpha)
+            {
+                return Err(invalid("Choose an existing non-alpha band"));
+            }
+        }
+        let mut crs = source_crs(layer)?;
+        if let Some(spec) = &request.process {
+            validate_crs(spec)?;
+            if matches!(
+                spec.operation,
+                SpatialOperation::Buffer { .. }
+                    | SpatialOperation::Measure { .. }
+                    | SpatialOperation::NearestJoin { .. }
+                    | SpatialOperation::Nearest { .. }
+            ) && maximum_rows > 256
+            {
+                return Err(invalid(
+                    "Select at most 256 primary features for measurement or buffering",
+                ));
+            }
+            crs = spec.crs().to_auth_string();
+            if let Some(other) = spec.operation.other() {
+                let layer = source_layer(&self.project, other.layer)?;
+                let right = extract_input(layer, &other.key_column)?
+                    .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
+                maximum_rows = match spec.operation {
+                    SpatialOperation::ByLocation {
+                        output: LocationOutput::OneToMany { .. },
+                        ..
+                    } => maximum_rows.saturating_mul(right.rows.max(1)),
+                    SpatialOperation::Intersect { .. } => maximum_rows.saturating_mul(right.rows),
+                    SpatialOperation::Merge { .. } => maximum_rows + right.rows,
+                    _ => maximum_rows,
+                };
+            }
+            maximum_rows = maximum_rows.min(4096);
+        }
         Ok(DerivedEstimate {
             source_rows: plan.rows,
             maximum_rows,
             max_output_bytes: MAX_DERIVED_BYTES,
-            crs: source_crs(layer)?,
+            crs,
             columns: plan.candidates,
         })
     }
@@ -278,6 +456,17 @@ impl Session {
     ) -> Result<DerivedCapture, SessionError> {
         request.validate(&self.project)?;
         self.check_unlocked(request.source)?;
+        let raster = request
+            .sample
+            .as_ref()
+            .map(|options| {
+                self.check_unlocked(options.raster)?;
+                self.preparation_input(options.raster)
+            })
+            .transpose()?;
+        if let Some(other) = request.process.as_ref().and_then(|p| p.operation.other()) {
+            self.check_unlocked(other.layer)?;
+        }
         if let Some(id) = request.replace {
             self.check_unlocked(id)?;
         }
@@ -290,7 +479,11 @@ impl Session {
         let stop = control.clone();
         let token = Arc::clone(&worker_cancel);
         let spec = JobSpec::import("data.derived.preview", JobRequest::default())
-            .labelled(if request.repair {
+            .labelled(if request.sample.is_some() {
+                "Preview point samples"
+            } else if request.process.is_some() {
+                "Prepare spatial result"
+            } else if request.repair {
                 "Preview geometry repair"
             } else {
                 "Prepare vector extract"
@@ -314,6 +507,7 @@ impl Session {
             incarnation: self.agent_document_control().incarnation_id().to_string(),
             job,
             worker_cancel,
+            raster,
             control,
         })
     }
@@ -390,28 +584,62 @@ impl Session {
     pub fn derived_list(&self) -> Result<Vec<DerivedStatus>, SessionError> {
         let read = TerrainReadControl::with_cancellation(MAX_DERIVED_BYTES, Arc::default())?;
         let mut inspected = std::collections::BTreeMap::new();
+        let mut rasters = std::collections::BTreeMap::new();
         let mut statuses = vec![];
         for (layer, descriptor) in results(&self.project) {
             let request = DerivedRequest::saved(layer, descriptor);
             let mut warnings = descriptor.warnings.clone();
-            let current = inspected
-                .entry((request.source.to_string(), request.key_column.clone()))
-                .or_insert_with(|| {
-                    let source = source_layer(&self.project, request.source)?;
-                    let input = extract_input(source, &request.key_column)?;
-                    let snapshot =
-                        input.snapshot(self.database().ok_or(SessionError::NoDatabase)?, &read)?;
-                    receipt::source_snapshot(source, &snapshot)
-                });
-            let stale = match current {
-                Ok(snapshot) => *snapshot != descriptor.source_snapshot,
-                Err(error) => {
-                    warnings.push(format!("Cannot verify the source. {error}"));
-                    true
+            let mut changed = |id: LayerId, key: &str, expected: &str| {
+                let current = inspected
+                    .entry((id.to_string(), key.to_owned()))
+                    .or_insert_with(|| {
+                        let source = source_layer(&self.project, id)?;
+                        let input = extract_input(source, key)?;
+                        let snapshot = input
+                            .snapshot(self.database().ok_or(SessionError::NoDatabase)?, &read)?;
+                        receipt::source_snapshot(source, &snapshot)
+                    });
+                match current {
+                    Ok(snapshot) => snapshot != expected,
+                    Err(e) => {
+                        warnings.push(format!("Cannot verify source {id}. {e}"));
+                        true
+                    }
                 }
             };
+            let mut stale = changed(
+                request.source,
+                &request.key_column,
+                &descriptor.source_snapshot,
+            );
+            if let DerivedRecipe::ProcessV1 {
+                process,
+                other_snapshot: Some(digest),
+                ..
+            } = &descriptor.recipe
+                && let Some(other) = process.operation.other()
+            {
+                stale |= changed(other.layer, &other.key_column, digest);
+            }
+            if let Some(sample) = descriptor.recipe.sample() {
+                let id = sample.options.raster;
+                let current = rasters.entry(id).or_insert_with(|| {
+                    let input = self.preparation_input(id)?;
+                    let facts = carto_data::raster_preparation::inspect(&input.path)?;
+                    let (hash, _) = input.identify(read.cancellation_token())?;
+                    Ok::<_, SessionError>((facts, hash))
+                });
+                stale |= match current {
+                    Ok((facts, hash)) => *facts != sample.input || *hash != sample.raster_sha256,
+                    Err(error) => {
+                        warnings.push(format!("Cannot verify raster. {error}"));
+                        true
+                    }
+                };
+            }
             statuses.push(DerivedStatus {
                 layer: layer.id,
+                sample:descriptor.recipe.sample().cloned(),
                 request,
                 stale,
                 rows: descriptor.rows,
