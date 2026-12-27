@@ -15,6 +15,12 @@ struct ScaleRepresentationSettings: Codable, Equatable, Sendable {
     var protectedKeys: [String] = []
     var enabled = true
 
+    // Canonically equivalent keys can protect different source features.
+    func matchesReview(_ other: Self) -> Bool {
+        self == other && keyColumn.utf8.elementsEqual(other.keyColumn.utf8) &&
+            protectedKeys.elementsEqual(other.protectedKeys) { $0.utf8.elementsEqual($1.utf8) }
+    }
+
     func payload(revision: UInt64) throws -> String {
         struct Request: Encodable {
             let expectedRevision: UInt64
@@ -61,7 +67,7 @@ final class ScaleRepresentationModel {
     private(set) var fields: [String] = []
     private(set) var info: ScaleRepresentationInspection?
     private(set) var review: ScaleRepresentationPreview?
-    var settings = ScaleRepresentationSettings() { didSet { if oldValue != settings { discard() } } }
+    var settings = ScaleRepresentationSettings() { didSet { if !oldValue.matchesReview(settings) { discard() } } }
     var message: String?
     var layerName: String { document.state.layers.first { $0.id == layerID }?.name ?? "Select a polygon layer" }
 
