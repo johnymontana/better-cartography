@@ -90,10 +90,18 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "sheet_review_through_registry",
             "refresh_preserves_mapping_and_guards_edits",
+            "staged_sheet_join_rejects_cancel_and_stale_publication",
         ],
         bindings: Bindings {
-            session: &["Session.apply_sheet_join"],
-            ffi: &["Engine.apply_sheet_join_native"],
+            session: &[
+                "Session.apply_sheet_join",
+                "Session.capture_sheet_join",
+                "Session.publish_sheet_join",
+            ],
+            ffi: &[
+                "Engine.prepare_sheet_join",
+                "Engine.apply_sheet_join_native",
+            ],
             cli: &["capability invoke"],
             native: &["LocalIntakeModel.applyJoin"],
         },

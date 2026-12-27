@@ -14,10 +14,14 @@ struct LocalIntakeTests {
         try Data("header\nid;label\n001;Alpha\n002;Bravo\n".utf8).write(to: file)
         let doc = MapDocument()
         defer { doc.close() }
-        let id = try doc.engine.importVector(path: layer.path, name: "Sites").id
-        doc.state.selectedLayerIDs = [id]
         let undo = try #require(doc.undoManager)
         undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        doc.importFile(at: layer)
+        undo.endUndoGrouping()
+        let id = try #require(doc.engine.listLayers().first?.id)
+        doc.state.selectedLayerIDs = [id]
+        undo.removeAllActions()
         let model = LocalIntakeModel(document: doc, path: file)
         model.table.header = "2"
         model.table.delimiter = ";"
@@ -34,13 +38,28 @@ struct LocalIntakeTests {
         #expect(review.diagnostics.unmatchedSheet == 1)
         #expect(review.targets == ["sheet_label"])
         #expect(!undo.canUndo)
+        let revision = doc.engine.revision()
+        let pending = try #require(model.applyJoin())
+        #expect(model.request.isLoading)
+        model.request.cancel()
+        await pending.value
+        #expect(!undo.canUndo)
+        #expect(doc.engine.revision() == revision)
+        let unchanged = try doc.engine.describeLayer(layerId: id)
+        #expect(!unchanged.columns.contains { $0.name == "sheet_label" })
         undo.beginUndoGrouping()
-        model.applyJoin()
+        await model.applyJoin()?.value
         undo.endUndoGrouping()
         #expect(model.message == nil)
         #expect(undo.undoActionName == "Join Spreadsheet")
         undo.undo()
         undo.redo()
+        let afterRedo = doc.engine.revision()
+        let stale = try #require(model.applyJoin())
+        await stale.value
+        #expect(model.message != nil)
+        #expect(doc.engine.revision() == afterRedo)
+        #expect(undo.undoActionName == "Join Spreadsheet")
         try Data("header\nid;label\n001;Alfa\n003;Charlie\n".utf8).write(to: file)
         await model.reviewJoin(refresh: true)?.value
         let refreshed = try #require(model.joinResult?.review)
