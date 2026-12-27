@@ -21859,6 +21859,104 @@
       }
     },
     {
+      "id": "style.thematic.get_preset",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Inspect an applied classification as a reusable style preset with a frozen domain and template, without writing a file.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "preset.schema.json"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_preset"
+        ],
+        "ffi": [
+          "Engine.thematic_preset"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.list",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "List exact field names and quoted SQL, bundled thematic starters and curated palettes with source and actual stops.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/Catalog"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_catalog"
+        ],
+        "ffi": [
+          "Engine.thematic_catalog"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
       "id": "style.thematic.preview",
       "version": 1,
       "domain": "style",
@@ -21919,6 +22017,71 @@
         "native": [
           "ThematicInspector",
           "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.query_binding",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Bind a saved spec to selected fields with fixed thresholds or deliberate recalculation. Pass the result to style.thematic.preview.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "spec",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/ThematicSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "The thematic property of the saved preset or a starter spec."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/Rebind",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit field, optional denominator field and fixed or recalculate policy."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/ThematicSpec"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_rebind"
+        ],
+        "ffi": [
+          "Engine.thematic_rebind"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
         ]
       }
     },

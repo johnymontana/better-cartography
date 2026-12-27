@@ -312,6 +312,13 @@ impl Binding {
         Ok(EffectiveSizes { entries })
     }
 
+    fn size_sample(&self, size: &SizeSpec, i: usize) -> Option<f64> {
+        size.samples
+            .get(i)
+            .or_else(|| self.spec.fixed_domain.as_ref()?.size_samples.get(i))
+            .copied()
+    }
+
     pub fn size_report(&self, rows: &[Observation]) -> Result<Option<SizeReport>, String> {
         let Some(size) = &self.spec.size else {
             return Ok(None);
@@ -349,7 +356,7 @@ impl Binding {
             }
         }
         for (i, automatic) in samples.into_iter().enumerate() {
-            let value = size.samples.get(i).copied().or(automatic).ok_or(
+            let value = self.size_sample(size, i).or(automatic).ok_or(
                 "An empty class needs an explicit legend sample. Enter one value for each class.",
             )?;
             if index_of(&self.classes, value) != i {
@@ -414,7 +421,9 @@ impl Binding {
                 || entry
                     .value
                     .is_some_and(|v| !v.is_finite() || index_of(&self.classes, v) != i)
-                || size.samples.get(i).is_some_and(|x| entry.value != Some(*x))
+                || self
+                    .size_sample(size, i)
+                    .is_some_and(|x| entry.value != Some(x))
                 || size.example(&self.classes, &self.spec.units, i, entry.value) != *entry
             {
                 return Err("Invalid magnitude legend sample.".into());

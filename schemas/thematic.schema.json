@@ -12,6 +12,12 @@
     "inspection": {
       "$ref": "#/$defs/Inspection"
     },
+    "library": {
+      "$ref": "#/$defs/Catalog"
+    },
+    "rebind": {
+      "$ref": "#/$defs/Rebind"
+    },
     "spec": {
       "$ref": "#/$defs/ThematicSpec"
     },
@@ -29,6 +35,8 @@
     "probe",
     "effective_sizes",
     "inspection",
+    "library",
+    "rebind",
     "spec",
     "binding",
     "preview",
@@ -276,6 +284,28 @@
               "type": "null"
             }
           ]
+        },
+        "palette": {
+          "description": "The actual ramp travels with the recipe; later library revisions never recolour old maps.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorRamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixed_domain": {
+          "description": "Present only when deliberately reusing an existing domain.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixedDomain"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -411,6 +441,86 @@
       "enum": [
         "omit",
         "minimum"
+      ]
+    },
+    "ColorRamp": {
+      "description": "A named colour ramp: evenly spaced stops, at least two.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Unique ignoring case; `color_ramp` matches it ignoring case.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RampKind"
+        },
+        "source": {
+          "description": "Where the colours come from: `matplotlib`, `ColorBrewer`, or\n`Better Cartography` for the hypsometric sets.",
+          "type": "string"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Color"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source",
+        "stops"
+      ]
+    },
+    "RampKind": {
+      "description": "What a colour ramp is for.",
+      "oneOf": [
+        {
+          "description": "Low to high: one hue or a perceptual run of hues.",
+          "type": "string",
+          "const": "sequential"
+        },
+        {
+          "description": "Two hues diverging from a light midpoint.",
+          "type": "string",
+          "const": "diverging"
+        },
+        {
+          "description": "Distinct colours for categories, in no order.",
+          "type": "string",
+          "const": "qualitative"
+        }
+      ]
+    },
+    "FixedDomain": {
+      "type": "object",
+      "properties": {
+        "cuts": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "size_samples": {
+          "description": "Representative values travel with a fixed magnitude domain, including\nacross layers where a class is empty. Explicit overrides take priority.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cuts",
+        "categories"
       ]
     },
     "Density": {
@@ -1562,6 +1672,113 @@
       },
       "required": [
         "text"
+      ]
+    },
+    "Catalog": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        },
+        "starters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Starter"
+          }
+        },
+        "palettes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ColorRamp"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fields",
+        "starters",
+        "palettes"
+      ]
+    },
+    "Field": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        },
+        "sql": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type",
+        "sql"
+      ]
+    },
+    "Starter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "geometry": {
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/ThematicSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "geometry",
+        "spec"
+      ]
+    },
+    "Rebind": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Exact field names, never interpreted as expressions.",
+          "type": "string"
+        },
+        "denominator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/ReusePolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "policy"
+      ]
+    },
+    "ReusePolicy": {
+      "type": "string",
+      "enum": [
+        "fixed",
+        "recalculate"
       ]
     },
     "Preview": {
