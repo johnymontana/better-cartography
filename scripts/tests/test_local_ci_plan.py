@@ -93,6 +93,13 @@ class HostedCiNeeded(unittest.TestCase):
                                   "App (Xcode)": "xcode-27"})
                 self.assertEqual(jobs["engine"]["needs"], "guard")
                 self.assertEqual(jobs["app"]["needs"], "guard")
+                # The App job links several binaries before it can start the Swift
+                # tests. Its faster build profile must never reach Engine benchmarks.
+                for key, value in {"CARGO_PROFILE_RELEASE_LTO": "off",
+                                   "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}.items():
+                    self.assertEqual(jobs["app"]["env"][key], value)
+                    self.assertNotIn(key, jobs["engine"].get("env", {}))
+                    self.assertNotIn(key, workflow.get("env", {}))
                 self.assertEqual(set(triggers["pull_request"]["types"]), {"labeled", "synchronize"})
                 self.assertIn("contains(github.event.pull_request.labels.*.name, 'approved')", jobs["guard"]["if"])
                 self.assertIn("github.event.label.name == 'approved'", jobs["guard"]["if"])
