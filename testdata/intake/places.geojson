@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","name":"sites","features":[
+{"type":"Feature","properties":{"code":"001","name":"North","value":3},"geometry":{"type":"Point","coordinates":[-110,43,2100]}},
+{"type":"Feature","properties":{"code":"002","name":"São João","value":null},"geometry":{"type":"Point","coordinates":[-111,44,2500]}}
+]}

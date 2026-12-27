@@ -3672,6 +3672,7 @@ mod art_svg;
 mod art_freeze;
 pub use art_freeze::FreezeOperation;
 mod derived;
+mod intake;
 pub use derived::DerivedResultJob;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;

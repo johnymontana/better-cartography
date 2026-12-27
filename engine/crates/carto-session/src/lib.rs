@@ -34,6 +34,7 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod vector_import;
+pub use vector_import::local;
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
 pub mod capabilities;

@@ -1,0 +1,260 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+
+struct LocalInspection: Decodable {
+    let version: Int
+    let digest: String
+    let bytes: UInt64
+    let layers: [Layer]
+
+    struct Field: Decodable {
+        let name, sourceType: String
+        let suggested: String?
+    }
+
+    struct Layer: Decodable {
+        let index: Int
+        let name, driver: String
+        let rows: UInt64
+        let geometry, crs, units: String?
+        let fields: [Field]
+        let bands, warnings: [String]
+        let blocked: String?
+    }
+}
+
+struct LocalSelectionDraft {
+    var include: Bool
+    var policies: [String]
+    var crs = ""
+    var x = ""
+    var y = ""
+    var accepted = false
+
+    init(layer: LocalInspection.Layer) {
+        include = layer.blocked == nil && layer.index == 0
+        policies = layer.fields.map { $0.name.lowercased() == "geom" ? "" : $0.suggested ?? "" }
+    }
+
+    struct Field: Encodable {
+        let name, policy: String
+    }
+
+    struct Choice: Encodable {
+        let index: Int
+        let fields: [Field]
+        let missingCrs, x, y: String?
+        let acceptWarnings: Bool
+    }
+
+    func choice(for layer: LocalInspection.Layer) -> Choice? {
+        guard include else { return nil }
+        let fields = zip(layer.fields, policies).compactMap { field, type in
+            type.isEmpty ? nil : Field(name: field.name, policy: type)
+        }
+        let definition = crs.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Choice(index: layer.index, fields: fields,
+                      missingCrs: definition.isEmpty ? nil : definition,
+                      x: x.isEmpty ? nil : x, y: y.isEmpty ? nil : y, acceptWarnings: accepted)
+    }
+}
+
+@MainActor @Observable
+final class LocalIntakeModel {
+    let document: MapDocument
+    let path: URL
+    let owner: DocumentLifecycleControl
+    let request = MetadataRequest()
+    @ObservationIgnored weak var host: NSViewController?
+    var message: String?
+    private(set) var report: LocalInspection?
+    var drafts: [LocalSelectionDraft] = []
+
+    init(document: MapDocument, path: URL) {
+        self.document = document
+        self.path = path
+        owner = document.engine.documentLifecycleControl()
+    }
+
+    @discardableResult
+    func inspect() -> Task<Void, Never> {
+        message = nil
+        report = nil
+        drafts = []
+        let job = document.engine.localInspector(path: path.path)
+        return request.start(cancelPreparation: { job.cancel() }, prepare: {
+            try job.inspect()
+        }, apply: { [self] text in
+            let read = try CatalogJSON.decode(LocalInspection.self, from: text)
+            drafts = read.layers.map(LocalSelectionDraft.init(layer:))
+            report = read
+        }, failure: { [self] error in message = tableErrorMessage(error) })
+    }
+
+    func selection(_ report: LocalInspection) throws -> String {
+        struct Selection: Encodable {
+            let version: Int
+            let digest: String
+            let layers: [LocalSelectionDraft.Choice]
+        }
+        let layers = zip(report.layers, drafts).compactMap { $1.choice(for: $0) }
+        return try CatalogJSON.encodeText(Selection(version: report.version, digest: report.digest, layers: layers))
+    }
+
+    @discardableResult
+    func add() -> Task<Void, Never>? {
+        guard let report, !request.isLoading else { return nil }
+        do {
+            message = nil
+            let job = try document.engine.localImport(path: path.path, selectionJson: selection(report))
+            return request.start(cancelPreparation: { job.cancel() }, prepare: {
+                try job.prepare()
+            }, apply: { [self] _ in
+                var id: String?
+                let changed = document.performScopedEngineEdit("Import Local Data", changesSchema: true,
+                    expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
+                        id = try engine.publishLocalNative(admission: admission, job: job)
+                        return true
+                    }
+                if changed, let id {
+                    document.state.selectedLayerIDs = [id]
+                    host?.dismiss(nil)
+                }
+            }, failure: { [self] error in message = tableErrorMessage(error) })
+        } catch {
+            message = tableErrorMessage(error)
+            return nil
+        }
+    }
+}
+
+private struct IntakeLayerView: View {
+    let layer: LocalInspection.Layer
+    @Binding var draft: LocalSelectionDraft
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Toggle(layer.name, isOn: $draft.include).font(.headline).disabled(layer.blocked != nil)
+            Text("\(layer.driver) · \(layer.geometry ?? "Attribute table") · \(layer.rows) rows")
+            if let crs = layer.crs {
+                Text("\(crs) · \(layer.units ?? "Unknown units")").textSelection(.enabled).font(.caption)
+            } else if layer.geometry != nil {
+                Text("No coordinate system declared.").foregroundStyle(.secondary)
+            }
+            if let reason = layer.blocked { Text(reason).foregroundStyle(.red) }
+            if draft.include {
+                ForEach(layer.bands.indices, id: \.self) { i in Text(layer.bands[i]) }
+                if layer.geometry == nil { coordinates }
+                if layer.crs == nil, layer.geometry != nil || !draft.x.isEmpty {
+                    TextField("Source CRS", text: $draft.crs, prompt: Text("Enter an authority code or WKT"))
+                }
+                ForEach(layer.warnings.indices, id: \.self) { i in
+                    Label(layer.warnings[i], systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                }
+                if !layer.fields.isEmpty { fields }
+                if !layer.warnings.isEmpty {
+                    Toggle("I reviewed the warnings for \(layer.name)", isOn: $draft.accepted)
+                }
+            }
+        }.padding(.vertical, 10)
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading) {
+            Text("Choose columns and output types").font(.headline)
+            Text("Use text for IDs. Conversion to a real number uses double precision and can round large integers.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(layer.fields.indices, id: \.self) { i in
+                let field = layer.fields[i]
+                HStack {
+                    Text(field.name)
+                    Text(field.sourceType).foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Import \(field.name) as", selection: $draft.policies[i]) {
+                        Text("Omit").tag("")
+                        Text("Text").tag("text")
+                        Text("Integer").tag("integer")
+                        Text("Real").tag("real")
+                        Text("Boolean").tag("boolean")
+                    }.labelsHidden().frame(width: 146)
+                        .disabled(field.suggested == nil || field.name.lowercased() == "geom")
+                }
+            }
+        }
+    }
+
+    private var coordinates: some View {
+        HStack {
+            Picker("X", selection: $draft.x) { coordinateChoices }
+            Picker("Y", selection: $draft.y) { coordinateChoices }
+        }
+    }
+
+    @ViewBuilder private var coordinateChoices: some View {
+        Text("No coordinate").tag("")
+        ForEach(layer.fields.indices, id: \.self) { i in
+            Text(layer.fields[i].name).tag(layer.fields[i].name)
+        }
+    }
+}
+
+private struct LocalIntakeView: View {
+    @Bindable var model: LocalIntakeModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Import Local Data").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(model.path.lastPathComponent).font(.headline)
+            if let report = model.report {
+                Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(report.layers.indices, id: \.self) { i in
+                            Divider()
+                            IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i])
+                        }
+                    }.disabled(model.request.isLoading).padding(.horizontal, 4)
+                }
+            } else {
+                Spacer()
+            }
+            if let message = model.message {
+                Text(message).textSelection(.enabled).foregroundStyle(.red)
+            }
+            HStack {
+                if model.request.isLoading {
+                    ProgressView(model.report == nil ? "Inspecting…" : "Preparing layers…").controlSize(.small)
+                } else {
+                    Button("Inspect Again") { model.inspect() }
+                }
+                Spacer()
+                Button("Cancel") {
+                    model.request.cancel()
+                    model.host?.dismiss(nil)
+                }.keyboardShortcut(.cancelAction)
+                Button("Import") { model.add() }.keyboardShortcut(.defaultAction)
+                    .disabled(model.request.isLoading || !model.drafts.contains(where: \.include))
+            }
+        }.padding(20).frame(width: 620, height: 590)
+            .onAppear { model.inspect() }
+            .onDisappear { model.request.cancel() }
+    }
+}
+
+extension MapDocument {
+    @IBAction func inspectLocalData(_ sender: Any?) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Inspect and Import Local Data"
+        panel.message = "Choose a GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, Parquet or GeoTIFF."
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        let model = LocalIntakeModel(document: self, path: file)
+        let sheet = NSHostingController(rootView: LocalIntakeView(model: model))
+        sheet.sizingOptions = .preferredContentSize
+        model.host = sheet
+        presenter.presentAsSheet(sheet)
+    }
+}
