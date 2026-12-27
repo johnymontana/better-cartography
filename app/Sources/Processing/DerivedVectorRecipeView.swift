@@ -199,7 +199,7 @@ struct DerivedVectorRecipeResults: View {
                     LabeledContent("Affected labels", value: report.affectedLabels.formatted())
                     LabeledContent("Affected overrides", value: report.affectedOverrides.formatted())
                 }
-                DisclosureGroup("Operation and source snapshot") {
+                DisclosureGroup("Operation and review snapshot") {
                     Text(report.operationId).textSelection(.enabled)
                     Text(report.snapshot).textSelection(.enabled)
                 }.font(.caption)
