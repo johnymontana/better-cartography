@@ -133,6 +133,31 @@ fn objection(found: Option<String>) -> Value {
     found.map_or(Value::Null, Value::from)
 }
 
+fn kml_imports(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let batches = s.kml_imports();
+    Ok(Reply::value(
+        result_json(&batches)?,
+        format!("{} KML import groups", batches.len()),
+    ))
+}
+
+fn inspect_local(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = args.local_path("path")?;
+    let sheet = args.opt("sheet")?;
+    let report = s.inspect_sheet(Path::new(&path), sheet.as_ref())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("{} layers, {} bytes", report.layers.len(), report.bytes),
+    ))
+}
+
+fn import_local(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = args.local_path("path")?;
+    let selection = args.get("selection")?;
+    let result = s.import_local_job(Path::new(&path), selection, job_request(args))?;
+    imported(s, result)
+}
+
 fn file_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
     let name = args.opt_str("name")?;
@@ -292,6 +317,31 @@ fn join_file_describe(s: &mut Session, args: &mut Arguments) -> Result<Reply, Se
     let columns = s.table_columns(Path::new(&path))?;
     let summary = format!("{} column(s)", columns.len());
     Ok(Reply::value(result_json(&columns)?, summary))
+}
+
+fn sheet_review(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let path = args.local_path("path")?;
+    let mapping = args.opt("mapping")?;
+    let report = s.review_sheet_join(&id, Path::new(&path), mapping, &Default::default())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "{} matching rows and {} duplicate file keys",
+            report.diagnostics.matched, report.diagnostics.duplicate_sheet
+        ),
+    ))
+}
+
+fn sheet_apply(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let path = args.local_path("path")?;
+    let report = args.get("report")?;
+    s.apply_sheet_join(&id, Path::new(&path), &report)?;
+    Ok(Reply::value(
+        Value::Bool(true),
+        "Joined sheet columns".to_owned(),
+    ))
 }
 
 fn join_apply(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -470,6 +520,11 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.database.query", database_query),
     ("data.file.describe", file_describe),
     ("data.file.import", file_import),
+    ("data.kml.list", kml_imports),
+    ("data.local.describe", inspect_local),
+    ("data.local.import", import_local),
+    ("data.sheet.preview", sheet_review),
+    ("data.sheet.apply", sheet_apply),
     ("data.join.apply", join_apply),
     ("data.join_file.describe", join_file_describe),
     ("data.layer.describe", layer_describe),
@@ -650,7 +705,16 @@ pub(super) mod tests {
         assert_eq!(existing["layer_id"], json!(id));
         assert_eq!(existing["existing"], json!(true));
         assert!(existing["job_id"].is_string());
-        assert_eq!(s.list_layers().len(), 1, "{operation}: a duplicate layer");
+        assert_eq!(
+            s.project().layers.len(),
+            1,
+            "{operation}: a duplicate root layer"
+        );
+        assert_eq!(
+            s.list_layers().len(),
+            d.list_layers().len(),
+            "{operation}: different group size after retry"
+        );
         assert!(s.take_change_events().is_empty());
         (s, id)
     }
@@ -686,6 +750,66 @@ pub(super) mod tests {
             "data.vector.import",
             json!({"path": file, "name": "Again"}),
         );
+    }
+
+    #[test]
+    fn kml_layers_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/trails.kmz");
+        let mut s = Session::new("KML");
+        let report = s.inspect_local(&path).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "data.local.describe",
+            json!({"path":path}),
+            json!(report),
+        );
+        let selection:crate::local::LocalSelection=serde_json::from_value(json!({
+            "version":1,"digest":report.digest,"layers":[{"index":0,"accept_warnings":true,
+            "fields":[{"name":"kml_id","policy":"text"},{"name":"kml_key","policy":"text"},{"name":"name","policy":"text"}]}]
+        })).unwrap();
+        let args = json!({"path":path,"selection":selection});
+        let (mut called, _) = assert_import_matches("data.local.import", args, |direct| {
+            let plan = direct
+                .capture_local(&path, selection)
+                .unwrap()
+                .prepare(Default::default())
+                .unwrap();
+            direct.publish_local(plan).unwrap()
+        });
+        let saved = called.kml_imports();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].target.digest, report.digest);
+        assert_inspect_matches(&mut called, "data.kml.list", json!({}), json!(saved));
+    }
+
+    #[test]
+    fn local_selection_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/places.geojson");
+        let mut s = Session::new("Intake");
+        let report = s.inspect_local(&path).unwrap();
+        let input = json!({"path":path});
+        assert_inspect_matches(&mut s, "data.local.describe", input.clone(), json!(report));
+        let csv = path.with_file_name("names.csv");
+        let full = json!({"path":csv,"sheet":{"header_row":1,"delimiter":",","encoding":"utf8"}});
+        assert_reads_every_argument(&mut s, "data.local.describe", full);
+        let selection: crate::local::LocalSelection = serde_json::from_value(json!({
+            "version":1,"digest":report.digest,
+            "layers":[{"index":0,"fields":[{"name":"code","policy":"text"}],
+            "x":null,"y":null,"missing_crs":null,"accept_warnings":true}]
+        }))
+        .unwrap();
+        let args = json!({"path":path,"selection":selection});
+        let (mut called, _) = assert_import_matches("data.local.import", args.clone(), |direct| {
+            let plan = direct
+                .capture_local(&path, selection)
+                .unwrap()
+                .prepare(Default::default())
+                .unwrap();
+            direct.publish_local(plan).unwrap()
+        });
+        assert_reads_every_argument(&mut called, "data.local.import", args);
     }
 
     #[test]
@@ -1230,6 +1354,79 @@ pub(super) mod tests {
             direct,
         );
         assert_reads_every_argument(&mut s, "data.join_file.describe", json!({"path": file}));
+    }
+
+    fn sheet_mapping(s: &Session, path: &Path) -> crate::local::SheetMapping {
+        let inspected = s.inspect_local(path).unwrap();
+        serde_json::from_value(json!({"key":"key","other_key":"code","prefix":"ws_","selection":{
+            "version":1,"digest":inspected.digest,
+            "layers":[{"index":0,"fields":[{"name":"code","policy":"text"},{"name":"hdi","policy":"real"}],"sheet":inspected.sheet.unwrap().options,"accept_warnings":true}]
+        }})).unwrap()
+    }
+
+    #[test]
+    fn sheet_review_through_registry() {
+        let (mut s, dir, id) = places_session();
+        let path = csv(dir.path());
+        let mapping = sheet_mapping(&s, &path);
+        let review = s
+            .review_sheet_join(&id, &path, Some(mapping.clone()), &Default::default())
+            .unwrap();
+        assert_eq!(review.diagnostics.matched, 2);
+        let args = json!({"layer_id":id,"path":path,"mapping":mapping});
+        assert_inspect_matches(&mut s, "data.sheet.preview", args.clone(), json!(review));
+        assert_reads_every_argument(&mut s, "data.sheet.preview", args);
+        let apply = json!({"layer_id":id,"path":path,"report":review});
+        assert_eq!(
+            success(call(&mut s, "data.sheet.apply", apply.clone())).1,
+            json!(true)
+        );
+        assert_reads_every_argument(&mut s, "data.sheet.apply", apply);
+        assert_eq!(s.revision(), 2);
+    }
+
+    #[test]
+    fn refresh_preserves_mapping_and_guards_edits() {
+        let (mut s, dir, id) = places_session();
+        let path = csv(dir.path());
+        let mapping = sheet_mapping(&s, &path);
+        let stop = crate::local::LocalStop::default();
+        let initial = s
+            .review_sheet_join(&id, &path, Some(mapping.clone()), &stop)
+            .unwrap();
+        std::fs::write(&path, "code,hdi\n1,0.7\n01,0.9\n").unwrap();
+        assert!(s.apply_sheet_join(&id, &path, &initial).is_err());
+        let duplicate = sheet_mapping(&s, &path);
+        let review = s
+            .review_sheet_join(&id, &path, Some(duplicate), &stop)
+            .unwrap();
+        assert_eq!(review.diagnostics.duplicate_sheet, 1);
+        assert!(s.apply_sheet_join(&id, &path, &review).is_err());
+        assert_eq!(s.revision(), 1);
+        csv(dir.path());
+        s.apply_sheet_join(&id, &path, &initial).unwrap();
+        s.undo().unwrap();
+        assert!(s.review_sheet_join(&id, &path, None, &stop).is_err());
+        s.redo().unwrap();
+        let pkg = dir.path().join("review.bcarto");
+        s.save_package(&pkg).unwrap();
+        drop(s);
+        let mut s = Session::open_package(&pkg).unwrap();
+        std::fs::write(&path, "code,hdi\n1,1\n2,2\n").unwrap();
+        let refresh = s.review_sheet_join(&id, &path, None, &stop).unwrap();
+        assert_eq!(refresh.diagnostics.added_keys, 1);
+        assert_eq!(refresh.diagnostics.removed_keys, 1);
+        assert!(refresh.changed_types.contains(&"hdi".to_string()));
+        assert_eq!(refresh.mapping.selection.layers, mapping.selection.layers);
+        s.apply_sheet_join(&id, &path, &refresh).unwrap();
+        s.undo().unwrap();
+        s.redo().unwrap();
+        s.set_column(&id, "ws_hdi", "33").unwrap();
+        let changed = s.review_sheet_join(&id, &path, None, &stop).unwrap();
+        assert!(changed.diagnostics.edited_rows > 0);
+        assert!(s.apply_sheet_join(&id, &path, &changed).is_err());
+        stop.cancel();
+        assert!(s.review_sheet_join(&id, &path, None, &stop).is_err());
     }
 
     #[test]

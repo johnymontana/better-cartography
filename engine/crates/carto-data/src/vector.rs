@@ -125,10 +125,24 @@ pub fn vector_info_calls() -> usize {
     VECTOR_INFO_CALLS.with(|c| c.get())
 }
 
+/// KML is parsed by the offline intake adapter only. Generic drivers must
+/// never be allowed to resolve a link or read an unreviewed scene.
+pub(crate) fn guard_kml(path: &Path) -> Result<(), DataError> {
+    if path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("kml") || ext.eq_ignore_ascii_case("kmz"))
+    {
+        return Err(DataError::Other("Use Inspect and Import Local Data for KML or KMZ (data.local.describe followed by data.local.import)".into()));
+    }
+    Ok(())
+}
+
 /// The layers in the file at `path` and their feature counts. Counting
 /// features reads the whole file for formats without an index (GeoJSON,
 /// KML), so use [`vector_layer_count`] to only tell whether it has layers.
 pub fn vector_info(path: &Path) -> Result<VectorInfo, DataError> {
+    guard_kml(path)?;
     VECTOR_INFO_CALLS.with(|c| c.set(c.get() + 1));
     let ds = Dataset::open(path)?;
     let mut layers = Vec::new();
@@ -149,6 +163,7 @@ pub fn vector_info(path: &Path) -> Result<VectorInfo, DataError> {
 /// How many vector layers GDAL finds in the file at `path`, without reading
 /// any features: the cheap check for routing a file to an importer.
 pub fn vector_layer_count(path: &Path) -> Result<usize, DataError> {
+    guard_kml(path)?;
     Ok(Dataset::open(path)?.layer_count())
 }
 
@@ -161,7 +176,7 @@ pub fn vector_crs(path: &Path) -> Option<Crs> {
     vector_info(path).ok()?.layers.into_iter().next()?.crs
 }
 
-fn crs_from_srs(srs: &gdal::spatial_ref::SpatialRef) -> Option<Crs> {
+pub(crate) fn crs_from_srs(srs: &gdal::spatial_ref::SpatialRef) -> Option<Crs> {
     match (srs.auth_name(), srs.auth_code().ok()) {
         (Some(name), Some(code)) if name.eq_ignore_ascii_case("EPSG") && code > 0 => {
             Some(Crs::Epsg { code: code as u32 })

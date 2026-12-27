@@ -61,6 +61,7 @@ enum MainMenu {
         m.addItem(withTitle: "Revert to Saved…", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
+        m.addItem(withTitle: "Inspect and Import Local Data…", action: #selector(MapDocument.inspectLocalData(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Import Terrain…", action: #selector(MapDocument.importTerrain(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Generate Contours…", action: #selector(MapDocument.generateContours(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Generate Class Polygons…", action: #selector(MapDocument.generateTerrainClasses(_:)), keyEquivalent: "")
@@ -74,6 +75,7 @@ enum MainMenu {
         m.addItem(withTitle: "Place Linked Image…", action: #selector(MapWindowController.placeLinkedImage(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Place…", action: #selector(MapWindowController.placeImage(_:)), keyEquivalent: "P")
         m.addItem(withTitle: "Export…", action: #selector(MapDocument.exportMap(_:)), keyEquivalent: "E")
+        m.addItem(withTitle: "Export GPX…", action: #selector(MapDocument.exportGPX(_:)), keyEquivalent: "")
         return item("File", m)
     }
 

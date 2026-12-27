@@ -277,6 +277,55 @@ pub fn read(
     Ok(observations)
 }
 
+/// Emit one ordinary marker-size expression. Do the physical-unit conversion
+/// exactly once. CASE guards the negative domain and sqrt is safe even if a
+/// vectorized query evaluates an inactive branch.
+fn magnitude_sql(
+    binding: &Binding,
+    rule: &mut carto_core::Rule,
+    index: usize,
+    value: &str,
+) -> Result<(), String> {
+    use carto_core::thematic::magnitude::{Mapping, Outside, circle};
+    let Some(size) = &binding.spec.size else {
+        return Ok(());
+    };
+    let marker = circle(&mut rule.symbol)?;
+    let missing = size.special(size.missing);
+    let sql = if index >= binding.classes.len() {
+        format!("{missing:e}")
+    } else {
+        let scale = format!("(greatest(0e0,{value})/{:e})", size.reference_value);
+        let target = match size.mapping {
+            Mapping::Area => format!("({:e}*sqrt({scale}))", size.reference_pt),
+            Mapping::Linear => format!("({:e}*{scale})", size.reference_pt),
+            Mapping::Graduated => format!("{:e}", size.graduated_pt[index]),
+        };
+        let lo = size.minimum_pt;
+        let hi = size.maximum_pt;
+        let clipped = match size.outside {
+            Outside::Clamp => format!("least({hi:e},greatest({lo:e},{target}))"),
+            Outside::Omit => {
+                format!("CASE WHEN {target} BETWEEN {lo:e} AND {hi:e} THEN {target} ELSE 0e0 END")
+            }
+        };
+        format!(
+            "CASE WHEN {value} < 0 THEN {:e} WHEN {value} = 0 THEN {:e} ELSE ({clipped})*{:e} END",
+            size.special(size.negative),
+            size.special(size.zero),
+            size.factor()
+        )
+    };
+    // Suppress the entire mark, including its outline, for omitted rows.
+    let filter = rule
+        .filter
+        .take()
+        .ok_or("Magnitude requires a classified rule.")?;
+    rule.filter = Some(format!("({filter}) AND ({sql}) > 0"));
+    marker.size = carto_core::Expr::Sql { sql };
+    Ok(())
+}
+
 pub fn generated_style(binding: &Binding, original: &VectorStyle) -> Result<VectorStyle, String> {
     binding.validate()?;
     let spec = &binding.spec;
@@ -293,6 +342,7 @@ pub fn generated_style(binding: &Binding, original: &VectorStyle) -> Result<Vect
         rule.name = name.into();
         rule.filter = Some(filter);
         recolor(&mut rule, color)?;
+        magnitude_sql(binding, &mut rule, style.rules.len(), &value)?;
         style.rules.push(rule);
         Ok::<(), String>(())
     };
@@ -356,9 +406,14 @@ mod tests {
         )
         .unwrap();
         let (classes, summary) = estimate(&spec, &rows, &AtomicBool::default()).unwrap();
-        let original = VectorStyle::default_polygon();
-        let binding = Binding {
+        let original = if spec.size.is_some() {
+            VectorStyle::default_point()
+        } else {
+            VectorStyle::default_polygon()
+        };
+        let mut binding = Binding {
             algorithm_version: VERSION,
+            sizes: None,
             break_policy: BreakPolicy::Fixed,
             input_revision: 4,
             spec,
@@ -367,6 +422,7 @@ mod tests {
             summary,
             template: original.rules[0].clone(),
         };
+        binding.sizes = binding.size_report(&rows).unwrap();
         let style = generated_style(&binding, &original).unwrap();
         (binding, style)
     }
@@ -470,5 +526,40 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(obs.as_slice(),[Observation::Number(v)] if (*v-1.0).abs()<0.001));
+    }
+
+    #[test]
+    fn magnitude_filters_match_the_typed_probe_for_rates_and_missing_rows() {
+        use carto_core::thematic::magnitude::SizeProbe;
+        let (db, mut spec) = fixture();
+        for (mapping, graduated) in [
+            ("area", vec![]),
+            ("linear", vec![]),
+            ("graduated", vec![3., 6., 8.]),
+        ] {
+            spec.size=Some(serde_json::from_value(json!({
+                "mapping":mapping,"reference_value":4,"reference_pt":6,"minimum_pt":1,"maximum_pt":12,
+                "samples":[0,3,4],"graduated_pt":graduated,"decimals":0
+            })).unwrap());
+            let (binding, style) = classify(&db, spec.clone());
+            assert_eq!(counts(&db, &style), [0, 1, 1, 0, 0]);
+            let probes = binding
+                .inspect_sizes(SizeProbe {
+                    values: vec![Some(3.), Some(1000.)],
+                })
+                .unwrap();
+            for (rule, probe) in style.rules[1..3].iter().zip(&probes.entries) {
+                let carto_core::SymbolLayer::Marker(marker) = &rule.symbol.layers[0] else {
+                    panic!()
+                };
+                let sql = format!(
+                    "SELECT ({}) FROM thematic_rows WHERE ({})",
+                    marker.size.sql().unwrap(),
+                    rule.filter.as_ref().unwrap()
+                );
+                let actual: f64 = db.conn().query_row(&sql, [], |r| r.get(0)).unwrap();
+                assert!((actual - probe.diameter_pt).abs() < 1e-10);
+            }
+        }
     }
 }

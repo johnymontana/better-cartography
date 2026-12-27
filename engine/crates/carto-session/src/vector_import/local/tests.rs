@@ -1,0 +1,376 @@
+use super::*;
+use carto_data::local::{FieldChoice, FieldPolicy};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/intake")
+        .join(name)
+}
+
+fn all(report: LocalReport) -> LocalSelection {
+    LocalSelection {
+        refresh: None,
+        version: report.version,
+        digest: report.digest,
+        layers: report
+            .layers
+            .into_iter()
+            .map(|l| LocalChoice {
+                sheet: None,
+                index: l.index,
+                fields: l
+                    .fields
+                    .into_iter()
+                    .map(|f| FieldChoice {
+                        name: f.name,
+                        policy: f.suggested.unwrap(),
+                    })
+                    .collect(),
+                missing_crs: None,
+                x: None,
+                y: None,
+                accept_warnings: true,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn filegdb_keeps_object_ids_and_refuses_curve_loss() {
+    let stop = AtomicBool::new(false);
+    let path = fixture("survey.gdb.zip");
+    let file = LocalFile::inspect(&path, &stop).unwrap();
+    assert_eq!(file.report.layers.len(), 4);
+    let sites = file
+        .report
+        .layers
+        .iter()
+        .find(|l| l.name == "Survey / Sites")
+        .unwrap();
+    assert_eq!(sites.rows, 2);
+    assert_eq!(sites.crs.as_deref(), Some("EPSG:3857"));
+    assert!(sites.warnings.iter().any(|s| s.contains("domain Quality")));
+    assert!(sites.warnings.iter().any(|s| s.contains("alias Site code")));
+    let mut select = all(file.report.clone());
+    assert!(file.verify(&select).is_err());
+    let arcs = file
+        .report
+        .layers
+        .iter()
+        .find(|l| l.name == "Arcs")
+        .unwrap();
+    assert!(arcs.blocked.as_ref().unwrap().contains("Curved"));
+    select.layers.retain(|c| c.index != arcs.index);
+    file.verify(&select).unwrap();
+    let db = Database::open_local_candidate(None).unwrap();
+    let choice = select
+        .layers
+        .iter()
+        .find(|c| c.index == sites.index)
+        .unwrap();
+    file.materialize(&db, "stations", choice, &stop).unwrap();
+    let ok:bool=db.conn().query_row("SELECT min(code)='001' AND max(gdb_objectid)=2 AND count(status)=1 AND min(ST_Z(geom))=8 AND max(ST_M(geom))=300 FROM stations",[],|r|r.get(0)).unwrap();
+    assert!(ok);
+    let mut s = Session::new("FileGDB");
+    let pending = s
+        .capture_local(&path, select)
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    let group = s.publish_local(pending).unwrap();
+    assert_eq!(
+        s.project()
+            .layer(group.id.parse().unwrap())
+            .unwrap()
+            .children()
+            .unwrap()
+            .len(),
+        3
+    );
+    s.undo().unwrap();
+    assert!(s.list_layers().is_empty());
+    s.redo().unwrap();
+}
+
+#[test]
+fn local_geopackage_is_one_commit_including_the_attribute_table() {
+    let mut s = Session::new("Multi table");
+    let path = fixture("layers.gpkg");
+    let report = s.inspect_local(&path).unwrap();
+    assert_eq!(report.layers.len(), 2);
+    assert_eq!(report.layers[0].crs.as_deref(), Some("EPSG:4979"));
+    assert!(report.layers[1].geometry.is_none());
+    let selection = all(report);
+    let mut rejected = selection.clone();
+    rejected.layers[1]
+        .fields
+        .iter_mut()
+        .find(|f| f.name == "name")
+        .unwrap()
+        .policy = FieldPolicy::Integer;
+    assert!(
+        s.capture_local(&path, rejected)
+            .unwrap()
+            .prepare(LocalStop::default())
+            .is_err()
+    );
+    assert_eq!(s.revision(), 0);
+    assert!(s.list_layers().is_empty());
+    let prepared = s
+        .capture_local(&path, selection)
+        .unwrap()
+        .prepare(LocalStop::default())
+        .unwrap();
+    let id = s.publish_local(prepared).unwrap().id;
+    assert_eq!(s.revision(), 1);
+    let layer = s.project().layer(id.parse().unwrap()).unwrap();
+    let children = layer.children().unwrap();
+    assert_eq!(children.len(), 2);
+    assert!(children.iter().all(
+        |l| matches!(&l.source,Some(LayerSource::LocalFileV1{sha256,..}) if sha256.len()==64)
+    ));
+    s.undo().unwrap();
+    assert!(s.list_layers().is_empty());
+    s.redo().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Local.carto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(s.project().layers, reopened.project().layers);
+}
+
+#[test]
+fn local_import_checks_sources_and_cancellation() {
+    let mut s = Session::new("Cancel");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.geojson");
+    std::fs::copy(fixture("places.geojson"), &path).unwrap();
+    let selection = all(s.inspect_local(&path).unwrap());
+    let stop = LocalStop::default();
+    let captured = s.capture_local(&path, selection.clone()).unwrap();
+    stop.cancel();
+    assert!(captured.prepare(stop).is_err());
+    let stop = LocalStop::default();
+    let prepared = s
+        .capture_local(&path, selection.clone())
+        .unwrap()
+        .prepare(stop.clone())
+        .unwrap();
+    stop.cancel();
+    assert!(s.publish_local(prepared).is_err());
+    assert_eq!(s.revision(), 0);
+    let plan = s.capture_local(&path, selection.clone()).unwrap();
+    let prepared = plan.prepare(LocalStop::default()).unwrap();
+    s.import_vector(&path, None).unwrap();
+    assert!(s.publish_local(prepared).is_err());
+    let later = s.capture_local(&path, selection).unwrap();
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("North", "West");
+    std::fs::write(&path, text).unwrap();
+    assert!(later.prepare(LocalStop::default()).is_err());
+    assert_eq!(s.revision(), 1);
+    assert_eq!(s.list_layers().len(), 1);
+}
+
+#[test]
+fn local_core_shapes_keep_text_nulls_and_coordinates() {
+    for name in ["places.geojson", "sites.shp", "sites.zip", "sites.parquet"] {
+        let file = LocalFile::inspect(&fixture(name), &AtomicBool::new(false)).unwrap();
+        let selection = all(file.report.clone());
+        let db = Database::open_local_candidate(None).unwrap();
+        let summary = file
+            .materialize(&db, "places", &selection.layers[0], &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(summary.rows, 2);
+        let valid:bool=db.conn().query_row("SELECT count(*)=2 AND min(code)='001' AND count(value)=1 AND min(ST_X(geom))=-111 AND max(ST_Y(geom))=44 AND max(name)='São João' FROM places",[],|r|r.get(0)).unwrap();
+        assert!(valid, "{name}");
+        if name != "sites.parquet" {
+            let height: f64 = db
+                .conn()
+                .query_row("SELECT max(ST_Z(geom)) FROM places", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(height, 2500.);
+        }
+    }
+}
+
+#[test]
+fn local_table_requires_explicit_coordinates_and_crs() {
+    let stop = AtomicBool::new(false);
+    let file = LocalFile::inspect(&fixture("sites.tsv"), &stop).unwrap();
+    let mut pick = all(file.report.clone());
+    pick.layers[0].x = Some("lon".into());
+    pick.layers[0].y = Some("lat".into());
+    assert!(file.verify(&pick).is_err());
+    pick.layers[0].missing_crs = Some("EPSG:4326".into());
+    let db = Database::open_local_candidate(None).unwrap();
+    let info = file
+        .materialize(&db, "places", &pick.layers[0], &stop)
+        .unwrap();
+    assert_eq!(info.rows, 2);
+    assert_eq!(info.resolved_source_crs.as_deref(), Some("EPSG:4326"));
+    let id: String = db
+        .conn()
+        .query_row("SELECT code FROM places WHERE ST_X(geom)=-111", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(id, "002");
+}
+
+#[test]
+fn kml_and_kmz_preserve_unicode_ids_coordinates_and_mapping() {
+    let mut s = Session::new("KML wilderness");
+    let plain = s.inspect_local(&fixture("trails.kml")).unwrap();
+    let path = fixture("trails.kmz");
+    let report = s.inspect_local(&path).unwrap();
+    assert_eq!(report.layers.len(), 4);
+    assert_eq!(
+        plain.layers.iter().map(|l| &l.name).collect::<Vec<_>>(),
+        report.layers.iter().map(|l| &l.name).collect::<Vec<_>>()
+    );
+    assert_eq!(report.layers[0].name, "Alpine › 森林 › Nord › Points");
+    let info = &report.kml.as_ref().unwrap()[0];
+    assert_eq!(info.ignored_assets, 1);
+    assert_eq!(info.style.width_pt, Some(3.));
+    assert_eq!(info.style.point.unwrap().to_hex(), "#cc6633");
+    let selection = all(report);
+    let mut rejected = selection.clone();
+    rejected.layers[0].accept_warnings = false;
+    assert!(
+        s.capture_local(&path, rejected)
+            .unwrap()
+            .prepare(Default::default())
+            .is_err()
+    );
+    let mut missing = selection.clone();
+    missing.layers[0].fields.retain(|f| f.name != "kml_id");
+    assert!(
+        s.capture_local(&path, missing)
+            .unwrap()
+            .prepare(Default::default())
+            .is_err()
+    );
+    let prepared = s
+        .capture_local(&path, selection)
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    let group = s.publish_local(prepared).unwrap().id;
+    let saved = s.kml_imports();
+    assert_eq!(saved[0].target.group, group);
+    assert!(
+        saved[0].layers[0]
+            .warnings
+            .iter()
+            .any(|w| w.contains("Network links"))
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Trails.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(reopened.kml_imports(), saved);
+    let leaf = reopened
+        .list_layers()
+        .into_iter()
+        .find(|l| l.name == "Points")
+        .unwrap();
+    let layer = reopened.project().layer(leaf.id.parse().unwrap()).unwrap();
+    let carto_core::LayerKind::Vector {
+        style,
+        source: VectorSource::Table { table, .. },
+        ..
+    } = &layer.kind
+    else {
+        panic!("missing vector")
+    };
+    assert_eq!(
+        style.simple_style().unwrap().fill.unwrap().to_hex(),
+        "#cc6633"
+    );
+    let table = carto_data::quote_ident(table);
+    let query =
+        format!("SELECT kml_id,name,data_code,data_label,ST_AsText(geom),kml_z FROM {table}");
+    let fields: [String; 6] = reopened
+        .database()
+        .unwrap()
+        .conn()
+        .query_row(&query, [], |r| {
+            Ok([
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ])
+        })
+        .unwrap();
+    assert_eq!(
+        fields,
+        [
+            "001",
+            "Crête du lac",
+            "0007",
+            "北",
+            "POINT (5 45)",
+            "[[[1200.0]]]"
+        ]
+    );
+}
+
+#[test]
+fn refresh_preserves_prior_kml_groups_and_checks_locks() {
+    let mut s = Session::new("KML refresh");
+    let path = fixture("trails.kml");
+    let first = all(s.inspect_local(&path).unwrap());
+    let prepared = s
+        .capture_local(&path, first)
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    let root = s.publish_local(prepared).unwrap().id;
+    let saved = s.kml_imports();
+    let prior = saved[0].target.clone();
+    let updated = fixture("trails-update.kml");
+    let mut next = all(s.inspect_local(&updated).unwrap());
+    next.refresh = Some(prior.clone());
+    s.set_layer_locked(&prior.batch, true).unwrap();
+    assert!(s.capture_local(&updated, next.clone()).is_err());
+    s.set_layer_locked(&prior.batch, false).unwrap();
+    let stop = LocalStop::default();
+    let cancelled = s
+        .capture_local(&updated, next.clone())
+        .unwrap()
+        .prepare(stop.clone())
+        .unwrap();
+    stop.cancel();
+    assert!(s.publish_local(cancelled).is_err());
+    assert_eq!(s.kml_imports(), saved);
+    let prepared = s
+        .capture_local(&updated, next.clone())
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    assert_eq!(s.publish_local(prepared).unwrap().id, root);
+    let refreshed = s.kml_imports();
+    assert_eq!(refreshed.len(), 1);
+    assert_ne!(refreshed[0].target.digest, prior.digest);
+    assert_eq!(refreshed[0].layers.len(), 1);
+    assert!(
+        refreshed[0].layers[0]
+            .choice
+            .fields
+            .iter()
+            .any(|f| f.name == "data_access")
+    );
+    assert!(!s.layer(&prior.batch).unwrap().visible);
+    assert!(s.capture_local(&updated, next).is_err());
+    s.undo().unwrap();
+    assert_eq!(s.kml_imports(), saved);
+    assert!(s.layer(&prior.batch).unwrap().visible);
+    s.redo().unwrap();
+    assert_eq!(s.kml_imports(), refreshed);
+}

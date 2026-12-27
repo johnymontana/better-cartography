@@ -1,5 +1,6 @@
 //! Privately prepared vector data, published with its document commit (#579).
 //! Preparation never mutates the live database or opens a History transaction.
+pub mod local;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -40,6 +41,7 @@ pub struct VectorImportSnapshot {
 /// A complete candidate database and model edit. Every connection retains its
 /// staging directory. Discarding this value publishes neither tables nor layers.
 pub struct PreparedVectorImport {
+    kml_refresh: Option<carto_data::local::KmlRefresh>,
     basis: VectorImportSnapshot,
     database: Database,
     linked: Database,
@@ -58,6 +60,13 @@ impl VectorImportSnapshot {
     }
 
     pub fn prepare(self) -> Result<PreparedVectorImport, SessionError> {
+        self.prepare_inputs(None)
+    }
+
+    fn prepare_inputs(
+        self,
+        selection: Option<&local::Plan<'_>>,
+    ) -> Result<PreparedVectorImport, SessionError> {
         let directory = Arc::new(
             tempfile::Builder::new()
                 .prefix("carto-vector-stage-")
@@ -71,80 +80,51 @@ impl VectorImportSnapshot {
             if let Some(database) = &self.database {
                 database.copy_to_file(&path)?;
             }
-            let mut database = Database::open(&path)?;
-            database.retain_directory(directory);
-            let stem = self
-                .source
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "layer".into());
-            let display_name = self.name.clone().unwrap_or_else(|| stem.clone());
-            let base = sanitize_table_name(&stem);
-            let tables: std::collections::HashSet<_> = database
-                .list_tables()?
-                .into_iter()
-                .map(|table| table.name)
-                .collect();
-            let table = if tables.contains(&base) {
-                (2_u64..)
-                    .map(|n| format!("{base}_{n}"))
-                    .find(|name| !tables.contains(name))
-                    .expect("unused table suffix")
+            let mut database = if selection.is_some() {
+                Database::open_local_candidate(Some(&path))?
             } else {
-                base
+                Database::open(&path)?
             };
-            // Import never rewrites data used by a pre-existing layer. Its History
-            // command owns only the added layer; an unreferenced new table is safe
-            // after Undo, whereas overwriting an old table was not reversible.
-            let mut imported = database.import_vector(&self.source, &table)?;
-            let crs = imported
-                .resolved_source_crs
-                .as_deref()
-                .map(Crs::parse_auth_string)
-                .unwrap_or(Crs::WGS84);
-            imported
-                .diagnostics
-                .apply_document_crs(crs.to_auth_string(), imported.resolved_source_crs.is_none());
-            let geometry_column = imported.geometry_column.clone().ok_or_else(|| {
-                SessionError::Other(format!("{} has no geometry column", self.source.display()))
-            })?;
-            let columns = database.describe(&table)?;
-            let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
-            let geometry_types = database.geometry_types(&table, &geometry_column)?;
-            let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
-            let style = crate::library::default_style_for(
-                &format!("{display_name} {stem}"),
-                &geometry_types,
-                &geometry_column,
-                &columns,
-            );
-            let extent = database.extent_transformed(
-                &table,
-                &geometry_column,
-                &crs.to_auth_string(),
-                &self.crs.to_auth_string(),
-            )?;
-            let layer = Layer::vector(
-                display_name,
-                VectorSource::Table {
-                    table,
-                    geometry_column,
-                    crs,
-                    derived: None,
-                },
-                style,
-            );
-            let view = extent
-                .filter(|extent| self.empty && extent.is_valid())
-                .map(|extent| extent.padded(0.05))
-                .filter(Bbox::is_valid)
-                .map(|extent| View {
-                    extent,
-                    ..self.view.clone()
-                });
-            // All connection setup/SQL happens before the final publication permit.
+            database.retain_directory(directory);
+            if let Some(plan) = selection {
+                plan.file.archive_gpx(&database, &plan.archive)?;
+            }
+            let mut layers = Vec::new();
+            let mut first = None;
+            let mut view = None;
+            for i in 0..selection.map_or(1, |s| s.selection.layers.len()) {
+                let input = selection.map(|p| (p, &p.selection.layers[i]));
+                let (layer, imported, fit) = self.populate(&database, input)?;
+                first.get_or_insert(imported);
+                view = view.or(fit);
+                layers.push(layer);
+            }
+            let imported = first.ok_or_else(|| SessionError::Other("No layers selected".into()))?;
+            let layer = if let Some(plan) = selection
+                && plan.file.report.kml.is_some()
+            {
+                plan.assemble_kml(
+                    self.source
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    layers,
+                )?
+            } else if layers.len() == 1 {
+                layers.remove(0)
+            } else {
+                Layer::group(
+                    self.source
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                    layers,
+                )
+            };
             let linked = database.try_clone()?;
             Ok(PreparedVectorImport {
+                kml_refresh: selection.and_then(|p| p.selection.refresh.clone()),
                 basis: self,
                 database,
                 linked,
@@ -155,6 +135,92 @@ impl VectorImportSnapshot {
             })
         })();
         result.map_err(|error| crate::prepared_data::preparation_failure(error, &recovery))
+    }
+
+    fn populate(
+        &self,
+        database: &Database,
+        input: Option<(&local::Plan<'_>, &carto_data::local::LocalChoice)>,
+    ) -> Result<(Layer, ImportSummary, Option<View>), SessionError> {
+        let stem = self
+            .source
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "layer".into());
+        let display_name = match input {
+            Some((plan, choice)) => plan.file.layer(choice)?.name.clone(),
+            None => self.name.clone().unwrap_or_else(|| stem.clone()),
+        };
+        let base = sanitize_table_name(&stem);
+        let tables: std::collections::HashSet<_> = database
+            .list_tables()?
+            .into_iter()
+            .map(|table| table.name)
+            .collect();
+        let table = if tables.contains(&base) {
+            (2_u64..)
+                .map(|n| format!("{base}_{n}"))
+                .find(|name| !tables.contains(name))
+                .expect("unused table suffix")
+        } else {
+            base
+        };
+        // Import never rewrites data used by a pre-existing layer. Its History
+        // command owns only the added layer; an unreferenced new table is safe
+        // after Undo, whereas overwriting an old table was not reversible.
+        let mut imported = match input {
+            Some((plan, choice)) => plan.file.materialize(database, &table, choice, plan.stop)?,
+            None => database.import_vector(&self.source, &table)?,
+        };
+        let crs = imported
+            .resolved_source_crs
+            .as_deref()
+            .map(Crs::parse_auth_string)
+            .unwrap_or(Crs::WGS84);
+        imported
+            .diagnostics
+            .apply_document_crs(crs.to_auth_string(), imported.resolved_source_crs.is_none());
+        let geometry_column = imported.geometry_column.clone().ok_or_else(|| {
+            SessionError::Other(format!("{} has no geometry column", self.source.display()))
+        })?;
+        let columns = database.describe(&table)?;
+        let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        let geometry_types = database.geometry_types(&table, &geometry_column)?;
+        let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
+        let style = crate::library::default_style_for(
+            &format!("{display_name} {stem}"),
+            &geometry_types,
+            &geometry_column,
+            &columns,
+        );
+        let extent = database.extent_transformed(
+            &table,
+            &geometry_column,
+            &crs.to_auth_string(),
+            &self.crs.to_auth_string(),
+        )?;
+        let mut layer = Layer::vector(
+            display_name,
+            VectorSource::Table {
+                table,
+                geometry_column,
+                crs,
+                derived: None,
+            },
+            style,
+        );
+        let view = extent
+            .filter(|extent| self.empty && extent.is_valid())
+            .map(|extent| extent.padded(0.05))
+            .filter(Bbox::is_valid)
+            .map(|extent| View {
+                extent,
+                ..self.view.clone()
+            });
+        if let Some((plan, choice)) = input {
+            layer.source = Some(plan.source(&self.source, choice)?);
+        }
+        Ok((layer, imported, view))
     }
 }
 
@@ -396,7 +462,13 @@ impl Session {
             drop(prepared);
             return Err(crate::prepared_data::preparation_failure(SessionError::Other("Document or relevant data/view changed while preparing the vector import; prepare again".into()),&path));
         }
+        let refresh = prepared
+            .kml_refresh
+            .as_ref()
+            .map(|target| self.kml_refresh_target(target))
+            .transpose()?;
         let PreparedVectorImport {
+            kml_refresh: _,
             basis: _,
             database,
             linked,
@@ -420,6 +492,14 @@ impl Session {
             job,
             |history, project| {
                 history.execute(project, Box::new(AddLayer { layer, index: None }))?;
+                if let Some((group, batch)) = refresh {
+                    use carto_core::command::{MoveLayer, SetLayerVisibility};
+                    history.execute(project, Box::new(MoveLayer::new(id, Some(group), 0)))?;
+                    if project.layer(batch).is_some_and(|layer| layer.visible) {
+                        history
+                            .execute(project, Box::new(SetLayerVisibility::new(batch, false)))?;
+                    }
+                }
                 if let Some(view) = view {
                     history.execute(project, Box::new(SetView::new(view)))?;
                 }
@@ -458,7 +538,7 @@ impl Session {
         self.terrain_model_changed();
         self.scene.invalidate();
         tracing::info!(table=%id,rows=imported.rows,"imported vector layer");
-        self.layer_summary(id)
+        self.layer_summary(refresh.map_or(id, |(group, _)| group))
     }
 }
 

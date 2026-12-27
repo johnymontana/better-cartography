@@ -2,6 +2,134 @@
 use super::prelude::*;
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "style.thematic.list",
+        version: 1,
+        domain: Domain::Style,
+        kind: Kind::Inspect,
+        summary: "List exact field names and quoted SQL, bundled thematic starters and curated palettes with source and actual stops.",
+        arguments: &[LAYER],
+        result: ValueType::Json {
+            schema: "thematic.schema.json#/$defs/Catalog",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#441",
+        tests: &["thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"],
+        bindings: Bindings {
+            session: &["Session.thematic_catalog"],
+            ffi: &["Engine.thematic_catalog"],
+            cli: &["capability invoke"],
+            native: &["ThematicAssistant", "ThematicInspector"],
+        },
+    },
+    Capability {
+        id: "style.thematic.get_preset",
+        version: 1,
+        domain: Domain::Style,
+        kind: Kind::Inspect,
+        summary: "Inspect an applied classification as a reusable style preset with a frozen domain and template, without writing a file.",
+        arguments: &[LAYER],
+        result: ValueType::Json {
+            schema: "preset.schema.json",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#441",
+        tests: &["thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"],
+        bindings: Bindings {
+            session: &["Session.thematic_preset"],
+            ffi: &["Engine.thematic_preset"],
+            cli: &["capability invoke"],
+            native: &["ThematicAssistant", "ThematicInspector"],
+        },
+    },
+    Capability {
+        id: "style.thematic.query_binding",
+        version: 1,
+        domain: Domain::Style,
+        kind: Kind::Inspect,
+        summary: "Bind a saved spec to selected fields with fixed thresholds or deliberate recalculation. Pass the result to style.thematic.preview.",
+        arguments: &[
+            LAYER,
+            arg(
+                "spec",
+                ValueType::Json {
+                    schema: "thematic.schema.json#/$defs/ThematicSpec",
+                },
+                Unit::None,
+                "The thematic property of the saved preset or a starter spec.",
+            ),
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "thematic.schema.json#/$defs/Rebind",
+                },
+                Unit::None,
+                "Explicit field, optional denominator field and fixed or recalculate policy.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "thematic.schema.json#/$defs/ThematicSpec",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#441",
+        tests: &["thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"],
+        bindings: Bindings {
+            session: &["Session.thematic_rebind"],
+            ffi: &["Engine.thematic_rebind"],
+            cli: &["capability invoke"],
+            native: &["ThematicAssistant", "ThematicInspector"],
+        },
+    },
+    Capability {
+        id: "style.thematic.query_sizes",
+        version: 1,
+        domain: Domain::Style,
+        kind: Kind::Inspect,
+        summary: "Check effective circle diameters in points, classes, labels, and clipping or omission for normalized values under a saved magnitude mapping.",
+        arguments: &[
+            LAYER,
+            arg(
+                "probe",
+                ValueType::Json {
+                    schema: "thematic.schema.json#/$defs/SizeProbe",
+                },
+                Unit::None,
+                "One to 128 normalized numbers in classification units, or nulls to test missing values.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "thematic.schema.json#/$defs/EffectiveSizes",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#440",
+        tests: &[
+            "magnitude_review_probe_and_legend_survive_refresh",
+            "magnitude_sizes_ffi_uses_saved_reference",
+            "magnitude_cli_checks_physical_size_without_writing_the_package",
+        ],
+        bindings: Bindings {
+            session: &["Session.thematic_sizes"],
+            ffi: &["Engine.thematic_sizes"],
+            cli: &["capability invoke"],
+            native: &["MagnitudeControls", "ThematicInspector"],
+        },
+    },
+    Capability {
         id: "style.thematic.get",
         version: 1,
         domain: Domain::Style,
@@ -19,6 +147,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#439",
         tests: &[
             "thematic_adapters_replay_review_and_preserve_fixed_rules",
+            "magnitude_review_probe_and_legend_survive_refresh",
             "thematic_native_review_is_single_use_and_cancellable",
             "thematic_cli_replays_an_editorial_review_across_package_opens",
         ],
@@ -43,7 +172,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "thematic.schema.json#/$defs/ThematicSpec",
                 },
                 Unit::None,
-                "SQL field or scalar expression, method, class count, optional cuts and normalization, units and ramp endpoint, null and invalid colors. Exact cut values enter the higher class. Density uses square kilometres under the document measurement policy.",
+                "SQL value, method, classes, optional lower-inclusive cuts and normalization, units, ramp, null and invalid colors. Optional size maps numeric values to area, linear or graduated circles. Specify reference value and point length, radius or diameter, limits, special policies, decimals and optional samples.",
             ),
         ],
         result: ValueType::Json {
@@ -61,6 +190,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#439",
         tests: &[
             "thematic_adapters_replay_review_and_preserve_fixed_rules",
+            "magnitude_review_probe_and_legend_survive_refresh",
             "thematic_native_review_is_single_use_and_cancellable",
             "thematic_cli_replays_an_editorial_review_across_package_opens",
         ],
@@ -80,7 +210,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Style,
         kind: Kind::Action,
-        summary: "Install the exact reviewed classes and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
+        summary: "Install the exact reviewed classes, optional magnitude samples and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
         arguments: &[
             LAYER,
             arg(
@@ -107,6 +237,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#439",
         tests: &[
             "thematic_adapters_replay_review_and_preserve_fixed_rules",
+            "magnitude_review_probe_and_legend_survive_refresh",
             "thematic_native_review_is_single_use_and_cancellable",
             "thematic_cli_replays_an_editorial_review_across_package_opens",
         ],
@@ -146,6 +277,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#439",
         tests: &[
             "thematic_adapters_replay_review_and_preserve_fixed_rules",
+            "magnitude_review_probe_and_legend_survive_refresh",
             "thematic_native_review_is_single_use_and_cancellable",
             "thematic_cli_replays_an_editorial_review_across_package_opens",
         ],

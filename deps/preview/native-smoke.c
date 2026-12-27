@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
     GDALAllRegister();
     if (strcmp(GDALVersionInfo("RELEASE_NAME"), "3.13.1")) return 3;
     const char *drivers[] = {"GTiff", "COG", "MEM", "VRT", "PNG", "JPEG", "WEBP",
-                             "WMS", "HTTP", "GeoJSON", "ESRI Shapefile", "GPKG", "CSV"};
+                             "WMS", "HTTP", "GeoJSON", "ESRI Shapefile", "GPKG", "CSV", "OpenFileGDB"};
     for (unsigned i = 0; i < sizeof(drivers)/sizeof(drivers[0]); ++i) {
         if (!GDALGetDriverByName(drivers[i])) {
             fprintf(stderr, "Missing required driver: %s\n", drivers[i]);

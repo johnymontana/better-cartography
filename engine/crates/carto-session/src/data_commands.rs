@@ -104,7 +104,7 @@ impl DataLink {
             .take()
     }
     /// Run `f` on the linked database.
-    fn with<T>(
+    pub(crate) fn with<T>(
         &self,
         f: impl FnOnce(&Database) -> Result<T, DataError>,
     ) -> Result<T, CommandError> {

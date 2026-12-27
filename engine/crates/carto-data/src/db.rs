@@ -19,6 +19,7 @@ use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 mod bounded_query;
 mod export_rows;
 mod import_diagnostics;
+mod local;
 pub use bounded_query::{
     BoundedQueryResult, CancellableDatabaseRead, DATABASE_QUERY_LIMITS, QueryResultLimits,
     QueryTruncation,
@@ -444,7 +445,9 @@ impl Database {
             // Generalized copies (#11) are the engine's, not the project's.
             tables
                 .into_iter()
-                .filter(|t| !generalization::is_derived(&t.name))
+                .filter(|t| {
+                    !generalization::is_derived(&t.name) && !t.name.starts_with("__carto_gpx_")
+                })
                 .collect()
         })
     }
@@ -514,6 +517,7 @@ impl Database {
     /// render makes of the old table while the file is read is dropped
     /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        crate::vector::guard_kml(path)?;
         check_user_identifier(table)?;
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());

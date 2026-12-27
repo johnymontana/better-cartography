@@ -409,6 +409,15 @@ fn schema_file(file: &str) -> Option<Value> {
         "visibility.schema.json" => {
             return serde_json::from_str(&crate::visibility::schema_file_contents()).ok();
         }
+        "gpx.schema.json" => {
+            return serde_json::from_str(&carto_data::local::gpx::schema_file_contents()).ok();
+        }
+        "raster-preparation.schema.json" => {
+            return serde_json::from_str(&crate::raster_prepare::schema_file_contents()).ok();
+        }
+        "intake.schema.json" => {
+            return serde_json::from_str(&carto_data::local::schema_file_contents()).ok();
+        }
         "derived.schema.json" => {
             return serde_json::from_str(&crate::derived::schema_file_contents()).ok();
         }
