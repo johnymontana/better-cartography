@@ -423,6 +423,12 @@ jobs:
     timeout-minutes: 120
     # Build the XCFramework, sample and eval CLI in the release target directory.
     # Keep FFI separate so it does not acquire the CLI's offscreen feature.
+    # Cold App runs can hit 120 minutes during Swift tests after three ThinLTO
+    # builds. Keep release optimizations but parallelize codegen and skip LTO
+    # here only. Engine benchmarks and shipping builds use the workspace profile.
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     needs: guard
     if: needs.guard.outputs.app == 'yes'
     steps:
@@ -456,7 +462,7 @@ jobs:
           workspaces: engine
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
-          key: release-only-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          key: release-no-lto-16-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
       - name: Cache pinned fixture downloads
