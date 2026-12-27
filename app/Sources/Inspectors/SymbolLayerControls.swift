@@ -351,6 +351,7 @@ struct SymbolLayerControls: View {
 
     private var label: Binding<LabelSpec> {
         let fallback = defaults.label ?? LabelSpec(
+            shield: nil, suppressDuplicates: false,
             text: .constant("Label"), size: .constant(10), color: .constant(.black),
             font: LabelFontSpec(family: nil, weight: 400, italic: false), halo: nil, placement: nil,
             priority: .constant(0))

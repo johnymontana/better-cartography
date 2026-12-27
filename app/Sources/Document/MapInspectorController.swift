@@ -192,6 +192,8 @@ private struct InspectorDataView: View {
                             controller?.showProcessing(.extract, sourceID: layer.id)
                         }
                         .help("Inspect and rerun a saved extract, or start an extract from this layer.")
+                        LabelDiagnosticsView(document: document, layerID: layer.id)
+                            .id(layer.id)
                         ForEach(document.state.schemas.columns[layer.id] ?? [], id: \.name) { column in
                             LabeledContent(column.name, value: column.dataType).font(.caption)
                         }

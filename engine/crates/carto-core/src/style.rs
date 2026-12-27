@@ -1400,6 +1400,16 @@ impl MarkerPlacement {
     }
 }
 
+/// Original, fitted vector backplates for straight labels. The label owns
+/// the text, halo, position and collision box, including all the artwork.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelShield {
+    Road,
+    Trail,
+    Callout,
+}
+
 /// Text for each feature (PLAN §3.3). Labels are not drawn with the rest
 /// of the symbol: every label of every layer goes through one placement
 /// pass after the layers are drawn, which keeps them from overlapping each
@@ -1407,6 +1417,13 @@ impl MarkerPlacement {
 /// distances are in points.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LabelSymbol {
+    /// A fitted vector shield. Absent for ordinary labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shield: Option<LabelShield>,
+    /// Keep the lowest visible feature ID per exact name in this label class.
+    /// Hand edits take precedence and are never suppressed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_duplicates: bool,
     /// The text: a constant, or SQL such as `NAME` or
     /// `NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text
     /// is `NULL` or blank gets no label.
@@ -1448,6 +1465,8 @@ impl LabelSymbol {
     /// font, no halo, placed by geometry, priority 0.
     pub fn new(text: Expr<String>) -> Self {
         LabelSymbol {
+            shield: None,
+            suppress_duplicates: false,
             text,
             size: Self::default_size(),
             color: Self::default_color(),

@@ -344,8 +344,37 @@ pub enum MarkerPlacementSpec {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ShieldSpec {
+    Road,
+    Trail,
+    Callout,
+}
+
+impl From<ShieldSpec> for carto_core::LabelShield {
+    fn from(s: ShieldSpec) -> Self {
+        match s {
+            ShieldSpec::Road => Self::Road,
+            ShieldSpec::Trail => Self::Trail,
+            ShieldSpec::Callout => Self::Callout,
+        }
+    }
+}
+
+impl From<carto_core::LabelShield> for ShieldSpec {
+    fn from(s: carto_core::LabelShield) -> Self {
+        match s {
+            carto_core::LabelShield::Road => Self::Road,
+            carto_core::LabelShield::Trail => Self::Trail,
+            carto_core::LabelShield::Callout => Self::Callout,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LabelSpec {
+    pub shield: Option<ShieldSpec>,
+    pub suppress_duplicates: bool,
     pub text: TextValue,
     /// Font size in points.
     pub size: NumberValue,
@@ -831,6 +860,8 @@ impl From<MarkerPlacementSpec> for MarkerPlacement {
 impl From<LabelSymbol> for LabelSpec {
     fn from(l: LabelSymbol) -> Self {
         let LabelSymbol {
+            shield,
+            suppress_duplicates,
             text,
             size,
             color,
@@ -845,6 +876,8 @@ impl From<LabelSymbol> for LabelSpec {
             priority,
         } = l;
         LabelSpec {
+            shield: shield.map(Into::into),
+            suppress_duplicates,
             text: text.into(),
             size: size.into(),
             color: color.into(),
@@ -866,6 +899,8 @@ impl From<LabelSymbol> for LabelSpec {
 impl From<LabelSpec> for LabelSymbol {
     fn from(l: LabelSpec) -> Self {
         let LabelSpec {
+            shield,
+            suppress_duplicates,
             text,
             size,
             color,
@@ -880,6 +915,8 @@ impl From<LabelSpec> for LabelSymbol {
             priority,
         } = l;
         LabelSymbol {
+            shield: shield.map(Into::into),
+            suppress_duplicates,
             text: text.into(),
             size: size.into(),
             color: color.into(),
