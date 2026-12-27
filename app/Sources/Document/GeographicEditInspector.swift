@@ -45,7 +45,13 @@ struct GeographicDraft: Equatable {
         let start, end: CGPoint
     }
     var drag: Movement?
-    var sourceKey = ""
+    // Distinct database keys can compare equal as Swift strings. Keep the
+    // same identity for the picker, draft invalidation and reviewed edit.
+    var sourceKeyBytes = Data()
+    var sourceKey: String {
+        get { String(decoding: sourceKeyBytes, as: UTF8.self) }
+        set { sourceKeyBytes = Data(newValue.utf8) }
+    }
     var choice = "keep_local"
     var part = 0
     var ring = 0
@@ -140,6 +146,7 @@ struct GeographicInspection: Decodable, Sendable {
     struct Conflict: Decodable, Sendable {
         let key, state: String
         let localIds: [String]
+        var keyBytes: Data { Data(key.utf8) }
     }
     let surface: GeographicSurface?
     let canvasError: String?
@@ -380,9 +387,9 @@ struct GeographicEditInspector: View {
                 if action != .create && action != .resolve { features(action == .merge ? "First" : "Feature", id: $model.draft.id, in: info) }
                 if action == .merge { features("Second", id: $model.draft.secondID, in: info) }
                 if action == .resolve {
-                    Picker("Source key", selection: $model.draft.sourceKey) {
-                        ForEach(info.differences, id: \.key) { difference in
-                            Text("\(difference.key) • \(difference.state) • \(difference.localIds.count) local versions").tag(difference.key)
+                    Picker("Source key", selection: $model.draft.sourceKeyBytes) {
+                        ForEach(info.differences, id: \.keyBytes) { difference in
+                            Text("\(difference.key) • \(difference.state) • \(difference.localIds.count) local versions").tag(difference.keyBytes)
                         }
                     }
                     Picker("Resolution", selection: $model.draft.choice) {
