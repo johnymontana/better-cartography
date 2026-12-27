@@ -12,10 +12,12 @@ struct DerivedVectorRequest: Codable, Equatable, Sendable {
     let replace: String?
     let repair: Bool?
     let process: SpatialProcessInput?
+    let sample: RasterSampleOptions?
 }
 
 struct DerivedVectorStatus: Decodable, Sendable {
     let layer: String
+    let sample: RasterSampleReport.Recipe?
     let request: DerivedVectorRequest
     let version: UInt32
     let snapshot, crs: String
@@ -41,6 +43,7 @@ struct DerivedVectorReport: Decodable, Sendable {
     let warnings, conflicts: [String]
     let repair: GeometryRepairReview?
     let process: SpatialReviewDetails?
+    let sample: RasterSampleReport?
 }
 
 /// Stop may arrive while the engine is still capturing the job. Never hold
@@ -97,12 +100,14 @@ final class DerivedVectorRecipeModel {
     private var allResults: [DerivedVectorStatus] = []
     private(set) var repairMode = false
     private(set) var processMode = false
+    private(set) var sampleMode = false
+    var sampling = RasterSampleDraft() { didSet { if oldValue != sampling { inputsChanged() } } }
     var spatial = SpatialOptions() { didSet { if oldValue != spatial { inputsChanged() } } }
     private(set) var inspection: GeometryInspection?
     var coverage = false { didSet { if oldValue != coverage { inputsChanged() } } }
     var tolerance = "0" { didSet { if oldValue != tolerance { inputsChanged() } } }
     var saved: [DerivedVectorStatus] {
-        allResults.filter { ($0.request.repair == true) == repairMode && ($0.request.process != nil) == processMode }
+        allResults.filter { ($0.request.repair == true) == repairMode && ($0.request.process != nil) == processMode && ($0.request.sample != nil) == sampleMode }
     }
     private(set) var listingError: String?
     private(set) var plan: DerivedVectorEstimate?
@@ -133,17 +138,22 @@ final class DerivedVectorRecipeModel {
 
     init(document: MapDocument) { self.document = document }
 
-    func setRepairMode(_ repair: Bool, process: Bool = false) {
-        guard repair != repairMode || process != processMode else { return }
+    func setRepairMode(_ repair: Bool, process: Bool = false, sample: Bool = false) {
+        guard repair != repairMode || process != processMode || sample != sampleMode else { return }
         retire()
         repairMode = repair
         processMode = process
+        sampleMode = sample
+        sampling = RasterSampleDraft()
         spatial = SpatialOptions()
         resultID = ""
         sourceID = ""
         name = process ? "Processed features" : (repair ? "Repaired geometry" : "Vector extract")
+        if sample { name = "Sampled points" }
         useKeys = false
     }
+
+    var rasters: [LayerSummary] { document.state.layers.filter { $0.kind == "raster" } }
 
     var sources: [LayerSummary] {
         let results = Set(allResults.filter { !processMode || $0.request.repair != true }.map(\.layer))
@@ -164,8 +174,10 @@ final class DerivedVectorRecipeModel {
         let values = useKeys ? keys.split(whereSeparator: \.isNewline).map(String.init) : nil
         guard values?.isEmpty != true else { return nil }
         if processMode, spatial.input == nil || (spatial.needsOther && spatial.other == sourceID) { return nil }
+        if sampleMode, sampling.options == nil || !rasters.contains(where: { $0.id == sampling.raster }) { return nil }
         return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil,
-                                    repair: repairMode ? true : nil, process: processMode ? spatial.input : nil)
+                                    repair: repairMode ? true : nil, process: processMode ? spatial.input : nil,
+                                    sample: sampleMode ? sampling.options : nil)
     }
 
     /// Comparing the current inputs with saved snapshots can read source
@@ -344,7 +356,7 @@ final class DerivedVectorRecipeModel {
         guard current(review) else { mapChanged(); return false }
         let replacing = review.input.replace != nil
         var layerID = ""
-        let action = processMode ? "Prepare Vector Layer" :
+        let action = sampleMode ? "Sample Raster at Points" : processMode ? "Prepare Vector Layer" :
             (review.input.repair == true ? "Repair Geometry" : (replacing ? "Replace Extract" : "Extract Vector"))
         let changed = document.performScopedEngineEdit(action,
             changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {

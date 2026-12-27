@@ -39,6 +39,12 @@ pub enum DerivedRecipe {
         key_column: String,
         keys: Option<Vec<String>>,
     },
+    RasterSampleV1 {
+        source: LayerId,
+        key_column: String,
+        keys: Option<Vec<String>>,
+        sample: Box<crate::raster_sampling::SampleRecipe>,
+    },
     ProcessV1 {
         source: LayerId,
         key_column: String,
@@ -50,6 +56,12 @@ pub enum DerivedRecipe {
 }
 
 impl DerivedRecipe {
+    pub fn sample(&self) -> Option<&crate::raster_sampling::SampleRecipe> {
+        match self {
+            Self::RasterSampleV1 { sample, .. } => Some(sample),
+            _ => None,
+        }
+    }
     pub fn process(&self) -> Option<&SpatialProcess> {
         match self {
             Self::ProcessV1 { process, .. } => Some(process),
@@ -65,7 +77,13 @@ impl DerivedRecipe {
     }
     pub fn input(&self) -> (LayerId, &str, Option<&[String]>) {
         match self {
-            Self::ProcessV1 {
+            Self::RasterSampleV1 {
+                source,
+                key_column,
+                keys,
+                ..
+            }
+            | Self::ProcessV1 {
                 source,
                 key_column,
                 keys,
@@ -185,6 +203,12 @@ impl DerivedDescriptor {
                 || !columns.insert(c.name.to_ascii_lowercase())
             {
                 return Err("invalid or duplicate result column".into());
+            }
+        }
+        if let Some(sample) = self.recipe.sample() {
+            sample.validate(source, layer.id, crs, &self.schema)?;
+            if self.rows > crate::raster_sampling::MAX_SAMPLE_ROWS as u64 {
+                return Err("Too many sampled points".into());
             }
         }
         let expected = if let DerivedRecipe::ProcessV1 {

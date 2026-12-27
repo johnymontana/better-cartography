@@ -167,6 +167,7 @@ mod tests {
             name: "Selected squares".into(),
             replace: None,
             repair: false,
+            sample: None,
             process: None,
         };
         let args = json!({"request":input});

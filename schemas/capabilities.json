@@ -11448,7 +11448,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the complete reviewed vector result, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+      "summary": "Recheck the reviewed result and any sampled raster, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
       "arguments": [
         {
           "name": "report",
@@ -11477,6 +11477,8 @@
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
         "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
         "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
@@ -11503,7 +11505,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Estimate a vector operation, extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
+      "summary": "Estimate point sampling, a vector operation, extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
       "arguments": [
         {
           "name": "request",
@@ -11511,7 +11513,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name, optional point sample (raster layer UUID, one-based band, nearest or bilinear sampling, preserve or apply scaling, prefix, reject or suffix collisions), repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11532,6 +11534,8 @@
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
         "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
         "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
@@ -11556,7 +11560,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "List saved vector processing results with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+      "summary": "List saved vector processing results with their result layer IDs, vector and raster source checks, stale state, row counts and reusable rerun requests.",
       "arguments": [],
       "result": {
         "type": "array",
@@ -11579,6 +11583,8 @@
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
         "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
         "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
@@ -11603,7 +11609,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Preview a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+      "summary": "Preview raster values and missing reasons for up to 4096 keyed points, a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
       "arguments": [
         {
           "name": "request",
@@ -11611,7 +11617,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name, optional point sample (raster layer UUID, one-based band, nearest or bilinear sampling, preserve or apply scaling, prefix, reject or suffix collisions), repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11632,6 +11638,8 @@
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
         "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
         "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
@@ -12132,6 +12140,215 @@
       }
     },
     {
+      "id": "data.raster.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Verify the reviewed raster against the current source and add a new managed GeoTIFF layer as one Undo step.",
+      "arguments": [
+        {
+          "name": "report",
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterReport",
+          "unit": "none",
+          "required": true,
+          "doc": "Complete, unmodified receipt from data.raster.preview."
+        }
+      ],
+      "result": {
+        "type": "layer_id"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_apply",
+          "Session.insert_prepared_raster"
+        ],
+        "ffi": [
+          "Engine.commit_prepared_raster_native"
+        ],
+        "cli": [
+          "raster-prepare apply"
+        ],
+        "native": [
+          "RasterPreparationModel.apply"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.describe",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Check grid choices and estimate temporary storage, output size and working memory.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Local source layer UUID, name, ordered one-based bands, target EPSG, origin (top-left edge), positive resolutions, size (columns and rows), optional open polygon ring, categorical flag, resampling, output type, scale policy, nodata and mask."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "raster-preparation.schema.json#/$defs/RasterEstimate"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_estimate"
+        ],
+        "ffi": [
+          "Engine.estimate_raster_preparation"
+        ],
+        "cli": [
+          "raster-prepare estimate"
+        ],
+        "native": [
+          "RasterPreparationModel.estimate"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.export",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Write an exact copy of a prepared raster to a new GeoTIFF. Existing files are refused.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Raster layer UUID."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New absolute .tif or .tiff path outside the document."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.export_prepared_raster"
+        ],
+        "ffi": [
+          "Engine.export_prepared_raster"
+        ],
+        "cli": [
+          "raster-prepare export"
+        ],
+        "native": [
+          "RasterPreparationModel.export"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect a local GeoTIFF, its native grid, bands, masks, nodata and scaling.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Raster layer UUID."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "raster-preparation.schema.json#/$defs/RasterSourceFacts"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_input"
+        ],
+        "ffi": [
+          "Engine.raster_input_info"
+        ],
+        "cli": [
+          "raster-prepare info"
+        ],
+        "native": [
+          "RasterPreparationModel.inspect"
+        ]
+      }
+    },
+    {
       "id": "data.raster.import",
       "version": 1,
       "domain": "data",
@@ -12191,6 +12408,107 @@
           "add"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "data.raster.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Review saved preparation recipes and refresh stale source indicators.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterStatus"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_review"
+        ],
+        "ffi": [
+          "Engine.prepared_rasters"
+        ],
+        "cli": [
+          "raster-prepare list"
+        ],
+        "native": [
+          "RasterPreparationModel.refresh"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Crop, mask and reproject into private staging. Review valid counts, numeric ranges, precision loss and unsupported metadata before adding a layer.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Local source layer UUID, name, ordered one-based bands, target EPSG, origin (top-left edge), positive resolutions, size (columns and rows), optional open polygon ring, categorical flag, resampling, output type, scale policy, nodata and mask."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "raster-preparation.schema.json#/$defs/RasterReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_raster",
+          "Session.raster_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_raster",
+          "RasterPreparationJob.run",
+          "RasterPreparationJob.cancel",
+          "RasterPreparationJob.progress_percent"
+        ],
+        "cli": [
+          "raster-prepare preview"
+        ],
+        "native": [
+          "RasterPreparationModel.run",
+          "RasterPreparationModel.discard"
+        ]
       }
     },
     {

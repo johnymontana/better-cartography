@@ -35,6 +35,9 @@ pub(crate) struct Recipe {
     /// Projected spatial operation JSON (SpatialProcess in derived.schema.json).
     #[arg(long,conflicts_with_all=["repair","rerun"])]
     process: Option<PathBuf>,
+    /// SampleOptions JSON for a local GeoTIFF band at point coordinates.
+    #[arg(long,conflicts_with_all=["repair","process","rerun"])]
+    sample: Option<PathBuf>,
     /// Name of the layer to create.
     #[arg(long, required_unless_present = "rerun", conflicts_with = "rerun")]
     name: Option<String>,
@@ -68,6 +71,17 @@ impl Recipe {
         } else {
             None
         };
+        let sample = if let Some(path) = self.sample {
+            ensure!(path.is_file(), "Expected a regular sampling JSON file");
+            let mut data = vec![];
+            std::fs::File::open(path)?
+                .take(65537)
+                .read_to_end(&mut data)?;
+            ensure!(data.len() <= 65536, "Sampling recipe exceeds 64 KiB");
+            Some(serde_json::from_slice(&data).context("Expected a SampleOptions JSON object")?)
+        } else {
+            None
+        };
         Ok(DerivedRequest {
             source: resolve_layer(s, &self.source.context("missing source")?)?.parse()?,
             key_column: self.key_column.context("missing key column")?,
@@ -75,6 +89,7 @@ impl Recipe {
             name: self.name.context("missing output name")?,
             replace: None,
             repair: self.repair,
+            sample,
             process,
         })
     }
@@ -260,6 +275,24 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
                     "{} labels and {} overrides affected",
                     report.affected_labels, report.affected_overrides
                 );
+                if let Some(review) = report.sample {
+                    println!(
+                        "{} of {} points valid. Output fields {}",
+                        review.valid,
+                        review.rows.len(),
+                        review.recipe.fields.join(", ")
+                    );
+                    for row in review.rows {
+                        println!(
+                            "{:?}  {}",
+                            row.key,
+                            row.value.map_or_else(
+                                || row.reason.map_or("unknown", |v| v.code()).to_owned(),
+                                |v| v.to_string()
+                            )
+                        );
+                    }
+                }
                 if let Some(review) = report.process {
                     println!(
                         "Processing in {} — {} primary rows, {} secondary rows, {} empty results omitted",

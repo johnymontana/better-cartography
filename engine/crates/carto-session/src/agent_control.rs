@@ -1185,8 +1185,6 @@ mod tests {
             // Direct Rust requests can carry caller-sized metadata. Stop does
             // not wait for any of its copying/cleanup under the commit permit.
             let mut spec = crate::jobs::JobSpec::import(
-    "data.raster.apply",
-    "data.raster.export",
                 "data.raster.import",
                 crate::jobs::JobRequest {
                     idempotency_key: Some("retry".repeat(512 * 1024)),
@@ -1234,8 +1232,6 @@ mod tests {
         })));
         let worker = std::thread::spawn(move || {
             let result = session.register_job(crate::jobs::JobSpec::import(
-    "data.raster.apply",
-    "data.raster.export",
                 "data.raster.import",
                 crate::jobs::JobRequest::default(),
             ));
@@ -1268,8 +1264,6 @@ mod tests {
         session.active_agent_control = Some(control.clone());
         let JobTicket::New(handle) = session
             .register_job(crate::jobs::JobSpec::import(
-    "data.raster.apply",
-    "data.raster.export",
                 "data.raster.import",
                 crate::jobs::JobRequest::default(),
             ))

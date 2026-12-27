@@ -46,6 +46,7 @@ fn request(source: LayerId, operation: SpatialOperation) -> DerivedRequest {
         name: "Publication".into(),
         replace: None,
         repair: false,
+        sample: None,
         process: Some(SpatialProcess {
             processing_epsg: 3857,
             decimal_places: Some(3),

@@ -39,7 +39,7 @@ fn check(stop: &AtomicBool) -> Result<(), SessionError> {
     }
 }
 
-fn stamp(path: &Path) -> Result<fs::Metadata, SessionError> {
+pub(crate) fn stamp(path: &Path) -> Result<fs::Metadata, SessionError> {
     let state = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
     if !state.is_file() || state.len() > 8 << 30 {
         return Err(invalid("Use a regular, local GeoTIFF of at most 8 GiB"));
@@ -74,12 +74,15 @@ fn digest(path: &Path, stop: &AtomicBool) -> Result<(String, fs::Metadata), Sess
     Ok((format!("{:x}", hash.finalize()), state))
 }
 
-struct Input {
-    path: PathBuf,
+pub(crate) struct Input {
+    pub(crate) path: PathBuf,
     expected: Option<String>,
 }
 impl Input {
-    fn identify(&self, stop: &AtomicBool) -> Result<(String, fs::Metadata), SessionError> {
+    pub(crate) fn identify(
+        &self,
+        stop: &AtomicBool,
+    ) -> Result<(String, fs::Metadata), SessionError> {
         let (hash, state) = digest(&self.path, stop)?;
         if self
             .expected
@@ -204,7 +207,7 @@ impl RasterCapture {
 }
 
 impl Session {
-    fn preparation_input(&self, id: LayerId) -> Result<Input, SessionError> {
+    pub(crate) fn preparation_input(&self, id: LayerId) -> Result<Input, SessionError> {
         let layer = self
             .project
             .layer(id)

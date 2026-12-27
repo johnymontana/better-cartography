@@ -17,6 +17,14 @@ impl Publish {
             .after
             .derived_result
             .as_ref()
+            .is_some_and(|d| d.recipe.sample().is_some())
+        {
+            return "Sample raster at points";
+        }
+        if self
+            .after
+            .derived_result
+            .as_ref()
             .is_some_and(|d| d.recipe.process().is_some())
         {
             return "Prepare vector layer";
@@ -97,6 +105,7 @@ impl Session {
     ) -> Result<DerivedResult, SessionError> {
         let PreparedDerived {
             generation,
+            raster_stamp,
             report,
             layer,
             data_revision,
@@ -124,6 +133,23 @@ impl Session {
             return Err(invalid(report.conflicts.join(" ")));
         }
         self.check_unlocked(report.request.source)?;
+        if let Some(sample) = &report.sample {
+            let id = sample.recipe.options.raster;
+            self.check_unlocked(id)?;
+            let before = raster_stamp
+                .as_ref()
+                .ok_or_else(|| invalid("Missing raster snapshot"))?;
+            let input = self.preparation_input(id)?;
+            if !crate::terrain_assets::same_file_state(
+                before,
+                &crate::raster_prepare::stamp(&input.path)?,
+            ) || carto_data::raster_preparation::inspect(&input.path)? != sample.recipe.input
+            {
+                return Err(invalid(
+                    "Raster changed. Review fresh samples before adding them.",
+                ));
+            }
+        }
         if let Some(other) = report
             .request
             .process
@@ -147,7 +173,9 @@ impl Session {
         let stop = control.clone();
         let token = Arc::clone(&cancel);
         let spec = JobSpec::import("data.derived.apply", JobRequest::default())
-            .labelled(if report.request.process.is_some() {
+            .labelled(if report.sample.is_some() {
+                "Publish point samples"
+            } else if report.request.process.is_some() {
                 "Publish spatial result"
             } else if report.request.repair {
                 "Publish geometry repair"

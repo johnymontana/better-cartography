@@ -691,13 +691,19 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/terrain/native.rs"
+          "engine/crates/carto-core/src/raster_sampling.rs",
+          "engine/crates/carto-data/src/raster_preparation/sampling.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/sampling.rs",
+          "engine/crates/carto-session/src/derived/sample_tests.rs",
+          "app/Sources/Processing/RasterSampleEditor.swift",
+          "app/Tests/RasterSampleTests.swift",
+          "docs/sample-raster.md"
         ],
-        "outstanding": "Corner, centre, edge and void probes with known physical heights and retained lineage."
+        "outstanding": "Independent real-datum, unit and grid checks, held-out workload and cancellation measurements, production Mac readback and local-model qualification."
       }
     },
     {

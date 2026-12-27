@@ -39,8 +39,9 @@ pub(crate) const THEMATIC_SCHEMA_VERSION: u32 = 23;
 pub(crate) const LABEL_STYLE_SCHEMA_VERSION: u32 = 24;
 pub(crate) const LOCAL_SCHEMA_VERSION: u32 = 25;
 const RASTER_PREPARATION_SCHEMA_VERSION: u32 = 26;
-pub const SCHEMA_VERSION: u32 = RASTER_PREPARATION_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–26";
+const RASTER_SAMPLE_SCHEMA_VERSION: u32 = 28;
+pub const SCHEMA_VERSION: u32 = RASTER_SAMPLE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–26 and 28";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -56,6 +57,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(SHAPE_SCHEMA_VERSION)
         || version == u64::from(THEMATIC_SCHEMA_VERSION)
         || version == u64::from(RASTER_PREPARATION_SCHEMA_VERSION)
+        || version == u64::from(RASTER_SAMPLE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -427,13 +429,28 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     schema.insert("else".into(), older);
     variants
         .push(json!({"properties":{"schema_version":{"const":RASTER_PREPARATION_SCHEMA_VERSION}}}));
+    let sampled = json!({"$anchor":"sampledPoints","anyOf":[
+        field("derived_result",field("recipe",field("operation",json!({"const":"raster_sample_v1"})))),
+        contains("children",json!({"$ref":"#sampledPoints"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", sampled));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":RASTER_SAMPLE_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":RASTER_SAMPLE_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 26))]
+    #[schemars(range(min = 6, max = 28))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -764,6 +781,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.layers.iter().any(Layer::has_sampled_points) {
+            return RASTER_SAMPLE_SCHEMA_VERSION;
+        }
         if self.layers.iter().any(Layer::has_prepared_raster) {
             return RASTER_PREPARATION_SCHEMA_VERSION;
         }
@@ -1237,6 +1257,14 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
+    fn has_sampled_points(&self) -> bool {
+        self.derived_result
+            .as_ref()
+            .is_some_and(|d| d.recipe.sample().is_some())
+            || self
+                .children()
+                .is_some_and(|layers| layers.iter().any(Self::has_sampled_points))
+    }
     fn has_prepared_raster(&self) -> bool {
         matches!(
             self.source,
@@ -1264,6 +1292,9 @@ impl Layer {
 
     /// Highest-feature reader needed to preserve this subtree on attach or detach.
     fn required_reader(&self) -> u32 {
+        if self.has_sampled_points() {
+            return RASTER_SAMPLE_SCHEMA_VERSION;
+        }
         if self.has_prepared_raster() {
             return RASTER_PREPARATION_SCHEMA_VERSION;
         }

@@ -4,6 +4,8 @@ Select a local raster layer, then choose **Prepare…** in the Raster inspector.
 
 A saved result contains its own immutable GeoTIFF, the input grid and band metadata, SHA-256 identities for both files, and a versioned recipe. **Refresh** checks the original source again, using a streaming digest. If that input changes or disappears the previous result remains usable. **Reuse settings** loads the original source, grid, mask and band choices. Each new run adds a separate result so existing styles and manual work stay intact. A document with any prepared result requires reader version 26.
 
+For values at a set of known positions, use [Sample Raster at Points](sample-raster.md).
+
 ## Grid and pixel rules
 
 - Choose one to four distinct data bands in output order. Numbering starts at one. Input must be a single local, regular, north-up GeoTIFF with 1–64 numeric bands, a static 2D EPSG CRS, finite scale and offset and self-contained georeferencing. Palette, complex and 64-bit integer bands, external masks, auxiliary metadata, external overviews and multiple alpha bands are unsupported.
