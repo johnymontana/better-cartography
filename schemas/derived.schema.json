@@ -296,10 +296,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "extract"
-            },
             "filter": {
               "anyOf": [
                 {
@@ -309,6 +305,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "extract"
             }
           },
           "additionalProperties": false,
@@ -319,12 +319,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "merge"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -336,12 +336,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "clip"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -353,15 +353,15 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "intersect"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
             "prefix": {
               "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "intersect"
             }
           },
           "additionalProperties": false,
@@ -374,12 +374,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "difference"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -391,10 +391,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "dissolve"
-            },
             "group_by": {
               "type": "array",
               "items": {
@@ -406,6 +402,10 @@
               "items": {
                 "$ref": "#/$defs/Aggregate"
               }
+            },
+            "kind": {
+              "type": "string",
+              "const": "dissolve"
             }
           },
           "additionalProperties": false,
