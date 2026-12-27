@@ -2786,7 +2786,290 @@
             "source",
             "key_column"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "key_column": {
+              "type": "string"
+            },
+            "keys": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "process": {
+              "$ref": "#/$defs/SpatialProcess"
+            },
+            "other_snapshot": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "other_catalog_snapshot": true,
+            "operation": {
+              "type": "string",
+              "const": "process_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "source",
+            "key_column",
+            "process"
+          ]
         }
+      ]
+    },
+    "SpatialProcess": {
+      "type": "object",
+      "properties": {
+        "processing_epsg": {
+          "description": "Explicitly projected EPSG coordinate system used to compute and store the result.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "decimal_places": {
+          "description": "None retains double precision. Otherwise snap to 10^-n source coordinate units.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "operation": {
+          "$ref": "#/$defs/SpatialOperation"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "processing_epsg",
+        "operation"
+      ]
+    },
+    "SpatialOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FieldFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "extract"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "clip"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "intersect"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "difference"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "group_by": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Aggregate"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "dissolve"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "group_by",
+            "aggregates"
+          ]
+        }
+      ]
+    },
+    "FieldFilter": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "comparison": {
+          "$ref": "#/$defs/Comparison"
+        },
+        "value": {
+          "description": "Exact text for equality. Ordered comparisons use a finite numeric value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "comparison"
+      ]
+    },
+    "Comparison": {
+      "type": "string",
+      "enum": [
+        "equal",
+        "not_equal",
+        "less",
+        "at_most",
+        "greater",
+        "at_least",
+        "is_null",
+        "is_not_null"
+      ]
+    },
+    "SecondaryLayer": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "key_column"
+      ]
+    },
+    "Aggregate": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Leave empty only for a count of matching rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "function": {
+          "$ref": "#/$defs/Reduction"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "output"
+      ]
+    },
+    "Reduction": {
+      "type": "string",
+      "enum": [
+        "count",
+        "sum",
+        "min",
+        "max",
+        "mean"
       ]
     },
     "DerivedLineage": {

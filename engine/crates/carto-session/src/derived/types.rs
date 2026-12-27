@@ -1,9 +1,13 @@
 //! Versioned, bounded Extract receipts shared by native, CLI and agent.
+pub use carto_core::derived::process::{
+    Aggregate, Comparison, FieldFilter, Reduction, SecondaryLayer, SpatialOperation, SpatialProcess,
+};
 use carto_core::{DocumentId, LayerId};
+pub use carto_data::derived_vector::extract::process::SpatialReview;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DerivedRequest {
     pub source: LayerId,
@@ -16,6 +20,9 @@ pub struct DerivedRequest {
     /// True runs MakeValid Linework on invalid geometries. Never modifies the source.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repair: bool,
+    /// A finite projected operation. Mutually exclusive with repair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<SpatialProcess>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -55,6 +62,8 @@ pub struct DerivedReport {
     /// Every changed, empty or missing feature in a repair preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair: Option<RepairReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<SpatialReview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -64,7 +73,7 @@ pub struct DerivedResult {
     pub report: DerivedReport,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DerivedStatus {
     pub layer: LayerId,

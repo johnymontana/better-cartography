@@ -134,6 +134,30 @@ mod tests {
     }
 
     #[test]
+    fn vector_tools_through_the_registry() {
+        let (mut s, _dir, id) = session_with_layer();
+        let input:DerivedRequest=serde_json::from_value(json!({
+            "source":id,"name":"Projected","key_column":"name","process":{
+                "processing_epsg":3857,"decimal_places":3,"operation":{"kind":"extract","filter":{"field":"name","comparison":"equal","value":"a"}}
+            }
+        })).unwrap();
+        let report = s.derived_prepare(input.clone()).unwrap();
+        assert_eq!(report.rows, 1);
+        assert_eq!(report.crs, "EPSG:3857");
+        assert_inspect_matches(
+            &mut s,
+            "data.derived.preview",
+            json!({"request":input}),
+            json!(report),
+        );
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new("data.derived.apply", json!({"report":report})),
+        );
+        assert!(matches!(outcome, Outcome::Success { .. }));
+    }
+
+    #[test]
     fn derived_extract_round_trip_through_the_registry() {
         let (mut s, _dir, id) = session_with_layer();
         let input = DerivedRequest {
@@ -143,6 +167,7 @@ mod tests {
             name: "Selected squares".into(),
             replace: None,
             repair: false,
+            process: None,
         };
         let args = json!({"request":input});
         let estimate = s.derived_estimate(input.clone()).unwrap();

@@ -88,14 +88,17 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/derived_terrain/publication.rs",
-          "engine/crates/carto-session/src/acquisition/refresh.rs"
+          "engine/crates/carto-core/src/derived.rs",
+          "engine/crates/carto-session/src/derived/publication.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Tests/DerivedVectorRecipeTests.swift",
+          "docs/mac-ui-smoke.md"
         ],
-        "outstanding": "General derived data with ambiguous identity review, atomic rerun and retained manual edits."
+        "outstanding": "Record native cancellation and lifecycle evidence on target hardware. Verify interruption during publication against saved documents."
       }
     },
     {
@@ -386,13 +389,17 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/derived_vector.rs"
+          "engine/crates/carto-data/src/derived_vector/extract/geometry.rs",
+          "engine/crates/carto-session/src/derived/geometry.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Processing/GeometryInspection.swift",
+          "docs/geometry-check.md"
         ],
-        "outstanding": "Bow ties, degenerate parts and coverage defects require validated independent counts and area deltas."
+        "outstanding": "Replay selection, zoom and repair on target hardware. Compare defect locations, areas and edge cases with an independent geometry reader."
       }
     },
     {
@@ -414,13 +421,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/derived_terrain/lineage.rs"
+          "engine/crates/carto-core/src/derived/process.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests.rs",
+          "app/Sources/Processing/SpatialProcess.swift",
+          "docs/vector-processing.md"
         ],
-        "outstanding": "Numeric overlay oracle and retained source/attribute lineage for staged or canceled output."
+        "outstanding": "Run the native and agent workflows on the same study areas, archive parity artifacts and measure peak resource use on target hardware."
       }
     },
     {

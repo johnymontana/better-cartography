@@ -278,4 +278,38 @@ struct DerivedVectorRecipeTests {
         undo.undo()
         #expect(document.engine.listLayers().map(\.id) == [layer])
     }
+
+    @Test func vectorOperationFiltersProjectsAndReopensTheSavedInputs() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        let model = try await fixture(document, manager: undo)
+        let layer = model.sourceID
+        model.setRepairMode(false, process: true)
+        let refresh = try #require(model.refresh(selecting: layer))
+        await refresh.value
+        model.keyColumn = "code"
+        #expect(!model.canEstimate)
+        model.spatial.epsg = "3857"
+        model.spatial.decimals = 3
+        model.spatial.filterField = "code"
+        model.spatial.literal = "B"
+        let estimate = try #require(model.estimate())
+        await estimate.value
+        let run = try #require(model.run())
+        await run.value
+        let report = try #require(model.preview, "\(model.notice ?? "No result")")
+        #expect(report.rows == 1 && report.crs == "EPSG:3857")
+        #expect(report.process?.fields.contains(where: { $0.name == "bc_left_ids" }) == true)
+        let added = step(undo) { model.apply() }
+        try #require(added)
+        let result = try #require(document.state.selectedLayerID)
+        let list = try #require(model.refresh(selecting: result))
+        await list.value
+        #expect(model.selected?.request.process?.operation.filter?.value == "B")
+        #expect(model.selected?.request.process?.processingEpsg == 3857)
+        undo.undo()
+        #expect(document.engine.listLayers().map(\.id) == [layer])
+    }
 }

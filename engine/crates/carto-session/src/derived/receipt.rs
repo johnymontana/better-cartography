@@ -53,7 +53,13 @@ fn compare_edits(
         .as_ref()
         .ok_or_else(|| invalid("Missing prior recipe"))?;
     let compatible = saved.lineage.permits_key_transfer(lineage);
-    if !compatible {
+    if !compatible
+        && (!layer.feature_overrides.is_empty()
+            || layer
+                .kind
+                .label_overrides()
+                .is_some_and(|items| !items.is_empty()))
+    {
         report.conflicts.push(
             "Ambiguous lineage. Review split or merged features as a separate result.".into(),
         );
@@ -113,7 +119,29 @@ pub(super) fn review(
 ) -> Result<(DerivedReport, Layer), SessionError> {
     let data = generation.descriptor();
     let source = source_layer(&project, request.source)?;
-    let crs = source_crs(source)?;
+    let crs = match &request.process {
+        Some(p) => p.crs().to_auth_string(),
+        None => source_crs(source)?,
+    };
+    let credit = |layer: &Layer| match &layer.source {
+        Some(LayerSource::Catalog { snapshot }) => Some(snapshot.clone()),
+        _ => layer
+            .derived_result
+            .as_ref()
+            .and_then(|d| d.catalog_snapshot.clone()),
+    };
+    let (other_snapshot, other_catalog_snapshot) =
+        if let Some(other) = request.process.as_ref().and_then(|p| p.operation.other()) {
+            let right = source_layer(&project, other.layer)?;
+            let data = data
+                .process
+                .as_ref()
+                .and_then(|p| p.other.as_ref())
+                .ok_or_else(|| invalid("Missing secondary snapshot"))?;
+            (Some(source_snapshot(right, data)?), credit(right))
+        } else {
+            (None, None)
+        };
     let input = source_snapshot(source, &data.input)?;
     let snapshot = digest((
         "extract-review-v1",
@@ -122,6 +150,11 @@ pub(super) fn review(
         &data.output.fingerprint,
         data.previous.as_ref().map(|previous| &previous.fingerprint),
     ))?;
+    let snapshot = if let Some(second) = &other_snapshot {
+        digest(("paired-snapshot-v1", snapshot, second))?
+    } else {
+        snapshot
+    };
     let rows = data.output.features.len() as u64;
     let mut report = DerivedReport {
         request,
@@ -142,7 +175,11 @@ pub(super) fn review(
         warnings: vec![],
         conflicts: vec![],
         repair: data.repair.clone(),
+        process: data.process.as_ref().map(|p| p.review.clone()),
     };
+    if let Some(review) = &report.process {
+        report.warnings.extend(review.warnings.iter().cloned());
+    }
     if let Some(review) = &report.repair {
         report.warnings.push("Each result row inherits the source attributes and all returned pieces. Geometry type or dimension can change. Area and path length are planar in source coordinates, with no conservation guarantee.".into());
         if review.changed == 0 && report.request.replace.is_none() {
@@ -158,10 +195,14 @@ pub(super) fn review(
             report.warnings.push(format!("{} repairs contain lower-dimensional pieces. Check their visibility with the inherited style.", review.collapsed));
         }
     }
-    if let Some(keys) = &report.request.keys
-        && keys.len() > data.output.features.len()
-    {
-        let count = keys.len() - data.output.features.len();
+    let count = report
+        .request
+        .keys
+        .iter()
+        .flatten()
+        .filter(|key| !data.input.features.contains_key(*key))
+        .count();
+    if count > 0 {
         let message = format!("{count} selected keys are absent from the source.");
         if report.request.replace.is_some() {
             report.warnings.push(message);
@@ -183,12 +224,24 @@ pub(super) fn review(
         return Err(invalid("Expected a vector source"));
     };
     let mut target = base.clone();
-    let VectorSource::Table { table, .. } = &mut target else {
+    let VectorSource::Table {
+        table,
+        crs,
+        geometry_column,
+        ..
+    } = &mut target
+    else {
         return Err(invalid("Expected a source table"));
     };
     *table = generation.table().to_owned();
-    let lineage = DerivedLineage::OneToOne {
-        key_column: report.request.key_column.clone(),
+    let lineage = if let Some(process) = &report.request.process {
+        *crs = process.crs();
+        *geometry_column = carto_core::derived::process::RESULT_GEOMETRY.into();
+        process.operation.lineage()
+    } else {
+        DerivedLineage::OneToOne {
+            key_column: report.request.key_column.clone(),
+        }
     };
     let mut result = if let Some(id) = report.request.replace {
         let mut layer = project
@@ -216,17 +269,36 @@ pub(super) fn review(
                 .warnings
                 .push("Source feature and label edits remain on the original layer.".into());
         }
-        Layer::vector(&report.request.name, target, style.clone())
+        // A reduction can drop any input field used by the original style.
+        let style = if matches!(
+            report.request.process.as_ref().map(|p| &p.operation),
+            Some(SpatialOperation::Dissolve { .. })
+        ) {
+            match report.process.as_ref().and_then(|p| p.dimension) {
+                Some(0) => carto_core::VectorStyle::default_point(),
+                Some(1) => carto_core::VectorStyle::default_line(),
+                _ => carto_core::VectorStyle::default_polygon(),
+            }
+        } else {
+            style.clone()
+        };
+        Layer::vector(&report.request.name, target, style)
     };
     report.operation_id = operation_id(&report)?;
-    let catalog_snapshot = match &source.source {
-        Some(LayerSource::Catalog { snapshot }) => Some(snapshot.clone()),
-        _ => None,
-    };
+    let catalog_snapshot = credit(source);
     result.derived_result = Some(Box::new(DerivedDescriptor {
         version: 1,
         result_id: result.id,
-        recipe: if report.request.repair {
+        recipe: if let Some(spec) = &report.request.process {
+            DerivedRecipe::ProcessV1 {
+                source: report.request.source,
+                key_column: report.request.key_column.clone(),
+                keys: report.request.keys.clone(),
+                process: Box::new(spec.clone()),
+                other_snapshot,
+                other_catalog_snapshot,
+            }
+        } else if report.request.repair {
             DerivedRecipe::MakeValidV1 {
                 source: report.request.source,
                 key_column: report.request.key_column.clone(),
