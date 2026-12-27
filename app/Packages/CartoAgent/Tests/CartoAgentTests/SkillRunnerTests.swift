@@ -199,6 +199,8 @@ struct SkillRunnerTests {
         let conversation = try store.createConversation(title: "Town labels")
         let goal = "Make the town labels larger"
         #expect(SkillReadState.hint(for: goal) == "style-labels")
+        let library = try SkillTestFixtures.library()
+        let expected = try library.read(id: "style-labels").identity
         let provider = Fixtures.textProvider([
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"style-labels"}"#)]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the playbook; no label was changed.","outcome":"blocked"}"#)]),
@@ -206,13 +208,13 @@ struct SkillRunnerTests {
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
-            store: store, conversationID: conversation, skillLibrary: try SkillTestFixtures.library())
+            store: store, conversationID: conversation, skillLibrary: library)
         ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         let run = try await runner.start(goal: goal, profile: AgentRunnerTests.profile)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.skillReads.count == 1 && summary.skillReads.first?.identity.id == "style-labels")
-        #expect(summary.skillReads.first?.identity.version == "2")
+        #expect(summary.skillReads.first?.identity == expected)
         let transcript = try #require(store.run(run)?.transcript)
         let prompts = transcript.compactMap { entry -> String? in
             guard case .prompt(let prompt) = entry else { return nil }
