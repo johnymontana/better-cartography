@@ -1,0 +1,266 @@
+//! A preview is a JSON receipt, not a staged table path. Saving happens only
+//! after the candidate has been rebuilt and checked against that receipt.
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use carto_session::{
+    Session,
+    derived::{DerivedReport, DerivedRequest},
+};
+use clap::{Args, Subcommand};
+
+use crate::{art_frame_override::resolve_layer, interrupt, open_cli_session, save_cli_session};
+
+#[derive(Debug, Args)]
+pub(crate) struct Recipe {
+    /// Source layer name or UUID.
+    #[arg(long, required_unless_present = "rerun", conflicts_with = "rerun")]
+    source: Option<String>,
+    /// A unique, non-null text or integer column.
+    #[arg(long, required_unless_present = "rerun", conflicts_with = "rerun")]
+    key_column: Option<String>,
+    /// Include this exact key. Repeat to include more keys, omit for all features.
+    #[arg(long, conflicts_with = "rerun", allow_hyphen_values = true)]
+    key: Vec<String>,
+    /// Name of the layer to create.
+    #[arg(long, required_unless_present = "rerun", conflicts_with = "rerun")]
+    name: Option<String>,
+    /// Reuse the saved recipe of this result by name or UUID.
+    #[arg(long)]
+    rerun: Option<String>,
+}
+
+impl Recipe {
+    fn request(self, s: &Session) -> Result<DerivedRequest> {
+        if let Some(result) = self.rerun {
+            let id = resolve_layer(s, &result)?;
+            return s
+                .derived_list()?
+                .into_iter()
+                .find(|status| status.layer.to_string() == id)
+                .map(|status| status.request)
+                .context("That layer has no saved extract recipe");
+        }
+        Ok(DerivedRequest {
+            source: resolve_layer(s, &self.source.context("missing source")?)?.parse()?,
+            key_column: self.key_column.context("missing key column")?,
+            keys: (!self.key.is_empty()).then_some(self.key),
+            name: self.name.context("missing output name")?,
+            replace: None,
+        })
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Action {
+    /// Inspect saved recipes, including out-of-date results.
+    List {
+        package: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect columns, CRS and upper limits before running.
+    Estimate {
+        package: PathBuf,
+        #[command(flatten)]
+        recipe: Recipe,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Review the outcome without saving. Redirect --json to a file for apply.
+    Preview {
+        package: PathBuf,
+        #[command(flatten)]
+        recipe: Recipe,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check and publish one complete preview. Replaying the same receipt is safe.
+    Apply {
+        package: PathBuf,
+        #[arg(long)]
+        report: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn read_report(path: &Path) -> Result<DerivedReport> {
+    const LIMIT: u64 = 8 << 20;
+    ensure!(path.is_file(), "Expected a regular preview file");
+    let mut data = Vec::new();
+    std::fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= LIMIT, "Preview exceeds 8 MiB");
+    serde_json::from_slice(&data).context("Expected the JSON output of derived preview")
+}
+
+fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> {
+    let token = Arc::new(AtomicBool::new(interrupt::interrupted()));
+    let cancel = token.clone();
+    let (done, rx) = mpsc::channel::<()>();
+    let watcher = std::thread::Builder::new()
+        .name("extract-stop".into())
+        .spawn(move || {
+            while !interrupt::interrupted() {
+                if !matches!(
+                    rx.recv_timeout(Duration::from_millis(20)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    return;
+                }
+            }
+            cancel.store(true, Ordering::Release);
+        })?;
+    let result = work(token);
+    drop(done);
+    watcher
+        .join()
+        .map_err(|_| anyhow::anyhow!("Extract cancellation worker failed"))?;
+    ensure!(!interrupt::interrupted(), "Extract cancelled");
+    result
+}
+
+pub(crate) fn run(action: Action, events: bool) -> Result<()> {
+    let _signals = interrupt::SignalGuard::install()?;
+    match action {
+        Action::List { package, json } => {
+            let statuses = open_cli_session(&package)?.derived_list()?;
+            if json {
+                println!("{}", serde_json::to_string(&statuses)?);
+            } else {
+                for status in statuses {
+                    let state = if status.stale { "stale" } else { "current" };
+                    println!(
+                        "{}  {}  {} rows  {state}",
+                        status.layer, status.request.name, status.rows
+                    );
+                    for warning in status.warnings {
+                        println!("Warning — {warning}");
+                    }
+                }
+            }
+        }
+        Action::Estimate {
+            package,
+            recipe,
+            json,
+        } => {
+            let session = open_cli_session(&package)?;
+            let estimate = session.derived_estimate(recipe.request(&session)?)?;
+            if json {
+                println!("{}", serde_json::to_string(&estimate)?);
+            } else {
+                println!(
+                    "{} input rows, at most {} output rows, {} byte limit",
+                    estimate.source_rows, estimate.maximum_rows, estimate.max_output_bytes
+                );
+                println!("{} — {}", estimate.crs, estimate.columns.join(", "));
+            }
+        }
+        Action::Preview {
+            package,
+            recipe,
+            json,
+        } => {
+            let session = open_cli_session(&package)?;
+            let request = recipe.request(&session)?;
+            let report =
+                cancellable(|token| Ok(session.derived_prepare_with_cancel(request, token)?))?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!(
+                    "{} rows, {} added, {} changed, {} removed",
+                    report.rows, report.added, report.changed, report.removed
+                );
+                println!(
+                    "{} labels and {} overrides affected",
+                    report.affected_labels, report.affected_overrides
+                );
+                if report.schema_changed {
+                    println!("Output schema changed");
+                }
+                for warning in report.warnings {
+                    println!("Warning — {warning}");
+                }
+                for conflict in report.conflicts {
+                    println!("Cannot apply — {conflict}");
+                }
+            }
+        }
+        Action::Apply {
+            package,
+            report,
+            json,
+        } => {
+            let report = read_report(&report)?;
+            let mut session = open_cli_session(&package)?;
+            let before = session.revision();
+            let result =
+                cancellable(|token| Ok(session.derived_apply_with_cancel(&report, token)?))?;
+            if before != session.revision() {
+                save_cli_session(&mut session, &package, events)?;
+            }
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+            } else {
+                println!("Extract {} ({} rows)", result.layer, result.report.rows);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    #[derive(Parser)]
+    struct TestCommand {
+        #[command(subcommand)]
+        action: Action,
+    }
+    #[test]
+    fn rerun_and_new_extract_are_mutually_exclusive() {
+        for (args, valid) in [
+            (vec!["preview", "p", "--rerun", "saved"], true),
+            (
+                vec!["preview", "p", "--rerun", "saved", "--key", "A"],
+                false,
+            ),
+            (
+                vec!["preview", "p", "--source", "roads", "--name", "subset"],
+                false,
+            ),
+            (
+                vec![
+                    "estimate",
+                    "p",
+                    "--source",
+                    "roads",
+                    "--key-column",
+                    "code",
+                    "--name",
+                    "subset",
+                    "--key",
+                    "-3",
+                ],
+                true,
+            ),
+        ] {
+            assert_eq!(
+                TestCommand::try_parse_from(std::iter::once("carto").chain(args)).is_ok(),
+                valid
+            );
+        }
+    }
+}
