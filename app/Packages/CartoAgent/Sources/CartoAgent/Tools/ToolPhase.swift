@@ -126,6 +126,9 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
     /// (#911). Not in `hints`, so "make the selected layer blue" still starts styling
     /// and "Add data: … for the selected polygon" stays a catalog request.
     static let rankingHints: [String: [String]] = [
+        // Keep style inspection ahead of incidental "inspect" matches in
+        // label summaries when the ID prerequisite occupies the last slot.
+        "style": ["layer.style.get"],
         "selected": ["host.selection.get", "agent.context.get"],
         "selection": ["host.selection.get", "agent.context.get"],
         "page": ["host.selection.get", "agent.context.get"],

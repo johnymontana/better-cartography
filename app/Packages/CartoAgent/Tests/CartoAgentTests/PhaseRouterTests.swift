@@ -35,6 +35,15 @@ struct PhaseRouterTests {
         }
     }
 
+    @Test func inspectingLayerStyleKeepsTheStyleReadAndItsLayerLookup() throws {
+        let bridge = try Self.bridge()
+        let request = RoutingRequest(text: "Inspect the layer style", previousPhase: .documentData)
+        let names = Self.names(bridge.generationTools(phase: .styleLabels, request: request))
+        #expect(names.contains("layer_style_get"), "\(names)")
+        #expect(names.contains("layer_tree_list"), "\(names)")
+        #expect(names.count <= PhaseRouter.maximumTools)
+    }
+
     @Test func subjectiveProposalRequestsExposeStagingWithinTheExistingToolBudget() throws {
         let bridge = try Self.bridge()
         for text in ["Make this trail stand out for print", "Create a proposal for a clearer trail style"] {
