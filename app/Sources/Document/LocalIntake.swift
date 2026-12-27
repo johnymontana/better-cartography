@@ -284,7 +284,8 @@ private struct LocalIntakeView: View {
             }
             HStack {
                 if model.request.isLoading {
-                    ProgressView(model.report == nil ? "Inspecting…" : "Preparing layers…").controlSize(.small)
+                    ProgressView(model.joinResult != nil ? "Preparing join…" : model.report == nil ? "Inspecting…" : "Preparing layers…")
+                        .controlSize(.small)
                 } else if model.joinResult == nil {
                     Button("Inspect Again") { model.inspect() }
                 }

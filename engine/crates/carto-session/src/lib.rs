@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 mod vector_import;
 pub mod local {
+    pub use crate::joins::sheet::{PreparedSheetJoin, SheetCapture};
     pub use crate::vector_import::local::*;
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
@@ -4105,6 +4106,15 @@ impl Session {
         let (table, geometry_column, _) = self.layer_table(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        Self::editable_table_column(db, table, geometry_column, name)
+    }
+
+    fn editable_table_column(
+        db: &Database,
+        table: &str,
+        geometry_column: &str,
+        name: &str,
+    ) -> Result<(String, String, String), SessionError> {
         let name = name.trim();
         let column = db
             .describe(table)?
