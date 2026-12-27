@@ -124,6 +124,33 @@ struct DerivedVectorRecipeTests {
         #expect(try count(reopened.engine, result, "name = 'Changed'") == 2)
     }
 
+    @Test func aLateHistoryRefreshKeepsAnEstimateOnlyAtTheSameRevision() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        let model = try await fixture(document, manager: manager)
+        let estimate = try #require(model.estimate())
+        document.changed()
+        model.documentRefreshed()
+        await estimate.value
+        document.changed()
+        model.documentRefreshed()
+        try #require(model.plan != nil)
+        let run = try #require(model.run())
+        await run.value
+        try #require(model.preview != nil)
+        let changed = step(manager) {
+            document.performEngineEdit("Lock", onError: { Issue.record($0) }) { engine in
+                try engine.setLayerLocked(id: model.sourceID, locked: true)
+            }
+        }
+        try #require(changed)
+        model.documentRefreshed()
+        #expect(model.plan == nil && model.preview == nil && !model.apply())
+        #expect(model.listingError != nil)
+    }
+
     @Test func cancelAndStaleInputsCannotPublish() async throws {
         _ = NSApplication.shared
         let document = MapDocument()
