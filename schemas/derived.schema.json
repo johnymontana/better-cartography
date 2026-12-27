@@ -3,6 +3,12 @@
   "title": "DerivedSchemas",
   "type": "object",
   "properties": {
+    "geometry_request": {
+      "$ref": "#/$defs/GeometryCheckRequest"
+    },
+    "geometry_report": {
+      "$ref": "#/$defs/GeometryCheckReport"
+    },
     "request": {
       "$ref": "#/$defs/DerivedRequest"
     },
@@ -20,6 +26,8 @@
     }
   },
   "required": [
+    "geometry_request",
+    "geometry_report",
     "request",
     "estimate",
     "report",
@@ -27,6 +35,179 @@
     "status"
   ],
   "$defs": {
+    "GeometryCheckRequest": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "coverage_tolerance": {
+          "description": "Null skips coverage. Zero checks shared edges. Positive values also\ncheck narrow gaps, in raw coordinates of the layer's declared CRS.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "key_column"
+      ]
+    },
+    "GeometryCheckReport": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/GeometryCheckRequest"
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "findings": {
+          "$ref": "#/$defs/GeometryFindings"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "document_id",
+        "revision",
+        "snapshot",
+        "crs",
+        "findings"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "GeometryFindings": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "invalid": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "empty_or_missing": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "coverage_checked": {
+          "type": "boolean"
+        },
+        "problem_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diagnostics": {
+          "description": "First 256 in stable key order, individual findings before edge pairs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GeometryDiagnostic"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "invalid",
+        "empty_or_missing",
+        "coverage_checked",
+        "problem_count",
+        "diagnostics",
+        "warnings"
+      ]
+    },
+    "GeometryDiagnostic": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Stable source key. A coverage diagnostic also names the adjacent key.",
+          "type": "string"
+        },
+        "neighbor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "row_id": {
+          "description": "For a native selection only while the inspection revision is current.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "reason": {
+          "$ref": "#/$defs/GeometryProblem"
+        },
+        "bounds": {
+          "description": "Source-coordinate extent of the affected feature or invalid edges.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "row_id",
+        "reason"
+      ]
+    },
+    "GeometryProblem": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "empty",
+        "invalid_holes",
+        "self_intersection",
+        "invalid_geometry",
+        "collapsed",
+        "duplicate_vertices",
+        "duplicate_geometry",
+        "overlap",
+        "narrow_gap",
+        "unmatched_edge"
+      ]
+    },
     "DerivedRequest": {
       "type": "object",
       "properties": {
@@ -57,6 +238,10 @@
             "null"
           ],
           "format": "uuid"
+        },
+        "repair": {
+          "description": "True runs MakeValid Linework on invalid geometries. Never modifies the source.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -184,6 +369,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "repair": {
+          "description": "Every changed, empty or missing feature in a repair preview.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepairReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -207,10 +403,115 @@
         "conflicts"
       ]
     },
-    "DocumentId": {
-      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
-      "type": "string",
-      "format": "uuid"
+    "RepairReview": {
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "collapsed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "empty_or_missing": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepairChange"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "changed",
+        "collapsed",
+        "empty_or_missing",
+        "changes"
+      ]
+    },
+    "RepairChange": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "before": {
+          "description": "Null geometry is carried through unchanged and has no shape.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryShape"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometryShape"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "collapsed_pieces": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "empty_or_missing": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "collapsed_pieces",
+        "empty_or_missing"
+      ]
+    },
+    "GeometryShape": {
+      "type": "object",
+      "properties": {
+        "geometry_type": {
+          "type": "string"
+        },
+        "pieces": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "area": {
+          "description": "Planar area in squared CRS coordinate units.",
+          "type": "number",
+          "format": "double"
+        },
+        "length": {
+          "description": "Line length plus polygon-ring perimeter in CRS coordinate units.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "geometry_type",
+        "pieces",
+        "area",
+        "length"
+      ]
     },
     "DerivedResult": {
       "type": "object",

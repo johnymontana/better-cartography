@@ -30,6 +30,30 @@ pub enum DerivedRecipe {
         /// None means the whole snapshot. A selection is canonical key order.
         keys: Option<Vec<String>>,
     },
+    /// DuckDB spatial 1.5.6 / GEOS Linework. Keep every resulting part
+    /// together in its original keyed row, including collapsed linework.
+    MakeValidV1 {
+        source: LayerId,
+        key_column: String,
+        keys: Option<Vec<String>>,
+    },
+}
+
+impl DerivedRecipe {
+    pub fn input(&self) -> (LayerId, &str, Option<&[String]>) {
+        match self {
+            Self::ExtractV1 {
+                source,
+                key_column,
+                keys,
+            }
+            | Self::MakeValidV1 {
+                source,
+                key_column,
+                keys,
+            } => (*source, key_column, keys.as_deref()),
+        }
+    }
 }
 
 /// Key contract for matching edits. Only one-to-one is produced by Extract.
@@ -120,11 +144,7 @@ impl DerivedDescriptor {
         if let Some(policy) = &self.measurement_policy {
             policy.validate()?;
         }
-        let DerivedRecipe::ExtractV1 {
-            source,
-            key_column,
-            keys,
-        } = &self.recipe;
+        let (source, key_column, keys) = self.recipe.input();
         validate_key(key_column, false)?;
         let mut columns = std::collections::BTreeSet::new();
         for c in &self.schema {
@@ -138,13 +158,13 @@ impl DerivedDescriptor {
                 return Err("invalid or duplicate result column".into());
             }
         }
-        if *source == layer.id
+        if source == layer.id
             || !matches!(&self.lineage, DerivedLineage::OneToOne { key_column: key } if key == key_column)
             || geometry_column == key_column
-            || !self.schema.iter().any(|c| c.name == *key_column)
+            || !self.schema.iter().any(|c| c.name == key_column)
             || !self.schema.iter().any(|c| c.name == *geometry_column)
             || (!layer.feature_overrides.is_empty()
-                && layer.feature_overrides.key_column.as_ref() != Some(key_column))
+                && layer.feature_overrides.key_column.as_deref() != Some(key_column))
         {
             return Err("invalid extract source or one-to-one key contract".into());
         }
@@ -182,8 +202,7 @@ pub(crate) fn validate_identities(layers: &[Layer]) -> Result<(), String> {
             pending.extend(children);
         }
         if let Some(descriptor) = &layer.derived_result {
-            let DerivedRecipe::ExtractV1 { source, .. } = &descriptor.recipe;
-            sources.insert(*source);
+            sources.insert(descriptor.recipe.input().0);
             outputs.insert(layer.id);
             if !operations.insert(&descriptor.operation_id) {
                 return Err("a materialization operation belongs to more than one layer".into());

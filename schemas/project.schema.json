@@ -2654,6 +2654,38 @@
             "source",
             "key_column"
           ]
+        },
+        {
+          "description": "DuckDB spatial 1.5.6 / GEOS Linework. Keep every resulting part\ntogether in its original keyed row, including collapsed linework.",
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "key_column": {
+              "type": "string"
+            },
+            "keys": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "make_valid_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "source",
+            "key_column"
+          ]
         }
       ]
     },

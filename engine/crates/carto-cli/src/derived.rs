@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use carto_session::{
     Session,
-    derived::{DerivedReport, DerivedRequest},
+    derived::{DerivedReport, DerivedRequest, GeometryCheckRequest},
 };
 use clap::{Args, Subcommand};
 
@@ -29,6 +29,9 @@ pub(crate) struct Recipe {
     /// Include this exact key. Repeat to include more keys, omit for all features.
     #[arg(long, conflicts_with = "rerun", allow_hyphen_values = true)]
     key: Vec<String>,
+    /// Run MakeValid Linework on invalid 2D polygons and lines in the selection.
+    #[arg(long, conflicts_with = "rerun")]
+    repair: bool,
     /// Name of the layer to create.
     #[arg(long, required_unless_present = "rerun", conflicts_with = "rerun")]
     name: Option<String>,
@@ -54,12 +57,26 @@ impl Recipe {
             keys: (!self.key.is_empty()).then_some(self.key),
             name: self.name.context("missing output name")?,
             replace: None,
+            repair: self.repair,
         })
     }
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Action {
+    /// Check individual geometries and optionally shared polygon edges.
+    Check {
+        package: PathBuf,
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        key_column: String,
+        /// Check shared edges and gaps up to this width in source coordinates.
+        #[arg(long)]
+        coverage_tolerance: Option<f64>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect saved recipes, including out-of-date results.
     List {
         package: PathBuf,
@@ -132,6 +149,45 @@ fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> 
 pub(crate) fn run(action: Action, events: bool) -> Result<()> {
     let _signals = interrupt::SignalGuard::install()?;
     match action {
+        Action::Check {
+            package,
+            source,
+            key_column,
+            coverage_tolerance,
+            json,
+        } => {
+            let session = open_cli_session(&package)?;
+            let request = GeometryCheckRequest {
+                source: resolve_layer(&session, &source)?.parse()?,
+                key_column,
+                coverage_tolerance,
+            };
+            let report =
+                cancellable(|cancel| Ok(session.geometry_check_with_cancel(request, cancel)?))?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                let findings = report.findings;
+                println!(
+                    "{} features, {} invalid, {} empty or missing, {} diagnostics in {}",
+                    findings.rows,
+                    findings.invalid,
+                    findings.empty_or_missing,
+                    findings.problem_count,
+                    report.crs
+                );
+                println!("Coverage checked — {}", findings.coverage_checked);
+                for issue in findings.diagnostics {
+                    println!(
+                        "{}  {:?}  neighbor {:?}  bounds {:?}",
+                        issue.key, issue.reason, issue.neighbor, issue.bounds
+                    );
+                }
+                for warning in findings.warnings {
+                    println!("Warning — {warning}");
+                }
+            }
+        }
         Action::List { package, json } => {
             let statuses = open_cli_session(&package)?.derived_list()?;
             if json {
@@ -186,6 +242,18 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
                     "{} labels and {} overrides affected",
                     report.affected_labels, report.affected_overrides
                 );
+                if let Some(review) = report.repair {
+                    println!(
+                        "{} — {} repairs, {} with collapsed pieces, {} empty or missing",
+                        review.algorithm, review.changed, review.collapsed, review.empty_or_missing
+                    );
+                    for change in review.changes {
+                        println!(
+                            "{} — {:?} to {:?}, {} collapsed pieces",
+                            change.key, change.before, change.after, change.collapsed_pieces
+                        );
+                    }
+                }
                 if report.schema_changed {
                     println!("Output schema changed");
                 }
@@ -232,6 +300,34 @@ mod tests {
     #[test]
     fn rerun_and_new_extract_are_mutually_exclusive() {
         for (args, valid) in [
+            (
+                vec![
+                    "check",
+                    "p",
+                    "--source",
+                    "roads",
+                    "--key-column",
+                    "id",
+                    "--coverage-tolerance",
+                    "0",
+                ],
+                true,
+            ),
+            (
+                vec![
+                    "preview",
+                    "p",
+                    "--source",
+                    "parcels",
+                    "--key-column",
+                    "code",
+                    "--name",
+                    "fixed",
+                    "--repair",
+                ],
+                true,
+            ),
+            (vec!["preview", "p", "--rerun", "saved", "--repair"], false),
             (vec!["preview", "p", "--rerun", "saved"], true),
             (
                 vec!["preview", "p", "--rerun", "saved", "--key", "A"],

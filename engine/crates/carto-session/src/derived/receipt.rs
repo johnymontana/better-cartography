@@ -141,7 +141,23 @@ pub(super) fn review(
         affected_overrides: 0,
         warnings: vec![],
         conflicts: vec![],
+        repair: data.repair.clone(),
     };
+    if let Some(review) = &report.repair {
+        report.warnings.push("Each result row inherits the source attributes and all returned pieces. Geometry type or dimension can change. Area and path length are planar in source coordinates, with no conservation guarantee.".into());
+        if review.changed == 0 && report.request.replace.is_none() {
+            report.conflicts.push("No invalid geometry to repair. Nulls and empty geometries cannot be reconstructed.".into());
+        }
+        if review.empty_or_missing != 0 {
+            report.warnings.push(format!(
+                "{} null or empty geometries remain unchanged.",
+                review.empty_or_missing
+            ));
+        }
+        if review.collapsed != 0 {
+            report.warnings.push(format!("{} repairs contain lower-dimensional pieces. Check their visibility with the inherited style.", review.collapsed));
+        }
+    }
     if let Some(keys) = &report.request.keys
         && keys.len() > data.output.features.len()
     {
@@ -210,10 +226,18 @@ pub(super) fn review(
     result.derived_result = Some(Box::new(DerivedDescriptor {
         version: 1,
         result_id: result.id,
-        recipe: DerivedRecipe::ExtractV1 {
-            source: report.request.source,
-            key_column: report.request.key_column.clone(),
-            keys: report.request.keys.clone(),
+        recipe: if report.request.repair {
+            DerivedRecipe::MakeValidV1 {
+                source: report.request.source,
+                key_column: report.request.key_column.clone(),
+                keys: report.request.keys.clone(),
+            }
+        } else {
+            DerivedRecipe::ExtractV1 {
+                source: report.request.source,
+                key_column: report.request.key_column.clone(),
+                keys: report.request.keys.clone(),
+            }
         },
         lineage,
         source_snapshot: input,

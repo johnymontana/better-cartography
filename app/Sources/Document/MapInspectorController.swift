@@ -182,6 +182,11 @@ private struct InspectorDataView: View {
                     LabeledContent("Kind", value: layer.kind.capitalized)
                     if layer.kind == "vector" {
                         Button("Show Attribute Table", action: showAttributes)
+                        Button("Check and Repair Geometry…") {
+                            let controller = document.windowForSheet?.windowController as? MapWindowController
+                            controller?.showProcessing(.repair, sourceID: layer.id)
+                        }
+                        .help("Find geometry and shared-edge problems. Preview repairs on a separate layer.")
                         Button("Open Extract Recipe…") {
                             let controller = document.windowForSheet?.windowController as? MapWindowController
                             controller?.showProcessing(.extract, sourceID: layer.id)

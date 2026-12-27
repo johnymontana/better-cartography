@@ -10,6 +10,7 @@ struct DerivedVectorRequest: Codable, Equatable, Sendable {
     let keys: [String]?
     let name: String
     let replace: String?
+    let repair: Bool?
 }
 
 struct DerivedVectorStatus: Decodable, Sendable {
@@ -37,6 +38,7 @@ struct DerivedVectorReport: Decodable, Sendable {
     let schemaChanged: Bool
     let affectedLabels, affectedOverrides: UInt64
     let warnings, conflicts: [String]
+    let repair: GeometryRepairReview?
 }
 
 /// Stop may arrive while the engine is still capturing the job. Never hold
@@ -45,6 +47,7 @@ private final class DerivedVectorWork: Sendable {
     private struct State {
         var stopped = false
         var job: DerivedResultJob?
+        var inspection: GeometryCheckJob?
     }
     private let state = Mutex(State())
     var job: DerivedResultJob? { state.withLock { $0.job } }
@@ -61,13 +64,26 @@ private final class DerivedVectorWork: Sendable {
         return try CatalogJSON.decode(DerivedVectorReport.self, from: job.run())
     }
 
+    func inspect(engine: Engine, json: String) throws -> GeometryInspection {
+        guard !state.withLock({ $0.stopped }) else { throw CancellationError() }
+        let check = try engine.prepareGeometryCheck(requestJson: json)
+        let start = state.withLock { state in
+            guard !state.stopped else { return false }
+            state.inspection = check
+            return true
+        }
+        guard start else { check.cancel(); throw CancellationError() }
+        return try CatalogJSON.decode(GeometryInspection.self, from: check.run())
+    }
+
     func cancel() {
-        let job = state.withLock { state in
+        let (job, inspection) = state.withLock { state in
             state.stopped = true
-            defer { state.job = nil }
-            return state.job
+            defer { state.job = nil; state.inspection = nil }
+            return (state.job, state.inspection)
         }
         job?.cancel()
+        inspection?.cancel()
     }
 }
 
@@ -76,7 +92,12 @@ final class DerivedVectorRecipeModel {
     let document: MapDocument
     let listing = MetadataRequest()
     let request = MetadataRequest()
-    private(set) var saved: [DerivedVectorStatus] = []
+    private var allResults: [DerivedVectorStatus] = []
+    private(set) var repairMode = false
+    private(set) var inspection: GeometryInspection?
+    var coverage = false { didSet { if oldValue != coverage { inputsChanged() } } }
+    var tolerance = "0" { didSet { if oldValue != tolerance { inputsChanged() } } }
+    var saved: [DerivedVectorStatus] { allResults.filter { ($0.request.repair == true) == repairMode } }
     private(set) var listingError: String?
     private(set) var plan: DerivedVectorEstimate?
     private(set) var preview: DerivedVectorReport?
@@ -100,15 +121,26 @@ final class DerivedVectorRecipeModel {
             }
         }
     }
-    var keyColumn = "" { didSet { if oldValue != keyColumn { inputsChanged() } } }
+    var keyColumn = "" { didSet { if !oldValue.utf8.elementsEqual(keyColumn.utf8) { inputsChanged() } } }
     var useKeys = false { didSet { if oldValue != useKeys { inputsChanged() } } }
-    var keys = "" { didSet { if oldValue != keys { inputsChanged() } } }
+    // Swift String equality folds canonically equivalent keys. The engine keeps them distinct.
+    var keys = "" { didSet { if !oldValue.utf8.elementsEqual(keys.utf8) { inputsChanged() } } }
     var name = "Vector extract" { didSet { if oldValue != name { inputsChanged() } } }
 
     init(document: MapDocument) { self.document = document }
 
+    func setRepairMode(_ repair: Bool) {
+        guard repair != repairMode else { return }
+        retire()
+        repairMode = repair
+        resultID = ""
+        sourceID = ""
+        name = repair ? "Repaired geometry" : "Vector extract"
+        useKeys = false
+    }
+
     var sources: [LayerSummary] {
-        let results = Set(saved.map(\.layer))
+        let results = Set(allResults.map(\.layer))
         return document.state.layers.filter { $0.kind == "vector" && !results.contains($0.id) }
     }
     var selected: DerivedVectorStatus? { saved.first { $0.layer == resultID } }
@@ -121,11 +153,14 @@ final class DerivedVectorRecipeModel {
         if !resultID.isEmpty { return selected?.request }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard sources.contains(where: { $0.id == sourceID }), !keyColumn.isEmpty, !title.isEmpty else { return nil }
-        // Preserve spaces and punctuation in text keys. A blank filter never
-        // silently falls back to all features.
-        let values = useKeys ? keys.split(whereSeparator: \.isNewline).map(String.init) : nil
+        // Unicode line and paragraph separators can be literal parts of a diagnostic key.
+        // Only split on the control characters excluded by the engine's key contract.
+        let values = useKeys ? keys.split(whereSeparator: {
+            $0 == "\n" || $0 == "\r" || $0 == "\r\n"
+        }).map(String.init) : nil
         guard values?.isEmpty != true else { return nil }
-        return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil)
+        return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil,
+                                    repair: repairMode ? true : nil)
     }
 
     /// Comparing the current inputs with saved snapshots can read source
@@ -144,17 +179,19 @@ final class DerivedVectorRecipeModel {
         }, apply: { rows in
             guard !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
                   revision == engine.revision() else { self.mapChanged(); return }
-            self.saved = rows
+            self.allResults = rows
             if let layer {
-                self.resultID = rows.contains { $0.layer == layer } ? layer : ""
-                if self.resultID.isEmpty { self.sourceID = layer }
+                self.resultID = self.saved.contains { $0.layer == layer } ? layer : ""
+                if self.resultID.isEmpty {
+                    self.sourceID = self.sources.contains { $0.id == layer } ? layer : ""
+                }
             }
             if self.sourceID.isEmpty {
                 self.sourceID = self.sources.first { $0.id == self.document.state.selectedLayerID }?.id
                     ?? self.sources.first?.id ?? ""
             }
         }, failure: { error in
-            self.saved = []
+            self.allResults = []
             self.listingError = tableErrorMessage(error)
         })
     }
@@ -178,7 +215,7 @@ final class DerivedVectorRecipeModel {
         listingOwner = nil
         listing.cancel()
         discard()
-        saved = []
+        allResults = []
         listingError = "The map changed. Refresh the recipe list before continuing."
     }
 
@@ -193,6 +230,7 @@ final class DerivedVectorRecipeModel {
         review = nil
         plan = nil
         preview = nil
+        inspection = nil
         notice = message
     }
 
@@ -212,6 +250,62 @@ final class DerivedVectorRecipeModel {
     var canEstimate: Bool {
         !listing.isLoading && listingError == nil && !request.isLoading && input != nil
             && !document.isLocked && !document.terrainRequests.isClosed
+    }
+
+    @discardableResult
+    func checkGeometry() -> Task<Void, Never>? {
+        guard repairMode, canEstimate, let input, document.terrainRequests.register(request) else { return nil }
+        let width = Double(tolerance)
+        if coverage, width?.isFinite != true || (width ?? -1) < 0 {
+            discard("Enter a non-negative gap width in source coordinates.")
+            return nil
+        }
+        discard()
+        let engine = document.engine
+        let review = Review(history: engine.documentLifecycleControl(), revision: engine.revision(), input: input)
+        self.review = review
+        do {
+            let settings = GeometryInspectionInput(source: input.source, keyColumn: input.keyColumn,
+                                                   coverageTolerance: coverage ? width : nil)
+            let json = try CatalogJSON.encodeText(settings)
+            let work = DerivedVectorWork()
+            self.work = work
+            return request.start(cancelPreparation: { work.cancel() }, prepare: {
+                try work.inspect(engine: engine, json: json)
+            }, apply: { result in
+                guard self.current(review), result.revision == review.revision,
+                      result.documentId == engine.documentId() else { self.mapChanged(); return }
+                self.inspection = result
+            }, failure: { self.discard(tableErrorMessage($0)) })
+        } catch {
+            discard(tableErrorMessage(error))
+            return nil
+        }
+    }
+
+    /// A row number is for a single reviewed revision. Recipe selection and
+    /// all later reruns use the durable key.
+    func selectIssue(_ issue: GeometryIssue, zoom: Bool) {
+        guard let review, current(review), let inspection, inspection.revision == review.revision,
+              inspection.findings.diagnostics.contains(issue) else { mapChanged(); return }
+        let id = review.input.source
+        document.state.selectedLayerIDs = [id]
+        document.state.selectedFeatureLayerID = id
+        document.state.selectedFeatureIDs = [issue.rowId]
+        if zoom, issue.bounds != nil {
+            document.performScopedEngineEdit("Zoom to Geometry Issue", expectedHistory: review.history,
+                onError: { self.discard(tableErrorMessage($0)) }) { engine, _ in
+                guard engine.revision() == review.revision else { self.mapChanged(); return false }
+                return try engine.zoomToFeatures(layerId: id, featureIds: [issue.rowId])
+            }
+        }
+    }
+
+    func useIssue(_ issue: GeometryIssue) {
+        guard let review, current(review), let inspection,
+              inspection.findings.diagnostics.contains(issue), resultID.isEmpty else { mapChanged(); return }
+        useKeys = true
+        keys = issue.key
     }
 
     @discardableResult
@@ -263,7 +357,8 @@ final class DerivedVectorRecipeModel {
         guard current(review) else { mapChanged(); return false }
         let replacing = review.input.replace != nil
         var layerID = ""
-        let changed = document.performScopedEngineEdit(replacing ? "Replace Extract" : "Extract Vector",
+        let action = review.input.repair == true ? "Repair Geometry" : (replacing ? "Replace Extract" : "Extract Vector")
+        let changed = document.performScopedEngineEdit(action,
             changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {
                 engine, admission in
                 layerID = try engine.commitDerivedResultNative(admission: admission, job: job)

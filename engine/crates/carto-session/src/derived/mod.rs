@@ -1,6 +1,8 @@
 //! Finite, materialized vector results. Capture is cheap and can be moved to
 //! a worker. A preview owns a private database transaction, never a public
 //! layer. All clients publish through the same history and cancellation gates.
+mod geometry;
+pub use geometry::GeometryCapture;
 mod publication;
 mod receipt;
 #[cfg(test)]
@@ -88,15 +90,12 @@ fn source_crs(layer: &Layer) -> Result<String, SessionError> {
 
 impl DerivedRequest {
     fn saved(layer: &Layer, descriptor: &DerivedDescriptor) -> Self {
-        let DerivedRecipe::ExtractV1 {
-            source,
-            key_column,
-            keys,
-        } = &descriptor.recipe;
+        let (source, key_column, keys) = descriptor.recipe.input();
         Self {
-            source: *source,
-            key_column: key_column.clone(),
-            keys: keys.clone(),
+            source,
+            key_column: key_column.to_owned(),
+            keys: keys.map(<[String]>::to_vec),
+            repair: matches!(descriptor.recipe, DerivedRecipe::MakeValidV1 { .. }),
             name: layer.name.clone(),
             replace: Some(layer.id),
         }
@@ -200,8 +199,14 @@ impl DerivedCapture {
             let read =
                 TerrainReadControl::with_cancellation(MAX_DERIVED_BYTES, Arc::clone(&cancel))?;
             let table = format!("{GENERATION_PREFIX}{}", Uuid::new_v4().simple());
-            let generation =
-                input.prepare(db, table, request.keys.as_deref(), previous.as_ref(), &read)?;
+            let generation = input.prepare(
+                db,
+                table,
+                request.keys.as_deref(),
+                previous.as_ref(),
+                request.repair,
+                &read,
+            )?;
             check_cancel(&cancel)?;
             job.progress("Comparing result generations", 1, Some(2));
             let (report, layer) = receipt::review(project, request, &generation)?;
@@ -250,12 +255,17 @@ impl Session {
         let layer = source_layer(&self.project, request.source)?;
         let plan = extract_input(layer, &request.key_column)?
             .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
+        let maximum_rows = request
+            .keys
+            .as_ref()
+            .map_or(plan.rows, |keys| plan.rows.min(keys.len() as u64));
+        if request.repair && maximum_rows > carto_data::derived_vector::extract::geometry::MAX_ROWS
+        {
+            return Err(invalid("Select at most 4,096 features for a repair"));
+        }
         Ok(DerivedEstimate {
             source_rows: plan.rows,
-            maximum_rows: request
-                .keys
-                .as_ref()
-                .map_or(plan.rows, |keys| plan.rows.min(keys.len() as u64)),
+            maximum_rows,
             max_output_bytes: MAX_DERIVED_BYTES,
             crs: source_crs(layer)?,
             columns: plan.candidates,
@@ -280,7 +290,11 @@ impl Session {
         let stop = control.clone();
         let token = Arc::clone(&worker_cancel);
         let spec = JobSpec::import("data.derived.preview", JobRequest::default())
-            .labelled("Prepare vector extract")
+            .labelled(if request.repair {
+                "Preview geometry repair"
+            } else {
+                "Prepare vector extract"
+            })
             .for_layer(request.source)
             .run_inline()
             .on_cancel(move || {

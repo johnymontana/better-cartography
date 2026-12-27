@@ -1,6 +1,8 @@
 //! Bounded, keyed snapshots for spatial materialization. Inspect only an
 //! existing local base table, never a view, replacement scan or supplied SQL.
 //! The same digest machinery checks live inputs and previous generations.
+pub mod geometry;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -50,6 +52,7 @@ pub struct ExtractSnapshot {
 
 #[derive(Clone)]
 pub struct ExtractComparison {
+    pub repair: Option<geometry::RepairReview>,
     pub input: ExtractSnapshot,
     pub previous: Option<ExtractSnapshot>,
     pub output: ExtractSnapshot,
@@ -297,6 +300,7 @@ impl ExtractInput {
         table: String,
         keys: Option<&[String]>,
         previous: Option<&ExtractInput>,
+        repair: bool,
         control: &TerrainReadControl,
     ) -> Result<PreparedDerivedVector<ExtractComparison>, DataError> {
         if !table.strip_prefix(GENERATION_PREFIX).is_some_and(|suffix| {
@@ -339,8 +343,13 @@ impl ExtractInput {
         let index = quote_ident(&format!("{table}_rtree"));
         let geom = quote_ident(&self.geometry);
         cancelled()?;
+        let projection = if repair {
+            geometry::repair_projection(&db, &source, &geom, &filter)?
+        } else {
+            "*".into()
+        };
         db.conn().execute_batch(&format!(
-            "CREATE TABLE {target} AS SELECT {id} AS rowid, * FROM {source} {filter} ORDER BY {key}; \
+            "CREATE TABLE {target} AS SELECT {id} AS rowid, {projection} FROM {source} {filter} ORDER BY {key}; \
              CREATE INDEX {index} ON {target} USING RTREE ({geom})"
         ))?;
         let result = Self {
@@ -348,9 +357,13 @@ impl ExtractInput {
             ..self.clone()
         };
         let output = result.read(&db, control, true)?;
+        let repair = repair
+            .then(|| geometry::repair_review(&db, &source, &target, &quote_ident(&self.key), &geom))
+            .transpose()?;
         cancelled()?;
         drop(guard);
         let descriptor = ExtractComparison {
+            repair,
             input,
             previous,
             output,

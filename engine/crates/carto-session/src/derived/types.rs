@@ -13,6 +13,9 @@ pub struct DerivedRequest {
     pub name: String,
     /// Reruns must use the saved recipe of this result, including its selection.
     pub replace: Option<LayerId>,
+    /// True runs MakeValid Linework on invalid geometries. Never modifies the source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repair: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -26,7 +29,7 @@ pub struct DerivedEstimate {
     pub columns: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DerivedReport {
     pub request: DerivedRequest,
@@ -49,9 +52,12 @@ pub struct DerivedReport {
     pub warnings: Vec<String>,
     /// Nonempty conflicts always block publication, including with approval.
     pub conflicts: Vec<String>,
+    /// Every changed, empty or missing feature in a repair preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<RepairReview>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DerivedResult {
     pub layer: LayerId,
@@ -72,9 +78,36 @@ pub struct DerivedStatus {
     pub version: u32,
 }
 
+pub use carto_data::derived_vector::extract::geometry::{
+    GeometryDiagnostic, GeometryFindings, RepairChange, RepairReview,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryCheckRequest {
+    pub source: LayerId,
+    pub key_column: String,
+    /// Null skips coverage. Zero checks shared edges. Positive values also
+    /// check narrow gaps, in raw coordinates of the layer's declared CRS.
+    pub coverage_tolerance: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryCheckReport {
+    pub request: GeometryCheckRequest,
+    pub document_id: DocumentId,
+    pub revision: u64,
+    pub snapshot: String,
+    pub crs: String,
+    pub findings: GeometryFindings,
+}
+
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct DerivedSchemas {
+    geometry_request: GeometryCheckRequest,
+    geometry_report: GeometryCheckReport,
     request: DerivedRequest,
     estimate: DerivedEstimate,
     report: DerivedReport,

@@ -293,9 +293,7 @@ impl Session {
             }
             overrides.key_column.clone()
         } else if let Some(descriptor) = &layer.derived_result {
-            let carto_core::derived::DerivedRecipe::ExtractV1 { key_column, .. } =
-                &descriptor.recipe;
-            Some(key_column.clone())
+            Some(descriptor.recipe.input().1.to_owned())
         } else {
             let catalog = self
                 .layer_source(layer_id)

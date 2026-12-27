@@ -13,6 +13,14 @@ struct Publish {
 
 impl Publish {
     fn title(&self) -> &'static str {
+        if self
+            .after
+            .derived_result
+            .as_ref()
+            .is_some_and(|d| matches!(d.recipe, DerivedRecipe::MakeValidV1 { .. }))
+        {
+            return "Repair geometry";
+        }
         if self.before.is_some() {
             "Rerun vector extract"
         } else {
@@ -123,7 +131,11 @@ impl Session {
         let stop = control.clone();
         let token = Arc::clone(&cancel);
         let spec = JobSpec::import("data.derived.apply", JobRequest::default())
-            .labelled("Publish vector extract")
+            .labelled(if report.request.repair {
+                "Publish geometry repair"
+            } else {
+                "Publish vector extract"
+            })
             .for_layer(layer.id)
             .run_inline()
             .on_cancel(move || {
