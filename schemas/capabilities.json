@@ -11649,6 +11649,179 @@
       }
     },
     {
+      "id": "data.editable.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Apply the unchanged geographic edit review as a single undo step on an editable local copy. No changes are written to the original provider.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "review",
+          "type": "json",
+          "schema": "editable.schema.json#/$defs/EditReview",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review from data.editable.preview for this layer, document and revision."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "editable.schema.json#/$defs/EditResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#446",
+      "tests": [
+        "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+        "geographic_edits_preserve_all_versions_and_validate_shapes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.editable_apply",
+          "Session.insert_editable"
+        ],
+        "ffi": [
+          "Engine.commit_editable_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditInspector",
+          "GeographicEditModel"
+        ]
+      }
+    },
+    {
+      "id": "data.editable.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect local features in native XY, their stable identities, attribute schema, parent and source keys, base snapshot and differences from refreshed source data.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "editable.schema.json#/$defs/EditInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+        "geographic_edits_preserve_all_versions_and_validate_shapes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_editable",
+          "Session.editable_get"
+        ],
+        "ffi": [
+          "Engine.prepare_editable",
+          "EditableJob.run",
+          "EditableJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showGeographicFeatures",
+          "GeographicEditInspector",
+          "GeographicEditModel"
+        ]
+      }
+    },
+    {
+      "id": "data.editable.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Review a local fork, create, delete, split, merge, attribute, vertex, ring or multipart edit on one layer. Geometry uses native XY only. Review the changed features before Apply.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "editable.schema.json#/$defs/EditRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Expected document revision and one typed edit. Fork uses a stable source key. All other edits use the local feature UUID."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "editable.schema.json#/$defs/EditPreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+        "geographic_edits_preserve_all_versions_and_validate_shapes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.editable_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_editable",
+          "EditableJob.run",
+          "EditableJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditInspector",
+          "GeographicEditModel"
+        ]
+      }
+    },
+    {
       "id": "data.file.describe",
       "version": 1,
       "domain": "data",

@@ -501,14 +501,19 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/feature_override_conflict.rs",
-          "engine/crates/carto-core/src/command.rs"
+          "engine/crates/carto-core/src/editable/mod.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/editable.rs",
+          "engine/crates/carto-session/src/derived/editable.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Document/GeographicEditInspector.swift",
+          "app/Tests/GeographicEditInspectorTests.swift",
+          "docs/geographic-editing.md"
         ],
-        "outstanding": "Source geometry fork and refresh preservation verified beyond existing display overrides."
+        "outstanding": "Verify native edits, provider refresh conflicts and independent GIS readback on the target Mac."
       }
     },
     {

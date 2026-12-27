@@ -42,7 +42,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
              "dataset", "import", "table", "attribute", "attributes", "column", "join", "view", "zoom", "pan",
              "extent", "fit", "tile", "tiles", "basemap", "pmtiles", "asset", "group", "ungroup", "rename", "visible",
              "visibility", "hide", "show", "opacity", "lock", "unlock", "undo", "redo", "revision", "geojson",
-             "shapefile", "geopackage", "csv", "parquet"]
+             "geographic", "editable", "vertex", "vertices", "multipart", "shapefile", "geopackage", "csv", "parquet"]
         case .styleLabels:
             ["style", "styles", "restyle", "colour", "color", "colours", "colors", "fill", "stroke", "outline",
              "symbol", "symbols", "symbology", "rule", "rules", "ramp", "palette", "swatch", "preset", "blue", "red",
@@ -91,6 +91,8 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         "hide": ["layer.visibility.set"], "show": ["layer.visibility.set"], "visible": ["layer.visibility.set"],
         "layers": ["layer.tree.list"], "opacity": ["layer.opacity.set"], "rename": ["layer.name.set"],
         "group": ["layer.tree.group"],
+        "editable": ["data.editable.get", "data.editable.preview", "data.editable.apply"],
+        "geographic": ["data.editable.get", "data.editable.preview", "data.editable.apply"],
         "import": ["data.file.import"], "zoom": ["view.extent.set", "view.extent.set_to_data"],
         "undo": ["document.history.undo"], "redo": ["document.history.redo"],
         "style": ["layer.style.set"], "colour": ["layer.style.set", "style.simple.set"],

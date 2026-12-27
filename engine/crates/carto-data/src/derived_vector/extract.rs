@@ -1,6 +1,7 @@
 //! Bounded, keyed snapshots for spatial materialization. Inspect only an
 //! existing local base table, never a view, replacement scan or supplied SQL.
 //! The same digest machinery checks live inputs and previous generations.
+pub mod editable;
 pub mod geometry;
 
 use std::collections::{BTreeMap, BTreeSet};

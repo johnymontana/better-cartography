@@ -101,7 +101,37 @@ fn apply(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionEr
     ))
 }
 
+fn editable_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let state = controlled(s, |s, cancel| s.editable_get(&id, cancel))?;
+    Ok(Reply::value(
+        result_json(&state)?,
+        "Local features and source changes",
+    ))
+}
+fn editable_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let request = a.get("request")?;
+    let preview = controlled(s, |s, cancel| s.editable_preview(&id, request, cancel))?;
+    Ok(Reply::value(
+        result_json(&preview)?,
+        "Review local geographic edit",
+    ))
+}
+fn editable_apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let review = a.get("review")?;
+    let result = controlled(s, |s, cancel| s.editable_apply(&id, review, cancel))?;
+    Ok(Reply::value(
+        result_json(&result)?,
+        "Published local geographic edit",
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.editable.get", editable_get),
+    ("data.editable.preview", editable_preview),
+    ("data.editable.apply", editable_apply),
     ("data.geometry.check", check),
     ("data.derived.list", list),
     ("data.derived.describe", describe),

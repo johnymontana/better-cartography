@@ -971,6 +971,7 @@ const SAFE_ACTIONS: &[&str] = &[
     // A rechecked, single History publication. Reruns name their protected
     // destination in the report (policy::layer_ids_of).
     "data.derived.apply",
+    "data.editable.apply",
     "data.raster.import",
     "data.raster_url.import",
     "document.history.redo",

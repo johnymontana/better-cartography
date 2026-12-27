@@ -6,13 +6,25 @@ use super::*;
 use crate::derived_terrain::{PreparedGenerationPublication, referenced_generation_tables};
 
 #[derive(Debug)]
-struct Publish {
-    before: Option<Layer>,
-    after: Layer,
+pub(super) struct Publish {
+    pub(super) before: Option<Layer>,
+    pub(super) after: Layer,
 }
 
 impl Publish {
     fn title(&self) -> &'static str {
+        if self
+            .after
+            .derived_result
+            .as_ref()
+            .is_some_and(|d| matches!(d.recipe, DerivedRecipe::EditableV1 { .. }))
+        {
+            return if self.before.is_some() {
+                "Edit local features"
+            } else {
+                "Create editable local copy"
+            };
+        }
         if self
             .after
             .derived_result
@@ -50,9 +62,7 @@ impl Command for Publish {
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let id = self.after.id;
         if project.layer(id) != self.before.as_ref() {
-            return Err(CommandError::Other(
-                "The extract destination changed".into(),
-            ));
+            return Err(CommandError::Other("The vector destination changed".into()));
         }
         if let Some(current) = project.layer_mut(id) {
             *current = self.after.clone();
@@ -68,7 +78,7 @@ impl Command for Publish {
         let id = self.after.id;
         if project.layer(id) != Some(&self.after) {
             return Err(CommandError::Other(
-                "The extract changed before Undo".into(),
+                "The vector layer changed before Undo".into(),
             ));
         }
         if let Some(before) = &self.before {
@@ -83,6 +93,42 @@ impl Command for Publish {
 }
 
 impl Session {
+    pub(super) fn publish_vector_revision<D: Clone>(
+        &mut self,
+        generation: PreparedDerivedVector<D>,
+        command: Publish,
+        operation_id: String,
+        control: &CommitControl,
+        cancel: &AtomicBool,
+    ) -> Result<(), SessionError> {
+        let table = generation.table().to_owned();
+        let publication = PreparedGenerationPublication::new(generation);
+        let mut transaction = publication.clone();
+        let outcome = self.history.transaction_for_with_job_publication(
+            &mut self.project,
+            command.title(),
+            Some(operation_id),
+            Some(control),
+            |history, project| {
+                history.execute(project, Box::new(command))?;
+                check_cancel(cancel)?;
+                transaction.commit()?;
+                check_cancel(cancel)
+            },
+            || publication.retain(),
+        );
+        if outcome.is_err() && referenced_generation_tables(&self.project).contains(&table) {
+            // Actual partial application after failed compensation must keep
+            // reachable data for recovery, even though the job failed.
+            publication.retain();
+        }
+        drop(transaction);
+        drop(publication);
+        self.after_history();
+        outcome?;
+        Ok(())
+    }
+
     pub fn insert_derived(
         &mut self,
         prepared: PreparedDerived,
@@ -153,31 +199,13 @@ impl Session {
                 before,
                 after: layer,
             };
-            let table = generation.table().to_owned();
-            let publication = PreparedGenerationPublication::new(generation);
-            let mut transaction = publication.clone();
-            let outcome = self.history.transaction_for_with_job_publication(
-                &mut self.project,
-                command.title(),
-                Some(report.operation_id.clone()),
-                Some(&control),
-                |history, project| {
-                    history.execute(project, Box::new(command))?;
-                    check_cancel(&cancel)?;
-                    transaction.commit()?;
-                    check_cancel(&cancel)
-                },
-                || publication.retain(),
-            );
-            if outcome.is_err() && referenced_generation_tables(&self.project).contains(&table) {
-                // Actual partial application after failed compensation must keep
-                // reachable data for recovery, even though the job failed.
-                publication.retain();
-            }
-            drop(transaction);
-            drop(publication);
-            self.after_history();
-            outcome?;
+            self.publish_vector_revision(
+                generation,
+                command,
+                report.operation_id.clone(),
+                &control,
+                &cancel,
+            )?;
             Ok(DerivedResult { layer: id, report })
         })();
         let value = result

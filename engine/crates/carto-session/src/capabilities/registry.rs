@@ -368,6 +368,7 @@ fn schema_file(file: &str) -> Option<Value> {
         "project.schema.json" => schema::project(),
         "measurement.schema.json" => schema::measurement(),
         "thematic.schema.json" => schema::thematic(),
+        "editable.schema.json" => schema::editable(),
         "style.schema.json" => schema::style(),
         "preset.schema.json" => schema::preset(),
         "terrain.schema.json" => schema::terrain(),
