@@ -6,7 +6,13 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct ThematicInspectorTests {
-    private func fixture() throws -> MapDocument {
+    private func group<T>(_ undo: UndoManager, _ edit: () -> T) -> T {
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping() }
+        return edit()
+    }
+
+    private func fixture(manualUndo: Bool = false) throws -> MapDocument {
         let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
         defer { try? FileManager.default.removeItem(at: source) }
         let features = [-4, 2, 2, 80].map { value in
@@ -15,14 +21,21 @@ struct ThematicInspectorTests {
         try #"{"type":"FeatureCollection","features":[\#(features.joined(separator: ","))]}"#
             .write(to: source, atomically: true, encoding: .utf8)
         let document = MapDocument()
-        document.importFile(at: source)
+        if manualUndo {
+            let undo = try #require(document.undoManager)
+            undo.groupsByEvent = false
+            group(undo) { document.importFile(at: source) }
+        } else {
+            document.importFile(at: source)
+        }
         document.state.selectedLayerIDs = [try #require(document.state.layers.first?.id)]
         return document
     }
 
     @Test func previewIsReadOnlyAndFixedClassesCanBeDetachedAndUndone() async throws {
-        let document = try fixture()
+        let document = try fixture(manualUndo: true)
         defer { document.close() }
+        let undo = try #require(document.undoManager)
         let model = ThematicInspectorModel(document: document)
         model.draft.recipe.valueSql = "people"
         model.draft.recipe.method = "manual"
@@ -36,17 +49,21 @@ struct ThematicInspectorTests {
         #expect(try document.engine.projectJson() == initial)
         model.draft.recipe.reverse = true
         #expect(model.report == nil)
-        #expect(!model.commit())
+        let unreviewed = group(undo) { model.commit() }
+        #expect(!unreviewed)
         await model.preview()?.value
-        #expect(model.commit())
+        let applied = group(undo) { model.commit() }
+        try #require(applied)
         #expect(model.saved?.counts == [3, 1])
         #expect(model.draft.recipe.reverse)
-        #expect(model.commit(detach: true))
+        let detached = group(undo) { model.commit(detach: true) }
+        try #require(detached)
+        #expect(undo.undoActionName == "Detach Classification")
         #expect(model.saved == nil)
-        document.undoManager?.undo()
+        undo.undo()
         model.reload()
         #expect(model.saved?.counts == [3, 1])
-        document.undoManager?.redo()
+        undo.redo()
         model.reload()
         #expect(model.saved == nil)
     }
@@ -70,8 +87,9 @@ struct ThematicInspectorTests {
     }
 
     @Test func magnitudeShowsReviewedAndEffectiveDimensions() async throws {
-        let document = try fixture()
+        let document = try fixture(manualUndo: true)
         defer { document.close() }
+        let undo = try #require(document.undoManager)
         let model = ThematicInspectorModel(document: document)
         model.draft.recipe.valueSql = "people"
         model.draft.recipe.method = "manual"
@@ -83,7 +101,8 @@ struct ThematicInspectorTests {
         let sizes = try #require(model.report?.sizes)
         #expect(sizes.entries[1].diameterPt == 12)
         #expect(!sizes.warnings.isEmpty)
-        #expect(model.commit())
+        let applied = group(undo) { model.commit() }
+        try #require(applied)
         #expect(model.savedSizes?.entries[1].diameterPt == 12)
         let revision = document.engine.revision()
         model.probe = "0, 1, 4, null, -1, 80"
@@ -106,8 +125,10 @@ struct ThematicInspectorTests {
         model.draft.magnitude.lengths = "5, 9"
         await model.preview()?.value
         #expect(model.report?.sizes?.entries[1].diameterPt == 9)
-        #expect(model.commit())
-        document.undoManager?.undo()
+        let graduated = group(undo) { model.commit() }
+        try #require(graduated)
+        #expect(undo.undoActionName == "Apply Thematic Classification")
+        undo.undo()
         model.reload()
         #expect(model.savedSizes?.entries[1].diameterPt == 12)
     }
