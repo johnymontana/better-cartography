@@ -31,6 +31,10 @@
 //! ([`PROTECTED_LAYER_REASON`]). Granting it lets that one call run; the
 //! protection stays on. The user's own edits never pass through here.
 //!
+//! A local agent applying or detaching a classification, or any caller
+//! changing an existing classification's units, source or normalization,
+//! requires call-specific approval. General scopes do not cover this change.
+//!
 //! # Approval
 //!
 //! A call that needs approval ends in `needs_approval` with an id that is
@@ -830,6 +834,40 @@ impl Approvals {
     }
 }
 
+/// Agent suggestions always stop for review, including detaching a
+/// classification. A change of meaning on an existing classification
+/// requires explicit approval even for another capability client.
+fn review_thematic_change(session: &Session, row: &Capability, arguments: &Value) -> bool {
+    if !matches!(
+        row.id,
+        "style.thematic.apply" | "style.thematic.remove_binding"
+    ) {
+        return false;
+    }
+    if session.active_agent_run().is_some() {
+        return true;
+    }
+    if row.id != "style.thematic.apply" {
+        return false;
+    }
+    let Some(existing) = arguments["layer_id"]
+        .as_str()
+        .and_then(|id| session.thematic_inspect(id).ok()?.binding)
+    else {
+        return false;
+    };
+    let Ok(proposed) = serde_json::from_value::<carto_core::thematic::ThematicSpec>(
+        arguments["review"]["spec"].clone(),
+    ) else {
+        return true;
+    };
+    let old = existing.spec;
+    proposed.units != old.units
+        || proposed.denominator_sql != old.denominator_sql
+        || proposed.per_square_km != old.per_square_km
+        || proposed.value_sql != old.value_sql
+}
+
 /// The decision for a validated call of `row` with `arguments` (validated
 /// and normalised); a call needing approval is staged.
 fn decide(
@@ -884,17 +922,20 @@ fn decide(
     // A row that already needs approval keeps its own reason; one the rules
     // allow still asks when it would change a protected layer (#508).
     let protected = protected_layer_targets(session, row, arguments);
+    let thematic_change = review_thematic_change(session, row, arguments);
     let reason_code = match rule_for(row) {
         Rule::Approve { reason_code } => reason_code,
         Rule::Allow if !protected.is_empty() => PROTECTED_LAYER_REASON,
+        Rule::Allow if thematic_change => "policy.thematic_meaning",
         Rule::Allow => return Decision::Allow,
     };
     let bytes = estimated_bytes(row, arguments);
-    if session
-        .approvals
-        .scopes
-        .iter()
-        .any(|s| s.covers(row, &binding.targets, bytes, revision))
+    if !thematic_change
+        && session
+            .approvals
+            .scopes
+            .iter()
+            .any(|s| s.covers(row, &binding.targets, bytes, revision))
     {
         return Decision::Allow;
     }
@@ -928,6 +969,12 @@ fn decide(
             row.id,
             names.join(", "),
             row.summary
+        )
+    } else if reason_code == "policy.thematic_meaning" {
+        format!(
+            "{} on {}. Review the classification, units and normalization before accepting this change.",
+            row.id,
+            binding.targets.join(", ")
         )
     } else if binding.targets.is_empty() {
         format!("{}: {}", row.id, row.summary)

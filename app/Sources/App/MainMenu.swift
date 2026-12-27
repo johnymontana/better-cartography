@@ -61,6 +61,7 @@ enum MainMenu {
         m.addItem(withTitle: "Revert to Saved…", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
+        m.addItem(withTitle: "Inspect and Import Local Data…", action: #selector(MapDocument.inspectLocalData(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Import Terrain…", action: #selector(MapDocument.importTerrain(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Generate Contours…", action: #selector(MapDocument.generateContours(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Generate Class Polygons…", action: #selector(MapDocument.generateTerrainClasses(_:)), keyEquivalent: "")

@@ -7,6 +7,8 @@ pub use geometry::GeometryCapture;
 mod publication;
 mod receipt;
 #[cfg(test)]
+mod spatial_tests;
+#[cfg(test)]
 mod tests;
 mod types;
 
@@ -27,7 +29,10 @@ use carto_core::{Layer, LayerId, LayerKind, Project, VectorSource};
 use carto_data::Database;
 use carto_data::derived_vector::{
     PreparedDerivedVector,
-    extract::{ExtractComparison, ExtractInput},
+    extract::{
+        ExtractComparison, ExtractInput, VectorTask,
+        process::{ProcessSources, validate_crs},
+    },
 };
 use carto_terrain::TerrainReadControl;
 use uuid::Uuid;
@@ -71,7 +76,11 @@ fn source_layer(project: &Project, id: LayerId) -> Result<&Layer, SessionError> 
     let source = project
         .layer(id)
         .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
-    if source.derived_result.is_some() {
+    if source
+        .derived_result
+        .as_ref()
+        .is_some_and(|d| !matches!(d.recipe, DerivedRecipe::MakeValidV1 { .. }))
+    {
         return Err(invalid(
             "Choose an imported source. Chaining derived results is unsupported",
         ));
@@ -97,6 +106,7 @@ impl DerivedRequest {
             key_column: key_column.to_owned(),
             keys: keys.map(<[String]>::to_vec),
             repair: matches!(descriptor.recipe, DerivedRecipe::MakeValidV1 { .. }),
+            process: descriptor.recipe.process().cloned(),
             name: layer.name.clone(),
             replace: Some(layer.id),
         }
@@ -124,7 +134,22 @@ impl DerivedRequest {
                 return Err(invalid("The selection contains duplicate feature keys"));
             }
         }
-        source_layer(project, self.source)?;
+        let primary = source_layer(project, self.source)?;
+        if let Some(process) = &self.process {
+            if self.repair {
+                return Err(invalid(
+                    "Review repairs separately before spatial processing",
+                ));
+            }
+            process.validate(self.source).map_err(invalid)?;
+            if let Some(other) = process.operation.other() {
+                source_layer(project, other.layer)?;
+            }
+        } else if primary.derived_result.is_some() {
+            return Err(invalid(
+                "Choose an imported source or a projected operation",
+            ));
+        }
         if let Some(id) = self.replace {
             let layer = project
                 .layer(id)
@@ -194,30 +219,58 @@ impl DerivedCapture {
             job.start_unless_cancelled(&|| cancel.load(Ordering::Acquire))?;
             control.check()?;
             check_cancel(&cancel)?;
-            job.progress("Inspecting source keys", 0, Some(2));
+            job.progress("Inspecting source keys", 0, Some(3));
             let input =
                 extract_input(source_layer(&project, request.source)?, &request.key_column)?;
             let previous = request
                 .replace
                 .and_then(|id| project.layer(id))
-                .map(|layer| extract_input(layer, &request.key_column))
+                .map(|layer| {
+                    extract_input(
+                        layer,
+                        if request.process.is_some() {
+                            carto_core::derived::process::RESULT_KEY
+                        } else {
+                            &request.key_column
+                        },
+                    )
+                })
                 .transpose()?;
             let read =
                 TerrainReadControl::with_cancellation(MAX_DERIVED_BYTES, Arc::clone(&cancel))?;
             let table = format!("{GENERATION_PREFIX}{}", Uuid::new_v4().simple());
+            let task = if let Some(spec) = &request.process {
+                let primary_crs = source_crs(source_layer(&project, request.source)?)?;
+                let other = if let Some(other) = spec.operation.other() {
+                    let layer = source_layer(&project, other.layer)?;
+                    Some((extract_input(layer, &other.key_column)?, source_crs(layer)?))
+                } else {
+                    None
+                };
+                job.progress("Computing projected features", 1, Some(3));
+                VectorTask::Process(ProcessSources {
+                    spec,
+                    primary_crs,
+                    other,
+                })
+            } else if request.repair {
+                VectorTask::Repair
+            } else {
+                VectorTask::Extract
+            };
             let generation = input.prepare(
                 db,
                 table,
                 request.keys.as_deref(),
                 previous.as_ref(),
-                request.repair,
+                task,
                 &read,
             )?;
             check_cancel(&cancel)?;
-            job.progress("Comparing result generations", 1, Some(2));
+            job.progress("Comparing result generations", 2, Some(3));
             let (report, layer) = receipt::review(project, request, &generation)?;
             check_cancel(&cancel)?;
-            job.progress("Ready for review", 2, Some(2));
+            job.progress("Ready for review", 3, Some(3));
             Ok(PreparedDerived {
                 generation,
                 report,
@@ -254,6 +307,24 @@ fn results(project: &Project) -> Vec<(&Layer, &DerivedDescriptor)> {
 }
 
 impl Session {
+    /// Suggest a local CRS for the full source extent.
+    pub fn suggest_spatial_crs(
+        &self,
+        id: LayerId,
+        key_column: &str,
+    ) -> Result<SpatialProjection, SessionError> {
+        validate_key(key_column, false).map_err(invalid)?;
+        let layer = source_layer(&self.project, id)?;
+        let input = extract_input(layer, key_column)?;
+        Ok(
+            carto_data::derived_vector::extract::process::distance::suggest(
+                self.database().ok_or(SessionError::NoDatabase)?,
+                &input,
+                &source_crs(layer)?,
+            )?,
+        )
+    }
+
     /// Check schema and cardinality without materializing a feature or index.
     pub fn derived_estimate(
         &self,
@@ -263,7 +334,7 @@ impl Session {
         let layer = source_layer(&self.project, request.source)?;
         let plan = extract_input(layer, &request.key_column)?
             .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
-        let maximum_rows = request
+        let mut maximum_rows = request
             .keys
             .as_ref()
             .map_or(plan.rows, |keys| plan.rows.min(keys.len() as u64));
@@ -271,11 +342,43 @@ impl Session {
         {
             return Err(invalid("Select at most 4,096 features for a repair"));
         }
+        let mut crs = source_crs(layer)?;
+        if let Some(spec) = &request.process {
+            validate_crs(spec)?;
+            if matches!(
+                spec.operation,
+                SpatialOperation::Buffer { .. }
+                    | SpatialOperation::Measure { .. }
+                    | SpatialOperation::NearestJoin { .. }
+                    | SpatialOperation::Nearest { .. }
+            ) && maximum_rows > 256
+            {
+                return Err(invalid(
+                    "Select at most 256 primary features for measurement or buffering",
+                ));
+            }
+            crs = spec.crs().to_auth_string();
+            if let Some(other) = spec.operation.other() {
+                let layer = source_layer(&self.project, other.layer)?;
+                let right = extract_input(layer, &other.key_column)?
+                    .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
+                maximum_rows = match spec.operation {
+                    SpatialOperation::ByLocation {
+                        output: LocationOutput::OneToMany { .. },
+                        ..
+                    } => maximum_rows.saturating_mul(right.rows.max(1)),
+                    SpatialOperation::Intersect { .. } => maximum_rows.saturating_mul(right.rows),
+                    SpatialOperation::Merge { .. } => maximum_rows + right.rows,
+                    _ => maximum_rows,
+                };
+            }
+            maximum_rows = maximum_rows.min(4096);
+        }
         Ok(DerivedEstimate {
             source_rows: plan.rows,
             maximum_rows,
             max_output_bytes: MAX_DERIVED_BYTES,
-            crs: source_crs(layer)?,
+            crs,
             columns: plan.candidates,
         })
     }
@@ -286,6 +389,9 @@ impl Session {
     ) -> Result<DerivedCapture, SessionError> {
         request.validate(&self.project)?;
         self.check_unlocked(request.source)?;
+        if let Some(other) = request.process.as_ref().and_then(|p| p.operation.other()) {
+            self.check_unlocked(other.layer)?;
+        }
         if let Some(id) = request.replace {
             self.check_unlocked(id)?;
         }
@@ -298,7 +404,9 @@ impl Session {
         let stop = control.clone();
         let token = Arc::clone(&worker_cancel);
         let spec = JobSpec::import("data.derived.preview", JobRequest::default())
-            .labelled(if request.repair {
+            .labelled(if request.process.is_some() {
+                "Prepare spatial result"
+            } else if request.repair {
                 "Preview geometry repair"
             } else {
                 "Prepare vector extract"
@@ -402,22 +510,38 @@ impl Session {
         for (layer, descriptor) in results(&self.project) {
             let request = DerivedRequest::saved(layer, descriptor);
             let mut warnings = descriptor.warnings.clone();
-            let current = inspected
-                .entry((request.source.to_string(), request.key_column.clone()))
-                .or_insert_with(|| {
-                    let source = source_layer(&self.project, request.source)?;
-                    let input = extract_input(source, &request.key_column)?;
-                    let snapshot =
-                        input.snapshot(self.database().ok_or(SessionError::NoDatabase)?, &read)?;
-                    receipt::source_snapshot(source, &snapshot)
-                });
-            let stale = match current {
-                Ok(snapshot) => *snapshot != descriptor.source_snapshot,
-                Err(error) => {
-                    warnings.push(format!("Cannot verify the source. {error}"));
-                    true
+            let mut changed = |id: LayerId, key: &str, expected: &str| {
+                let current = inspected
+                    .entry((id.to_string(), key.to_owned()))
+                    .or_insert_with(|| {
+                        let source = source_layer(&self.project, id)?;
+                        let input = extract_input(source, key)?;
+                        let snapshot = input
+                            .snapshot(self.database().ok_or(SessionError::NoDatabase)?, &read)?;
+                        receipt::source_snapshot(source, &snapshot)
+                    });
+                match current {
+                    Ok(snapshot) => snapshot != expected,
+                    Err(e) => {
+                        warnings.push(format!("Cannot verify source {id}. {e}"));
+                        true
+                    }
                 }
             };
+            let mut stale = changed(
+                request.source,
+                &request.key_column,
+                &descriptor.source_snapshot,
+            );
+            if let DerivedRecipe::ProcessV1 {
+                process,
+                other_snapshot: Some(digest),
+                ..
+            } = &descriptor.recipe
+                && let Some(other) = process.operation.other()
+            {
+                stale |= changed(other.layer, &other.key_column, digest);
+            }
             statuses.push(DerivedStatus {
                 layer: layer.id,
                 request,

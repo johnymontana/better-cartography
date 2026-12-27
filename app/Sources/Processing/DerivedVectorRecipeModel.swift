@@ -11,6 +11,7 @@ struct DerivedVectorRequest: Codable, Equatable, Sendable {
     let name: String
     let replace: String?
     let repair: Bool?
+    let process: SpatialProcessInput?
 }
 
 struct DerivedVectorStatus: Decodable, Sendable {
@@ -39,6 +40,7 @@ struct DerivedVectorReport: Decodable, Sendable {
     let affectedLabels, affectedOverrides: UInt64
     let warnings, conflicts: [String]
     let repair: GeometryRepairReview?
+    let process: SpatialReviewDetails?
 }
 
 /// Stop may arrive while the engine is still capturing the job. Never hold
@@ -94,10 +96,15 @@ final class DerivedVectorRecipeModel {
     let request = MetadataRequest()
     private var allResults: [DerivedVectorStatus] = []
     private(set) var repairMode = false
+    private(set) var processMode = false
+    var spatial = SpatialOptions() { didSet { if oldValue != spatial { inputsChanged() } } }
     private(set) var inspection: GeometryInspection?
+    private(set) var projection: LocalProjection?
     var coverage = false { didSet { if oldValue != coverage { inputsChanged() } } }
     var tolerance = "0" { didSet { if oldValue != tolerance { inputsChanged() } } }
-    var saved: [DerivedVectorStatus] { allResults.filter { ($0.request.repair == true) == repairMode } }
+    var saved: [DerivedVectorStatus] {
+        allResults.filter { ($0.request.repair == true) == repairMode && ($0.request.process != nil) == processMode }
+    }
     private(set) var listingError: String?
     private(set) var plan: DerivedVectorEstimate?
     private(set) var preview: DerivedVectorReport?
@@ -114,31 +121,34 @@ final class DerivedVectorRecipeModel {
     var sourceID = "" {
         didSet {
             if oldValue != sourceID {
+                projection = nil
                 keyColumn = ""
                 keys = ""
                 inputsChanged()
             }
         }
     }
-    var keyColumn = "" { didSet { if oldValue != keyColumn { inputsChanged() } } }
+    var keyColumn = "" { didSet { if oldValue != keyColumn { projection = nil; inputsChanged() } } }
     var useKeys = false { didSet { if oldValue != useKeys { inputsChanged() } } }
     var keys = "" { didSet { if oldValue != keys { inputsChanged() } } }
     var name = "Vector extract" { didSet { if oldValue != name { inputsChanged() } } }
 
     init(document: MapDocument) { self.document = document }
 
-    func setRepairMode(_ repair: Bool) {
-        guard repair != repairMode else { return }
+    func setRepairMode(_ repair: Bool, process: Bool = false) {
+        guard repair != repairMode || process != processMode else { return }
         retire()
         repairMode = repair
+        processMode = process
+        spatial = SpatialOptions()
         resultID = ""
         sourceID = ""
-        name = repair ? "Repaired geometry" : "Vector extract"
+        name = process ? "Processed features" : (repair ? "Repaired geometry" : "Vector extract")
         useKeys = false
     }
 
     var sources: [LayerSummary] {
-        let results = Set(allResults.map(\.layer))
+        let results = Set(allResults.filter { !processMode || $0.request.repair != true }.map(\.layer))
         return document.state.layers.filter { $0.kind == "vector" && !results.contains($0.id) }
     }
     var selected: DerivedVectorStatus? { saved.first { $0.layer == resultID } }
@@ -155,8 +165,9 @@ final class DerivedVectorRecipeModel {
         // silently falls back to all features.
         let values = useKeys ? keys.split(whereSeparator: \.isNewline).map(String.init) : nil
         guard values?.isEmpty != true else { return nil }
+        if processMode, spatial.input == nil || (spatial.needsOther && spatial.other == sourceID) { return nil }
         return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil,
-                                    repair: repairMode ? true : nil)
+                                    repair: repairMode ? true : nil, process: processMode ? spatial.input : nil)
     }
 
     /// Comparing the current inputs with saved snapshots can read source
@@ -192,6 +203,7 @@ final class DerivedVectorRecipeModel {
     }
 
     func mapChanged() {
+        projection = nil
         listing.cancel()
         discard()
         allResults = []
@@ -279,11 +291,49 @@ final class DerivedVectorRecipeModel {
         }
     }
 
+    /// Only use host row IDs from this exact revision. Durable reruns use keys.
+    func selectMatches() {
+        guard let review, current(review), let report = preview, report.revision == review.revision,
+              let location = report.process?.location else { mapChanged(); return }
+        let layer = report.request.source
+        document.state.selectedLayerIDs = [layer]
+        document.state.selectedFeatureLayerID = layer
+        document.state.selectedFeatureIDs = Set(location.selectedRowIds)
+    }
+
     func useIssue(_ issue: GeometryIssue) {
         guard let review, current(review), let inspection,
               inspection.findings.diagnostics.contains(issue), resultID.isEmpty else { mapChanged(); return }
         useKeys = true
         keys = issue.key
+    }
+
+    var canSuggestProjection: Bool {
+        processMode && resultID.isEmpty && !request.isLoading && !listing.isLoading && !document.isLocked
+            && !document.terrainRequests.isClosed && !sourceID.isEmpty && !keyColumn.isEmpty
+    }
+
+    @discardableResult
+    func suggestProjection() -> Task<Void, Never>? {
+        guard canSuggestProjection, document.terrainRequests.register(request) else { return nil }
+        discard()
+        projection = nil
+        let engine = document.engine
+        let owner = engine.documentLifecycleControl()
+        let revision = engine.revision()
+        let id = sourceID
+        let key = keyColumn
+        return request.start(prepare: {
+            let json = try engine.suggestSpatialCrs(layerId: id, keyColumn: key)
+            return try CatalogJSON.decode(LocalProjection.self, from: json)
+        }, apply: { suggestion in
+            guard !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
+                  revision == engine.revision(), self.sourceID == id, self.keyColumn == key else {
+                self.mapChanged()
+                return
+            }
+            self.projection = suggestion
+        }, failure: { self.discard(tableErrorMessage($0)) })
     }
 
     @discardableResult
@@ -335,7 +385,8 @@ final class DerivedVectorRecipeModel {
         guard current(review) else { mapChanged(); return false }
         let replacing = review.input.replace != nil
         var layerID = ""
-        let action = review.input.repair == true ? "Repair Geometry" : (replacing ? "Replace Extract" : "Extract Vector")
+        let action = processMode ? "Prepare Vector Layer" :
+            (review.input.repair == true ? "Repair Geometry" : (replacing ? "Replace Extract" : "Extract Vector"))
         let changed = document.performScopedEngineEdit(action,
             changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {
                 engine, admission in

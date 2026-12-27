@@ -18,7 +18,7 @@ use crate::style::{
 };
 
 /// What a colour ramp is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RampKind {
     /// Low to high: one hue or a perceptual run of hues.
@@ -40,13 +40,13 @@ impl RampKind {
 }
 
 /// A named colour ramp: evenly spaced stops, at least two.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ColorRamp {
     /// Unique ignoring case; `color_ramp` matches it ignoring case.
     pub name: String,
     pub kind: RampKind,
     /// Where the colours come from: `matplotlib`, `ColorBrewer`, or
-    /// `Better Cartography` for the hypsometric sets.
+    /// `Better Cartography` for the original thematic and elevation sets.
     pub source: String,
     pub stops: Vec<Color>,
 }
@@ -113,13 +113,17 @@ pub struct StylePreset {
     #[serde(rename = "match")]
     pub match_words: Vec<String>,
     pub style: VectorStyle,
+    /// Optional thematic companion. Rebinding preserves the receiving
+    /// layer's template and manual labels. No SQL runs while opening a preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thematic: Option<crate::thematic::ThematicSpec>,
 }
 
 /// The preset files in matching order: within a geometry, the first preset
 /// with a matching word wins, so `admin` comes before `water` (a countries
 /// layer "without lakes" is still countries). `land`, `line` and `point`
 /// are each geometry's default.
-const PRESET_FILES: [(&str, &str); 10] = [
+const PRESET_FILES: [(&str, &str); 15] = [
     ("admin", include_str!("../assets/presets/admin.json")),
     ("water", include_str!("../assets/presets/water.json")),
     ("land", include_str!("../assets/presets/land.json")),
@@ -135,6 +139,26 @@ const PRESET_FILES: [(&str, &str); 10] = [
     (
         "world-regions",
         include_str!("../assets/presets/world-regions.json"),
+    ),
+    (
+        "watershed-area",
+        include_str!("../assets/presets/watershed-area.json"),
+    ),
+    (
+        "population-circles",
+        include_str!("../assets/presets/population-circles.json"),
+    ),
+    (
+        "trail-guide",
+        include_str!("../assets/presets/trail-guide.json"),
+    ),
+    (
+        "road-guide",
+        include_str!("../assets/presets/road-guide.json"),
+    ),
+    (
+        "boundary-guide",
+        include_str!("../assets/presets/boundary-guide.json"),
     ),
 ];
 
@@ -598,6 +622,12 @@ mod tests {
             assert_eq!(preset.id, file, "the id is the file name");
             assert!(ids.insert(preset.id.clone()), "duplicate preset {file}");
             preset.style.validate().unwrap();
+            if let Some(spec) = &preset.thematic {
+                spec.validate().unwrap();
+                if let Some(palette) = &spec.palette {
+                    assert_eq!(ramp(&palette.name), Some(palette));
+                }
+            }
             assert!(!preset.style.rules.is_empty(), "{file} has no rules");
             for word in &preset.match_words {
                 assert_eq!(*word, word.to_lowercase(), "{file}: match word {word}");

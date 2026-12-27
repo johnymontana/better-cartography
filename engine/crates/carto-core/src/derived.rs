@@ -1,7 +1,9 @@
 //! Finite spatial recipes and the stable identity of each output generation.
 //! The table holds the materialized rows, including the source keys. Identity
 //! never depends on a table's physical order or DuckDB's hidden row number.
+pub mod process;
 use crate::{Layer, LayerId, LayerKind, VectorSource, feature_override::validate_key};
+use process::SpatialProcess;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +23,7 @@ pub struct DerivedColumn {
 
 /// A recipe has a closed set of parameters. Extract v1 copies source geometry
 /// and fields unchanged, without measuring, simplifying or reprojecting.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DerivedRecipe {
     /// An immutable sequence of local revisions. The first generation is a
@@ -46,13 +48,40 @@ pub enum DerivedRecipe {
         key_column: String,
         keys: Option<Vec<String>>,
     },
+    ProcessV1 {
+        source: LayerId,
+        key_column: String,
+        keys: Option<Vec<String>>,
+        process: Box<SpatialProcess>,
+        other_snapshot: Option<String>,
+        other_catalog_snapshot: Option<serde_json::Value>,
+    },
 }
 
 impl DerivedRecipe {
+    pub fn process(&self) -> Option<&SpatialProcess> {
+        match self {
+            Self::ProcessV1 { process, .. } => Some(process),
+            _ => None,
+        }
+    }
+    pub fn output_key(&self) -> &str {
+        if self.process().is_some() {
+            process::RESULT_KEY
+        } else {
+            self.input().1
+        }
+    }
     pub fn input(&self) -> (LayerId, &str, Option<&[String]>) {
         match self {
             Self::EditableV1 { source, .. } => (*source, crate::editable::FEATURE, None),
-            Self::ExtractV1 {
+            Self::ProcessV1 {
+                source,
+                key_column,
+                keys,
+                ..
+            }
+            | Self::ExtractV1 {
                 source,
                 key_column,
                 keys,
@@ -170,6 +199,34 @@ impl DerivedDescriptor {
                 return Err("invalid or duplicate result column".into());
             }
         }
+        let expected = if let DerivedRecipe::ProcessV1 {
+            process,
+            other_snapshot,
+            other_catalog_snapshot,
+            ..
+        } = &self.recipe
+        {
+            process.validate(source)?;
+            let other = process.operation.other();
+            if process.crs() != *crs
+                || other.is_some() != other_snapshot.is_some()
+                || other_snapshot.as_ref().is_some_and(|s| !valid_digest(s))
+                || (other.is_none() && other_catalog_snapshot.is_some())
+                || other.is_some_and(|o| o.layer == layer.id)
+                || geometry_column != process::RESULT_GEOMETRY
+                || ![process::LEFT_KEYS, process::RIGHT_KEYS]
+                    .iter()
+                    .all(|c| columns.contains(*c))
+            {
+                return Err("invalid spatial processing provenance".into());
+            }
+            process.operation.lineage()
+        } else {
+            DerivedLineage::OneToOne {
+                key_column: key_column.into(),
+            }
+        };
+        let key_column = self.recipe.output_key();
         let valid_lineage = match (&self.recipe, &self.lineage) {
             (
                 DerivedRecipe::EditableV1 {
@@ -198,8 +255,7 @@ impl DerivedDescriptor {
                     .all(|k| self.schema.iter().any(|c| c.name == *k))
             }
             (DerivedRecipe::EditableV1 { .. }, _) => false,
-            (_, DerivedLineage::OneToOne { key_column: key }) => key == key_column,
-            _ => false,
+            _ => self.lineage == expected,
         };
         if source == layer.id
             || !valid_lineage
@@ -214,7 +270,7 @@ impl DerivedDescriptor {
         if let Some(keys) = keys {
             if keys.is_empty()
                 || keys.len() > MAX_SELECTED_KEYS
-                || self.rows > keys.len() as u64
+                || (self.recipe.process().is_none() && self.rows > keys.len() as u64)
                 || keys.windows(2).any(|pair| pair[0] >= pair[1])
             {
                 return Err("invalid derived feature selection".into());
@@ -237,6 +293,8 @@ pub(crate) fn validate_identities(layers: &[Layer]) -> Result<(), String> {
     let mut generations = BTreeSet::new();
     let mut sources = BTreeSet::new();
     let mut outputs = BTreeSet::new();
+    let mut repaired = BTreeSet::new();
+    let mut ordinary_sources = BTreeSet::new();
     while let Some(layer) = pending.pop() {
         if !ids.insert(layer.id) {
             return Err("ambiguous layer id in a project with spatial results".into());
@@ -246,7 +304,21 @@ pub(crate) fn validate_identities(layers: &[Layer]) -> Result<(), String> {
         }
         if let Some(descriptor) = &layer.derived_result {
             sources.insert(descriptor.recipe.input().0);
-            outputs.insert(layer.id);
+            if let Some(other) = descriptor
+                .recipe
+                .process()
+                .and_then(|p| p.operation.other())
+            {
+                sources.insert(other.layer);
+            }
+            if descriptor.recipe.process().is_none() {
+                ordinary_sources.insert(descriptor.recipe.input().0);
+            }
+            if matches!(descriptor.recipe, DerivedRecipe::MakeValidV1 { .. }) {
+                repaired.insert(layer.id);
+            } else {
+                outputs.insert(layer.id);
+            }
             if !operations.insert(&descriptor.operation_id) {
                 return Err("a materialization operation belongs to more than one layer".into());
             }
@@ -260,7 +332,7 @@ pub(crate) fn validate_identities(layers: &[Layer]) -> Result<(), String> {
             }
         }
     }
-    if !sources.is_disjoint(&outputs) {
+    if !sources.is_disjoint(&outputs) || !ordinary_sources.is_disjoint(&repaired) {
         return Err("an extract cannot depend on another derived result".into());
     }
     Ok(())

@@ -50,8 +50,44 @@ impl ThematicOperation {
 
 #[uniffi::export]
 impl Engine {
+    pub fn thematic_catalog(&self, layer_id: String) -> Result<String, EngineError> {
+        self.with(|s| Ok(serde_json::to_string(&s.thematic_catalog(&layer_id)?)?))
+    }
+
+    pub fn thematic_preset(&self, layer_id: String) -> Result<String, EngineError> {
+        self.with(|s| {
+            Ok(serde_json::to_string_pretty(
+                &s.thematic_preset(&layer_id)?,
+            )?)
+        })
+    }
+
+    pub fn thematic_rebind(
+        &self,
+        layer_id: String,
+        spec_json: String,
+        request_json: String,
+    ) -> Result<String, EngineError> {
+        let spec = serde_json::from_str(&spec_json).map_err(failed)?;
+        let request = serde_json::from_str(&request_json).map_err(failed)?;
+        self.with(|s| {
+            Ok(serde_json::to_string(
+                &s.thematic_rebind(&layer_id, spec, request)?,
+            )?)
+        })
+    }
+
     pub fn thematic_inspect(&self, layer_id: String) -> Result<String, EngineError> {
         self.with(|s| Ok(serde_json::to_string(&s.thematic_inspect(&layer_id)?)?))
+    }
+
+    pub fn thematic_sizes(
+        &self,
+        layer_id: String,
+        probe_json: String,
+    ) -> Result<String, EngineError> {
+        let probe = serde_json::from_str(&probe_json).map_err(failed)?;
+        self.with(|s| Ok(serde_json::to_string(&s.thematic_sizes(&layer_id, probe)?)?))
     }
 
     pub fn thematic_capture(
@@ -143,5 +179,45 @@ mod tests {
                 .unwrap()
         );
         token.finish();
+    }
+}
+
+#[cfg(test)]
+mod magnitude_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn magnitude_sizes_ffi_uses_saved_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("magnitude.geojson");
+        std::fs::write(&path,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":4},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#).unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(path.to_string_lossy().into_owned(), None)
+            .unwrap()
+            .id;
+        let spec = json!({"value_sql":"n","method":"equal_interval","classes":1,"units":"people","low":"#abc","high":"#000","null_color":"#999","invalid_color":"#ccc",
+            "size":{"reference_value":4,"reference_pt":6,"minimum_pt":1,"maximum_pt":12,"decimals":0}});
+        let work = engine
+            .thematic_capture(layer.clone(), engine.revision(), spec.to_string())
+            .unwrap();
+        let preview: Value = serde_json::from_str(&work.prepare().unwrap()).unwrap();
+        assert_eq!(preview["sizes"]["entries"][0]["diameter_pt"], 12.0);
+        let token = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        assert!(engine.thematic_apply(token.clone(), work).unwrap());
+        token.finish();
+        let result: Value = serde_json::from_str(
+            &engine
+                .thematic_sizes(layer, json!({"values":[1,4,null]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result["entries"][0]["diameter_pt"], 6.0);
+        assert_eq!(result["entries"][1], preview["sizes"]["entries"][0]);
+        assert_eq!(result["entries"][2]["status"], "omitted");
     }
 }

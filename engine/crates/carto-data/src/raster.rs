@@ -174,6 +174,17 @@ impl Drop for RemoteDirectoryPolicy {
 /// the error rather than printed: a file that is missing, unreadable or
 /// not a raster GDAL knows.
 pub(crate) fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
+    // A linked local TIFF can be replaced after intake. Never let a VRT
+    // masquerade as that TIFF on a later read. Keep world files visible.
+    if path.is_absolute()
+        && path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("tif") || s.eq_ignore_ascii_case("tiff"))
+    {
+        let _pam = ThreadConfig::set("GDAL_PAM_ENABLED", "NO");
+        return open_raster_with(path, Some(&["GTiff"]));
+    }
     open_raster_with(path, None)
 }
 
@@ -194,13 +205,13 @@ pub(crate) fn open_geotiff_only(path: &Path) -> Result<Dataset, GdalError> {
 
 /// A thread-local GDAL option, restored to its previous thread-local value
 /// when dropped.
-struct ThreadConfig {
+pub(crate) struct ThreadConfig {
     key: &'static str,
     previous: Option<String>,
 }
 
 impl ThreadConfig {
-    fn set(key: &'static str, value: &str) -> Self {
+    pub(crate) fn set(key: &'static str, value: &str) -> Self {
         const UNSET: &str = "__carto_unset__";
         let previous = gdal::config::get_thread_local_config_option(key, UNSET)
             .ok()

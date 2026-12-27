@@ -37,9 +37,11 @@ pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
 pub(crate) const DERIVED_SCHEMA_VERSION: u32 = 22;
 pub(crate) const THEMATIC_SCHEMA_VERSION: u32 = 23;
 pub(crate) const LABEL_STYLE_SCHEMA_VERSION: u32 = 24;
+pub(crate) const LOCAL_SCHEMA_VERSION: u32 = 25;
+const RASTER_PREPARATION_SCHEMA_VERSION: u32 = 26;
 pub(crate) const EDITABLE_SCHEMA_VERSION: u32 = 27;
 pub const SCHEMA_VERSION: u32 = EDITABLE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–24 and 27";
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–27";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -51,9 +53,11 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(DERIVED_SCHEMA_VERSION)
         || version == u64::from(LABEL_STYLE_SCHEMA_VERSION)
         || version == u64::from(EDITABLE_SCHEMA_VERSION)
+        || version == u64::from(LOCAL_SCHEMA_VERSION)
         || version == u64::from(INDICATOR_SCHEMA_VERSION)
         || version == u64::from(SHAPE_SCHEMA_VERSION)
         || version == u64::from(THEMATIC_SCHEMA_VERSION)
+        || version == u64::from(RASTER_PREPARATION_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -397,6 +401,34 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":LABEL_STYLE_SCHEMA_VERSION}}}));
+    let local = json!({"$anchor":"localFileLayer","anyOf":[
+        field("provenance",field("kind",json!({"const":"local_file_v1"}))),
+        contains("children",json!({"$ref":"#localFileLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", local));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":LOCAL_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":LOCAL_SCHEMA_VERSION}}}));
+    let prepared = json!({"$anchor":"preparedRaster","anyOf":[
+        field("provenance",field("kind",json!({"const":"raster_preparation_v1"}))),
+        contains("children",json!({"$ref":"#preparedRaster"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", prepared));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":RASTER_PREPARATION_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants
+        .push(json!({"properties":{"schema_version":{"const":RASTER_PREPARATION_SCHEMA_VERSION}}}));
     let editable = json!({"$anchor":"editableLayer","anyOf":[
         field("derived_result",field("recipe",field("operation",json!({"const":"editable_v1"})))),
         contains("children",json!({"$ref":"#editableLayer"}))
@@ -748,6 +780,12 @@ impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
         if self.layers.iter().any(Layer::uses_editable) {
             return EDITABLE_SCHEMA_VERSION;
+        }
+        if self.layers.iter().any(Layer::has_prepared_raster) {
+            return RASTER_PREPARATION_SCHEMA_VERSION;
+        }
+        if self.layers.iter().any(Layer::has_local_file) {
+            return LOCAL_SCHEMA_VERSION;
         }
         if self.layers.iter().any(Layer::uses_label_styles) {
             return LABEL_STYLE_SCHEMA_VERSION;
@@ -1224,6 +1262,20 @@ impl Layer {
                 .children()
                 .is_some_and(|children| children.iter().any(Self::uses_editable))
     }
+    fn has_prepared_raster(&self) -> bool {
+        matches!(
+            self.source,
+            Some(crate::LayerSource::RasterPreparationV1 { .. })
+        ) || self
+            .children()
+            .is_some_and(|c| c.iter().any(Self::has_prepared_raster))
+    }
+    fn has_local_file(&self) -> bool {
+        matches!(self.source, Some(crate::LayerSource::LocalFileV1 { .. }))
+            || self
+                .children()
+                .is_some_and(|c| c.iter().any(Self::has_local_file))
+    }
 
     fn uses_label_styles(&self) -> bool {
         match &self.kind {
@@ -1239,6 +1291,12 @@ impl Layer {
     fn required_reader(&self) -> u32 {
         if self.uses_editable() {
             return EDITABLE_SCHEMA_VERSION;
+        }
+        if self.has_prepared_raster() {
+            return RASTER_PREPARATION_SCHEMA_VERSION;
+        }
+        if self.has_local_file() {
+            return LOCAL_SCHEMA_VERSION;
         }
         if self.uses_label_styles() {
             return LABEL_STYLE_SCHEMA_VERSION;
@@ -1267,6 +1325,32 @@ impl Layer {
     }
 
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        if let Some(crate::LayerSource::LocalFileV1 {
+            file,
+            driver,
+            sublayer,
+            sha256,
+            selection,
+        }) = &self.source
+            && (!matches!(
+                self.kind,
+                LayerKind::Vector {
+                    source: VectorSource::Table { .. },
+                    ..
+                } | LayerKind::Raster {
+                    source: RasterSource::File { .. },
+                    ..
+                }
+            ) || file.is_empty()
+                || file.contains(['/', '\\'])
+                || driver.is_empty()
+                || sublayer.is_empty()
+                || sha256.len() != 64
+                || !sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                || !selection.is_object())
+        {
+            return Err("Invalid local intake provenance".into());
+        }
         if let Some(binding) = &self.thematic {
             let LayerKind::Vector {
                 source: VectorSource::Table { .. },
@@ -1294,6 +1378,9 @@ impl Layer {
                 })
         {
             return Err("a managed spatial table requires a derived descriptor".into());
+        }
+        if let Some(crate::LayerSource::RasterPreparationV1 { recipe }) = &self.source {
+            recipe.validate_for(self)?;
         }
         if let Some(crate::LayerSource::TerrainSurfaceV1 { recipe }) = &self.source {
             if !matches!(self.kind, LayerKind::Group { .. }) {

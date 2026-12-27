@@ -804,3 +804,144 @@ fn thematic_compatible_legend_edits_survive_recalculation_and_round_trip() {
         "Manual category"
     );
 }
+
+#[test]
+fn magnitude_review_probe_and_legend_survive_refresh() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, LegendOverrideAction, Outcome};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("magnitude.geojson");
+    let features:Vec<_>=[1,4,100].into_iter().map(|n|json!({"type":"Feature","properties":{"n":n},"geometry":{"type":"Point","coordinates":[1,2]}})).collect();
+    std::fs::write(
+        &path,
+        json!({"type":"FeatureCollection","features":features}).to_string(),
+    )
+    .unwrap();
+    let mut s = Session::new("Magnitudes");
+    let layer = s.import_vector(&path, None).unwrap().id;
+    let p = page(&mut s);
+    let frame = s
+        .add_frame(
+            &p,
+            frame_spec("Map", [40., 40.], [515., 300.], 180_000_000.),
+        )
+        .unwrap()
+        .node
+        .id;
+    let legend = s
+        .add_legend(&p, spec(&frame.to_string()))
+        .unwrap()
+        .record
+        .node
+        .id
+        .to_string();
+    let mut recipe:carto_core::thematic::ThematicSpec=serde_json::from_value(json!({
+        "value_sql":"n","method":"manual","classes":2,"breaks":[4],"units":"people",
+        "low":"#abc","high":"#456","null_color":"#999","invalid_color":"#ccc",
+        "size":{"reference_value":4,"reference_pt":6,"minimum_pt":1,"maximum_pt":12,"samples":[1,4],"decimals":0}
+    })).unwrap();
+    let preview = s.thematic_preview(&layer, recipe.clone()).unwrap();
+    let native = s
+        .capture_thematic(&layer, recipe.clone())
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    assert_eq!(&preview, native.preview());
+    assert_eq!(preview.sizes.as_ref().unwrap().capped, 1);
+    let applied = invoke_approved(
+        &mut s,
+        InvokeRequest::new(
+            "style.thematic.apply",
+            json!({"layer_id":layer,"review":preview.review}),
+        ),
+    );
+    assert!(
+        matches!(applied, Outcome::Success { .. }),
+        "{}",
+        applied.to_json()
+    );
+    let before = s.revision();
+    let probe = json!({"values":[1,4,null,-1,100]});
+    let expected = s
+        .thematic_sizes(&layer, serde_json::from_value(probe.clone()).unwrap())
+        .unwrap();
+    let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+        "style.thematic.query_sizes",
+        json!({"layer_id":layer,"probe":probe}),
+    )) else {
+        panic!("probe refused");
+    };
+    assert_eq!(result, serde_json::to_value(&expected).unwrap());
+    assert_eq!(expected.entries[0].diameter_pt, 6.);
+    assert_eq!(expected.entries[1].diameter_pt, 12.);
+    assert_eq!(s.revision(), before);
+    let entries = s.legend_overrides(&legend).unwrap().list.entries;
+    assert_eq!(entries[1].source_label, "4 people");
+    let first = entries[0].entry_id.clone();
+    let second = entries[1].entry_id.clone();
+    s.edit_legend_override(
+        &legend,
+        s.revision(),
+        LegendOverrideAction::Set {
+            entry_id: first.clone(),
+            label: Some(Some("Custom label".into())),
+            hidden: None,
+        },
+    )
+    .unwrap();
+    s.edit_legend_override(
+        &legend,
+        s.revision(),
+        LegendOverrideAction::Reorder {
+            entry_ids: vec![
+                second.clone(),
+                first.clone(),
+                entries[2].entry_id.clone(),
+                entries[3].entry_id.clone(),
+            ],
+        },
+    )
+    .unwrap();
+    let fixed = s.style(&layer).unwrap();
+    s.set_column(&layer, "n", "n * 2").unwrap();
+    assert_eq!(s.style(&layer).unwrap(), fixed);
+    recipe.reverse = true;
+    let recalculated = s.thematic_preview(&layer, recipe.clone()).unwrap();
+    assert!(
+        recalculated
+            .sizes
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|w| w.contains("outside"))
+    );
+    s.thematic_apply(&layer, recalculated.review).unwrap();
+    assert_eq!(labels(&s.legend_get(&legend).unwrap())[1], "Custom label");
+    s.undo().unwrap();
+    assert_eq!(s.style(&layer).unwrap(), fixed);
+    s.redo().unwrap();
+    let package = dir.path().join("Magnitudes.bcarto");
+    s.save_package(&package).unwrap();
+    let mut reopened = Session::open_package(&package).unwrap();
+    let record = reopened.legend_overrides(&legend).unwrap();
+    assert_eq!(record.list.entries[0].entry_id, second);
+    assert_eq!(record.list.entries[1].entry_id, first);
+    assert_eq!(record.list.entries[1].label, "Custom label");
+    assert_eq!(
+        reopened
+            .thematic_inspect(&layer)
+            .unwrap()
+            .binding
+            .unwrap()
+            .spec,
+        recipe
+    );
+    let stale = reopened.thematic_preview(&layer, recipe.clone()).unwrap();
+    reopened.set_layer_locked(&layer, true).unwrap();
+    assert!(reopened.thematic_apply(&layer, stale.review).is_err());
+    let locked = reopened.thematic_preview(&layer, recipe).unwrap();
+    assert!(reopened.thematic_apply(&layer, locked.review).is_err());
+}

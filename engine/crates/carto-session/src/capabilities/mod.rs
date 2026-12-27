@@ -87,6 +87,7 @@ mod feature_override;
 mod feature_override_conflict;
 mod fonts;
 mod host;
+mod intake;
 mod label;
 mod layer;
 mod layer_source;
@@ -99,6 +100,7 @@ mod page_export;
 mod page_furniture;
 mod page_preflight;
 mod print_delivery;
+mod raster_prepare;
 // Graticules and projected grids of a map frame (#872).
 mod measurement;
 mod page_frame_grid;
@@ -581,6 +583,8 @@ pub fn manifest() -> &'static [Capability] {
             context::ROWS,
             data::ROWS,
             derived::ROWS,
+            raster_prepare::ROWS,
+            intake::ROWS,
             document::ROWS,
             eval::ROWS,
             export::ROWS,
@@ -1045,9 +1049,17 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 19] {
+pub fn files() -> [(&'static str, String); 21] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "intake.schema.json",
+            carto_data::local::schema_file_contents(),
+        ),
+        (
+            "raster-preparation.schema.json",
+            crate::raster_prepare::schema_file_contents(),
+        ),
         (
             "derived.schema.json",
             crate::derived::schema_file_contents(),

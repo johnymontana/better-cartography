@@ -9,13 +9,13 @@ struct DerivedVectorRecipeForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(model.repairMode
+            Text(model.processMode ? "Prepare a separate layer in a projected coordinate system. Use one geometry family per input. Review geometry repairs first." : model.repairMode
                 ? "Inspect a local layer, then preview a separate repaired copy. MakeValid repairs invalid 2D lines and polygons. It leaves coverage gaps, overlaps and missing geometries for review."
                 : "Copy features from a local vector layer. Keep the source and its coordinate system unchanged.")
                 .foregroundStyle(.secondary)
             HStack {
                 Picker("Recipe", selection: $model.resultID) {
-                    Text(model.repairMode ? "New repair" : "New extract").tag("")
+                    Text(model.processMode ? "New operation" : model.repairMode ? "New repair" : "New extract").tag("")
                     if !model.resultID.isEmpty && model.selected == nil {
                         Text("Saved recipe").tag(model.resultID)
                     }
@@ -36,6 +36,9 @@ struct DerivedVectorRecipeForm: View {
                 lineage(status)
             } else if model.resultID.isEmpty {
                 newRecipe
+                if model.processMode {
+                    SpatialProcessForm(model: model, options: $model.spatial)
+                }
             } else {
                 Text("This result is no longer available. Choose another recipe.")
             }
@@ -128,7 +131,7 @@ struct DerivedVectorRecipeForm: View {
     }
 
     private func lineage(_ status: DerivedVectorStatus) -> some View {
-        GroupBox(model.repairMode ? "Saved geometry repair" : "Saved extract") {
+        GroupBox(model.processMode ? "Saved operation" : model.repairMode ? "Saved geometry repair" : "Saved extract") {
             VStack(alignment: .leading, spacing: 8) {
                 Label(status.stale ? "Out of date" : "Up to date",
                       systemImage: status.stale ? "exclamationmark.triangle" : "checkmark.circle")
@@ -142,7 +145,17 @@ struct DerivedVectorRecipeForm: View {
                     LabeledContent("Selection", value: "All features")
                 }
                 LabeledContent("Features", value: status.rows.formatted())
-                LabeledContent("Source CRS", value: status.crs)
+                LabeledContent("Output CRS", value: status.crs)
+                if let process = status.request.process {
+                    LabeledContent("Operation", value: process.operation.kind.capitalized)
+                    if let other = process.operation.other {
+                        LabeledContent("Second layer", value: model.layerName(other.layer))
+                        LabeledContent("Second key", value: other.keyColumn)
+                    }
+                    DisclosureGroup("Saved parameters") {
+                        Text((try? CatalogJSON.encodeText(process)) ?? "").font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
                 DisclosureGroup("Recipe version \(status.version) · Source snapshot") {
                     Text(status.snapshot).font(.caption.monospaced()).textSelection(.enabled)
                 }
@@ -161,7 +174,16 @@ struct DerivedVectorRecipeResults: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if let report = model.preview {
-                Text(model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
+                Text(model.processMode ? "Staged result" : model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
+                if let details = report.process {
+                    LabeledContent("Source revision", value: report.revision.formatted())
+                    SpatialReview(details: details)
+                    if let matches = details.location {
+                        LocationPreview(details: matches)
+                        Button("Select Matched Features on Map") { model.selectMatches() }
+                            .disabled(matches.selectedRowIds.isEmpty)
+                    }
+                }
                 if let repair = report.repair { GeometryChanges(review: repair) }
                 LabeledContent("Source features", value: report.sourceRows.formatted())
                 LabeledContent("Output features", value: report.rows.formatted())
@@ -202,10 +224,10 @@ struct DerivedVectorRecipeResults: View {
                 LabeledContent("Source features", value: plan.sourceRows.formatted())
                 LabeledContent("Up to", value: "\(plan.maximumRows.formatted()) features")
                 LabeledContent("Output limit", value: bytes(plan.maxOutputBytes))
-                LabeledContent("Source CRS", value: plan.crs)
+                LabeledContent("Output CRS", value: plan.crs)
                 Text("Run prepares a private result. Review the actual counts before publishing it.")
             } else {
-                Text(model.repairMode
+                Text(model.processMode ? "Choose the inputs, operation and projected EPSG code, then estimate the result." : model.repairMode
                      ? "Choose the source and a stable key, then check geometry or estimate a repair."
                      : "Choose the source and a stable key, then estimate the extract.")
                     .foregroundStyle(.secondary)

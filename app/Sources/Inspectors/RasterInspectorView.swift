@@ -77,6 +77,7 @@ private struct RasterStyleEditor: View {
     @State private var preparation: Task<Void, Never>?
     @State private var preparationID: UUID?
     @State private var saving = false
+    @State private var preparing = false
     /// The raster's bands as GDAL reports them, read once per layer off the
     /// main actor; `nil` while it loads or when the file cannot be read.
     @State private var info: RasterInfoSpec?
@@ -88,7 +89,19 @@ private struct RasterStyleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Raster").font(.headline)
+            HStack {
+                Text("Raster").font(.headline)
+                Spacer()
+                Button("Prepare…") {
+                    flush()
+                    preparing = true
+                }
+                .disabled(saving)
+                .help("Crop, mask, reproject or export prepared GeoTIFFs")
+                .sheet(isPresented: $preparing) {
+                    RasterPreparationSheet(document: document, layerID: layerID)
+                }
+            }
             if let style {
                 Group {
                     modePicker(style.bands)

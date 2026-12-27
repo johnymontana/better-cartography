@@ -3,6 +3,9 @@
   "title": "DerivedSchemas",
   "type": "object",
   "properties": {
+    "projection": {
+      "$ref": "#/$defs/SpatialProjection"
+    },
     "geometry_request": {
       "$ref": "#/$defs/GeometryCheckRequest"
     },
@@ -26,6 +29,7 @@
     }
   },
   "required": [
+    "projection",
     "geometry_request",
     "geometry_report",
     "request",
@@ -35,6 +39,36 @@
     "status"
   ],
   "$defs": {
+    "SpatialProjection": {
+      "type": "object",
+      "properties": {
+        "target_crs": {
+          "type": "string"
+        },
+        "metres_per_unit": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_sampled_scale_error": {
+          "type": "number",
+          "format": "double"
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target_crs",
+        "metres_per_unit",
+        "max_sampled_scale_error",
+        "suggested",
+        "reason"
+      ]
+    },
     "GeometryCheckRequest": {
       "type": "object",
       "properties": {
@@ -242,6 +276,17 @@
         "repair": {
           "description": "True runs MakeValid Linework on invalid geometries. Never modifies the source.",
           "type": "boolean"
+        },
+        "process": {
+          "description": "A finite projected operation. Mutually exclusive with repair.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpatialProcess"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -249,6 +294,592 @@
         "source",
         "key_column",
         "name"
+      ]
+    },
+    "SpatialProcess": {
+      "type": "object",
+      "properties": {
+        "processing_epsg": {
+          "description": "Explicitly projected EPSG coordinate system used to compute and store the result.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "decimal_places": {
+          "description": "None retains double precision. Otherwise snap to 10^-n source coordinate units.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "operation": {
+          "$ref": "#/$defs/SpatialOperation"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "processing_epsg",
+        "operation"
+      ]
+    },
+    "SpatialOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "by_location"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "predicate": {
+              "$ref": "#/$defs/SpatialPredicate"
+            },
+            "output": {
+              "$ref": "#/$defs/LocationOutput"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "predicate",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nearest_join"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "method",
+            "unit",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "buffer"
+            },
+            "settings": {
+              "$ref": "#/$defs/BufferSettings"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "settings"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "measure"
+            },
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "method",
+            "unit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nearest"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "method",
+            "unit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "extract"
+            },
+            "filter": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FieldFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clip"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "intersect"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "prefix": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "difference"
+            },
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dissolve"
+            },
+            "group_by": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Aggregate"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "group_by",
+            "aggregates"
+          ]
+        }
+      ]
+    },
+    "SecondaryLayer": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "key_column"
+      ]
+    },
+    "SpatialPredicate": {
+      "description": "The primary geometry is the left operand of every predicate.",
+      "type": "string",
+      "enum": [
+        "intersects",
+        "within",
+        "covered_by",
+        "contains",
+        "covers",
+        "touches",
+        "overlaps",
+        "crosses",
+        "equals"
+      ]
+    },
+    "LocationOutput": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "extract"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "one_to_many"
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "summary"
+            },
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Aggregate"
+              }
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "aggregates"
+          ]
+        }
+      ]
+    },
+    "Aggregate": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Leave empty only for a count of matching rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "function": {
+          "$ref": "#/$defs/Reduction"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "output"
+      ]
+    },
+    "Reduction": {
+      "type": "string",
+      "enum": [
+        "count",
+        "sum",
+        "min",
+        "max",
+        "mean"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "DistanceUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "feet",
+        "us_survey_feet"
+      ]
+    },
+    "BufferSettings": {
+      "type": "object",
+      "properties": {
+        "radius": {
+          "$ref": "#/$defs/Radius"
+        },
+        "unit": {
+          "$ref": "#/$defs/DistanceUnit"
+        },
+        "cap": {
+          "$ref": "#/$defs/EndCap"
+        },
+        "join": {
+          "$ref": "#/$defs/BufferJoin"
+        },
+        "mitre_limit": {
+          "description": "Maximum ratio of mitre length to buffer radius before beveling.",
+          "type": "number",
+          "format": "double"
+        },
+        "segments": {
+          "description": "Straight segments per quadrant in a round cap or join.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "dissolve": {
+          "type": "boolean"
+        },
+        "allow_erosion": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "radius",
+        "unit",
+        "cap",
+        "join",
+        "mitre_limit",
+        "segments",
+        "dissolve",
+        "allow_erosion"
+      ]
+    },
+    "Radius": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fixed"
+            },
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "field"
+            },
+            "field": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "field"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "expression"
+            },
+            "expression": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "expression"
+          ]
+        }
+      ]
+    },
+    "EndCap": {
+      "type": "string",
+      "enum": [
+        "round",
+        "flat",
+        "square"
+      ]
+    },
+    "BufferJoin": {
+      "type": "string",
+      "enum": [
+        "round",
+        "mitre",
+        "bevel"
+      ]
+    },
+    "FieldFilter": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "comparison": {
+          "$ref": "#/$defs/Comparison"
+        },
+        "value": {
+          "description": "Exact text for equality. Ordered comparisons use a finite numeric value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "comparison"
+      ]
+    },
+    "Comparison": {
+      "type": "string",
+      "enum": [
+        "equal",
+        "not_equal",
+        "less",
+        "at_most",
+        "greater",
+        "at_least",
+        "is_null",
+        "is_not_null"
       ]
     },
     "DerivedEstimate": {
@@ -375,6 +1006,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/RepairReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpatialReview"
             },
             {
               "type": "null"
@@ -511,6 +1152,282 @@
         "pieces",
         "area",
         "length"
+      ]
+    },
+    "SpatialReview": {
+      "type": "object",
+      "properties": {
+        "left_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dimension": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "right_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedColumn"
+          }
+        },
+        "empty_omitted": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "distance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistanceReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "left_rows",
+        "right_rows",
+        "fields",
+        "empty_omitted",
+        "warnings"
+      ]
+    },
+    "DerivedColumn": {
+      "description": "A named output column with the precise database type, including any CRS.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
+      ]
+    },
+    "DistanceReview": {
+      "type": "object",
+      "properties": {
+        "source_snapshot": {
+          "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "unit": {
+          "$ref": "#/$defs/DistanceUnit"
+        },
+        "projection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpatialProjection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_chord_error": {
+          "description": "Maximum circular-arc sagitta for the selected quadrant segmentation\nin the declared distance unit. Excludes projection distortion.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "collapsed_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmatched": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tied": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DistanceSample"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_snapshot",
+        "method",
+        "unit",
+        "collapsed_keys",
+        "unmatched",
+        "tied",
+        "samples"
+      ]
+    },
+    "DistanceSample": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "length": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "area": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "distance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "nearest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ties": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ]
+    },
+    "LocationReview": {
+      "type": "object",
+      "properties": {
+        "pairs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "multiple": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unmatched": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unused_secondary": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nulls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NullSummary"
+          }
+        },
+        "selected_keys": {
+          "description": "Stable primary keys in ascending text order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selected_row_ids": {
+          "description": "Corresponding table row IDs only for the exact inspected revision.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pairs",
+        "matched",
+        "multiple",
+        "unmatched",
+        "unused_secondary",
+        "nulls",
+        "selected_keys",
+        "selected_row_ids"
+      ]
+    },
+    "NullSummary": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "excluded": {
+          "description": "Null values among matched pairs, excluding unmatched primaries.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "excluded"
       ]
     },
     "DerivedResult": {
