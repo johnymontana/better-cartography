@@ -427,10 +427,10 @@ class MapDocument: DraftAwareDocument {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Self.importableTypes
         guard panel.runModal() == .OK else { return }
-        if let file = panel.urls.first(where: { ["kml", "kmz", "gpx"].contains($0.pathExtension.lowercased()) }) {
+        if let file = panel.urls.first(where: { Self.requiresImportReview($0) }) {
             guard panel.urls.count == 1 else {
                 let alert = NSAlert()
-                alert.messageText = "Choose one GPX, KML or KMZ file at a time to review its layers and metadata."
+                alert.messageText = "Choose one GPX, KML, KMZ or Parquet file at a time to review its layers and metadata."
                 alert.informativeText = "No files were imported."
                 alert.runModal()
                 return
@@ -479,7 +479,7 @@ class MapDocument: DraftAwareDocument {
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
     func importFile(at url: URL) {
-        if ["kml", "kmz", "gpx"].contains(url.pathExtension.lowercased()) {
+        if Self.requiresImportReview(url) {
             inspectLocalFile(url)
             return
         }
@@ -849,10 +849,15 @@ class MapDocument: DraftAwareDocument {
         return true
     }
 
+    static func requiresImportReview(_ url: URL) -> Bool {
+        ["kml", "kmz", "gpx", "parquet", "geoparquet"].contains(url.pathExtension.lowercased())
+    }
+
     private static let importableTypes: [UTType] = [
         .json, .commaSeparatedText,
         UTType(filenameExtension: "geojson"), UTType(filenameExtension: "gpkg"),
         UTType(filenameExtension: "shp"), UTType(filenameExtension: "parquet"),
+        UTType(filenameExtension: "geoparquet"),
         UTType(filenameExtension: "fgb"), UTType(filenameExtension: "kml"), UTType(filenameExtension: "kmz"),
         UTType(filenameExtension: "gpx"), UTType(filenameExtension: "gml"),
     ].compactMap { $0 } + RasterOptions.rasterExtensions.compactMap { UTType(filenameExtension: $0) }
