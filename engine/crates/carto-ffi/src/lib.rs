@@ -3672,7 +3672,9 @@ mod art_svg;
 mod art_freeze;
 pub use art_freeze::FreezeOperation;
 mod derived;
+mod raster_prepare;
 pub use derived::DerivedResultJob;
+pub use raster_prepare::RasterPreparationJob;
 // A map frame's grids, as JSON text (#872).
 mod art_frame_grid;
 mod visibility;
