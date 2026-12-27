@@ -113,6 +113,7 @@ fn raster_cancel_lock_and_stale_preserve_results() {
 #[test]
 fn raster_preparation_registry() {
     let (mut s, dir, r) = fixture();
+    assert_eq!(s.take_change_events().len(), 1, "one fixture import");
     let args = json!({"request":r});
     let info = s.raster_input(r.source).unwrap();
     let estimate = s.raster_estimate(r.clone()).unwrap();

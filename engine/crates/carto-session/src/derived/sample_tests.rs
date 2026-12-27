@@ -122,6 +122,11 @@ fn sampled_attributes_preserve_keys_and_detect_stale_inputs() {
 #[test]
 fn raster_samples_through_the_registry() {
     let (mut s, mut request, _dir) = fixture();
+    assert_eq!(
+        s.take_change_events().len(),
+        2,
+        "vector and raster fixture imports"
+    );
     request.keys = Some(vec!["a".into(), "b".into()]);
     let estimate = s.derived_estimate(request.clone()).unwrap();
     let report = s.derived_prepare(request.clone()).unwrap();
