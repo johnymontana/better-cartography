@@ -14,10 +14,14 @@ struct LocalIntakeTests {
         try Data("header\nid;label\n001;Alpha\n002;Bravo\n".utf8).write(to: file)
         let doc = MapDocument()
         defer { doc.close() }
-        let id = try doc.engine.importVector(path: layer.path, name: "Sites").id
-        doc.state.selectedLayerIDs = [id]
         let undo = try #require(doc.undoManager)
         undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        doc.importFile(at: layer)
+        undo.endUndoGrouping()
+        let id = try #require(doc.engine.listLayers().first?.id)
+        doc.state.selectedLayerIDs = [id]
+        undo.removeAllActions()
         let model = LocalIntakeModel(document: doc, path: file)
         model.table.header = "2"
         model.table.delimiter = ";"
