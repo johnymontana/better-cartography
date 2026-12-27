@@ -1,5 +1,6 @@
 //! Selected file intake. A single snapshot owns every sublayer. Even a
 //! failure on the final table leaves the live database and History untouched.
+mod kml;
 mod parquet;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,7 @@ pub(super) struct Plan<'a> {
     pub file: &'a LocalFile,
     pub selection: &'a LocalSelection,
     pub stop: &'a Arc<AtomicBool>,
+    pub archive: String,
 }
 
 impl Plan<'_> {
@@ -56,6 +58,13 @@ impl Plan<'_> {
         choice: &LocalChoice,
     ) -> Result<LayerSource, SessionError> {
         let layer = self.file.layer(choice)?;
+        let mut selection =
+            serde_json::to_value(choice).map_err(|e| SessionError::Other(e.to_string()))?;
+        if let Some(origin) = self.file.gpx_provenance(&self.archive) {
+            selection["gpx"] = origin;
+        } else if let Some((column, metadata)) = self.file.parquet_source(choice.index) {
+            selection = serde_json::json!({"choice":choice,"column":column,"metadata":metadata,"crs":layer.crs});
+        }
         Ok(LayerSource::LocalFileV1 {
             file: path
                 .file_name()
@@ -65,11 +74,7 @@ impl Plan<'_> {
             sublayer: layer.name.clone(),
             driver: layer.driver.clone(),
             sha256: self.selection.digest.clone(),
-            selection: if let Some((column, metadata)) = self.file.parquet_source(choice.index) {
-                serde_json::json!({"choice":choice,"column":column,"metadata":metadata,"crs":layer.crs})
-            } else {
-                serde_json::to_value(choice).map_err(|e| SessionError::Other(e.to_string()))?
-            },
+            selection,
         })
     }
 }
@@ -104,6 +109,7 @@ impl LocalCapture {
             file: &file,
             selection: &self.selection,
             stop: &stop.token,
+            archive: format!("__carto_gpx_{}", uuid::Uuid::new_v4().simple()),
         };
         let outcome = if let Some(info) = file.raster() {
             let choice = &self.selection.layers[0];
@@ -161,6 +167,9 @@ impl Session {
         path: &Path,
         selection: LocalSelection,
     ) -> Result<LocalCapture, SessionError> {
+        if let Some(target) = &selection.refresh {
+            self.kml_refresh_target(target)?;
+        }
         Ok(LocalCapture {
             basis: self.snapshot_vector_import(path, None)?,
             incarnation: self.agent_document_control().incarnation_id().to_string(),
@@ -185,11 +194,14 @@ impl Session {
         }
         stop.check()?;
         match outcome {
-            Pending::Vector(p) => self.commit_vector_import_with_job(
-                *p,
-                "Import Local Data".into(),
-                Some(&stop.publication),
-            ),
+            Pending::Vector(p) => {
+                let label = if p.kml_refresh.is_some() {
+                    "Refresh KML"
+                } else {
+                    "Import Local Data"
+                };
+                self.commit_vector_import_with_job(*p, label.into(), Some(&stop.publication))
+            }
             Pending::Raster(layer, view) => {
                 let id = layer.id;
                 if self.db.is_none() {

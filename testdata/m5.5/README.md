@@ -34,3 +34,5 @@ The reference set excludes production customer publications. Independent-reader 
 ## Additional geometry checks
 
 [Geometry check fixtures and expected results](../../docs/geometry-check.md#native-verification) cover individual validity, collapsed parts, exact duplicates and shared edges in two synthetic CC0 files. They are exercised directly by the Rust geometry tests alongside the five original seed cases.
+
+[Spatial join verification](../../docs/vector-processing.md#spatial-join-verification) uses the two CC0 GeoJSON copies of the study-area CSV shapes with explicit EPSG 3857 metadata. Values of 12 and null are synthetic. The offline checker verifies coordinates against both CSVs and computes inclusive and interior match counts independently using rectangle bounds.

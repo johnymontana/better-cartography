@@ -88,14 +88,17 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/derived_terrain/publication.rs",
-          "engine/crates/carto-session/src/acquisition/refresh.rs"
+          "engine/crates/carto-core/src/derived.rs",
+          "engine/crates/carto-session/src/derived/publication.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Tests/DerivedVectorRecipeTests.swift",
+          "docs/mac-ui-smoke.md"
         ],
-        "outstanding": "General derived data with ambiguous identity review, atomic rerun and retained manual edits."
+        "outstanding": "Record native cancellation and lifecycle evidence on target hardware. Verify interruption during publication against saved documents."
       }
     },
     {
@@ -186,13 +189,19 @@
         "trail-visitor",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/vector_import.rs"
+          "engine/crates/carto-data/src/local/gpx.rs",
+          "engine/crates/carto-data/tests/gpx.rs",
+          "engine/crates/carto-session/src/gpx.rs",
+          "engine/crates/carto-session/src/gpx/tests.rs",
+          "app/Sources/Export/GpxExport.swift",
+          "app/Tests/GpxExportTests.swift",
+          "docs/gpx.md"
         ],
-        "outstanding": "Independent GPX round-trip order, gap, coordinate and metadata checks."
+        "outstanding": "Repeat the segmented GPX round trip from the packaged app, including the extension warning, with an independent reader."
       }
     },
     {
@@ -214,14 +223,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/vector.rs",
-          "engine/crates/carto-session/src/acquisition/credential_tests.rs"
+          "engine/crates/carto-data/src/local/kml.rs",
+          "engine/crates/carto-session/src/vector_import/local/kml.rs",
+          "app/Sources/Document/KMLIntake.swift",
+          "app/Tests/LocalIntakeTests.swift",
+          "docs/local-intake.md"
         ],
-        "outstanding": "Permissioned mixed folder/archive and malformed resource examples; explicit omission reports and network-denied behavior."
+        "outstanding": "Repeat offline intake, refresh and visual checks with the bundled Mac app and record independent qualification evidence."
       }
     },
     {
@@ -369,12 +381,19 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
+          "app/Sources/Document/ThematicAssistant.swift",
+          "app/Sources/Document/ThematicInspector.swift",
+          "app/Tests/ThematicInspectorTests.swift",
           "engine/crates/carto-core/src/library.rs",
-          "engine/crates/carto-session/src/art/legend.rs"
+          "engine/crates/carto-core/src/thematic/reuse.rs",
+          "engine/crates/carto-session/src/thematic.rs",
+          "engine/crates/carto-session/src/policy.rs",
+          "skills/style-labels.md",
+          "docs/thematic-classification.md"
         ],
         "outstanding": "Run joined spreadsheet through native, keyboard and local-agent styling to production legend."
       }
@@ -397,13 +416,17 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/derived_vector.rs"
+          "engine/crates/carto-data/src/derived_vector/extract/geometry.rs",
+          "engine/crates/carto-session/src/derived/geometry.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Processing/GeometryInspection.swift",
+          "docs/geometry-check.md"
         ],
-        "outstanding": "Bow ties, degenerate parts and coverage defects require validated independent counts and area deltas."
+        "outstanding": "Replay selection, zoom and repair on target hardware. Compare defect locations, areas and edge cases with an independent geometry reader."
       }
     },
     {
@@ -425,13 +448,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/derived_terrain/lineage.rs"
+          "engine/crates/carto-core/src/derived/process.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests.rs",
+          "app/Sources/Processing/SpatialProcess.swift",
+          "docs/vector-processing.md"
         ],
-        "outstanding": "Numeric overlay oracle and retained source/attribute lineage for staged or canceled output."
+        "outstanding": "Run the native and agent workflows on the same study areas, archive parity artifacts and measure peak resource use on target hardware."
       }
     },
     {
@@ -454,14 +481,18 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/projection.rs",
-          "engine/crates/carto-data/src/domain.rs"
+          "engine/crates/carto-core/src/derived/process/distance.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process/distance.rs",
+          "engine/crates/carto-data/src/measurement.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests/distance_tests.rs",
+          "app/Sources/Processing/DistanceOptions.swift",
+          "docs/vector-processing.md"
         ],
-        "outstanding": "Known lengths, polygon holes, zero/negative inputs and bounded curve error at actual tolerance."
+        "outstanding": "Archive target-hardware measurements and the same keyed buffer, distance and measurement results from native, CLI and agent runs. Verify declared approximation bounds against independent fixtures."
       }
     },
     {
@@ -485,14 +516,19 @@
         "editorial",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/joins.rs",
-          "engine/crates/carto-data/src/join.rs"
+          "engine/crates/carto-core/src/derived/process.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process/location.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process/distance.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests/location_tests.rs",
+          "app/Sources/Processing/LocationOptions.swift",
+          "docs/vector-processing.md",
+          "testdata/m5.5/check.py"
         ],
-        "outstanding": "Independent boundary-point, empty match and tied-distance results with stable order."
+        "outstanding": "Run and archive native, CLI and approved agent comparisons on the same projected join fixtures, including table selection, changed-source review and target hardware measurements."
       }
     },
     {
@@ -519,14 +555,19 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/feature_override_conflict.rs",
-          "engine/crates/carto-core/src/command.rs"
+          "engine/crates/carto-core/src/editable/mod.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/editable.rs",
+          "engine/crates/carto-session/src/derived/editable.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Document/GeographicEditInspector.swift",
+          "app/Tests/GeographicEditInspectorTests.swift",
+          "docs/geographic-editing.md"
         ],
-        "outstanding": "Source geometry fork and refresh preservation verified beyond existing display overrides."
+        "outstanding": "Verify native edits, provider refresh conflicts and independent GIS readback on the target Mac."
       }
     },
     {
@@ -549,14 +590,22 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/page_canvas.rs",
-          "engine/crates/carto-session/src/feature_override.rs"
+          "engine/crates/carto-core/src/editable/movement.rs",
+          "engine/crates/carto-core/src/editable/mod.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/editable.rs",
+          "engine/crates/carto-session/src/derived/editable.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Document/GeographicEditCanvas.swift",
+          "app/Sources/Document/GeographicEditInspector.swift",
+          "app/Tests/GeographicEditInspectorTests.swift",
+          "schemas/editable.schema.json",
+          "docs/geographic-editing.md"
         ],
-        "outstanding": "Real native editing of adjacent features and atomic failure when one neighbor is protected."
+        "outstanding": "Verify native shared moves, lock and cancellation paths, VoiceOver and source resolutions after package reopen on a supported Mac."
       }
     },
     {
@@ -580,12 +629,19 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/generalization.rs",
-          "engine/crates/carto-session/src/feature_override.rs"
+          "engine/crates/carto-core/src/coverage.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/coverage.rs",
+          "engine/crates/carto-session/src/derived/coverage.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "engine/crates/carto-render/src/scene.rs",
+          "app/Sources/Document/ScaleRepresentationInspector.swift",
+          "app/Tests/ScaleRepresentationInspectorTests.swift",
+          "schemas/coverage.schema.json",
+          "docs/scale-representations.md"
         ],
         "outstanding": "Independent topology and coverage checks at both scales and in reimported data."
       }
@@ -649,14 +705,20 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/raster_crop.rs",
-          "engine/crates/carto-data/src/raster.rs"
+          "engine/crates/carto-core/src/raster_preparation.rs",
+          "engine/crates/carto-data/src/raster_preparation/mod.rs",
+          "engine/crates/carto-data/src/raster_preparation/tests.rs",
+          "engine/crates/carto-session/src/raster_prepare/publish.rs",
+          "engine/crates/carto-session/src/raster_prepare/tests.rs",
+          "app/Sources/Processing/RasterPreparationSheet.swift",
+          "app/Tests/RasterPreparationTests.swift",
+          "docs/raster-preparation.md"
         ],
-        "outstanding": "Independent grid, masks and pixel probes with missing grids and interrupted output."
+        "outstanding": "Independent reader probes of pixels, masks and metadata, deployment-grid and missing-resource verification, large real workloads and interrupted output on a production Mac."
       }
     },
     {
@@ -678,13 +740,19 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/terrain/native.rs"
+          "engine/crates/carto-core/src/raster_sampling.rs",
+          "engine/crates/carto-data/src/raster_preparation/sampling.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/sampling.rs",
+          "engine/crates/carto-session/src/derived/sample_tests.rs",
+          "app/Sources/Processing/RasterSampleEditor.swift",
+          "app/Tests/RasterSampleTests.swift",
+          "docs/sample-raster.md"
         ],
-        "outstanding": "Corner, centre, edge and void probes with known physical heights and retained lineage."
+        "outstanding": "Independent real-datum, unit and grid checks, held-out workload and cancellation measurements, production Mac readback and local-model qualification."
       }
     },
     {

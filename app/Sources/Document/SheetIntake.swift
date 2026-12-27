@@ -22,6 +22,7 @@ struct TablePreview: Decodable {
 }
 
 struct IntakeSelection: Encodable {
+    let refresh: KMLTarget?
     let version: Int
     let digest: String
     let layers: [LocalSelectionDraft.Choice]

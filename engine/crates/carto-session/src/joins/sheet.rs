@@ -22,6 +22,7 @@ struct Saved {
     review: SheetReview,
 }
 
+#[derive(Debug)]
 struct SetMapping {
     layer: LayerId,
     table: String,

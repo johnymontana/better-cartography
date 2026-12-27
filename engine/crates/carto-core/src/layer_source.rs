@@ -47,6 +47,10 @@ impl TerrainSurfaceRecipe {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayerSource {
+    /// A materialized, independently styled local GeoTIFF.
+    RasterPreparationV1 {
+        recipe: Box<crate::raster_preparation::RasterPreparation>,
+    },
     /// Content identity, displayed file name and the exact reviewed choices.
     /// Local paths stay out of provenance and no source is reopened on load.
     LocalFileV1 {

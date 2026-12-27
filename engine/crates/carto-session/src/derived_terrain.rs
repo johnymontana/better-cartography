@@ -895,12 +895,24 @@ impl Command for PublishDerived {
 pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String> {
     fn visit(layers: &[Layer], tables: &mut BTreeSet<String>) {
         for layer in layers {
+            tables.extend(
+                layer
+                    .coverage
+                    .iter()
+                    .map(|variant| variant.table.to_ascii_lowercase()),
+            );
             match &layer.kind {
                 LayerKind::Vector {
                     source: VectorSource::Table { table, .. },
                     ..
                 } if derived_vector::is_generation_table(table) => {
                     tables.insert(table.to_ascii_lowercase());
+                    if let Some(carto_core::derived::DerivedRecipe::EditableV1 {
+                        base_table, ..
+                    }) = layer.derived_result.as_deref().map(|d| &d.recipe)
+                    {
+                        tables.insert(base_table.to_ascii_lowercase());
+                    }
                 }
                 LayerKind::Group { children } => visit(children, tables),
                 _ => {}

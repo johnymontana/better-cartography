@@ -116,6 +116,16 @@
       "source": "catalog-pack",
       "sha256": "50a4fe629a73e9539c2a2d10d6682bdb5f8b1003e7d658912114b2c8326d9579",
       "bytes": 852
+    },
+    "testdata/m5.5/join-points.geojson": {
+      "source": "analytic",
+      "sha256": "d319c9923458b26a9d16f194ab8984ab952e08e5db503b44ac1597267b62d5dc",
+      "bytes": 649
+    },
+    "testdata/m5.5/join-zones.geojson": {
+      "source": "analytic",
+      "sha256": "eada5ae80bd76c50038bfd9d9f622879ed4ec7a4e9d092117c1264243e13d881",
+      "bytes": 408
     }
   },
   "tolerances": {
@@ -219,7 +229,9 @@
         "testdata/m5.5/study-points.csv",
         "testdata/catalog-fixtures/raster/dem-nodata.tif",
         "testdata/catalog-fixtures/raster/dem-3857-ft.tif",
-        "testdata/tetons/lakes.geojson"
+        "testdata/tetons/lakes.geojson",
+        "testdata/m5.5/join-points.geojson",
+        "testdata/m5.5/join-zones.geojson"
       ],
       "procedure": "Assign EPSG:3857 explicitly to the synthetic WKT/XY tables. Work in planar metres on these small Cartesian rectangles. Use covers (boundary inclusive) and contains (strict interior). For a nearest-centroid tie inspect all ties then resolve by ascending area_id. Sample the independent raster controls at the declared point and transform units explicitly.",
       "expected": {
@@ -275,7 +287,15 @@
             "source_ft": 1023,
             "height_m": 311.8104
           }
-        ]
+        ],
+        "spatial_join": {
+          "pairs": 6,
+          "matched": 4,
+          "multiple": 2,
+          "unmatched": 1,
+          "excluded_nulls": 2,
+          "within_pairs": 4
+        }
       }
     },
     "multiscale": {

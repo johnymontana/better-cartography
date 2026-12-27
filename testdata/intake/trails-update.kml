@@ -1,0 +1,11 @@
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document><name>Alpine</name>
+    <Folder><name>Updated stations</name>
+      <Placemark id="001">
+        <name>Crête</name>
+        <ExtendedData><Data name="access"><value>day use</value></Data></ExtendedData>
+        <Point><coordinates>5.1,45.1</coordinates></Point>
+      </Placemark>
+    </Folder>
+  </Document>
+</kml>

@@ -1,0 +1,11 @@
+{
+  "type": "FeatureCollection",
+  "crs": {"type":"name","properties":{"name":"EPSG:3857"}},
+  "features": [
+    {"type":"Feature","properties":{"point_id":"inside"},"geometry":{"type":"Point","coordinates":[1,1]}},
+    {"type":"Feature","properties":{"point_id":"edge"},"geometry":{"type":"Point","coordinates":[10,5]}},
+    {"type":"Feature","properties":{"point_id":"corner"},"geometry":{"type":"Point","coordinates":[0,0]}},
+    {"type":"Feature","properties":{"point_id":"outside"},"geometry":{"type":"Point","coordinates":[16,5]}},
+    {"type":"Feature","properties":{"point_id":"tie"},"geometry":{"type":"Point","coordinates":[7.5,5]}}
+  ]
+}

@@ -293,7 +293,7 @@ pub(super) fn wkt2(srs: &SpatialRef) -> Result<String> {
     unsafe { gdal_sys::VSIFree(text.cast()) };
     result
 }
-pub(super) fn reject_dynamic(srs: &SpatialRef) -> Result<()> {
+pub(crate) fn reject_dynamic(srs: &SpatialRef) -> Result<()> {
     if unsafe { gdal_sys::OSRGetCoordinateEpoch(srs.to_c_hsrs()) } != 0.0 {
         return Err(TerrainReadError::InvalidTransform(
             "epoch-tagged terrain CRS requires explicit epoch support".into(),

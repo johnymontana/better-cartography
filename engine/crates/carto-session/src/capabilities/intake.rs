@@ -10,6 +10,8 @@ const PATH: Parameter = arg(
 const TESTS: &[&str] = &[
     "filegdb_keeps_object_ids_and_refuses_curve_loss",
     "local_selection_through_registry",
+    "kml_layers_through_registry",
+    "gpx_tracks_round_trip_and_reopen",
     "local_import_checks_sources_and_cancellation",
     "path_arguments_refuse_remote_locations",
 ];
@@ -48,6 +50,35 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["Engine.parquet_revision"],
             cli: &["capability invoke"],
             native: &["LocalIntakeModel.reviewParquet"],
+        },
+    },
+    Capability {
+        id: "data.kml.list",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "List current KML and KMZ import groups, prior digest, selected fields, folder paths, style mapping and recorded losses. Use the returned target for an explicit refresh.",
+        arguments: &[],
+        result: ValueType::Array {
+            of: &ValueType::Json {
+                schema: "intake.schema.json#/$defs/KmlBatch",
+            },
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#436",
+        tests: &[
+            "kml_layers_through_registry",
+            "refresh_preserves_prior_kml_groups_and_checks_locks",
+        ],
+        bindings: Bindings {
+            session: &["Session.kml_imports"],
+            ffi: &["Engine.kml_imports"],
+            cli: &["capability invoke"],
+            native: &["LocalIntakeModel.inspect"],
         },
     },
     Capability {
@@ -139,7 +170,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Inspect a bounded local vector, table, shapefile ZIP, FileGDB directory or .gdb.zip, or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
+        summary: "Inspect a bounded local vector, table, KML, KMZ, GPX, shapefile ZIP, FileGDB directory or .gdb.zip, or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
         arguments: &[
             PATH,
             opt(
@@ -178,7 +209,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Action,
-        summary: "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands.",
+        summary: "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands. KML refresh keeps the previous group hidden. GPX requires identity/order fields and the suggested types. It archives the complete original, including unselected locations.",
         arguments: &[
             PATH,
             arg(
@@ -187,7 +218,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "intake.schema.json#/$defs/LocalSelection",
                 },
                 Unit::None,
-                "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement. Parquet indices identify geometry columns. Supply a stable key and optional exact-text filter in parquet.",
+                "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement. Parquet indices identify geometry columns. Supply a stable key and optional exact-text filter in parquet. Keep kml_id and kml_key as text for KML. To refresh, set selection.refresh to the exact target from data.kml.list after reviewing the new hierarchy and schema.",
             ),
         ],
         result: ValueType::Object {

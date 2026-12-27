@@ -80,6 +80,7 @@ impl Session {
             added: rows - retained,
             warnings,
             selection: LocalSelection {
+                refresh: None,
                 version: file.report.version,
                 digest: file.report.digest,
                 layers: vec![choice],
