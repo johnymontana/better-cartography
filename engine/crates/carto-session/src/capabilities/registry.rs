@@ -367,6 +367,7 @@ fn schema_file(file: &str) -> Option<Value> {
     let generated = match file {
         "project.schema.json" => schema::project(),
         "measurement.schema.json" => schema::measurement(),
+        "thematic.schema.json" => schema::thematic(),
         "style.schema.json" => schema::style(),
         "preset.schema.json" => schema::preset(),
         "terrain.schema.json" => schema::terrain(),
@@ -405,6 +406,9 @@ fn schema_file(file: &str) -> Option<Value> {
         }
         "visibility.schema.json" => {
             return serde_json::from_str(&crate::visibility::schema_file_contents()).ok();
+        }
+        "derived.schema.json" => {
+            return serde_json::from_str(&crate::derived::schema_file_contents()).ok();
         }
         "art-freeze.schema.json" => {
             return serde_json::from_str(&crate::freeze::schema_file_contents()).ok();
@@ -1237,7 +1241,10 @@ pub(crate) mod tests {
             }
             "boolean" => json!(true),
             "string" => match schema.get("pattern").and_then(Value::as_str) {
-                Some(COLOR_PATTERN) => json!("#336699"),
+                Some(COLOR_PATTERN)
+                | Some(r"^\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\s*$") => {
+                    json!("#336699")
+                }
                 Some(UUID_PATTERN) => json!("0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10"),
                 Some(URL_PATTERN) => json!("https://tiles.example/{z}/{x}/{y}.png"),
                 _ => json!("x"),

@@ -1,0 +1,259 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Observation
+import Synchronization
+
+/// A saved selection contains actual key values, never attribute-table row numbers.
+struct DerivedVectorRequest: Codable, Equatable, Sendable {
+    let source, keyColumn: String
+    let keys: [String]?
+    let name: String
+    let replace: String?
+}
+
+struct DerivedVectorStatus: Decodable, Sendable {
+    let layer: String
+    let request: DerivedVectorRequest
+    let version: UInt32
+    let snapshot, crs: String
+    let stale: Bool
+    let rows: UInt64
+    let warnings: [String]
+}
+
+struct DerivedVectorEstimate: Decodable, Sendable {
+    let sourceRows, maximumRows, maxOutputBytes: UInt64
+    let crs: String
+}
+
+struct DerivedVectorReport: Decodable, Sendable {
+    let request: DerivedVectorRequest
+    let documentId: String
+    let revision: UInt64
+    let operationId, snapshot, crs: String
+    let sourceRows, rows, estimatedBytes: UInt64
+    let added, removed, changed: UInt64
+    let schemaChanged: Bool
+    let affectedLabels, affectedOverrides: UInt64
+    let warnings, conflicts: [String]
+}
+
+/// Stop may arrive while the engine is still capturing the job. Never hold
+/// this mutex while calling the engine, including its cancellation hook.
+private final class DerivedVectorWork: Sendable {
+    private struct State {
+        var stopped = false
+        var job: DerivedResultJob?
+    }
+    private let state = Mutex(State())
+    var job: DerivedResultJob? { state.withLock { $0.job } }
+
+    func run(engine: Engine, json: String) throws -> DerivedVectorReport {
+        guard !state.withLock({ $0.stopped }) else { throw CancellationError() }
+        let job = try engine.prepareDerivedResult(requestJson: json)
+        let start = state.withLock { state in
+            guard !state.stopped else { return false }
+            state.job = job
+            return true
+        }
+        guard start else { job.cancel(); throw CancellationError() }
+        return try CatalogJSON.decode(DerivedVectorReport.self, from: job.run())
+    }
+
+    func cancel() {
+        let job = state.withLock { state in
+            state.stopped = true
+            defer { state.job = nil }
+            return state.job
+        }
+        job?.cancel()
+    }
+}
+
+@MainActor @Observable
+final class DerivedVectorRecipeModel {
+    let document: MapDocument
+    let listing = MetadataRequest()
+    let request = MetadataRequest()
+    private(set) var saved: [DerivedVectorStatus] = []
+    private(set) var listingError: String?
+    private(set) var plan: DerivedVectorEstimate?
+    private(set) var preview: DerivedVectorReport?
+    private(set) var notice: String?
+    @ObservationIgnored private var work: DerivedVectorWork?
+    private struct Review {
+        let history: DocumentLifecycleControl
+        let revision: UInt64
+        let input: DerivedVectorRequest
+    }
+    private var review: Review?
+
+    var resultID = "" { didSet { if oldValue != resultID { inputsChanged() } } }
+    var sourceID = "" {
+        didSet {
+            if oldValue != sourceID {
+                keyColumn = ""
+                keys = ""
+                inputsChanged()
+            }
+        }
+    }
+    var keyColumn = "" { didSet { if oldValue != keyColumn { inputsChanged() } } }
+    var useKeys = false { didSet { if oldValue != useKeys { inputsChanged() } } }
+    var keys = "" { didSet { if oldValue != keys { inputsChanged() } } }
+    var name = "Vector extract" { didSet { if oldValue != name { inputsChanged() } } }
+
+    init(document: MapDocument) { self.document = document }
+
+    var sources: [LayerSummary] {
+        let results = Set(saved.map(\.layer))
+        return document.state.layers.filter { $0.kind == "vector" && !results.contains($0.id) }
+    }
+    var selected: DerivedVectorStatus? { saved.first { $0.layer == resultID } }
+
+    func layerName(_ id: String) -> String {
+        document.state.layers.first { $0.id == id }?.name ?? "Missing layer (\(id))"
+    }
+
+    var input: DerivedVectorRequest? {
+        if !resultID.isEmpty { return selected?.request }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sources.contains(where: { $0.id == sourceID }), !keyColumn.isEmpty, !title.isEmpty else { return nil }
+        // Preserve spaces and punctuation in text keys. A blank filter never
+        // silently falls back to all features.
+        let values = useKeys ? keys.split(whereSeparator: \.isNewline).map(String.init) : nil
+        guard values?.isEmpty != true else { return nil }
+        return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil)
+    }
+
+    /// Comparing the current inputs with saved snapshots can read source
+    /// tables. Do this only on opening the recipe or requesting a refresh.
+    @discardableResult
+    func refresh(selecting layer: String? = nil) -> Task<Void, Never>? {
+        guard document.terrainRequests.register(listing) else { return nil }
+        discard()
+        listingError = nil
+        let engine = document.engine
+        let owner = engine.documentLifecycleControl()
+        let revision = engine.revision()
+        return listing.start(prepare: {
+            try CatalogJSON.decode([DerivedVectorStatus].self, from: engine.derivedResults())
+        }, apply: { rows in
+            guard !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
+                  revision == engine.revision() else { self.mapChanged(); return }
+            self.saved = rows
+            if let layer {
+                self.resultID = rows.contains { $0.layer == layer } ? layer : ""
+                if self.resultID.isEmpty { self.sourceID = layer }
+            }
+            if self.sourceID.isEmpty {
+                self.sourceID = self.sources.first { $0.id == self.document.state.selectedLayerID }?.id
+                    ?? self.sources.first?.id ?? ""
+            }
+        }, failure: { error in
+            self.saved = []
+            self.listingError = tableErrorMessage(error)
+        })
+    }
+
+    func mapChanged() {
+        listing.cancel()
+        discard()
+        saved = []
+        listingError = "The map changed. Refresh the recipe list before continuing."
+    }
+
+    private func inputsChanged() {
+        let changed = review != nil
+        discard(changed ? "Inputs changed. Estimate again before running." : nil)
+    }
+
+    func discard(_ message: String? = nil) {
+        if request.isLoading { request.cancel() } else { work?.cancel() }
+        work = nil
+        review = nil
+        plan = nil
+        preview = nil
+        notice = message
+    }
+
+    func retire() {
+        listing.cancel()
+        discard()
+    }
+
+    private func current(_ review: Review) -> Bool {
+        let engine = document.engine
+        return !document.isLocked && !document.terrainRequests.isClosed && !review.history.isClosed()
+            && review.history.incarnationId() == engine.documentLifecycleControl().incarnationId()
+            && review.revision == engine.revision() && review.input == input
+    }
+
+    var canEstimate: Bool {
+        !listing.isLoading && listingError == nil && !request.isLoading && input != nil
+            && !document.isLocked && !document.terrainRequests.isClosed
+    }
+
+    @discardableResult
+    func estimate() -> Task<Void, Never>? {
+        guard canEstimate, let input, document.terrainRequests.register(request) else { return nil }
+        discard()
+        let engine = document.engine
+        let review = Review(history: engine.documentLifecycleControl(), revision: engine.revision(), input: input)
+        self.review = review
+        return request.start(prepare: {
+            let json = try engine.estimateDerivedResult(requestJson: CatalogJSON.encodeText(input))
+            return try CatalogJSON.decode(DerivedVectorEstimate.self, from: json)
+        }, apply: { estimate in
+            guard self.current(review) else { self.mapChanged(); return }
+            self.plan = estimate
+        }, failure: { self.discard(tableErrorMessage($0)) })
+    }
+
+    @discardableResult
+    func run() -> Task<Void, Never>? {
+        guard !request.isLoading, plan != nil, preview == nil, let review else { return nil }
+        guard current(review), document.terrainRequests.register(request) else { mapChanged(); return nil }
+        do {
+            let json = try CatalogJSON.encodeText(review.input)
+            let engine = document.engine
+            let work = DerivedVectorWork()
+            self.work = work
+            return request.start(cancelPreparation: { work.cancel() }, prepare: {
+                try work.run(engine: engine, json: json)
+            }, apply: { report in
+                guard self.current(review), report.revision == review.revision,
+                      report.documentId == engine.documentId() else { self.mapChanged(); return }
+                self.preview = report
+            }, failure: { self.discard(tableErrorMessage($0)) })
+        } catch {
+            discard(tableErrorMessage(error))
+            return nil
+        }
+    }
+
+    var canApply: Bool {
+        !request.isLoading && preview?.conflicts.isEmpty == true && !document.isLocked
+            && !document.terrainRequests.isClosed
+    }
+
+    @discardableResult
+    func apply() -> Bool {
+        guard canApply, let review, let job = work?.job else { return false }
+        guard current(review) else { mapChanged(); return false }
+        let replacing = review.input.replace != nil
+        var layerID = ""
+        let changed = document.performScopedEngineEdit(replacing ? "Replace Extract" : "Extract Vector",
+            changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {
+                engine, admission in
+                layerID = try engine.commitDerivedResultNative(admission: admission, job: job)
+                return true
+            }
+        guard changed else { return false }
+        work = nil
+        discard()
+        document.state.selectedLayerIDs = [layerID]
+        return true
+    }
+}

@@ -475,7 +475,17 @@ impl Session {
 
     /// One drawn layer's credits and diagnostics.
     pub(crate) fn collect_layer(&self, layer: &Layer, out: &mut Collected) {
-        match parse_snapshot(layer) {
+        // Extracts retain the source's credit without acquiring its live
+        // refresh controls. This also works after removing the original.
+        let credit = match layer
+            .derived_result
+            .as_ref()
+            .and_then(|d| d.catalog_snapshot.as_ref())
+        {
+            Some(saved) => SourceSnapshot::from_stored(saved).map(Some),
+            None => parse_snapshot(layer),
+        };
+        match credit {
             Ok(None) => {}
             Ok(Some(snapshot)) => self.collect_snapshot(layer, &snapshot, out),
             Err(e) => out.about_layer(

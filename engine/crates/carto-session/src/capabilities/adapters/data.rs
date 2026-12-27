@@ -6,9 +6,8 @@
 //! no layer. Every SQL argument reaches DuckDB only through the session
 //! calls behind `carto_data::db::one_select`; a refusal of the caller's SQL
 //! is a `validation_error` (`format`) at its argument, in the guard's
-//! words. The "derived SQL layers" of #505 are served by computed columns
-//! (`data.column.add`/`set`) and joins: the manifest has no derived-layer
-//! row.
+//! words. Computed columns and joins serve the SQL edits of #505.
+//! The separate finite extract lifecycle lives in `derived` (#432).
 
 use std::path::Path;
 

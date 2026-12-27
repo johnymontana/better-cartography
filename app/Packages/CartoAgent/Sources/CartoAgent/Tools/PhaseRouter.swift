@@ -204,6 +204,7 @@ public struct PhaseRanking: Sendable {
         }
         for id in hinted {
             switch id {
+            case "style.thematic.apply", "style.thematic.remove_binding": add("style.thematic.get")
             case "style.simple.set": add("style.simple.get")
             case "label.simple.set", "label.simple.get": add("label.simple.get")
             case "layer.style.set", "layer.style.set_patch": add("layer.style.get")

@@ -968,6 +968,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.column.add",
     "data.column.remove",
     "data.column.set",
+    // A rechecked, single History publication. Reruns name their protected
+    // destination in the report (policy::layer_ids_of).
+    "data.derived.apply",
     "data.raster.import",
     "data.raster_url.import",
     "document.history.redo",
@@ -998,6 +1001,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "style.preset.apply",
     "style.raster.set",
     "style.simple.set",
+    // #439: reviewed layer target, constraints and SetStyle commit admission.
+    "style.thematic.apply",
+    "style.thematic.remove_binding",
     // #720: bounded comparison/render publication and exact-run job cancellation.
     "terrain.compare.toggle",
     "terrain.render.cancel",

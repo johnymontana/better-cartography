@@ -11,6 +11,7 @@ pub mod assets;
 pub mod color;
 pub mod color_profile;
 pub mod command;
+pub mod derived;
 pub mod derived_terrain;
 pub mod display_list;
 pub mod eval;
@@ -27,6 +28,7 @@ pub mod raster_style;
 pub mod schema;
 pub mod style;
 pub mod terrain;
+pub mod thematic;
 pub mod visibility;
 
 pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageId, Paint, Stroke};

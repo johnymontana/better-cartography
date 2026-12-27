@@ -257,85 +257,49 @@
     "if": {
       "type": "object",
       "properties": {
-        "pages": {
+        "layers": {
           "type": "array",
           "contains": {
-            "type": "object",
-            "properties": {
-              "items": {
-                "type": "array",
-                "contains": {
-                  "$anchor": "indicatorNode",
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "object",
-                          "properties": {
-                            "view": {
-                              "type": "object",
-                              "properties": {
-                                "extent_indicators": {
-                                  "type": "array",
-                                  "minItems": 1
-                                }
-                              },
-                              "required": [
-                                "extent_indicators"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "view"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "kind"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "object",
-                          "properties": {
-                            "children": {
-                              "type": "array",
-                              "contains": {
-                                "$ref": "#indicatorNode"
-                              }
-                            }
-                          },
-                          "required": [
-                            "children"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "kind"
-                      ]
+            "$anchor": "thematicLayer",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "thematic": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "thematic"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "children": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#thematicLayer"
                     }
-                  ]
-                }
+                  }
+                },
+                "required": [
+                  "children"
+                ]
               }
-            },
-            "required": [
-              "items"
             ]
           }
         }
       },
       "required": [
-        "pages"
+        "layers"
       ]
     },
     "then": {
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 21
+          "const": 23
         }
       },
       "required": [
@@ -344,112 +308,51 @@
     },
     "else": {
       "if": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "pages": {
-                "type": "array",
-                "contains": {
+        "type": "object",
+        "properties": {
+          "layers": {
+            "type": "array",
+            "contains": {
+              "$anchor": "derivedLayer",
+              "anyOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "items": {
+                    "derived_result": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "derived_result"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "children": {
                       "type": "array",
                       "contains": {
-                        "$anchor": "shapeNode",
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "object",
-                                "properties": {
-                                  "type": {
-                                    "enum": [
-                                      "ellipse",
-                                      "polygon",
-                                      "star",
-                                      "line"
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "type"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "kind"
-                            ]
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "object",
-                                "properties": {
-                                  "children": {
-                                    "type": "array",
-                                    "contains": {
-                                      "$ref": "#shapeNode"
-                                    }
-                                  }
-                                },
-                                "required": [
-                                  "children"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "kind"
-                            ]
-                          }
-                        ]
+                        "$ref": "#derivedLayer"
                       }
                     }
                   },
                   "required": [
-                    "items"
+                    "children"
                   ]
                 }
-              }
-            },
-            "required": [
-              "pages"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "symbols": {
-                "type": "array",
-                "contains": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "contains": {
-                        "$ref": "#shapeNode"
-                      }
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ]
-                }
-              }
-            },
-            "required": [
-              "symbols"
-            ]
+              ]
+            }
           }
+        },
+        "required": [
+          "layers"
         ]
       },
       "then": {
         "type": "object",
         "properties": {
           "schema_version": {
-            "const": 20
+            "const": 22
           }
         },
         "required": [
@@ -458,197 +361,87 @@
       },
       "else": {
         "if": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "pages": {
-                  "type": "array",
-                  "contains": {
-                    "type": "object",
-                    "properties": {
-                      "items": {
-                        "type": "array",
-                        "contains": {
-                          "$anchor": "stopNode",
-                          "anyOf": [
-                            {
+          "type": "object",
+          "properties": {
+            "pages": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "contains": {
+                      "$anchor": "indicatorNode",
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
                               "type": "object",
                               "properties": {
-                                "appearance": {
+                                "view": {
                                   "type": "object",
                                   "properties": {
-                                    "slots": {
+                                    "extent_indicators": {
                                       "type": "array",
-                                      "contains": {
-                                        "type": "object",
-                                        "properties": {
-                                          "paint": {
-                                            "type": "object",
-                                            "properties": {
-                                              "stops": {
-                                                "type": "array",
-                                                "contains": {
-                                                  "type": "object",
-                                                  "properties": {
-                                                    "swatch": {
-                                                      "type": "string"
-                                                    }
-                                                  },
-                                                  "required": [
-                                                    "swatch"
-                                                  ]
-                                                }
-                                              }
-                                            },
-                                            "required": [
-                                              "stops"
-                                            ]
-                                          }
-                                        },
-                                        "required": [
-                                          "paint"
-                                        ]
-                                      }
+                                      "minItems": 1
                                     }
                                   },
                                   "required": [
-                                    "slots"
+                                    "extent_indicators"
                                   ]
                                 }
                               },
                               "required": [
-                                "appearance"
-                              ]
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "object",
-                                  "properties": {
-                                    "children": {
-                                      "type": "array",
-                                      "contains": {
-                                        "$ref": "#stopNode"
-                                      }
-                                    }
-                                  },
-                                  "required": [
-                                    "children"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "kind"
+                                "view"
                               ]
                             }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "object",
+                              "properties": {
+                                "children": {
+                                  "type": "array",
+                                  "contains": {
+                                    "$ref": "#indicatorNode"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "children"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
                           ]
                         }
-                      }
-                    },
-                    "required": [
-                      "items"
-                    ]
+                      ]
+                    }
                   }
-                }
-              },
-              "required": [
-                "pages"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "symbols": {
-                  "type": "array",
-                  "contains": {
-                    "type": "object",
-                    "properties": {
-                      "items": {
-                        "type": "array",
-                        "contains": {
-                          "$ref": "#stopNode"
-                        }
-                      }
-                    },
-                    "required": [
-                      "items"
-                    ]
-                  }
-                }
-              },
-              "required": [
-                "symbols"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "graphic_styles": {
-                  "type": "array",
-                  "contains": {
-                    "type": "object",
-                    "properties": {
-                      "appearance": {
-                        "type": "object",
-                        "properties": {
-                          "slots": {
-                            "type": "array",
-                            "contains": {
-                              "type": "object",
-                              "properties": {
-                                "paint": {
-                                  "type": "object",
-                                  "properties": {
-                                    "stops": {
-                                      "type": "array",
-                                      "contains": {
-                                        "type": "object",
-                                        "properties": {
-                                          "swatch": {
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "swatch"
-                                        ]
-                                      }
-                                    }
-                                  },
-                                  "required": [
-                                    "stops"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "paint"
-                              ]
-                            }
-                          }
-                        },
-                        "required": [
-                          "slots"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "appearance"
-                    ]
-                  }
-                }
-              },
-              "required": [
-                "graphic_styles"
-              ]
+                },
+                "required": [
+                  "items"
+                ]
+              }
             }
+          },
+          "required": [
+            "pages"
           ]
         },
         "then": {
           "type": "object",
           "properties": {
             "schema_version": {
-              "const": 19
+              "const": 21
             }
           },
           "required": [
@@ -661,30 +454,6 @@
               {
                 "type": "object",
                 "properties": {
-                  "symbols": {
-                    "type": "array",
-                    "minItems": 1
-                  }
-                },
-                "required": [
-                  "symbols"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "graphic_styles": {
-                    "type": "array",
-                    "minItems": 1
-                  }
-                },
-                "required": [
-                  "graphic_styles"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
                   "pages": {
                     "type": "array",
                     "contains": {
@@ -693,19 +462,8 @@
                         "items": {
                           "type": "array",
                           "contains": {
-                            "$anchor": "libraryNode",
+                            "$anchor": "shapeNode",
                             "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "graphic_style": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "graphic_style"
-                                ]
-                              },
                               {
                                 "type": "object",
                                 "properties": {
@@ -713,7 +471,12 @@
                                     "type": "object",
                                     "properties": {
                                       "type": {
-                                        "const": "symbol_instance"
+                                        "enum": [
+                                          "ellipse",
+                                          "polygon",
+                                          "star",
+                                          "line"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -734,7 +497,7 @@
                                       "children": {
                                         "type": "array",
                                         "contains": {
-                                          "$ref": "#libraryNode"
+                                          "$ref": "#shapeNode"
                                         }
                                       }
                                     },
@@ -760,6 +523,31 @@
                 "required": [
                   "pages"
                 ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "symbols": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "contains": {
+                            "$ref": "#shapeNode"
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "symbols"
+                ]
               }
             ]
           },
@@ -767,7 +555,7 @@
             "type": "object",
             "properties": {
               "schema_version": {
-                "const": 18
+                "const": 20
               }
             },
             "required": [
@@ -776,70 +564,197 @@
           },
           "else": {
             "if": {
-              "type": "object",
-              "properties": {
-                "pages": {
-                  "type": "array",
-                  "contains": {
-                    "type": "object",
-                    "properties": {
-                      "items": {
-                        "type": "array",
-                        "contains": {
-                          "$anchor": "frozenNode",
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "provenance": {
-                                  "type": "object"
-                                }
-                              },
-                              "required": [
-                                "provenance"
-                              ]
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "pages": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "contains": {
+                              "$anchor": "stopNode",
+                              "anyOf": [
+                                {
                                   "type": "object",
                                   "properties": {
-                                    "children": {
-                                      "type": "array",
-                                      "contains": {
-                                        "$ref": "#frozenNode"
-                                      }
+                                    "appearance": {
+                                      "type": "object",
+                                      "properties": {
+                                        "slots": {
+                                          "type": "array",
+                                          "contains": {
+                                            "type": "object",
+                                            "properties": {
+                                              "paint": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "stops": {
+                                                    "type": "array",
+                                                    "contains": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "swatch": {
+                                                          "type": "string"
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "swatch"
+                                                      ]
+                                                    }
+                                                  }
+                                                },
+                                                "required": [
+                                                  "stops"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "paint"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "slots"
+                                      ]
                                     }
                                   },
                                   "required": [
-                                    "children"
+                                    "appearance"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "object",
+                                      "properties": {
+                                        "children": {
+                                          "type": "array",
+                                          "contains": {
+                                            "$ref": "#stopNode"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "children"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
                                   ]
                                 }
-                              },
-                              "required": [
-                                "kind"
                               ]
                             }
-                          ]
-                        }
+                          }
+                        },
+                        "required": [
+                          "items"
+                        ]
                       }
-                    },
-                    "required": [
-                      "items"
-                    ]
-                  }
+                    }
+                  },
+                  "required": [
+                    "pages"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "symbols": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "contains": {
+                              "$ref": "#stopNode"
+                            }
+                          }
+                        },
+                        "required": [
+                          "items"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "symbols"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "graphic_styles": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "properties": {
+                          "appearance": {
+                            "type": "object",
+                            "properties": {
+                              "slots": {
+                                "type": "array",
+                                "contains": {
+                                  "type": "object",
+                                  "properties": {
+                                    "paint": {
+                                      "type": "object",
+                                      "properties": {
+                                        "stops": {
+                                          "type": "array",
+                                          "contains": {
+                                            "type": "object",
+                                            "properties": {
+                                              "swatch": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "swatch"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "stops"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "paint"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "slots"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "appearance"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "graphic_styles"
+                  ]
                 }
-              },
-              "required": [
-                "pages"
               ]
             },
             "then": {
               "type": "object",
               "properties": {
                 "schema_version": {
-                  "const": 17
+                  "const": 19
                 }
               },
               "required": [
@@ -847,15 +762,208 @@
               ]
             },
             "else": {
-              "type": "object",
-              "properties": {
-                "schema_version": {
-                  "maximum": 16
-                }
+              "if": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "symbols": {
+                        "type": "array",
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "symbols"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "graphic_styles": {
+                        "type": "array",
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "graphic_styles"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "pages": {
+                        "type": "array",
+                        "contains": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "contains": {
+                                "$anchor": "libraryNode",
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "graphic_style": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "graphic_style"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "object",
+                                        "properties": {
+                                          "type": {
+                                            "const": "symbol_instance"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "object",
+                                        "properties": {
+                                          "children": {
+                                            "type": "array",
+                                            "contains": {
+                                              "$ref": "#libraryNode"
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "children"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "pages"
+                    ]
+                  }
+                ]
               },
-              "required": [
-                "schema_version"
-              ]
+              "then": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "const": 18
+                  }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              },
+              "else": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "pages": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "contains": {
+                              "$anchor": "frozenNode",
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "provenance": {
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "provenance"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "object",
+                                      "properties": {
+                                        "children": {
+                                          "type": "array",
+                                          "contains": {
+                                            "$ref": "#frozenNode"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "children"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "items"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "pages"
+                  ]
+                },
+                "then": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "const": 17
+                    }
+                  },
+                  "required": [
+                    "schema_version"
+                  ]
+                },
+                "else": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "maximum": 16
+                    }
+                  },
+                  "required": [
+                    "schema_version"
+                  ]
+                }
+              }
             }
           }
         }
@@ -2041,6 +2149,20 @@
     {
       "properties": {
         "schema_version": {
+          "const": 22
+        }
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 23
+        }
+      }
+    },
+    {
+      "properties": {
+        "schema_version": {
           "const": 24
         }
       }
@@ -2194,9 +2316,31 @@
             }
           ]
         },
+        "derived_result": {
+          "description": "A managed spatial result, stored with its layer for Undo and deletion.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DerivedDescriptor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "feature_overrides": {
           "description": "Fill, stroke, hidden and offset overrides of single features (#876),\nlayer-wide or for one map frame, keyed by the source's feature key;\nsee [`FeatureOverrides`]. Vector layers only. Omitted when empty.",
           "$ref": "#/$defs/FeatureOverrides"
+        },
+        "thematic": {
+          "description": "Saved break points and the generating rule for a classified vector table.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Binding"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "effects": {
           "description": "Composited on the layer’s drawn features and imagery. Placed map labels draw above these effects.",
@@ -2396,6 +2540,261 @@
         "z_factor",
         "fill_small_voids",
         "contour_interval_m"
+      ]
+    },
+    "DerivedDescriptor": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "result_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "recipe": {
+          "$ref": "#/$defs/DerivedRecipe"
+        },
+        "lineage": {
+          "$ref": "#/$defs/DerivedLineage"
+        },
+        "source_snapshot": {
+          "description": "Digest of the complete keyed input, schema, CRS and provenance.",
+          "type": "string"
+        },
+        "catalog_snapshot": {
+          "description": "A catalog source's immutable attribution at materialization time."
+        },
+        "crs": {
+          "type": "string"
+        },
+        "measurement_policy": {
+          "description": "No measurement is performed by Extract. Preserve the document's\ndeclared policy for inspection instead of inventing a ground unit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeasurementPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedColumn"
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "content_snapshot": {
+          "type": "string"
+        },
+        "operation_id": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "result_id",
+        "recipe",
+        "lineage",
+        "source_snapshot",
+        "crs",
+        "schema",
+        "rows",
+        "content_snapshot",
+        "operation_id",
+        "warnings"
+      ]
+    },
+    "DerivedRecipe": {
+      "description": "A recipe has a closed set of parameters. Extract v1 copies source geometry\nand fields unchanged, without measuring, simplifying or reprojecting.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "key_column": {
+              "type": "string"
+            },
+            "keys": {
+              "description": "None means the whole snapshot. A selection is canonical key order.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "extract_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "source",
+            "key_column"
+          ]
+        }
+      ]
+    },
+    "DerivedLineage": {
+      "description": "Key contract for matching edits. Only one-to-one is produced by Extract.\nA split must identify the particular part, and an aggregate its membership.\nMoving between any two such groups requires review, never an ordinal match.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "one_to_one"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key_column"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "part_column": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "split"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key_column",
+            "part_column"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key_column": {
+              "type": "string"
+            },
+            "members_column": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "aggregate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key_column",
+            "members_column"
+          ]
+        }
+      ]
+    },
+    "MeasurementPolicy": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/MeasurementMethod"
+        },
+        "processing_crs": {
+          "description": "For planar measurement and future operations that construct geometry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance_m": {
+          "description": "Physical comparison tolerance. Inspections retain full precision.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_accuracy_m": {
+          "description": "Optional maximum published operation accuracy, in metres.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_datum": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "tolerance_m",
+        "vertical_unit"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "metres",
+        "international_feet",
+        "us_survey_feet"
+      ]
+    },
+    "DerivedColumn": {
+      "description": "A named output column with the precise database type, including any CRS.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
       ]
     },
     "FeatureOverrides": {
@@ -2743,6 +3142,1218 @@
           "type": "string",
           "const": "geometry_changed"
         }
+      ]
+    },
+    "Binding": {
+      "type": "object",
+      "properties": {
+        "algorithm_version": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "break_policy": {
+          "$ref": "#/$defs/BreakPolicy"
+        },
+        "input_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spec": {
+          "$ref": "#/$defs/ThematicSpec"
+        },
+        "density": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Density"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ThematicClass"
+          }
+        },
+        "summary": {
+          "$ref": "#/$defs/Summary"
+        },
+        "template": {
+          "description": "The original symbol, including labels and the scale range, is\nretained for recalculation without ever touching the table.",
+          "$ref": "#/$defs/Rule"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "algorithm_version",
+        "break_policy",
+        "input_revision",
+        "spec",
+        "classes",
+        "summary",
+        "template"
+      ]
+    },
+    "BreakPolicy": {
+      "type": "string",
+      "enum": [
+        "fixed"
+      ]
+    },
+    "ThematicSpec": {
+      "description": "The source is an existing DuckDB scalar expression. A column is simply\na quoted identifier. Density and a supplied ratio denominator are exclusive.",
+      "type": "object",
+      "properties": {
+        "value_sql": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "$ref": "#/$defs/Method"
+        },
+        "classes": {
+          "description": "Requested class count, or maximum category count for categorical.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "breaks": {
+          "description": "Strictly increasing, finite cut points for manual classes.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 23,
+          "default": []
+        },
+        "denominator_sql": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "per_square_km": {
+          "type": "boolean",
+          "default": false
+        },
+        "units": {
+          "type": "string"
+        },
+        "low": {
+          "$ref": "#/$defs/Color"
+        },
+        "high": {
+          "$ref": "#/$defs/Color"
+        },
+        "reverse": {
+          "type": "boolean",
+          "default": false
+        },
+        "null_color": {
+          "$ref": "#/$defs/Color"
+        },
+        "invalid_color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value_sql",
+        "method",
+        "classes",
+        "units",
+        "low",
+        "high",
+        "null_color",
+        "invalid_color"
+      ]
+    },
+    "Method": {
+      "description": "Quantiles keep ties at nearest ranks together, then start the next\nclass at the next distinct observed value. Exact cuts enter the higher class.\nNatural breaks minimize weighted within-class SSE over distinct values,\nchoosing the earliest last split on exact ties. Both coalesce tied cuts.",
+      "type": "string",
+      "enum": [
+        "categorical",
+        "manual",
+        "equal_interval",
+        "quantile",
+        "natural_breaks"
+      ]
+    },
+    "Density": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/MeasurementPolicy"
+        },
+        "source_crs": {
+          "type": "string"
+        },
+        "geometry_column": {
+          "type": "string"
+        },
+        "metres_per_unit": {
+          "description": "Required for a planar source. Never multiply square degrees by a constant.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "source_crs",
+        "geometry_column"
+      ]
+    },
+    "ThematicClass": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Layer-local stable category or ordinal identity. The bounds are\nexplicit so an open tail still classifies new outliers on refresh.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "lower_inclusive": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "upper_exclusive": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "color"
+      ]
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "minimum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maximum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "negative": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "nulls": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "zero_denominators": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "non_finite": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "invalid": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "excluded": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "histogram": {
+          "description": "Numeric histogram, left-closed bins spanning minimum to maximum.\nThe last bin includes the maximum. Constant values use one bin.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "counts": {
+          "description": "Same order as classes, including explicit zero counts.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "negative",
+        "nulls",
+        "zero_denominators",
+        "non_finite",
+        "invalid",
+        "excluded",
+        "histogram",
+        "counts"
+      ]
+    },
+    "Rule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "filter": {
+          "description": "SQL `WHERE` fragment evaluated by DuckDB, e.g. `pop_est > 1000000`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "min_scale": {
+          "description": "Smallest scale denominator (most zoomed in) at which the rule applies.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "max_scale": {
+          "description": "Largest scale denominator (most zoomed out) at which the rule applies.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "symbol": {
+          "$ref": "#/$defs/Symbol"
+        }
+      },
+      "required": [
+        "name",
+        "symbol"
+      ]
+    },
+    "Symbol": {
+      "description": "A symbol is a stack of symbol layers drawn bottom to top.",
+      "type": "object",
+      "properties": {
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SymbolLayer"
+          }
+        }
+      },
+      "required": [
+        "layers"
+      ]
+    },
+    "SymbolLayer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fill"
+            }
+          },
+          "$ref": "#/$defs/FillSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hatch"
+            }
+          },
+          "$ref": "#/$defs/HatchSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Erase earlier marks in the current compositing group.",
+          "type": "object",
+          "properties": {
+            "width_pt": {
+              "description": "Width across the outline in physical points. Zero erases a polygon's interior.",
+              "$ref": "#/$defs/Expr_of_double"
+            },
+            "feather_pt": {
+              "description": "Gaussian feather in physical points (sigma = feather_pt / 2).",
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "knockout"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "width_pt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pattern"
+            }
+          },
+          "$ref": "#/$defs/PatternSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stroke"
+            }
+          },
+          "$ref": "#/$defs/StrokeSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "marker"
+            }
+          },
+          "$ref": "#/$defs/MarkerSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "An SVG file from the package's assets, drawn as a marker.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "svg_marker"
+            }
+          },
+          "$ref": "#/$defs/SvgMarkerSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Text for each feature, placed by the label engine in one pass over\nall layers after their symbols are drawn, wherever this layer sits\nin the stack.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "label"
+            }
+          },
+          "$ref": "#/$defs/LabelSymbol",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "Expr_of_Color": {
+      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Color"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        }
+      ]
+    },
+    "GradientSpec": {
+      "description": "A colour gradient across each feature's bounding box, for a fill or a\nstroke: `{\"kind\": {\"type\": \"linear\", \"angle_deg\": 90}, \"stops\":\n[{\"offset\": 0, \"color\": \"#bbdefb\"}, {\"offset\": 1, \"color\": \"#1e88e5\"}]}`.\nStop colours are constants or SQL like any colour.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GradientShape"
+        },
+        "stops": {
+          "description": "2 to [`GradientSpec::MAX_STOPS`] stops, offsets ascending in 0..1.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StopSpec"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "stops"
+      ]
+    },
+    "GradientShape": {
+      "description": "The shape of a [`GradientSpec`].",
+      "oneOf": [
+        {
+          "description": "Along a line through the feature's bounding box: `angle_deg` 0 runs\nleft to right, 90 bottom to top, 180 right to left. The box is\ntreated as a square, so the angle is exact on square boxes and\nfollows the box's diagonal otherwise (as SVG's\n`objectBoundingBox`).",
+          "type": "object",
+          "properties": {
+            "angle_deg": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "linear"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "From the bounding box's centre (offset 0) out to its sides (offset\n1), an ellipse in a box that is not square.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "radial"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "StopSpec": {
+      "description": "One colour of a [`GradientSpec`].",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "description": "Where the colour sits along the gradient, 0 to 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        }
+      },
+      "required": [
+        "offset",
+        "color"
+      ]
+    },
+    "FillSymbol": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "The fill colour; with a [`gradient`](Self::gradient), what a stop\nwhose SQL gives no usable colour takes instead, and what a feature is\nfilled with where the gradient cannot be drawn.",
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "gradient": {
+          "description": "Fill with a gradient across each feature instead of `color`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GradientSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "color"
+      ]
+    },
+    "Expr_of_double": {
+      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        }
+      ]
+    },
+    "HatchSymbol": {
+      "description": "Parallel lines in page points, clipped to each polygon (including its holes).",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "width": {
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "spacing": {
+          "type": "number",
+          "format": "double"
+        },
+        "angle_deg": {
+          "description": "Degrees counterclockwise from horizontal in page coordinates.",
+          "type": "number",
+          "format": "double"
+        },
+        "cross": {
+          "type": "boolean"
+        },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr_of_Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "color",
+        "width",
+        "spacing",
+        "angle_deg"
+      ]
+    },
+    "PatternSymbol": {
+      "description": "An asset tiled from the page origin, seamlessly across adjacent polygons.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "opacity": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "required": [
+        "asset"
+      ]
+    },
+    "LineCap": {
+      "description": "How a stroke's open ends (and its dashes) end: `\"butt\"`, `\"round\"`\nor `\"square\"`, as styles write them.",
+      "type": "string",
+      "enum": [
+        "butt",
+        "round",
+        "square"
+      ]
+    },
+    "LineJoin": {
+      "description": "How a stroke's corners are drawn: `\"miter\"`, `\"round\"` or `\"bevel\"`,\nas styles write them.",
+      "type": "string",
+      "enum": [
+        "miter",
+        "round",
+        "bevel"
+      ]
+    },
+    "Arrows": {
+      "description": "Arrow heads on a stroke: a triangle `size × width` long and as wide at\nits base, its tip where the line ends. A filled head takes its length\noff the line; an open one leaves the line running into its tip. A head\nis never longer than the line (or half of it, with one at each end).",
+      "type": "object",
+      "properties": {
+        "start": {
+          "description": "A head at the line's first point.",
+          "type": "boolean"
+        },
+        "end": {
+          "description": "A head at the line's last point.",
+          "type": "boolean"
+        },
+        "size": {
+          "description": "The head's length as a multiple of the stroke's width (default 4).",
+          "type": "number",
+          "format": "double"
+        },
+        "closed": {
+          "description": "`true` (the default) fills the head with the stroke's colour; `false`\ndraws its two sides as lines, like the stroke.",
+          "type": "boolean"
+        }
+      }
+    },
+    "StrokeSymbol": {
+      "description": "A line along a line feature or a polygon's outline (and a marker's\noutline, which uses only its colour, width, dashes, cap and join).\n\nBefore it is drawn the line is smoothed (`smooth`), moved sideways\n(`offset`), and shortened for its arrow heads (`arrows`), in that order,\nin points at the output size; dashes follow the result. None of this\nmoves a feature's labels or a polygon's fill.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "The line colour; with a [`gradient`](Self::gradient), the fallback\nas for [`FillSymbol::color`].",
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "width": {
+          "description": "Width in points (1/72 in) at the output size.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "dash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "gradient": {
+          "description": "Paint the line with a gradient across each feature instead of\n`color`. Not on a marker's outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GradientSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cap": {
+          "description": "How open ends (and dashes) end: `\"butt\"`, `\"round\"` (the default) or\n`\"square\"`.",
+          "$ref": "#/$defs/LineCap"
+        },
+        "join": {
+          "description": "How corners are drawn: `\"miter\"`, `\"round\"` (the default) or\n`\"bevel\"`.",
+          "$ref": "#/$defs/LineJoin"
+        },
+        "offset": {
+          "description": "Distance in points to draw the line beside the feature's: positive to\nthe left of the line's direction, negative to the right; for a\npolygon's outline, to the left of each ring as stored. A constant or\nSQL. Two strokes with offsets of opposite sign draw a parallel pair.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "smooth": {
+          "description": "Iterations of Chaikin's corner cutting, 0 (the default) to 4: each\nrounds every corner a little more. The line's ends stay put.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "arrows": {
+          "description": "Arrow heads at a line's start and/or end. Polygon outlines and marker\noutlines get none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arrows"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "color",
+        "width"
+      ]
+    },
+    "MarkerShape": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "circle",
+            "square",
+            "triangle"
+          ]
+        },
+        {
+          "description": "A square standing on a corner.",
+          "type": "string",
+          "const": "diamond"
+        },
+        {
+          "description": "A plus sign.",
+          "type": "string",
+          "const": "cross"
+        },
+        {
+          "description": "A diagonal cross.",
+          "type": "string",
+          "const": "x"
+        },
+        {
+          "description": "A five-pointed star.",
+          "type": "string",
+          "const": "star"
+        },
+        {
+          "description": "A rectangle `size` long and `size / 4` wide, lying across the line\nwhen aligned to it: railway ticks, hatching-like effects.",
+          "type": "string",
+          "const": "bar"
+        }
+      ]
+    },
+    "MarkerPlacement": {
+      "description": "Where a marker symbol layer puts its markers on a feature.",
+      "oneOf": [
+        {
+          "description": "One marker per point; a line is marked at its midpoint, a polygon at\nthe pole of inaccessibility of its largest part.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A marker at every vertex of lines and polygon rings (a point: at the\npoint).",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "vertices"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Markers along lines and polygon rings at a fixed distance, at least\none per part (a point: at the point).",
+          "type": "object",
+          "properties": {
+            "spacing": {
+              "description": "Distance between markers along the line, in points.",
+              "type": "number",
+              "format": "double"
+            },
+            "align": {
+              "description": "Turn each marker to the line's direction (added to `rotation`).",
+              "type": "boolean"
+            },
+            "offset": {
+              "description": "Distance along the line of the first marker, in points.",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "interval"
+            }
+          },
+          "required": [
+            "type",
+            "spacing"
+          ]
+        }
+      ]
+    },
+    "MarkerSymbol": {
+      "description": "A shape drawn at points, and on lines and polygons where its\n[`placement`](Self::placement) puts it.",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "$ref": "#/$defs/MarkerShape"
+        },
+        "size": {
+          "description": "Diameter in points: the shape is inscribed in a circle this wide (a\nbar is this long).",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "fill": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeSymbol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rotation": {
+          "description": "Rotation in degrees clockwise about the marker's centre, a constant\nor SQL such as `{\"sql\": \"BEARING\"}`. With an aligned interval\nplacement it adds to the line's direction.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "placement": {
+          "description": "Where on the feature markers go.",
+          "$ref": "#/$defs/MarkerPlacement"
+        },
+        "offset": {
+          "description": "Points beside a line or polygon ring, positive to its left. Applied\nafter smoothing and before marker placement, like a stroke's offset.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "smooth": {
+          "description": "Chaikin iterations (0–4) before placing markers along lines or rings.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 4
+        }
+      },
+      "required": [
+        "shape",
+        "size",
+        "fill"
+      ]
+    },
+    "SvgMarkerSymbol": {
+      "description": "An SVG file from the package's `assets/`, drawn as a marker wherever its\n[`placement`](Self::placement) puts it, like a [`MarkerSymbol`]:\n`{\"type\": \"svg_marker\", \"asset\": \"pin.svg\", \"size\": 14}`. The file's\npaths keep their colours unless [`fill`](Self::fill) or\n[`stroke`](Self::stroke) recolour them.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "The asset's name in the package, a plain file name such as\n`pin.svg` (`carto asset add`).",
+          "type": "string"
+        },
+        "size": {
+          "description": "The longer side of the SVG's canvas in points; the other keeps the\nfile's aspect ratio.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "rotation": {
+          "description": "Rotation in degrees clockwise about the centre of the SVG's canvas,\na constant or SQL. With an aligned interval placement it adds to the\nline's direction.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "placement": {
+          "description": "Where on the feature markers go.",
+          "$ref": "#/$defs/MarkerPlacement"
+        },
+        "offset": {
+          "description": "Points beside a line or polygon ring, positive to its left. Applied\nafter smoothing and before marker placement, like a stroke's offset.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "smooth": {
+          "description": "Chaikin iterations (0–4) before placing markers along lines or rings.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "fill": {
+          "description": "Recolour every filled path of the SVG with this colour (each keeps\nits own opacity); `None` keeps the file's colours.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr_of_Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Recolour every stroked path's outline, likewise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr_of_Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "asset",
+        "size"
+      ]
+    },
+    "LabelShield": {
+      "description": "Original, fitted vector backplates for straight labels. The label owns\nthe text, halo, position and collision box, including all the artwork.",
+      "type": "string",
+      "enum": [
+        "road",
+        "trail",
+        "callout"
+      ]
+    },
+    "Expr_of_string": {
+      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        }
+      ]
+    },
+    "LabelFont": {
+      "description": "The typeface of a label: any installed family, variable fonts included.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "Family name as the system knows it (\"Helvetica\", \"Avenir Next\");\n`None`, or a family that is not installed, uses the system font.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000: 400 regular, 700 bold.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 400
+        },
+        "italic": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "LabelHalo": {
+      "description": "An outline around the glyphs that lifts them off the map. Its colour\nand width are constants or SQL, like the label's own.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "width": {
+          "description": "How far it reaches beyond the glyphs, in points. Zero draws none.",
+          "$ref": "#/$defs/Expr_of_double",
+          "default": 1.0
+        }
+      },
+      "required": [
+        "color"
+      ]
+    },
+    "Placement": {
+      "description": "Where a label goes relative to its feature. Lines and polygons given\npoint placement are labelled around their middle (a line's midpoint, a\npolygon's pole of inaccessibility); points given line or polygon\nplacement get point labels.",
+      "oneOf": [
+        {
+          "description": "In one of eight positions around the point, in order of preference:\nnorth-east, north-west, south-east, south-west, east, west, north,\nsouth.",
+          "type": "object",
+          "properties": {
+            "offset": {
+              "description": "Gap in points between the marker (or the point, without one) and\nthe text.",
+              "type": "number",
+              "format": "double",
+              "default": 2.0
+            },
+            "leader": {
+              "description": "Leader length in points: when no position next to the point is\nfree, the label may sit this much farther out, joined to the\npoint by a thin line.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "leader_color": {
+              "description": "Colour of the leader lines; `None` draws them in the text's\ncolour.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Color"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "leader_width": {
+              "description": "Width of the leader lines in points; other labels keep clear of\na band at least this wide around them.",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Along the line, curved with it, avoiding sharp bends.",
+          "type": "object",
+          "properties": {
+            "repeat": {
+              "description": "Distance between repeated labels in points; `None` labels each\nline once, near its middle. Labels repeat at most once per their\nown width, however small the distance.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "upright": {
+              "description": "Keep text reading left to right whichever way the line runs.",
+              "type": "boolean",
+              "default": true
+            },
+            "type": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Inside the polygon, centred on its pole of inaccessibility (the\ninterior point farthest from the edges), in its largest part.",
+          "type": "object",
+          "properties": {
+            "follow_shape": {
+              "description": "Run the text along the shape of a polygon at least twice as long\nas it is wide (by the spread of its area along and across its\nprincipal axis): curved along the centreline of its largest\npart, when the text fits there without bending too sharply; else\nstraight along its longest chord through the pole, up to 60°\nfrom horizontal; else at the pole. A more compact polygon has no\ndirection to follow and is labelled at its pole.",
+              "type": "boolean",
+              "default": false
+            },
+            "type": {
+              "type": "string",
+              "const": "polygon"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "LabelSymbol": {
+      "description": "Text for each feature (PLAN §3.3). Labels are not drawn with the rest\nof the symbol: every label of every layer goes through one placement\npass after the layers are drawn, which keeps them from overlapping each\nother and the map's markers, and drops those that do not fit. Sizes and\ndistances are in points.",
+      "type": "object",
+      "properties": {
+        "shield": {
+          "description": "A fitted vector shield. Absent for ordinary labels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LabelShield"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suppress_duplicates": {
+          "description": "Keep the lowest visible feature ID per exact name in this label class.\nHand edits take precedence and are never suppressed.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The text: a constant, or SQL such as `NAME` or\n`NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text\nis `NULL` or blank gets no label.",
+          "$ref": "#/$defs/Expr_of_string"
+        },
+        "size": {
+          "description": "Font size in points.",
+          "$ref": "#/$defs/Expr_of_double",
+          "default": 10.0
+        },
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color",
+          "default": "#000000"
+        },
+        "font": {
+          "$ref": "#/$defs/LabelFont"
+        },
+        "halo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LabelHalo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placement": {
+          "description": "Where labels go. `None` follows the geometry: next to points, along\nlines, inside polygons.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Placement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priority": {
+          "description": "Labels with a higher priority are placed first, across all layers;\ne.g. `POP_MAX` so that larger cities win. Ties go to the layer drawn\nfirst, then to the feature read first.",
+          "$ref": "#/$defs/Expr_of_double",
+          "default": 0.0
+        }
+      },
+      "required": [
+        "text"
       ]
     },
     "Effect": {
@@ -3852,7 +5463,7 @@
         },
         "vertical_unit": {
           "description": "Physical metres = (raw * scale + offset) * metres_per_unit.",
-          "$ref": "#/$defs/VerticalUnit"
+          "$ref": "#/$defs/VerticalUnit2"
         },
         "vertical_reference": {
           "description": "Unit conversion never transforms a vertical datum.",
@@ -3970,7 +5581,7 @@
         }
       ]
     },
-    "VerticalUnit": {
+    "VerticalUnit2": {
       "type": "string",
       "enum": [
         "metres",
@@ -4592,922 +6203,6 @@
       },
       "required": [
         "rules"
-      ]
-    },
-    "Rule": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "filter": {
-          "description": "SQL `WHERE` fragment evaluated by DuckDB, e.g. `pop_est > 1000000`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "min_scale": {
-          "description": "Smallest scale denominator (most zoomed in) at which the rule applies.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "max_scale": {
-          "description": "Largest scale denominator (most zoomed out) at which the rule applies.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "symbol": {
-          "$ref": "#/$defs/Symbol"
-        }
-      },
-      "required": [
-        "name",
-        "symbol"
-      ]
-    },
-    "Symbol": {
-      "description": "A symbol is a stack of symbol layers drawn bottom to top.",
-      "type": "object",
-      "properties": {
-        "layers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SymbolLayer"
-          }
-        }
-      },
-      "required": [
-        "layers"
-      ]
-    },
-    "SymbolLayer": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "fill"
-            }
-          },
-          "$ref": "#/$defs/FillSymbol",
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "hatch"
-            }
-          },
-          "$ref": "#/$defs/HatchSymbol",
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Erase earlier marks in the current compositing group.",
-          "type": "object",
-          "properties": {
-            "width_pt": {
-              "description": "Width across the outline in physical points. Zero erases a polygon's interior.",
-              "$ref": "#/$defs/Expr_of_double"
-            },
-            "feather_pt": {
-              "description": "Gaussian feather in physical points (sigma = feather_pt / 2).",
-              "type": "number",
-              "format": "double",
-              "default": 0.0
-            },
-            "type": {
-              "type": "string",
-              "const": "knockout"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "width_pt"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "pattern"
-            }
-          },
-          "$ref": "#/$defs/PatternSymbol",
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "stroke"
-            }
-          },
-          "$ref": "#/$defs/StrokeSymbol",
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "marker"
-            }
-          },
-          "$ref": "#/$defs/MarkerSymbol",
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "An SVG file from the package's assets, drawn as a marker.",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "svg_marker"
-            }
-          },
-          "$ref": "#/$defs/SvgMarkerSymbol",
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Text for each feature, placed by the label engine in one pass over\nall layers after their symbols are drawn, wherever this layer sits\nin the stack.",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "label"
-            }
-          },
-          "$ref": "#/$defs/LabelSymbol",
-          "required": [
-            "type"
-          ]
-        }
-      ]
-    },
-    "Expr_of_Color": {
-      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Color"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "sql": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "sql"
-          ]
-        }
-      ]
-    },
-    "GradientSpec": {
-      "description": "A colour gradient across each feature's bounding box, for a fill or a\nstroke: `{\"kind\": {\"type\": \"linear\", \"angle_deg\": 90}, \"stops\":\n[{\"offset\": 0, \"color\": \"#bbdefb\"}, {\"offset\": 1, \"color\": \"#1e88e5\"}]}`.\nStop colours are constants or SQL like any colour.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "$ref": "#/$defs/GradientShape"
-        },
-        "stops": {
-          "description": "2 to [`GradientSpec::MAX_STOPS`] stops, offsets ascending in 0..1.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StopSpec"
-          }
-        }
-      },
-      "required": [
-        "kind",
-        "stops"
-      ]
-    },
-    "GradientShape": {
-      "description": "The shape of a [`GradientSpec`].",
-      "oneOf": [
-        {
-          "description": "Along a line through the feature's bounding box: `angle_deg` 0 runs\nleft to right, 90 bottom to top, 180 right to left. The box is\ntreated as a square, so the angle is exact on square boxes and\nfollows the box's diagonal otherwise (as SVG's\n`objectBoundingBox`).",
-          "type": "object",
-          "properties": {
-            "angle_deg": {
-              "type": "number",
-              "format": "double",
-              "default": 0.0
-            },
-            "type": {
-              "type": "string",
-              "const": "linear"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "From the bounding box's centre (offset 0) out to its sides (offset\n1), an ellipse in a box that is not square.",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "radial"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        }
-      ]
-    },
-    "StopSpec": {
-      "description": "One colour of a [`GradientSpec`].",
-      "type": "object",
-      "properties": {
-        "offset": {
-          "description": "Where the colour sits along the gradient, 0 to 1.",
-          "type": "number",
-          "format": "double"
-        },
-        "color": {
-          "$ref": "#/$defs/Expr_of_Color"
-        }
-      },
-      "required": [
-        "offset",
-        "color"
-      ]
-    },
-    "FillSymbol": {
-      "type": "object",
-      "properties": {
-        "color": {
-          "description": "The fill colour; with a [`gradient`](Self::gradient), what a stop\nwhose SQL gives no usable colour takes instead, and what a feature is\nfilled with where the gradient cannot be drawn.",
-          "$ref": "#/$defs/Expr_of_Color"
-        },
-        "gradient": {
-          "description": "Fill with a gradient across each feature instead of `color`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GradientSpec"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "color"
-      ]
-    },
-    "Expr_of_double": {
-      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
-      "anyOf": [
-        {
-          "type": "number",
-          "format": "double"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "sql": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "sql"
-          ]
-        }
-      ]
-    },
-    "HatchSymbol": {
-      "description": "Parallel lines in page points, clipped to each polygon (including its holes).",
-      "type": "object",
-      "properties": {
-        "color": {
-          "$ref": "#/$defs/Expr_of_Color"
-        },
-        "width": {
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "spacing": {
-          "type": "number",
-          "format": "double"
-        },
-        "angle_deg": {
-          "description": "Degrees counterclockwise from horizontal in page coordinates.",
-          "type": "number",
-          "format": "double"
-        },
-        "cross": {
-          "type": "boolean"
-        },
-        "background": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expr_of_Color"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "color",
-        "width",
-        "spacing",
-        "angle_deg"
-      ]
-    },
-    "PatternSymbol": {
-      "description": "An asset tiled from the page origin, seamlessly across adjacent polygons.",
-      "type": "object",
-      "properties": {
-        "asset": {
-          "type": "string"
-        },
-        "scale": {
-          "type": "number",
-          "format": "double",
-          "default": 1.0
-        },
-        "opacity": {
-          "type": "number",
-          "format": "double",
-          "default": 1.0
-        }
-      },
-      "required": [
-        "asset"
-      ]
-    },
-    "LineCap": {
-      "description": "How a stroke's open ends (and its dashes) end: `\"butt\"`, `\"round\"`\nor `\"square\"`, as styles write them.",
-      "type": "string",
-      "enum": [
-        "butt",
-        "round",
-        "square"
-      ]
-    },
-    "LineJoin": {
-      "description": "How a stroke's corners are drawn: `\"miter\"`, `\"round\"` or `\"bevel\"`,\nas styles write them.",
-      "type": "string",
-      "enum": [
-        "miter",
-        "round",
-        "bevel"
-      ]
-    },
-    "Arrows": {
-      "description": "Arrow heads on a stroke: a triangle `size × width` long and as wide at\nits base, its tip where the line ends. A filled head takes its length\noff the line; an open one leaves the line running into its tip. A head\nis never longer than the line (or half of it, with one at each end).",
-      "type": "object",
-      "properties": {
-        "start": {
-          "description": "A head at the line's first point.",
-          "type": "boolean"
-        },
-        "end": {
-          "description": "A head at the line's last point.",
-          "type": "boolean"
-        },
-        "size": {
-          "description": "The head's length as a multiple of the stroke's width (default 4).",
-          "type": "number",
-          "format": "double"
-        },
-        "closed": {
-          "description": "`true` (the default) fills the head with the stroke's colour; `false`\ndraws its two sides as lines, like the stroke.",
-          "type": "boolean"
-        }
-      }
-    },
-    "StrokeSymbol": {
-      "description": "A line along a line feature or a polygon's outline (and a marker's\noutline, which uses only its colour, width, dashes, cap and join).\n\nBefore it is drawn the line is smoothed (`smooth`), moved sideways\n(`offset`), and shortened for its arrow heads (`arrows`), in that order,\nin points at the output size; dashes follow the result. None of this\nmoves a feature's labels or a polygon's fill.",
-      "type": "object",
-      "properties": {
-        "color": {
-          "description": "The line colour; with a [`gradient`](Self::gradient), the fallback\nas for [`FillSymbol::color`].",
-          "$ref": "#/$defs/Expr_of_Color"
-        },
-        "width": {
-          "description": "Width in points (1/72 in) at the output size.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "dash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        },
-        "gradient": {
-          "description": "Paint the line with a gradient across each feature instead of\n`color`. Not on a marker's outline.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GradientSpec"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "cap": {
-          "description": "How open ends (and dashes) end: `\"butt\"`, `\"round\"` (the default) or\n`\"square\"`.",
-          "$ref": "#/$defs/LineCap"
-        },
-        "join": {
-          "description": "How corners are drawn: `\"miter\"`, `\"round\"` (the default) or\n`\"bevel\"`.",
-          "$ref": "#/$defs/LineJoin"
-        },
-        "offset": {
-          "description": "Distance in points to draw the line beside the feature's: positive to\nthe left of the line's direction, negative to the right; for a\npolygon's outline, to the left of each ring as stored. A constant or\nSQL. Two strokes with offsets of opposite sign draw a parallel pair.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "smooth": {
-          "description": "Iterations of Chaikin's corner cutting, 0 (the default) to 4: each\nrounds every corner a little more. The line's ends stay put.",
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 4
-        },
-        "arrows": {
-          "description": "Arrow heads at a line's start and/or end. Polygon outlines and marker\noutlines get none.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Arrows"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "color",
-        "width"
-      ]
-    },
-    "MarkerShape": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "circle",
-            "square",
-            "triangle"
-          ]
-        },
-        {
-          "description": "A square standing on a corner.",
-          "type": "string",
-          "const": "diamond"
-        },
-        {
-          "description": "A plus sign.",
-          "type": "string",
-          "const": "cross"
-        },
-        {
-          "description": "A diagonal cross.",
-          "type": "string",
-          "const": "x"
-        },
-        {
-          "description": "A five-pointed star.",
-          "type": "string",
-          "const": "star"
-        },
-        {
-          "description": "A rectangle `size` long and `size / 4` wide, lying across the line\nwhen aligned to it: railway ticks, hatching-like effects.",
-          "type": "string",
-          "const": "bar"
-        }
-      ]
-    },
-    "MarkerPlacement": {
-      "description": "Where a marker symbol layer puts its markers on a feature.",
-      "oneOf": [
-        {
-          "description": "One marker per point; a line is marked at its midpoint, a polygon at\nthe pole of inaccessibility of its largest part.",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "point"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "A marker at every vertex of lines and polygon rings (a point: at the\npoint).",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "vertices"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Markers along lines and polygon rings at a fixed distance, at least\none per part (a point: at the point).",
-          "type": "object",
-          "properties": {
-            "spacing": {
-              "description": "Distance between markers along the line, in points.",
-              "type": "number",
-              "format": "double"
-            },
-            "align": {
-              "description": "Turn each marker to the line's direction (added to `rotation`).",
-              "type": "boolean"
-            },
-            "offset": {
-              "description": "Distance along the line of the first marker, in points.",
-              "type": "number",
-              "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "interval"
-            }
-          },
-          "required": [
-            "type",
-            "spacing"
-          ]
-        }
-      ]
-    },
-    "MarkerSymbol": {
-      "description": "A shape drawn at points, and on lines and polygons where its\n[`placement`](Self::placement) puts it.",
-      "type": "object",
-      "properties": {
-        "shape": {
-          "$ref": "#/$defs/MarkerShape"
-        },
-        "size": {
-          "description": "Diameter in points: the shape is inscribed in a circle this wide (a\nbar is this long).",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "fill": {
-          "$ref": "#/$defs/Expr_of_Color"
-        },
-        "stroke": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StrokeSymbol"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "rotation": {
-          "description": "Rotation in degrees clockwise about the marker's centre, a constant\nor SQL such as `{\"sql\": \"BEARING\"}`. With an aligned interval\nplacement it adds to the line's direction.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "placement": {
-          "description": "Where on the feature markers go.",
-          "$ref": "#/$defs/MarkerPlacement"
-        },
-        "offset": {
-          "description": "Points beside a line or polygon ring, positive to its left. Applied\nafter smoothing and before marker placement, like a stroke's offset.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "smooth": {
-          "description": "Chaikin iterations (0–4) before placing markers along lines or rings.",
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 4
-        }
-      },
-      "required": [
-        "shape",
-        "size",
-        "fill"
-      ]
-    },
-    "SvgMarkerSymbol": {
-      "description": "An SVG file from the package's `assets/`, drawn as a marker wherever its\n[`placement`](Self::placement) puts it, like a [`MarkerSymbol`]:\n`{\"type\": \"svg_marker\", \"asset\": \"pin.svg\", \"size\": 14}`. The file's\npaths keep their colours unless [`fill`](Self::fill) or\n[`stroke`](Self::stroke) recolour them.",
-      "type": "object",
-      "properties": {
-        "asset": {
-          "description": "The asset's name in the package, a plain file name such as\n`pin.svg` (`carto asset add`).",
-          "type": "string"
-        },
-        "size": {
-          "description": "The longer side of the SVG's canvas in points; the other keeps the\nfile's aspect ratio.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "rotation": {
-          "description": "Rotation in degrees clockwise about the centre of the SVG's canvas,\na constant or SQL. With an aligned interval placement it adds to the\nline's direction.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "placement": {
-          "description": "Where on the feature markers go.",
-          "$ref": "#/$defs/MarkerPlacement"
-        },
-        "offset": {
-          "description": "Points beside a line or polygon ring, positive to its left. Applied\nafter smoothing and before marker placement, like a stroke's offset.",
-          "$ref": "#/$defs/Expr_of_double"
-        },
-        "smooth": {
-          "description": "Chaikin iterations (0–4) before placing markers along lines or rings.",
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 4
-        },
-        "fill": {
-          "description": "Recolour every filled path of the SVG with this colour (each keeps\nits own opacity); `None` keeps the file's colours.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expr_of_Color"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "stroke": {
-          "description": "Recolour every stroked path's outline, likewise.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expr_of_Color"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "asset",
-        "size"
-      ]
-    },
-    "LabelShield": {
-      "description": "Original, fitted vector backplates for straight labels. The label owns\nthe text, halo, position and collision box, including all the artwork.",
-      "type": "string",
-      "enum": [
-        "road",
-        "trail",
-        "callout"
-      ]
-    },
-    "Expr_of_string": {
-      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "sql": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "sql"
-          ]
-        }
-      ]
-    },
-    "LabelFont": {
-      "description": "The typeface of a label: any installed family, variable fonts included.",
-      "type": "object",
-      "properties": {
-        "family": {
-          "description": "Family name as the system knows it (\"Helvetica\", \"Avenir Next\");\n`None`, or a family that is not installed, uses the system font.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "weight": {
-          "description": "CSS weight, 1–1000: 400 regular, 700 bold.",
-          "type": "integer",
-          "format": "uint16",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 400
-        },
-        "italic": {
-          "type": "boolean",
-          "default": false
-        }
-      }
-    },
-    "LabelHalo": {
-      "description": "An outline around the glyphs that lifts them off the map. Its colour\nand width are constants or SQL, like the label's own.",
-      "type": "object",
-      "properties": {
-        "color": {
-          "$ref": "#/$defs/Expr_of_Color"
-        },
-        "width": {
-          "description": "How far it reaches beyond the glyphs, in points. Zero draws none.",
-          "$ref": "#/$defs/Expr_of_double",
-          "default": 1.0
-        }
-      },
-      "required": [
-        "color"
-      ]
-    },
-    "Placement": {
-      "description": "Where a label goes relative to its feature. Lines and polygons given\npoint placement are labelled around their middle (a line's midpoint, a\npolygon's pole of inaccessibility); points given line or polygon\nplacement get point labels.",
-      "oneOf": [
-        {
-          "description": "In one of eight positions around the point, in order of preference:\nnorth-east, north-west, south-east, south-west, east, west, north,\nsouth.",
-          "type": "object",
-          "properties": {
-            "offset": {
-              "description": "Gap in points between the marker (or the point, without one) and\nthe text.",
-              "type": "number",
-              "format": "double",
-              "default": 2.0
-            },
-            "leader": {
-              "description": "Leader length in points: when no position next to the point is\nfree, the label may sit this much farther out, joined to the\npoint by a thin line.",
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "double"
-            },
-            "leader_color": {
-              "description": "Colour of the leader lines; `None` draws them in the text's\ncolour.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Color"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "leader_width": {
-              "description": "Width of the leader lines in points; other labels keep clear of\na band at least this wide around them.",
-              "type": "number",
-              "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "point"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Along the line, curved with it, avoiding sharp bends.",
-          "type": "object",
-          "properties": {
-            "repeat": {
-              "description": "Distance between repeated labels in points; `None` labels each\nline once, near its middle. Labels repeat at most once per their\nown width, however small the distance.",
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "double"
-            },
-            "upright": {
-              "description": "Keep text reading left to right whichever way the line runs.",
-              "type": "boolean",
-              "default": true
-            },
-            "type": {
-              "type": "string",
-              "const": "line"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Inside the polygon, centred on its pole of inaccessibility (the\ninterior point farthest from the edges), in its largest part.",
-          "type": "object",
-          "properties": {
-            "follow_shape": {
-              "description": "Run the text along the shape of a polygon at least twice as long\nas it is wide (by the spread of its area along and across its\nprincipal axis): curved along the centreline of its largest\npart, when the text fits there without bending too sharply; else\nstraight along its longest chord through the pole, up to 60°\nfrom horizontal; else at the pole. A more compact polygon has no\ndirection to follow and is labelled at its pole.",
-              "type": "boolean",
-              "default": false
-            },
-            "type": {
-              "type": "string",
-              "const": "polygon"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        }
-      ]
-    },
-    "LabelSymbol": {
-      "description": "Text for each feature (PLAN §3.3). Labels are not drawn with the rest\nof the symbol: every label of every layer goes through one placement\npass after the layers are drawn, which keeps them from overlapping each\nother and the map's markers, and drops those that do not fit. Sizes and\ndistances are in points.",
-      "type": "object",
-      "properties": {
-        "shield": {
-          "description": "A fitted vector shield. Absent for ordinary labels.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LabelShield"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "suppress_duplicates": {
-          "description": "Keep the lowest visible feature ID per exact name in this label class.\nHand edits take precedence and are never suppressed.",
-          "type": "boolean"
-        },
-        "text": {
-          "description": "The text: a constant, or SQL such as `NAME` or\n`NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text\nis `NULL` or blank gets no label.",
-          "$ref": "#/$defs/Expr_of_string"
-        },
-        "size": {
-          "description": "Font size in points.",
-          "$ref": "#/$defs/Expr_of_double",
-          "default": 10.0
-        },
-        "color": {
-          "$ref": "#/$defs/Expr_of_Color",
-          "default": "#000000"
-        },
-        "font": {
-          "$ref": "#/$defs/LabelFont"
-        },
-        "halo": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LabelHalo"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "placement": {
-          "description": "Where labels go. `None` follows the geometry: next to points, along\nlines, inside polygons.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Placement"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "priority": {
-          "description": "Labels with a higher priority are placed first, across all layers;\ne.g. `POP_MAX` so that larger cities win. Ties go to the layer drawn\nfirst, then to the feature read first.",
-          "$ref": "#/$defs/Expr_of_double",
-          "default": 0.0
-        }
-      },
-      "required": [
-        "text"
       ]
     },
     "LabelObstacle": {
@@ -9680,10 +10375,10 @@
           "$ref": "#/$defs/GridAxisOrder"
         },
         "horizontal_unit": {
-          "$ref": "#/$defs/VerticalUnit"
+          "$ref": "#/$defs/VerticalUnit2"
         },
         "vertical_unit": {
-          "$ref": "#/$defs/VerticalUnit"
+          "$ref": "#/$defs/VerticalUnit2"
         },
         "vertical_reference": {
           "$ref": "#/$defs/VerticalReference"
@@ -9918,65 +10613,6 @@
         "max_working_bytes",
         "max_staging_bytes",
         "preview_resolution_factor"
-      ]
-    },
-    "MeasurementPolicy": {
-      "type": "object",
-      "properties": {
-        "method": {
-          "$ref": "#/$defs/MeasurementMethod"
-        },
-        "processing_crs": {
-          "description": "For planar measurement and future operations that construct geometry.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tolerance_m": {
-          "description": "Physical comparison tolerance. Inspections retain full precision.",
-          "type": "number",
-          "format": "double"
-        },
-        "max_accuracy_m": {
-          "description": "Optional maximum published operation accuracy, in metres.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "vertical_unit": {
-          "$ref": "#/$defs/VerticalUnit2"
-        },
-        "vertical_datum": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "method",
-        "tolerance_m",
-        "vertical_unit"
-      ]
-    },
-    "MeasurementMethod": {
-      "type": "string",
-      "enum": [
-        "ellipsoidal",
-        "planar"
-      ]
-    },
-    "VerticalUnit2": {
-      "type": "string",
-      "enum": [
-        "unknown",
-        "metres",
-        "international_feet",
-        "us_survey_feet"
       ]
     },
     "ExportPreset": {

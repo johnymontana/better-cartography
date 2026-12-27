@@ -86,6 +86,7 @@ mod color_tests;
 #[cfg(test)]
 mod context_page_tests;
 mod data;
+mod derived;
 mod document;
 mod elevation;
 mod eval;
@@ -138,6 +139,7 @@ mod shared_tests;
 mod stac;
 mod style;
 mod terrain;
+mod thematic;
 mod tile;
 mod view;
 mod visibility;
@@ -160,6 +162,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,
+    derived::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,
     visibility::HANDLERS,
@@ -207,4 +210,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_frame_grid::HANDLERS,
     page_legend::HANDLERS,
     measurement::HANDLERS,
+    thematic::HANDLERS,
 ];

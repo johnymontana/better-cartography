@@ -76,6 +76,7 @@ mod color;
 pub(crate) mod conformance;
 mod context;
 mod data;
+mod derived;
 mod document;
 mod elevation;
 mod eval;
@@ -111,6 +112,7 @@ mod service;
 mod stac;
 mod style;
 mod terrain;
+mod thematic;
 mod tile;
 mod view;
 mod visibility;
@@ -578,6 +580,7 @@ pub fn manifest() -> &'static [Capability] {
             proposal::ROWS,
             context::ROWS,
             data::ROWS,
+            derived::ROWS,
             document::ROWS,
             eval::ROWS,
             export::ROWS,
@@ -629,6 +632,7 @@ pub fn manifest() -> &'static [Capability] {
             art_mask::ROWS,
             page_legend::ROWS,
             measurement::ROWS,
+            thematic::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,
@@ -1041,9 +1045,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 18] {
+pub fn files() -> [(&'static str, String); 19] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "derived.schema.json",
+            crate::derived::schema_file_contents(),
+        ),
         (
             "representation.schema.json",
             crate::feature_override::schema_file_contents(),

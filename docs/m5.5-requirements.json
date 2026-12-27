@@ -290,14 +290,17 @@
         "editorial",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/style_query.rs",
-          "engine/crates/carto-core/src/style.rs"
+          "engine/crates/carto-core/src/thematic/breaks.rs",
+          "engine/crates/carto-data/src/thematic.rs",
+          "engine/crates/carto-session/src/thematic.rs",
+          "app/Sources/Document/ThematicInspector.swift",
+          "docs/thematic-classification.md"
         ],
-        "outstanding": "Exact class IDs, breaks, excluded counts and membership across source refresh."
+        "outstanding": "Independent editorial map readback, held-out production workloads, and actual local-model qualification remain open."
       }
     },
     {

@@ -41,6 +41,7 @@ mod art_path_edit;
 mod art_effect;
 // Editable SVG import with a compatibility report (#907).
 mod art_svg;
+mod derived;
 mod freeze;
 // Offset path and outline stroke (#889).
 mod art_offset;
@@ -56,6 +57,7 @@ mod color_profile;
 mod eval;
 mod feature;
 mod fonts;
+mod interrupt;
 mod jobs;
 mod label_tidy;
 mod page;
@@ -386,6 +388,11 @@ enum Command {
     Freeze {
         #[command(subcommand)]
         action: freeze::Action,
+    },
+    /// Estimate, preview and publish a saved vector extract (#432).
+    Derived {
+        #[command(subcommand)]
+        action: derived::Action,
     },
     /// Tagged colour (#854): `carto color swatch add|list|set|remove`, the
     /// document's sRGB, CMYK and spot-ink swatches; `carto color profile
@@ -2455,6 +2462,7 @@ fn main() -> Result<()> {
         Command::Page { action } => page::run(action, events)?,
         Command::Art { action } => art::run(action, events)?,
         Command::Freeze { action } => freeze::run(action, events)?,
+        Command::Derived { action } => derived::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
         Command::Visibility { action } => visibility::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,

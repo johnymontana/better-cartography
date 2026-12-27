@@ -1,0 +1,144 @@
+//! Use the exact operation receipt returned by preview. No SQL or cache path
+//! can be supplied by a caller.
+use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
+use crate::{Session, SessionError};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use std::time::Duration;
+
+fn list(session: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let results = session.derived_list()?;
+    Ok(Reply::value(
+        result_json(&results)?,
+        format!("{} saved extracts", results.len()),
+    ))
+}
+
+fn describe(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let estimate = session.derived_estimate(args.get("request")?)?;
+    Ok(Reply::value(
+        result_json(&estimate)?,
+        format!("At most {} features", estimate.maximum_rows),
+    ))
+}
+
+// The host may issue Stop without taking the session lock. Forward that
+// run's signal while computing. History checks the same control at commit.
+fn controlled<T>(
+    session: &mut Session,
+    work: impl FnOnce(&mut Session, Arc<AtomicBool>) -> Result<T, SessionError>,
+) -> Result<T, SessionError> {
+    let token = Arc::new(AtomicBool::new(false));
+    let Some(run) = session.active_agent_control.clone() else {
+        return work(session, token);
+    };
+    std::thread::scope(|scope| {
+        let (done, signal) = mpsc::channel::<()>();
+        let cancel = token.clone();
+        let _watcher = std::thread::Builder::new()
+            .name("extract-stop".into())
+            .spawn_scoped(scope, move || {
+                while !run.is_stopped() {
+                    if !matches!(
+                        signal.recv_timeout(Duration::from_millis(20)),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        return;
+                    }
+                }
+                cancel.store(true, Ordering::Release);
+            })
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        let result = work(session, token);
+        drop(done);
+        result
+    })
+}
+
+fn preview(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = args.get("request")?;
+    let report = controlled(session, |s, cancel| {
+        s.derived_prepare_with_cancel(request, cancel)
+    })?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "{} rows, {} added, {} changed, {} removed, {} conflicts",
+            report.rows,
+            report.added,
+            report.changed,
+            report.removed,
+            report.conflicts.len()
+        ),
+    ))
+}
+
+fn apply(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = args.get("report")?;
+    let result = controlled(session, |s, cancel| {
+        s.derived_apply_with_cancel(&report, cancel)
+    })?;
+    Ok(Reply::value(
+        result_json(&result)?,
+        format!("Extract layer {}", result.layer),
+    ))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.derived.list", list),
+    ("data.derived.describe", describe),
+    ("data.derived.preview", preview),
+    ("data.derived.apply", apply),
+];
+
+#[cfg(test)]
+mod tests {
+    use crate::capabilities::conformance::{
+        assert_inspect_matches, assert_reads_every_argument, invoke_approved, session_with_layer,
+    };
+    use crate::derived::DerivedRequest;
+    use crate::{InvokeRequest, Outcome};
+    use serde_json::json;
+
+    #[test]
+    fn derived_extract_round_trip_through_the_registry() {
+        let (mut s, _dir, id) = session_with_layer();
+        let input = DerivedRequest {
+            source: id.parse().unwrap(),
+            key_column: "name".into(),
+            keys: Some(vec!["a".into()]),
+            name: "Selected squares".into(),
+            replace: None,
+        };
+        let args = json!({"request":input});
+        let estimate = s.derived_estimate(input.clone()).unwrap();
+        let report = s.derived_prepare(input.clone()).unwrap();
+        assert_inspect_matches(&mut s, "data.derived.list", json!({}), json!([]));
+        assert_inspect_matches(
+            &mut s,
+            "data.derived.describe",
+            args.clone(),
+            json!(estimate),
+        );
+        assert_inspect_matches(&mut s, "data.derived.preview", args.clone(), json!(report));
+        assert_reads_every_argument(&mut s, "data.derived.describe", args.clone());
+        assert_reads_every_argument(&mut s, "data.derived.preview", args);
+        let outcome = invoke_approved(
+            &mut s,
+            InvokeRequest::new("data.derived.apply", json!({"report": report})),
+        );
+        let Outcome::Success { result, .. } = &outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(result["report"], json!(report));
+        assert_eq!(s.list_layers().len(), 2);
+        assert_eq!(s.derived_list().unwrap().len(), 1);
+        s.undo().unwrap();
+        assert_eq!(s.list_layers().len(), 1);
+        let report = s.derived_prepare(input).unwrap();
+        assert_reads_every_argument(&mut s, "data.derived.apply", json!({"report":report}));
+    }
+}

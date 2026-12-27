@@ -15,6 +15,7 @@ use crate::interrupt_guard::InterruptGuard;
 use crate::{Database, quote_ident, quote_literal};
 
 mod classes;
+pub mod extract;
 pub use classes::{ClassLimits, class_fingerprint, prepare_classes};
 
 type Result<T> = std::result::Result<T, TerrainReadError>;
@@ -121,14 +122,14 @@ fn validate_generation_table(table: &str) -> Result<()> {
 /// Owns an uncommitted connection. Drop before publication rolls back all data
 /// and indexes; a failed post-COMMIT model preflight can still discard the table.
 /// Once accepted, the private document DB retains immutable history generations.
-pub struct PreparedDerivedVector {
+pub struct PreparedDerivedVector<D = DerivedTerrainVector> {
     db: Database,
     table: String,
-    descriptor: DerivedTerrainVector,
+    descriptor: D,
     committed: bool,
     published: bool,
 }
-impl PreparedDerivedVector {
+impl<D> PreparedDerivedVector<D> {
     pub fn database_id(&self) -> u64 {
         self.db.id()
     }
@@ -138,7 +139,7 @@ impl PreparedDerivedVector {
     pub fn table(&self) -> &str {
         &self.table
     }
-    pub fn descriptor(&self) -> &DerivedTerrainVector {
+    pub fn descriptor(&self) -> &D {
         &self.descriptor
     }
     /// Only call after the Session has validated its complete command under lock.
@@ -155,7 +156,7 @@ impl PreparedDerivedVector {
         self.published = true;
     }
 }
-impl Drop for PreparedDerivedVector {
+impl<D> Drop for PreparedDerivedVector<D> {
     fn drop(&mut self) {
         if !self.committed {
             let _ = self.db.conn().execute_batch("ROLLBACK");
