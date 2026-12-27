@@ -86,6 +86,11 @@ struct PrintFinding: Decodable, Sendable {
         case "ASSET-01":
             let asset = evidence["source_name"]?.stringValue ?? evidence["asset"]?.stringValue ?? "Artwork asset"
             return "\(asset) · \(evidence["reason"]?.stringValue?.replacingOccurrences(of: "_", with: " ") ?? "Review source")"
+        case "LABEL-01":
+            if evidence["reason"]?.stringValue == "map_data_unavailable" {
+                return "Map data was unavailable. Label placement could not be checked."
+            }
+            return "Unplaced labels \(count("unplaced")), clipped labels \(count("clipped")). Review the affected features under Data → Label placement."
         case "ATTR-01":
             if evidence["stale"]?.boolValue == true { return "The attribution block is out of date." }
             if evidence["ink_box_fully_visible"]?.boolValue == false { return "The printed attribution is clipped." }

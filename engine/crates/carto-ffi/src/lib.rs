@@ -1830,6 +1830,14 @@ impl Engine {
             .unwrap_or_default()
     }
 
+    /// A bounded report for the last settled scene. No database or render work.
+    pub fn canvas_label_diagnostics(&self) -> Result<String, EngineError> {
+        self.with(|s| {
+            serde_json::to_string(&s.canvas_label_diagnostics()?)
+                .map_err(|e| SessionError::Other(e.to_string()))
+        })
+    }
+
     /// The canvas point (`x_pt`, `y_pt`) of the last frame in the layer's
     /// CRS: the position a label override takes to put its anchor there.
     pub fn label_anchor_from_canvas(

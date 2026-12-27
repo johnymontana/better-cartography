@@ -28,8 +28,12 @@
 use crate::{RenderError, export_admission::ExportSceneAdmission};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+mod diagnostics;
 #[path = "labels_export.rs"]
 mod export;
+mod shield;
+use carto_core::LabelShield;
+use diagnostics::{DecisionTrace, diagnostics};
 
 use carto_core::display_list::{
     BlendMode, FeatureRef, FontSpec, Group, Halo, Item, Path, PathCmd, PathItem, Stroke, TextAlign,
@@ -62,6 +66,9 @@ const OBSTACLE_STEP: f32 = 8.0;
 /// A feature's label, resolved, waiting for the placement pass.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LabelRequest {
+    class: [usize; 2],
+    shield: Option<LabelShield>,
+    suppress_duplicates: bool,
     /// Index into [`LabelPass::layers`].
     pub layer: usize,
     pub feature: FeatureRef,
@@ -228,6 +235,7 @@ pub(crate) struct LabelTemplate<'a> {
 
 /// One label symbol layer of a rule.
 struct LabelLayer<'a> {
+    class: [usize; 2],
     symbol: &'a LabelSymbol,
     /// (index into a row's values, its slot).
     slots: Vec<(usize, &'a Slot)>,
@@ -311,6 +319,7 @@ impl LabelPass {
     pub(crate) fn template<'a>(
         &mut self,
         index: usize,
+        rule_index: usize,
         symbol: &'a Symbol,
         slots: &'a [Slot],
     ) -> LabelTemplate<'a> {
@@ -348,6 +357,7 @@ impl LabelPass {
                     .filter(|(_, s)| s.layer == i)
                     .collect();
                 Some(LabelLayer {
+                    class: [rule_index, i],
                     symbol,
                     invalid: vec![(0, String::new()); slots.len()],
                     slots,
@@ -369,7 +379,7 @@ impl LabelPass {
     /// the module documentation); without one, in the viewport.
     pub(crate) fn finish(
         mut self,
-        root: &Group,
+        root: &mut Group,
         vp: &Viewport,
         turn: Option<&SceneTurn>,
         warnings: &mut Vec<String>,
@@ -409,6 +419,7 @@ impl LabelPass {
             &mut markers,
         );
 
+        let mut trace = DecisionTrace::start(&self.requests);
         let mut candidates = Vec::new();
         // Per label id: the request it labels.
         let mut owners: Vec<usize> = Vec::new();
@@ -416,11 +427,7 @@ impl LabelPass {
         // way, and in the way of every automatic label.
         let mut fixed: Vec<(usize, Position)> = Vec::new();
         for (r, request) in self.requests.iter().enumerate() {
-            let edit = request.label_override.as_ref();
-            if edit.is_some_and(|o| o.hidden) {
-                continue;
-            }
-            let Some(extent) = extent_of(request) else {
+            let Some(extent) = trace[r].extent(request) else {
                 continue;
             };
             let rotation = angle_of(request);
@@ -428,13 +435,17 @@ impl LabelPass {
                 let position = turned(extent, anchor, rotation.unwrap_or(0.0));
                 if position.boxes.iter().any(|b| meets(b, &view)) {
                     obstacles.extend(position.boxes.iter().map(|b| Obstacle::new(*b)));
+                    trace[r].clipped = position.boxes.iter().any(|b| !within(b, &view));
                     fixed.push((r, position));
+                } else {
+                    trace[r].clipped = true;
                 }
                 continue;
             }
             let radius = markers.get(&request.feature).copied().unwrap_or(0.0);
             for group in positions(request, extent, radius, &view, page_deg as f32) {
                 let id = owners.len() as u64;
+                let generated = !group.is_empty();
                 let inside: Vec<Position> = group
                     .into_iter()
                     .map(|p| match rotation {
@@ -450,6 +461,7 @@ impl LabelPass {
                     .filter(|p| p.boxes.iter().all(|b| within(b, &view)))
                     .collect();
                 if inside.is_empty() {
+                    trace[r].clipped |= generated;
                     continue;
                 }
                 owners.push(r);
@@ -462,6 +474,16 @@ impl LabelPass {
             }
         }
         let placed = place_with(&candidates, &obstacles, Budget::default());
+
+        root.label_diagnostics = Some(Arc::new(diagnostics(
+            &self,
+            trace,
+            &fixed,
+            &owners,
+            &candidates,
+            &placed,
+            &obstacles,
+        )));
 
         // One group per layer, in layer order: its leader lines under its
         // texts. Its id is the layer's with `-labels`, so that it differs
@@ -492,6 +514,7 @@ impl LabelPass {
                         feature: Some(request.feature),
                     }));
                 }
+                shield::draw(&mut texts[request.layer], request, position);
                 texts[request.layer].push(Item::Text(TextItem {
                     origin: position.anchor,
                     path: position.path.as_deref().map(Path::polyline),
@@ -936,6 +959,11 @@ fn text_item(r: &LabelRequest) -> TextItem {
 fn extent_of(r: &LabelRequest) -> Option<[f32; 4]> {
     let e = text::measure(&text_item(r))?;
     let h = r.halo.as_ref().map_or(0.0, |h| h.width.max(0.0));
+    let h = h + if r.shield.is_some() {
+        shield::PADDING
+    } else {
+        0.0
+    };
     Some([e[0] - h, e[1] - h, e[2] + h, e[3] + h])
 }
 
@@ -996,6 +1024,11 @@ fn positions(
             .filter(|rings: &Vec<Vec<[f32; 2]>>| !rings.is_empty())
             .collect();
         return match r.placement {
+            _ if r.shield.is_some() => vec![polygon_candidates(
+                extent,
+                &parts,
+                PolygonOptions::default(),
+            )],
             Some(Placement::Line { .. }) => {
                 let rings: Vec<Vec<[f32; 2]>> = g
                     .polygons
@@ -1032,6 +1065,14 @@ fn positions(
     }
     if !g.lines.is_empty() {
         return match r.placement {
+            _ if r.shield.is_some() => {
+                let runs: Vec<_> = g
+                    .lines
+                    .iter()
+                    .flat_map(|line| clip_polyline(line, view))
+                    .collect();
+                shield::on_line(&runs, extent)
+            }
             Some(Placement::Point { .. }) => {
                 let runs: Vec<Vec<[f32; 2]>> = g
                     .lines
@@ -1159,7 +1200,7 @@ pub(crate) fn collect_label(
     template.resolved += 1;
     let mut geometry: Option<LabelGeometry> = None;
     for label in &mut template.labels {
-        let Some(mut request) = resolve(label, feature, values) else {
+        let Some(mut request) = resolve(label, feature, values, label_override) else {
             continue;
         };
         let g = geometry.get_or_insert_with(|| LabelGeometry::new(geom, vp));
@@ -1185,6 +1226,7 @@ fn resolve(
     label: &mut LabelLayer,
     feature: FeatureRef,
     values: &[Option<SlotValue>],
+    edit: Option<&LabelOverride>,
 ) -> Option<LabelRequest> {
     let symbol = label.symbol;
     let mut text = symbol.text.constant().cloned();
@@ -1251,13 +1293,22 @@ fn resolve(
             *count += 1;
         }
     }
-    let text = text.filter(|t| !t.trim().is_empty())?;
+    // A source refresh can leave every preferred name blank. An editor's
+    // deliberate text or hide still belongs to this feature.
+    let text = edit
+        .and_then(|e| e.text.clone())
+        .or(text)
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| edit.filter(|e| e.hidden).map(|_| String::new()))?;
     // No halo, or one of no width, draws none.
     let halo = (symbol.halo.is_some() && halo_width > 0.0).then_some(Halo {
         color: halo_color,
         width: halo_width as f32,
     });
     Some(LabelRequest {
+        class: label.class,
+        shield: symbol.shield,
+        suppress_duplicates: symbol.suppress_duplicates,
         layer: 0,
         feature,
         text,
@@ -1517,6 +1568,7 @@ mod tests {
             },
         ];
         let mut label = LabelLayer {
+            class: [0, 0],
             symbol: &symbol,
             slots: slots.iter().enumerate().collect(),
             invalid: vec![(0, String::new()); 2],
@@ -1526,7 +1578,9 @@ mod tests {
             feature_id: 1,
         };
         let mut halo = |values: [Option<SlotValue>; 2]| {
-            resolve(&mut label, feature, &values).expect("a label").halo
+            resolve(&mut label, feature, &values, None)
+                .expect("a label")
+                .halo
         };
         let yellow = Color::rgb(0xff, 0xeb, 0x3b);
         assert_eq!(
@@ -1588,6 +1642,9 @@ mod tests {
 
     fn request(layer: usize, text: &str, at: [f32; 2]) -> LabelRequest {
         LabelRequest {
+            class: [0, 0],
+            shield: None,
+            suppress_duplicates: false,
             layer,
             feature: FeatureRef {
                 layer: LayerId::new(),
@@ -1607,6 +1664,135 @@ mod tests {
             label_override: None,
             anchor_px: None,
         }
+    }
+
+    #[test]
+    fn crowded_visitor_map_distinguishes_hides_duplicates_obstacles_and_clipping() {
+        use carto_core::display_list::{LabelReason, LabelState};
+        let roads = named_layer("Trails");
+        let object = named_layer("Rock");
+        let mut pass = LabelPass::default();
+        pass.layer(&roads, LabelObstacle::Off);
+        pass.layer(&object, LabelObstacle::Off);
+        let named = |id, name, point| {
+            let mut r = request(0, name, point);
+            r.feature = FeatureRef {
+                layer: roads.id,
+                feature_id: id,
+            };
+            r.suppress_duplicates = true;
+            r
+        };
+        let mut hidden = named(1, "Secret", [20., 30.]);
+        hidden.label_override = Some(LabelOverride {
+            hidden: true,
+            ..Default::default()
+        });
+        let mut clipped = named(2, "出口", [395., 30.]);
+        clipped.anchor_px = Some([399., 30.]);
+        let duplicate = named(3, "Refugio", [125., 100.]);
+        let mut hand = named(4, "Refugio", [125., 100.]);
+        hand.label_override = Some(LabelOverride {
+            position: Some([125., 100.]),
+            ..Default::default()
+        });
+        hand.anchor_px = Some([125., 100.]);
+        hand.shield = Some(LabelShield::Trail);
+        let crowded = named(5, "Lac élevé", [310., 110.]);
+        pass.requests = vec![hidden, clipped, duplicate, hand, crowded];
+        let obstacle = FeatureRef {
+            layer: object.id,
+            feature_id: 8,
+        };
+        pass.points.insert(obstacle);
+        let mut root = Group::named("map");
+        root.push(filled(
+            &[&[[205., 10.], [399., 10.], [399., 199.], [205., 199.]]],
+            None,
+            obstacle,
+        ));
+        let vp = Viewport {
+            extent: carto_core::Bbox::new(0., 0., 400., 200.),
+            width_px: 400,
+            height_px: 200,
+        };
+        pass.finish(&mut root, &vp, None, &mut Vec::new());
+        let d = root.label_diagnostics.unwrap();
+        assert_eq!(
+            (
+                d.total,
+                d.placed,
+                d.clipped,
+                d.unplaced,
+                d.hidden,
+                d.suppressed
+            ),
+            (5, 1, 1, 1, 1, 1)
+        );
+        let by_id = |id| d.decisions.iter().find(|r| r.feature_id == id).unwrap();
+        assert_eq!(by_id(1).reason, LabelReason::HiddenByEditor);
+        assert_eq!(by_id(2).state, LabelState::Clipped);
+        assert_eq!(by_id(3).other_label.as_ref(), Some(&by_id(4).id));
+        assert_eq!(by_id(4).reason, LabelReason::ManualPosition);
+        assert_eq!(by_id(5).reason, LabelReason::Obstacle);
+        assert!(by_id(5).obstacle_box.is_some());
+    }
+
+    #[test]
+    fn duplicate_ownership_and_shield_limits_are_explicit() {
+        let mut first = request(0, "A22", [50., 50.]);
+        first.feature.feature_id = 91;
+        first.suppress_duplicates = true;
+        first.shield = Some(LabelShield::Road);
+        let mut lower = first.clone();
+        lower.feature.feature_id = 7;
+        let mut large = first.clone();
+        large.text = "É".repeat(129);
+        let mut pass = LabelPass::default();
+        pass.layer(&named_layer("Rows"), LabelObstacle::Off);
+        pass.requests = vec![first, lower, large];
+        let mut trace = DecisionTrace::start(&pass.requests);
+        assert_eq!(trace[0].duplicate, Some(1));
+        assert!(trace[1].duplicate.is_none());
+        assert!(trace[2].extent(&pass.requests[2]).is_none());
+        let d = diagnostics(&pass, trace, &[], &[], &[], &[], &[]);
+        assert!(
+            d.decisions
+                .iter()
+                .any(|r| r.reason == carto_core::display_list::LabelReason::ShieldLimit)
+        );
+    }
+
+    #[test]
+    fn placement_diagnostic_rows_and_names_are_bounded() {
+        let mut pass = LabelPass::default();
+        let layer = named_layer("Map");
+        pass.layer(&layer, LabelObstacle::Off);
+        for i in (0..300).rev() {
+            let mut r = request(0, &"界".repeat(300), [50., 30.]);
+            r.feature = FeatureRef {
+                layer: layer.id,
+                feature_id: i,
+            };
+            r.label_override = Some(LabelOverride {
+                hidden: true,
+                ..Default::default()
+            });
+            pass.requests.push(r);
+        }
+        let vp = Viewport {
+            extent: carto_core::Bbox::new(0., 0., 400., 200.),
+            width_px: 400,
+            height_px: 200,
+        };
+        let mut root = Group::default();
+        assert!(pass.finish(&mut root, &vp, None, &mut Vec::new()).is_none());
+        let d = root.label_diagnostics.unwrap();
+        assert_eq!(d.hidden, 300);
+        assert!(d.truncated);
+        assert_eq!(d.decisions.len(), 256);
+        assert_eq!(d.decisions[255].feature_id, 255);
+        assert_eq!(d.decisions[255].text.chars().count(), 128);
     }
 
     fn place(requests: Vec<LabelRequest>) -> (Vec<Item>, Vec<String>) {
@@ -1638,7 +1824,7 @@ mod tests {
             height_px: 200,
         };
         let mut warnings = Vec::new();
-        let items = match pass.finish(&root, &vp, None, &mut warnings) {
+        let items = match pass.finish(&mut root, &vp, None, &mut warnings) {
             Some(labels) => match labels.items.into_iter().next() {
                 Some(Item::Group(g)) => g.items,
                 other => panic!("a layer group, found {other:?}"),
@@ -1958,7 +2144,7 @@ mod tests {
         };
         let mut warnings = Vec::new();
         let labels = pass
-            .finish(&Group::named("map"), &vp, None, &mut warnings)
+            .finish(&mut Group::named("map"), &vp, None, &mut warnings)
             .expect("labels placed");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(labels.name.as_deref(), Some("labels"));
