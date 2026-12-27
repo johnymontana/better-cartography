@@ -135,10 +135,28 @@ fn raster_preparation_registry() {
         panic!("{}", result.to_json())
     };
     let path = dir.path().join("export.tif");
+    let before = s.revision();
+    let export = InvokeRequest::new("data.raster.export", json!({"layer_id":layer,"path":path}));
+    assert!(matches!(
+        s.invoke(export.clone()),
+        Outcome::NeedsApproval { .. }
+    ));
+    assert!(!path.exists());
+    let outcome = invoke_approved(&mut s, export);
+    let Outcome::Success {
+        result, revision, ..
+    } = &outcome
+    else {
+        panic!("{}", outcome.to_json())
+    };
+    assert_eq!(*revision, before);
+    assert_eq!(s.revision(), before);
+    assert_eq!(result, &json!(true));
+    assert!(path.metadata().unwrap().len() > 0);
     assert_reads_every_argument(
         &mut s,
         "data.raster.export",
-        json!({"layer_id":layer,"path":path}),
+        json!({"layer_id":layer,"path":dir.path().join("checked.tif")}),
     );
     let report = s.raster_preview(r, Arc::default()).unwrap();
     assert_reads_every_argument(&mut s, "data.raster.apply", json!({"report":report}));
