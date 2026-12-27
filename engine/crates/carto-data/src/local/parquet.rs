@@ -17,7 +17,7 @@ fn relation(path: &Path) -> Result<String> {
 }
 
 pub(super) fn inspect(path: &Path) -> Result<Vec<(LocalLayer, Source)>> {
-    let db = Database::open_in_memory()?;
+    let db = Database::open_local_candidate(None)?;
     let p = relation(path)?;
     let metadata:Vec<String>=db.run(|c|{
         let mut st=c.prepare(&format!("SELECT system.main.decode(value) FROM system.main.parquet_kv_metadata({p}) WHERE key='geo'"))?;

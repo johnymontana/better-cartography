@@ -79,7 +79,11 @@ impl VectorImportSnapshot {
             if let Some(database) = &self.database {
                 database.copy_to_file(&path)?;
             }
-            let mut database = Database::open(&path)?;
+            let mut database = if selection.is_some() {
+                Database::open_local_candidate(Some(&path))?
+            } else {
+                Database::open(&path)?
+            };
             database.retain_directory(directory);
             let mut layers = Vec::new();
             let mut first = None;

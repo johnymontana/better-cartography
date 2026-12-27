@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IntakeSchemas",
+  "type": "object",
+  "properties": {
+    "report": {
+      "$ref": "#/$defs/LocalReport"
+    },
+    "selection": {
+      "$ref": "#/$defs/LocalSelection"
+    }
+  },
+  "required": [
+    "report",
+    "selection"
+  ],
+  "$defs": {
+    "LocalReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalLayer"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "bytes",
+        "layers"
+      ]
+    },
+    "LocalLayer": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "geometry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalField"
+          }
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "blocked": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "name",
+        "driver",
+        "rows",
+        "fields",
+        "bands",
+        "warnings"
+      ]
+    },
+    "LocalField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source_type": {
+          "type": "string"
+        },
+        "suggested": {
+          "description": "Absent when conversion would be ambiguous. Explicitly omit the field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source_type"
+      ]
+    },
+    "FieldPolicy": {
+      "type": "string",
+      "enum": [
+        "text",
+        "integer",
+        "real",
+        "boolean"
+      ]
+    },
+    "LocalSelection": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalChoice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "layers"
+      ]
+    },
+    "LocalChoice": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FieldChoice"
+          }
+        },
+        "missing_crs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "description": "Pair X (longitude/easting) and Y (latitude/northing) in a table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accept_warnings": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "fields",
+        "accept_warnings"
+      ]
+    },
+    "FieldChoice": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/FieldPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "policy"
+      ]
+    }
+  }
+}

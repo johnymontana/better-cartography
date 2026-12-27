@@ -172,7 +172,7 @@ impl Session {
             Pending::Raster(layer, view) => {
                 let id = layer.id;
                 if self.db.is_none() {
-                    self.db = Some(Database::open_in_memory()?)
+                    self.db = Some(Database::open_local_candidate(None)?)
                 }
                 self.history.transaction_for_with_job_publication(
                     &mut self.project,

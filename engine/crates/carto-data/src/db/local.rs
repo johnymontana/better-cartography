@@ -4,6 +4,20 @@ use super::*;
 use crate::local::{FieldPolicy, LocalChoice};
 
 impl Database {
+    /// Local intake must work offline. Only load the spatial extension the
+    /// distribution supplies or the developer installed during setup.
+    pub fn open_local_candidate(path: Option<&Path>) -> Result<Self, DataError> {
+        let flags = config()?.with("autoinstall_known_extensions", "false")?;
+        let connection = match path {
+            Some(path) => Connection::open_with_flags(path, flags)?,
+            None => Connection::open_in_memory_with_flags(flags)?,
+        };
+        Self::init(
+            connection,
+            DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1,
+        )
+    }
+
     pub(crate) fn local_project(
         &self,
         table: &str,

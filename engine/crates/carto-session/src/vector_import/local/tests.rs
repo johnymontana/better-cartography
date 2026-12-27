@@ -39,7 +39,7 @@ fn local_geopackage_is_one_commit_including_the_attribute_table() {
     let path = fixture("layers.gpkg");
     let report = s.inspect_local(&path).unwrap();
     assert_eq!(report.layers.len(), 2);
-    assert_eq!(report.layers[0].crs.as_deref(), Some("EPSG:4326"));
+    assert_eq!(report.layers[0].crs.as_deref(), Some("EPSG:4979"));
     assert!(report.layers[1].geometry.is_none());
     let selection = all(report);
     let mut rejected = selection.clone();
@@ -119,7 +119,7 @@ fn local_core_shapes_keep_text_nulls_and_coordinates() {
     for name in ["places.geojson", "sites.shp", "sites.zip", "sites.parquet"] {
         let file = LocalFile::inspect(&fixture(name), &AtomicBool::new(false)).unwrap();
         let selection = all(file.report.clone());
-        let db = Database::open_in_memory().unwrap();
+        let db = Database::open_local_candidate(None).unwrap();
         let summary = file
             .materialize(&db, "places", &selection.layers[0], &AtomicBool::new(false))
             .unwrap();
@@ -145,7 +145,7 @@ fn local_table_requires_explicit_coordinates_and_crs() {
     pick.layers[0].y = Some("lat".into());
     assert!(file.verify(&pick).is_err());
     pick.layers[0].missing_crs = Some("EPSG:4326".into());
-    let db = Database::open_in_memory().unwrap();
+    let db = Database::open_local_candidate(None).unwrap();
     let info = file
         .materialize(&db, "places", &pick.layers[0], &stop)
         .unwrap();
