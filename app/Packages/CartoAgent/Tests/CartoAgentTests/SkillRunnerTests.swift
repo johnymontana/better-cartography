@@ -193,11 +193,16 @@ struct SkillRunnerTests {
 
     /// #731: the boundary relaunch after a skill read restates the goal and the rule that
     /// only listed tools are callable, where the 30B reached for a tool the skill named.
-    @Test func skillBoundaryRelaunchRestatesTheGoalAndTheCurrentListRule() async throws {
+    // The pinned-artwork goal resumes with the full control tools. Its latest
+    // skill result and continuation must fit together, without truncation.
+    @Test(arguments: [
+        "Make the town labels larger",
+        "Add an active pin_artwork constraint for the Summit label using agent.constraint.add. Keep this object fixed until revoked.",
+    ])
+    func skillBoundaryRelaunchRestatesTheGoalAndTheCurrentListRule(goal: String) async throws {
         let directory = try TemporaryDirectory(); let engine = Engine()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
         let conversation = try store.createConversation(title: "Town labels")
-        let goal = "Make the town labels larger"
         #expect(SkillReadState.hint(for: goal) == "style-labels")
         let library = try SkillTestFixtures.library()
         let expected = try library.read(id: "style-labels").identity
@@ -215,6 +220,7 @@ struct SkillRunnerTests {
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.skillReads.count == 1 && summary.skillReads.first?.identity.id == "style-labels")
         #expect(summary.skillReads.first?.identity == expected)
+        #expect(summary.skillReads.first?.observedByModel == true, Comment(rawValue: summary.message))
         let transcript = try #require(store.run(run)?.transcript)
         let prompts = transcript.compactMap { entry -> String? in
             guard case .prompt(let prompt) = entry else { return nil }
