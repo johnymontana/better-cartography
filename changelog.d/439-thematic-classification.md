@@ -1,0 +1,1 @@
+Classify imported vector features by category, manual breaks, equal intervals, quantiles or deterministic natural breaks. Review counts and exclusions before applying. Saved breaks stay fixed when data changes. Recalculate explicitly, or detach the classification to edit the generated rules.

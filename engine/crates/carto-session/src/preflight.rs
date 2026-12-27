@@ -66,6 +66,8 @@ pub enum FindingCode {
     Asset,
     #[serde(rename = "ATTR-01")]
     Attribution,
+    #[serde(rename = "LABEL-01")]
+    Label,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -314,14 +316,19 @@ impl PreflightBasis {
 impl Session {
     pub fn preflight_snapshot(&self) -> PreflightSnapshot {
         PreflightSnapshot {
-            // Only a frame-backed effect needs a database. Clone its
+            // Frame-backed effects and placement need the database. Clone its
             // connection under the lock and prepare the read on the worker.
             database: if self.project.pages.iter().any(|page| {
                 let nodes = carto_core::art::group::visible_nodes(&page.items);
                 nodes
                     .iter()
                     .any(|n| matches!(n.kind, ArtKind::Frame { .. }))
-                    && (self.project.layers.iter().any(layer_has_effect)
+                    && (self
+                        .project
+                        .layers
+                        .iter()
+                        .any(carto_core::art::frame_overrides::layer_has_labels)
+                        || self.project.layers.iter().any(layer_has_effect)
                         || nodes
                             .iter()
                             .any(|n| n.appearance.effects().iter().any(|e| e.enabled())))
@@ -460,9 +467,7 @@ impl Session {
                 &mut seen_assets,
                 &mut report,
             )?;
-            if pdf_effects {
-                self.inspect_effect_regions(database, page, request, &mut report)?;
-            }
+            self.inspect_frame_regions(database, page, request, &mut report, pdf_effects)?;
         }
         Ok(report)
     }
@@ -496,22 +501,30 @@ fn artwork_has_effect(node: &ArtNode) -> bool {
 }
 
 impl Session {
-    fn inspect_effect_regions(
+    fn inspect_frame_regions(
         &self,
         database: Option<&carto_data::Database>,
         page: &Page,
         request: &PreflightRequest,
         report: &mut PreflightReport,
+        pdf_effects: bool,
     ) -> Result<(), SessionError> {
-        if !(page
-            .items
+        let framed = carto_core::art::group::visible_nodes(&page.items)
             .iter()
-            .any(|node| node.visible && artwork_has_effect(node))
-            || (self.project.layers.iter().any(layer_has_effect)
-                && carto_core::art::group::visible_nodes(&page.items)
-                    .iter()
-                    .any(|node| matches!(node.kind, ArtKind::Frame { .. }))))
-        {
+            .any(|node| matches!(node.kind, ArtKind::Frame { .. }));
+        let labels = framed
+            && self
+                .project
+                .layers
+                .iter()
+                .any(carto_core::art::frame_overrides::layer_has_labels);
+        let effects = pdf_effects
+            && (page
+                .items
+                .iter()
+                .any(|node| node.visible && artwork_has_effect(node))
+                || (framed && self.project.layers.iter().any(layer_has_effect)));
+        if !effects && !labels {
             return Ok(());
         }
         let mut scene = self.export_scene_options();
@@ -526,6 +539,22 @@ impl Session {
             &scene,
         )
         .map_err(|e| SessionError::Other(e.to_string()))?;
+        if labels {
+            if database.is_some() {
+                inspect_map_labels(&dl.root, page.id, None, report);
+            } else {
+                report.push(
+                    FindingCode::Label,
+                    FindingSeverity::Note,
+                    FindingTarget::Page { page_id: page.id },
+                    json!({"reason":"map_data_unavailable"}),
+                    None,
+                );
+            }
+        }
+        if !effects {
+            return Ok(());
+        }
         let dpi = request
             .effect_dpi
             .unwrap_or(carto_render::pdf::DEFAULT_EFFECT_DPI);
@@ -545,6 +574,40 @@ impl Session {
             ),
         }
         Ok(())
+    }
+}
+
+/// Inspect exactly the map roots in the offline page scene. In particular
+/// this uses the frame overrides, clipping box and rotation, never canvas positions.
+fn inspect_map_labels(
+    group: &carto_core::display_list::Group,
+    page_id: PageId,
+    frame: Option<ArtId>,
+    report: &mut PreflightReport,
+) {
+    use carto_core::display_list::{Item, LabelState};
+    let frame = group
+        .id
+        .as_deref()
+        .and_then(|id| id.strip_prefix("frame-"))
+        .and_then(|id| id.parse::<ArtId>().ok())
+        .or(frame);
+    if let Some(d) = &group.label_diagnostics
+        && d.unplaced + d.clipped > 0
+    {
+        let target = frame.map_or(FindingTarget::Page { page_id }, |art_id| {
+            FindingTarget::Artwork { page_id, art_id }
+        });
+        let examples:Vec<_>=d.decisions.iter()
+            .filter(|r|matches!(r.state, LabelState::Unplaced|LabelState::Clipped))
+            .take(8).map(|r|json!({"id":r.id,"reason":r.reason,"other_label":r.other_label,"obstacle":r.obstacle})).collect();
+        report.push(FindingCode::Label,FindingSeverity::Warning,target,
+            json!({"reason":"placement","unplaced":d.unplaced,"clipped":d.clipped,"examples":examples}),None);
+    }
+    for item in &group.items {
+        if let Item::Group(child) = item {
+            inspect_map_labels(child, page_id, frame, report);
+        }
     }
 }
 
@@ -578,7 +641,13 @@ impl PreflightSnapshot {
     ) -> Result<PreflightReport, SessionError> {
         // The detached session shares the domain readers without holding a live lock.
         let mut reader = Session::new("Preflight snapshot");
-        let database = if pdf_effects {
+        let database = if pdf_effects
+            || self
+                .project
+                .layers
+                .iter()
+                .any(carto_core::art::frame_overrides::layer_has_labels)
+        {
             self.database
                 .map_err(SessionError::Other)?
                 .map(carto_data::DatabaseReadCapture::prepare)

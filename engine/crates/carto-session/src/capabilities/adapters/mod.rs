@@ -118,6 +118,7 @@ mod page_furniture;
 mod page_furniture_tests;
 mod page_preflight;
 mod print_delivery;
+mod raster_prepare;
 // Graticules and projected grids of a map frame (#872).
 mod measurement;
 mod page_frame_grid;
@@ -139,6 +140,7 @@ mod shared_tests;
 mod stac;
 mod style;
 mod terrain;
+mod thematic;
 mod tile;
 mod view;
 mod visibility;
@@ -162,6 +164,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     label::HANDLERS,
     data::HANDLERS,
     derived::HANDLERS,
+    raster_prepare::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,
     visibility::HANDLERS,
@@ -209,4 +212,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     page_frame_grid::HANDLERS,
     page_legend::HANDLERS,
     measurement::HANDLERS,
+    thematic::HANDLERS,
 ];

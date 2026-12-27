@@ -441,6 +441,13 @@ Each `carto column` command saves the package.
   levels) and `line` for lines; `places` (dot and `NAME` label by `POP_MAX`) and `point` for
   points. `land`, `line` and `point` are the defaults of their geometry.
 
+The [thematic assistant](../docs/thematic-classification.md) uses the same library.
+Tidewater, Ice and Rust, and Trail Signs are original sequential, diverging and
+categorical ramps. The `watershed-area` and `population-circles` presets include
+a thematic recipe for explicit field binding. The `trail-guide`, `road-guide`
+and `boundary-guide` line styles also appear in the regular preset menu.
+All five are opt-in and have no import match words.
+
 An imported layer gets `library::default_style_for(name, geometry_type, columns)`: among the
 presets for its geometry (polygon, line or point by the type's name; anything else polygon)
 the first, in the order above, whose match word is a whole word of the layer's display and
@@ -460,6 +467,9 @@ carto style apply map.bcarto <layer> water         # one undo step; saves the pa
 
 ## Labels
 
+[Label placement and publication review](../docs/label-placement.md) covers the
+native inspector, first-nonblank names, map-frame preflight and `carto label inspect`.
+
 A `label` symbol layer gives each feature a text. Its `text`, `size` (points),
 `color`, `priority` and its halo's `color` and `width` are constants or SQL like any
 other property (the text is read as text, so `NAME`, `upper(NAME)` or `NAME || ' ' ||
@@ -469,7 +479,9 @@ with a warning):
 
 | Property | Default | Meaning |
 |----------|---------|---------|
-| `text` | required | The label's text |
+| `text` | required | The label's text. A manual text override takes precedence even when the expression is blank. |
+| `shield` | none | `road`, `trail` or `callout` with 4 pt padding, one fitted straight label per feature |
+| `suppress_duplicates` | `false` | One automatic request per exact name and class. Hand edits have precedence. |
 | `size`, `color` | `10`, `#000000` | Font size in points, fill colour |
 | `font` | system font | `{"family": "Helvetica", "weight": 600, "italic": false}` |
 | `halo` | none | `{"color": "#ffffff", "width": 1.5}`: outline colour and width in points (width `1` when left out, none when `0`) |

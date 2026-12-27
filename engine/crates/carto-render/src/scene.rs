@@ -630,7 +630,7 @@ fn build_admitted_scene(
     }
     let mut placed = None;
     if options.labels
-        && let Some(group) = labels.finish_export(&root, vp, turn, &mut warnings)?
+        && let Some(group) = labels.finish_export(&mut root, vp, turn, &mut warnings)?
     {
         placed = if layers_use_knockouts(&project.layers) {
             admission.charge(group.items.len() as u64 * 2048, "knockout label groups")?;
@@ -714,7 +714,7 @@ pub(crate) fn assemble(
     }
     // The label pass: every layer's labels placed together, above them all.
     let placed = if label_pass {
-        labels.finish(&root, vp, turn, &mut warnings)
+        labels.finish(&mut root, vp, turn, &mut warnings)
     } else {
         None
     };
@@ -1239,8 +1239,12 @@ fn build_fragment_turned(
     let mut skipped = HashSet::new();
     let (mut repaired, mut unclippable) = (HashSet::new(), HashSet::new());
     let mut rules = Vec::new();
-    let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
-    for rule in style.rules.iter().filter(in_range) {
+    for (rule_index, rule) in style
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| rule.applies_at(params.scale_denominator))
+    {
         db.validate_export_symbol_count(rule.symbol.layers.len())?;
         let (rows, slots) = query_rule(
             db,
@@ -1296,6 +1300,7 @@ fn build_fragment_turned(
             converted.collect()
         };
         rules.push(RuleFeatures {
+            rule_index,
             rule,
             slots,
             features,
@@ -1326,6 +1331,7 @@ fn build_fragment_turned(
     let anchors = override_anchors(label_overrides, &source_crs, &target_crs, vp);
     let mut asset_problems: Vec<String> = Vec::new();
     for RuleFeatures {
+        rule_index,
         rule,
         slots,
         features,
@@ -1362,7 +1368,7 @@ fn build_fragment_turned(
                 asset_problems.push(problem);
             }
         }
-        let mut label = labels.template(label_layer, &rule.symbol, slots);
+        let mut label = labels.template(label_layer, *rule_index, &rule.symbol, slots);
         let uses_knockout = rule
             .symbol
             .layers
@@ -1532,6 +1538,7 @@ struct ReadFeature {
 
 /// What one rule of a layer draws, in drawing order.
 struct RuleFeatures<'a> {
+    rule_index: usize,
     rule: &'a Rule,
     slots: Vec<Slot>,
     features: Vec<ReadFeature>,
@@ -5041,6 +5048,7 @@ mod tests {
         let mut rules: Vec<RuleFeatures> = features
             .into_iter()
             .map(|features| RuleFeatures {
+                rule_index: 0,
                 rule: &rule,
                 slots: Vec::new(),
                 features,
