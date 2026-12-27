@@ -67,6 +67,14 @@ struct DerivedVectorRecipeTests {
         let added = step(manager) { model.apply() }
         try #require(added)
         let result = try #require(document.state.selectedLayerID)
+        // Reports cover the whole review including previous and output data.
+        // The saved layer retains the fingerprint of the source alone.
+        func savedSource() throws -> DerivedVectorStatus {
+            let rows = try CatalogJSON.decode([DerivedVectorStatus].self, from: engine.derivedResults())
+            return try #require(rows.first { $0.layer == result })
+        }
+        let original = try savedSource()
+        #expect(!original.stale && !original.snapshot.isEmpty)
         #expect(result != source && engine.revision() == initial + 1)
         #expect(!model.apply())
         #expect(manager.undoActionName == "Extract Vector")
@@ -91,20 +99,26 @@ struct DerivedVectorRecipeTests {
         await loaded.value
         let prior = try #require(model.selected)
         #expect(prior.stale && prior.request.replace == result && prior.request.source == source)
-        #expect(prior.snapshot == first.snapshot)
+        #expect(prior.snapshot == original.snapshot)
         let replacement = try await review(model)
+        #expect(replacement.snapshot != first.snapshot)
         #expect(replacement.changed == 2 && replacement.added == 0 && replacement.removed == 0)
         #expect(try count(engine, result, "name = 'Changed'") == 0)
         model.discard()
         #expect(!model.apply())
         #expect(try count(engine, result, "name = 'Changed'") == 0)
         let reviewed = try await review(model)
+        #expect(reviewed.snapshot == replacement.snapshot)
         let replaced = step(manager) { model.apply() }
         try #require(replaced)
         #expect(manager.undoActionName == "Replace Extract")
         #expect(document.state.selectedLayerID == result)
         #expect(try count(engine, result, "name = 'Changed'") == 2)
+        let updated = try savedSource()
+        #expect(!updated.stale && updated.snapshot != original.snapshot)
         manager.undo()
+        let restored = try savedSource()
+        #expect(restored.stale && restored.snapshot == original.snapshot)
         #expect(try count(engine, result, "name = 'Changed'") == 0)
         manager.redo()
 
@@ -120,7 +134,7 @@ struct DerivedVectorRecipeTests {
         let refresh = try #require(saved.refresh(selecting: result))
         await refresh.value
         let status = try #require(saved.selected)
-        #expect(!status.stale && status.snapshot == reviewed.snapshot && status.request.keys == ["A", "B"])
+        #expect(!status.stale && status.snapshot == updated.snapshot && status.request.keys == ["A", "B"])
         #expect(try count(reopened.engine, result, "name = 'Changed'") == 2)
     }
 
