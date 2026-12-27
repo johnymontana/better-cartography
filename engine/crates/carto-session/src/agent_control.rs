@@ -960,6 +960,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "asset.file.import",
     "data.database.import",
     "data.file.import",
+    "data.local.import",
     "data.join.apply",
     "data.vector.import",
     "document.package.save",
@@ -1001,6 +1002,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "style.preset.apply",
     "style.raster.set",
     "style.simple.set",
+    // #439: reviewed layer target, constraints and SetStyle commit admission.
+    "style.thematic.apply",
+    "style.thematic.remove_binding",
     // #720: bounded comparison/render publication and exact-run job cancellation.
     "terrain.compare.toggle",
     "terrain.render.cancel",

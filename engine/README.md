@@ -460,6 +460,9 @@ carto style apply map.bcarto <layer> water         # one undo step; saves the pa
 
 ## Labels
 
+[Label placement and publication review](../docs/label-placement.md) covers the
+native inspector, first-nonblank names, map-frame preflight and `carto label inspect`.
+
 A `label` symbol layer gives each feature a text. Its `text`, `size` (points),
 `color`, `priority` and its halo's `color` and `width` are constants or SQL like any
 other property (the text is read as text, so `NAME`, `upper(NAME)` or `NAME || ' ' ||
@@ -469,7 +472,9 @@ with a warning):
 
 | Property | Default | Meaning |
 |----------|---------|---------|
-| `text` | required | The label's text |
+| `text` | required | The label's text. A manual text override takes precedence even when the expression is blank. |
+| `shield` | none | `road`, `trail` or `callout` with 4 pt padding, one fitted straight label per feature |
+| `suppress_duplicates` | `false` | One automatic request per exact name and class. Hand edits have precedence. |
 | `size`, `color` | `10`, `#000000` | Font size in points, fill colour |
 | `font` | system font | `{"family": "Helvetica", "weight": 600, "italic": false}` |
 | `halo` | none | `{"color": "#ffffff", "width": 1.5}`: outline colour and width in points (width `1` when left out, none when `0`) |

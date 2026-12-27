@@ -35,8 +35,11 @@ pub(crate) const STOP_LINK_SCHEMA_VERSION: u32 = 19;
 pub(crate) const SHAPE_SCHEMA_VERSION: u32 = 20;
 pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
 pub(crate) const DERIVED_SCHEMA_VERSION: u32 = 22;
-pub const SCHEMA_VERSION: u32 = DERIVED_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–22";
+pub(crate) const THEMATIC_SCHEMA_VERSION: u32 = 23;
+pub(crate) const LABEL_STYLE_SCHEMA_VERSION: u32 = 24;
+pub(crate) const LOCAL_SCHEMA_VERSION: u32 = 25;
+pub const SCHEMA_VERSION: u32 = LOCAL_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–25";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -46,8 +49,11 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(LIBRARY_SCHEMA_VERSION)
         || version == u64::from(STOP_LINK_SCHEMA_VERSION)
         || version == u64::from(DERIVED_SCHEMA_VERSION)
+        || version == u64::from(LABEL_STYLE_SCHEMA_VERSION)
+        || version == u64::from(LOCAL_SCHEMA_VERSION)
         || version == u64::from(INDICATOR_SCHEMA_VERSION)
         || version == u64::from(SHAPE_SCHEMA_VERSION)
+        || version == u64::from(THEMATIC_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -360,13 +366,56 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":DERIVED_SCHEMA_VERSION}}}));
+    let thematic = json!({"$anchor":"thematicLayer","anyOf":[
+        field("thematic", json!({"type":"object"})),
+        contains("children",json!({"$ref":"#thematicLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", thematic));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":THEMATIC_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":THEMATIC_SCHEMA_VERSION}}}));
+    let label = json!({"allOf":[field("type",json!({"const":"label"})),{"anyOf":[
+        field("shield",json!({"type":"string"})),
+        field("suppress_duplicates",json!({"const":true}))
+    ]}]});
+    let labelled = json!({"$anchor":"labelledLayer","anyOf":[
+        field("style",contains("rules",field("symbol",contains("layers",label)))),
+        contains("children",json!({"$ref":"#labelledLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", labelled));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":LABEL_STYLE_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":LABEL_STYLE_SCHEMA_VERSION}}}));
+    let local = json!({"$anchor":"localFileLayer","anyOf":[
+        field("provenance",field("kind",json!({"const":"local_file_v1"}))),
+        contains("children",json!({"$ref":"#localFileLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", local));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":LOCAL_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":LOCAL_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 22))]
+    #[schemars(range(min = 6, max = 25))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -697,6 +746,21 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.layers.iter().any(Layer::has_local_file) {
+            return LOCAL_SCHEMA_VERSION;
+        }
+        if self.layers.iter().any(Layer::uses_label_styles) {
+            return LABEL_STYLE_SCHEMA_VERSION;
+        }
+        fn thematic(layer: &Layer) -> bool {
+            layer.thematic.is_some()
+                || layer
+                    .children()
+                    .is_some_and(|children| children.iter().any(thematic))
+        }
+        if self.layers.iter().any(thematic) {
+            return THEMATIC_SCHEMA_VERSION;
+        }
         if self
             .layers
             .iter()
@@ -1068,6 +1132,9 @@ pub struct Layer {
     /// see [`FeatureOverrides`]. Vector layers only. Omitted when empty.
     #[serde(default, skip_serializing_if = "FeatureOverrides::is_empty")]
     pub feature_overrides: FeatureOverrides,
+    /// Saved break points and the generating rule for a classified vector table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thematic: Option<Box<crate::thematic::Binding>>,
     /// Composited on the layer’s drawn features and imagery. Placed map labels draw above these effects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<crate::art::Effect>,
@@ -1098,6 +1165,7 @@ impl Layer {
             source: None,
             derived_result: None,
             feature_overrides: FeatureOverrides::default(),
+            thematic: None,
             effects: Vec::new(),
             kind,
         }
@@ -1148,8 +1216,31 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
+    fn has_local_file(&self) -> bool {
+        matches!(self.source, Some(crate::LayerSource::LocalFileV1 { .. }))
+            || self
+                .children()
+                .is_some_and(|c| c.iter().any(Self::has_local_file))
+    }
+
+    fn uses_label_styles(&self) -> bool {
+        match &self.kind {
+            LayerKind::Group {children} => children.iter().any(Self::uses_label_styles),
+            LayerKind::Vector {style,..} => style.rules.iter().flat_map(|rule| &rule.symbol.layers).any(|layer|
+                matches!(layer, crate::SymbolLayer::Label(label) if label.shield.is_some() || label.suppress_duplicates)
+            ),
+            _ => false,
+        }
+    }
+
     /// Highest-feature reader needed to preserve this subtree on attach or detach.
     fn required_reader(&self) -> u32 {
+        if self.has_local_file() {
+            return LOCAL_SCHEMA_VERSION;
+        }
+        if self.uses_label_styles() {
+            return LABEL_STYLE_SCHEMA_VERSION;
+        }
         if self.derived_result.is_some() {
             return DERIVED_SCHEMA_VERSION;
         }
@@ -1174,6 +1265,46 @@ impl Layer {
     }
 
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        if let Some(crate::LayerSource::LocalFileV1 {
+            file,
+            driver,
+            sublayer,
+            sha256,
+            selection,
+        }) = &self.source
+            && (!matches!(
+                self.kind,
+                LayerKind::Vector {
+                    source: VectorSource::Table { .. },
+                    ..
+                } | LayerKind::Raster {
+                    source: RasterSource::File { .. },
+                    ..
+                }
+            ) || file.is_empty()
+                || file.contains(['/', '\\'])
+                || driver.is_empty()
+                || sublayer.is_empty()
+                || sha256.len() != 64
+                || !sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                || !selection.is_object())
+        {
+            return Err("Invalid local intake provenance".into());
+        }
+        if let Some(binding) = &self.thematic {
+            let LayerKind::Vector {
+                source: VectorSource::Table { .. },
+                style,
+                ..
+            } = &self.kind
+            else {
+                return Err("Thematic bindings require a vector table.".into());
+            };
+            binding.validate()?;
+            if style.rules.len() != binding.classes.len() + 2 {
+                return Err("The saved rules do not match the thematic class count.".into());
+            }
+        }
         if let Some(derived) = &self.derived_result {
             derived.validate_for(self)?;
         } else if let LayerKind::Vector {

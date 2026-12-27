@@ -569,7 +569,8 @@
         "IMG-02",
         "CLR-01",
         "ASSET-01",
-        "ATTR-01"
+        "ATTR-01",
+        "LABEL-01"
       ]
     },
     "FindingSeverity": {

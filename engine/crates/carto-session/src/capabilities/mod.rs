@@ -77,6 +77,7 @@ pub(crate) mod conformance;
 mod context;
 mod data;
 mod derived;
+mod intake;
 mod document;
 mod elevation;
 mod eval;
@@ -112,6 +113,7 @@ mod service;
 mod stac;
 mod style;
 mod terrain;
+mod thematic;
 mod tile;
 mod view;
 mod visibility;
@@ -580,6 +582,7 @@ pub fn manifest() -> &'static [Capability] {
             context::ROWS,
             data::ROWS,
             derived::ROWS,
+            intake::ROWS,
             document::ROWS,
             eval::ROWS,
             export::ROWS,
@@ -631,6 +634,7 @@ pub fn manifest() -> &'static [Capability] {
             art_mask::ROWS,
             page_legend::ROWS,
             measurement::ROWS,
+            thematic::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,
@@ -1043,9 +1047,10 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 19] {
+pub fn files() -> [(&'static str, String); 20] {
     [
         ("capabilities.json", to_file_contents()),
+        ("intake.schema.json", carto_data::local::schema_file_contents()),
         (
             "derived.schema.json",
             crate::derived::schema_file_contents(),

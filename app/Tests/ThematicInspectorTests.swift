@@ -1,0 +1,114 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Foundation
+import Testing
+
+@MainActor @Suite(.serialized)
+struct ThematicInspectorTests {
+    private func fixture() throws -> MapDocument {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let features = [-4, 2, 2, 80].map { value in
+            #"{"type":"Feature","properties":{"people":\#(value)},"geometry":{"type":"Point","coordinates":[1,2]}}"#
+        }
+        try #"{"type":"FeatureCollection","features":[\#(features.joined(separator: ","))]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument()
+        document.importFile(at: source)
+        document.state.selectedLayerIDs = [try #require(document.state.layers.first?.id)]
+        return document
+    }
+
+    @Test func previewIsReadOnlyAndFixedClassesCanBeDetachedAndUndone() async throws {
+        let document = try fixture()
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "3"
+        let initial = try document.engine.projectJson()
+        await model.preview()?.value
+        let report = try #require(model.report)
+        #expect(report.summary.counts == [3, 1])
+        #expect(report.summary.negative == 1)
+        #expect(try document.engine.projectJson() == initial)
+        model.draft.recipe.reverse = true
+        #expect(model.report == nil)
+        #expect(!model.commit())
+        await model.preview()?.value
+        #expect(model.commit())
+        #expect(model.saved?.counts == [3, 1])
+        #expect(model.draft.recipe.reverse)
+        #expect(model.commit(detach: true))
+        #expect(model.saved == nil)
+        document.undoManager?.undo()
+        model.reload()
+        #expect(model.saved?.counts == [3, 1])
+        document.undoManager?.redo()
+        model.reload()
+        #expect(model.saved == nil)
+    }
+
+    @Test func stopAndStaleReviewNeverInstallGeneratedRules() async throws {
+        let document = try fixture()
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        let pending = model.preview()
+        model.cancel()
+        await pending?.value
+        #expect(model.report == nil)
+        await model.preview()?.value
+        #expect(model.report != nil)
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        let revision = document.engine.revision()
+        #expect(!model.commit())
+        #expect(model.message != nil)
+        #expect(document.engine.revision() == revision)
+    }
+
+    @Test func magnitudeShowsReviewedAndEffectiveDimensions() async throws {
+        let document = try fixture()
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "4"
+        model.draft.magnitude.enabled = true
+        model.draft.magnitude.samples = "2, 4"
+        await model.preview()?.value
+        let sizes = try #require(model.report?.sizes)
+        #expect(sizes.entries[1].diameterPt == 12)
+        #expect(!sizes.warnings.isEmpty)
+        #expect(model.commit())
+        #expect(model.savedSizes?.entries[1].diameterPt == 12)
+        let revision = document.engine.revision()
+        model.probe = "0, 1, 4, null, -1, 80"
+        model.inspectSizes()
+        try #require(model.measured.count == 6)
+        #expect(model.measured[1].diameterPt == 6)
+        #expect(model.measured[2].diameterPt == 12)
+        #expect(model.measured[3].status == "omitted")
+        #expect(model.measured[4].status == "omitted")
+        #expect(model.measured[5].status == "capped")
+        #expect(document.engine.revision() == revision)
+        model.draft.magnitude.samples = "4, 8"
+        await model.preview()?.value
+        #expect(model.report == nil)
+        #expect(model.message != nil)
+        #expect(document.engine.revision() == revision)
+        model.reload()
+        model.draft.magnitude.mapping = "graduated"
+        model.draft.magnitude.measure = "diameter"
+        model.draft.magnitude.lengths = "5, 9"
+        await model.preview()?.value
+        #expect(model.report?.sizes?.entries[1].diameterPt == 9)
+        #expect(model.commit())
+        document.undoManager?.undo()
+        model.reload()
+        #expect(model.savedSizes?.entries[1].diameterPt == 12)
+    }
+}

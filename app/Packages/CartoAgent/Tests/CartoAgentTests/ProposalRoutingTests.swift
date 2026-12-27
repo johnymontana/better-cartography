@@ -137,6 +137,20 @@ struct ProposalRoutingTests {
             #expect(bridge.turn.requiresProposal, "\(goal): only actual textual catalog citations clarify intent")
         }
     }
+    @Test func placementQuestionsExposePreviewAndExplanationsWithinExistingLimits() throws {
+        for goal in ["Explain the unplaced labels", "Improve the clipped labels"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.generationTools(phase: .styleLabels, request: .init(text: goal)).map(\.name)
+            #expect(names.contains("label_preview_render") && names.contains("label_placed_list"))
+            #expect(names.contains("label_override_list"))
+            #expect(names.count <= PhaseRouter.maximumTools)
+            if bridge.turn.requiresProposal {
+                #expect(names.contains("agent_proposal_begin"))
+                #expect(!names.contains("label_override_set"))
+            }
+        }
+    }
+
     @Test func overlapToolsStayBoundedAndStagedAcrossSwitchAndWrapperAttempts() throws {
         let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
         _ = directory

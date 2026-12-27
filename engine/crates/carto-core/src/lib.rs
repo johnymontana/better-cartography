@@ -28,6 +28,7 @@ pub mod raster_style;
 pub mod schema;
 pub mod style;
 pub mod terrain;
+pub mod thematic;
 pub mod visibility;
 
 pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageId, Paint, Stroke};
@@ -42,7 +43,7 @@ pub use project::{
 pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{
     Arrows, Color, Expr, FillSymbol, GradientShape, GradientSpec, HatchSymbol, LabelFont,
-    LabelHalo, LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape,
-    MarkerSymbol, PatternSymbol, Placement, Rule, SimpleLabel, SimpleStyle, StopSpec, StrokeSymbol,
-    StyleError, SvgMarkerSymbol, Symbol, SymbolLayer, VectorStyle,
+    LabelHalo, LabelObstacle, LabelShield, LabelSymbol, LineCap, LineJoin, MarkerPlacement,
+    MarkerShape, MarkerSymbol, PatternSymbol, Placement, Rule, SimpleLabel, SimpleStyle, StopSpec,
+    StrokeSymbol, StyleError, SvgMarkerSymbol, Symbol, SymbolLayer, VectorStyle,
 };
