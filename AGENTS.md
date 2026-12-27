@@ -162,7 +162,9 @@ repository. Cache and artifact storage remain limited.
   deployment targets, local-only inference and formatting, and decides whether the app is
   affected. After Guard passes, `Engine (Rust)` and, for app-affecting changes, `App (Xcode)`
   run in parallel on separate `xcode-27` runners. Cold builds have 90 minutes for Engine
-  and 120 minutes for App. Manual runs always include App.
+  and 120 minutes for App. Manual runs always include App. Only the App job disables
+  Rust LTO and uses 16 codegen units for its three release builds. Engine benchmarks
+  and distribution builds retain the workspace release profile.
   `.github/actions/native-dependencies` pins the Homebrew bottle for the audited PROJ 9.8.1
   grid implementation (ADR 0009). Check both `pkg-config --modversion proj` and
   `gdalinfo --build` when updating that pin.
