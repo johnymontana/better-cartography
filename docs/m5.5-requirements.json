@@ -153,14 +153,19 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
           "engine/crates/carto-session/src/joins.rs",
-          "engine/crates/carto-data/src/join.rs"
+          "engine/crates/carto-data/src/join.rs",
+          "engine/crates/carto-data/src/local/sheet.rs",
+          "engine/crates/carto-session/src/joins/sheet.rs",
+          "app/Sources/Document/SheetIntake.swift",
+          "testdata/intake/counts.xlsx",
+          "docs/local-intake.md"
         ],
-        "outstanding": "Workbook dates, leading zeros, uncached formulas and protected files; preview and refresh using saved join keys."
+        "outstanding": "Repeat on customer workbooks in an independent packaged build, including protected files, non-default encodings and external producers."
       }
     },
     {

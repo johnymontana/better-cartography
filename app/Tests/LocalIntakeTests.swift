@@ -5,6 +5,49 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct LocalIntakeTests {
+    @Test func reviewASelectedRangeAndRefreshOnlyAfterApproval() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let layer = file.deletingPathExtension().appendingPathExtension("geojson")
+        defer { try? FileManager.default.removeItem(at: layer) }
+        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"001"},"geometry":{"type":"Point","coordinates":[1,1]}}]}"#.utf8).write(to: layer)
+        try Data("header\nid;label\n001;Alpha\n002;Bravo\n".utf8).write(to: file)
+        let doc = MapDocument()
+        defer { doc.close() }
+        let id = try doc.engine.importVector(path: layer.path, name: "Sites").id
+        doc.state.selectedLayerIDs = [id]
+        let undo = try #require(doc.undoManager)
+        undo.groupsByEvent = false
+        let model = LocalIntakeModel(document: doc, path: file)
+        model.table.header = "2"
+        model.table.delimiter = ";"
+        model.table.range = "A2:B4"
+        await model.inspect().value
+        let sheet = try #require(model.report?.sheet)
+        #expect(sheet.columns.first?.samples == ["001", "002"])
+        model.drafts[0].accepted = true
+        model.join.key = "code"
+        model.join.otherKey = "id"
+        await model.reviewJoin(refresh: false)?.value
+        let review = try #require(model.joinResult?.review)
+        #expect(review.diagnostics.matched == 1)
+        #expect(review.diagnostics.unmatchedSheet == 1)
+        #expect(review.targets == ["sheet_label"])
+        #expect(!undo.canUndo)
+        undo.beginUndoGrouping()
+        model.applyJoin()
+        undo.endUndoGrouping()
+        #expect(model.message == nil)
+        #expect(undo.undoActionName == "Join Spreadsheet")
+        undo.undo()
+        undo.redo()
+        try Data("header\nid;label\n001;Alfa\n003;Charlie\n".utf8).write(to: file)
+        await model.reviewJoin(refresh: true)?.value
+        let refreshed = try #require(model.joinResult?.review)
+        #expect(refreshed.diagnostics.addedKeys == 1)
+        #expect(refreshed.diagnostics.removedKeys == 1)
+    }
+
     @Test func chooseCoordinatesAndCancelBeforePublication() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
         defer { try? FileManager.default.removeItem(at: file) }

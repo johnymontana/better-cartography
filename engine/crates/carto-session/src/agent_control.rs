@@ -962,6 +962,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.file.import",
     "data.local.import",
     "data.join.apply",
+    "data.sheet.apply",
     "data.vector.import",
     "document.package.save",
     "export.job.cancel",

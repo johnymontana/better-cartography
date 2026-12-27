@@ -1,6 +1,7 @@
 //! Version 1 of the file intake matrix (#433). The digest binds the entire
 //! reviewed input, including sidecars. Never accept a caller's schema or SQL.
 mod parquet;
+pub mod sheet;
 mod snapshot;
 mod vector;
 
@@ -28,6 +29,8 @@ fn check(stop: &AtomicBool) -> Result<()> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<sheet::SheetFacts>,
     pub version: u32,
     pub digest: String,
     pub bytes: u64,
@@ -90,6 +93,8 @@ pub struct LocalSelection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<sheet::TableRead>,
     pub index: u32,
     pub fields: Vec<FieldChoice>,
     pub missing_crs: Option<String>,
@@ -109,6 +114,7 @@ pub struct FieldChoice {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct IntakeSchemas {
+    join: crate::join::sheet::SheetReview,
     report: LocalReport,
     selection: LocalSelection,
 }
@@ -124,6 +130,7 @@ pub fn schema_file_contents() -> String {
 
 #[derive(Debug)]
 enum Source {
+    Table(sheet::Cells),
     Vector(PathBuf, usize),
     Raster(Box<RasterInfo>),
     Parquet(PathBuf, Option<String>),
@@ -137,13 +144,31 @@ pub struct LocalFile {
 
 impl LocalFile {
     pub fn inspect(path: &Path, stop: &AtomicBool) -> Result<Self> {
+        Self::inspect_with(path, None, stop)
+    }
+
+    pub fn inspect_with(
+        path: &Path,
+        options: Option<&sheet::TableRead>,
+        stop: &AtomicBool,
+    ) -> Result<Self> {
         let snapshot = Snapshot::capture(path, stop)?;
+        let mut facts = None;
+        if options.is_some() && !matches!(extension(path).as_str(), "csv" | "tsv" | "xlsx") {
+            return Err(invalid("Sheet choices require CSV, TSV or XLSX"));
+        }
         let mut layers = vec![];
         let mut sources = vec![];
         for name in &snapshot.files {
             check(stop)?;
             let file = snapshot.root.path().join(name);
             let entries = match extension(&file).as_str() {
+                "xlsx" | "csv" | "tsv" => {
+                    let (layer, cells, report) =
+                        sheet::inspect(&file, options.cloned().unwrap_or_default(), stop)?;
+                    facts = Some(report);
+                    vec![(layer, Source::Table(cells))]
+                }
                 "tif" | "tiff" => vec![vector::raster(&file)?],
                 "parquet" | "geoparquet" => parquet::inspect(&file)?,
                 _ => vector::inspect(&file, stop)?,
@@ -166,9 +191,20 @@ impl LocalFile {
         if layers.is_empty() {
             return Err(invalid("No supported layers in the dataset"));
         }
+        let digest = if let Some(f) = &facts {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(b"carto/table-read/v1");
+            hash.update(&snapshot.digest);
+            hash.update(serde_json::to_vec(&f.options).map_err(|e| invalid(e.to_string()))?);
+            format!("{:x}", hash.finalize())
+        } else {
+            snapshot.digest.clone()
+        };
         let report = LocalReport {
+            sheet: facts,
             version: 1,
-            digest: snapshot.digest.clone(),
+            digest,
             bytes: snapshot.bytes,
             layers,
         };
@@ -194,6 +230,15 @@ impl LocalFile {
                 return Err(invalid("Repeated layer index"));
             }
             let layer = self.layer(choice)?;
+            if let Some(opts) = &choice.sheet
+                && self
+                    .report
+                    .sheet
+                    .as_ref()
+                    .is_none_or(|f| f.options != *opts)
+            {
+                return Err(invalid("Sheet options changed. Inspect the source again"));
+            }
             if let Some(reason) = &layer.blocked {
                 return Err(invalid(reason));
             }
@@ -248,6 +293,7 @@ impl LocalFile {
         let layer = self.layer(choice)?;
         check(stop)?;
         match &self.sources[choice.index as usize] {
+            Source::Table(cells) => cells.load(db, table, layer, choice, stop)?,
             Source::Vector(path, index) => {
                 vector::load(db, table, path, *index, layer, choice, stop)?
             }

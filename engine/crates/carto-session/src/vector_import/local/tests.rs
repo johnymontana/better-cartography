@@ -15,6 +15,7 @@ fn all(report: LocalReport) -> LocalSelection {
             .layers
             .into_iter()
             .map(|l| LocalChoice {
+                sheet: None,
                 index: l.index,
                 fields: l
                     .fields

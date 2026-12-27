@@ -203,7 +203,9 @@ impl Snapshot {
                 }
                 b.file(path)?;
             }
-            "json" | "geojson" | "csv" | "tsv" | "parquet" | "geoparquet" => b.file(path)?,
+            "json" | "geojson" | "csv" | "tsv" | "xlsx" | "parquet" | "geoparquet" => {
+                b.file(path)?
+            }
             _ => return Err(invalid("No qualified local adapter for this format")),
         }
         let mut files = Vec::new();

@@ -25,4 +25,6 @@ COPY (
 ) TO 'sites.parquet' (FORMAT PARQUET);
 ```
 
-Check expected data and diagnostics with [the version 1 intake matrix](../../docs/local-intake.md).
+The synthetic CC0 workbook counts.xlsx was made with openpyxl. Sheet Counts contains three padded identifiers, a null key, Unicode, dates, 19-digit text identifiers and two sets of formulas. The cached doubling results were inserted directly into the worksheet XML. The tripling cells have no cached results. The other sheets exercise non-default headers, duplicate keys, a changed key set and conflicting headings. No recalculation is required.
+
+Check expected data and diagnostics with [the version 2 intake matrix](../../docs/local-intake.md).

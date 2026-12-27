@@ -4,6 +4,7 @@ import CartoEngine
 import SwiftUI
 
 struct LocalInspection: Decodable {
+    let sheet: TablePreview?
     let version: Int
     let digest: String
     let bytes: UInt64
@@ -25,7 +26,7 @@ struct LocalInspection: Decodable {
     }
 }
 
-struct LocalSelectionDraft {
+struct LocalSelectionDraft: Equatable {
     var include: Bool
     var policies: [String]
     var crs = ""
@@ -43,19 +44,20 @@ struct LocalSelectionDraft {
     }
 
     struct Choice: Encodable {
+        let sheet: TableOptions?
         let index: Int
         let fields: [Field]
         let missingCrs, x, y: String?
         let acceptWarnings: Bool
     }
 
-    func choice(for layer: LocalInspection.Layer) -> Choice? {
+    func choice(for layer: LocalInspection.Layer, sheet: TableOptions? = nil) -> Choice? {
         guard include else { return nil }
         let fields = zip(layer.fields, policies).compactMap { field, type in
             type.isEmpty ? nil : Field(name: field.name, policy: type)
         }
         let definition = crs.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Choice(index: layer.index, fields: fields,
+        return Choice(sheet: sheet, index: layer.index, fields: fields,
                       missingCrs: definition.isEmpty ? nil : definition,
                       x: x.isEmpty ? nil : x, y: y.isEmpty ? nil : y, acceptWarnings: accepted)
     }
@@ -71,41 +73,62 @@ final class LocalIntakeModel {
     var message: String?
     private(set) var report: LocalInspection?
     var drafts: [LocalSelectionDraft] = []
+    var table = TableReaderForm()
+    var inspectedForm = TableReaderForm()
+    var worksheets: [String] = []
+    var join = JoinDraft()
+    var joinResult: SheetJoinResult?
+    let destination: String?
+    var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
+    var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
     init(document: MapDocument, path: URL) {
         self.document = document
         self.path = path
+        destination = document.state.selectedLayerID
         owner = document.engine.documentLifecycleControl()
     }
 
     @discardableResult
     func inspect() -> Task<Void, Never> {
         message = nil
+        joinResult = nil
         report = nil
         drafts = []
         let job = document.engine.localInspector(path: path.path)
+        let form = table
+        let workbook = isWorkbook
+        let tableSource = isTable
         return request.start(cancelPreparation: { job.cancel() }, prepare: {
-            try job.inspect()
+            if tableSource {
+                let options = try form.options(workbook: workbook)
+                return try job.inspectSheet(options: CatalogJSON.encodeText(options))
+            }
+            return try job.inspect()
         }, apply: { [self] text in
             let read = try CatalogJSON.decode(LocalInspection.self, from: text)
+            if let preview = read.sheet {
+                worksheets = preview.worksheets
+                table.worksheet = preview.options.worksheet ?? ""
+                inspectedForm = table
+            }
             drafts = read.layers.map(LocalSelectionDraft.init(layer:))
             report = read
         }, failure: { [self] error in message = tableErrorMessage(error) })
     }
 
+    func choices(_ report: LocalInspection) -> IntakeSelection {
+        let layers = zip(report.layers, drafts).compactMap { $1.choice(for: $0, sheet: report.sheet?.options) }
+        return IntakeSelection(version: report.version, digest: report.digest, layers: layers)
+    }
+
     func selection(_ report: LocalInspection) throws -> String {
-        struct Selection: Encodable {
-            let version: Int
-            let digest: String
-            let layers: [LocalSelectionDraft.Choice]
-        }
-        let layers = zip(report.layers, drafts).compactMap { $1.choice(for: $0) }
-        return try CatalogJSON.encodeText(Selection(version: report.version, digest: report.digest, layers: layers))
+        try CatalogJSON.encodeText(choices(report))
     }
 
     @discardableResult
     func add() -> Task<Void, Never>? {
-        guard let report, !request.isLoading else { return nil }
+        guard let report, !request.isLoading, table == inspectedForm else { return nil }
         do {
             message = nil
             let job = try document.engine.localImport(path: path.path, selectionJson: selection(report))
@@ -207,18 +230,28 @@ private struct LocalIntakeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import Local Data").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(model.path.lastPathComponent).font(.headline)
+            if model.isTable {
+                TableReadControls(model: model).disabled(model.request.isLoading || model.joinResult != nil)
+            }
             if let report = model.report {
                 Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
                 ScrollView {
                     LazyVStack(alignment: .leading) {
+                        if let preview = report.sheet {
+                            TableSamples(preview: preview)
+                        }
                         ForEach(report.layers.indices, id: \.self) { i in
                             Divider()
                             IntakeLayerView(layer: report.layers[i], draft: $model.drafts[i])
                         }
-                    }.disabled(model.request.isLoading).padding(.horizontal, 4)
+                    }.disabled(model.request.isLoading || model.table != model.inspectedForm || model.joinResult != nil)
+                        .padding(.horizontal, 4)
                 }
             } else {
                 Spacer()
+            }
+            if model.isTable, model.destination != nil {
+                JoinControls(model: model).disabled(model.request.isLoading)
             }
             if let message = model.message {
                 Text(message).textSelection(.enabled).foregroundStyle(.red)
@@ -226,7 +259,7 @@ private struct LocalIntakeView: View {
             HStack {
                 if model.request.isLoading {
                     ProgressView(model.report == nil ? "Inspecting…" : "Preparing layers…").controlSize(.small)
-                } else {
+                } else if model.joinResult == nil {
                     Button("Inspect Again") { model.inspect() }
                 }
                 Spacer()
@@ -234,10 +267,15 @@ private struct LocalIntakeView: View {
                     model.request.cancel()
                     model.host?.dismiss(nil)
                 }.keyboardShortcut(.cancelAction)
-                Button("Import") { model.add() }.keyboardShortcut(.defaultAction)
-                    .disabled(model.request.isLoading || !model.drafts.contains(where: \.include))
+                if let result = model.joinResult {
+                    Button("Apply Join") { model.applyJoin() }
+                        .disabled(!result.review.diagnostics.allowed || model.request.isLoading)
+                } else {
+                    Button("Import") { model.add() }.keyboardShortcut(.defaultAction)
+                        .disabled(model.request.isLoading || model.table != model.inspectedForm || !model.drafts.contains(where: \.include))
+                }
             }
-        }.padding(20).frame(width: 620, height: 590)
+        }.padding(20).frame(width: 640, height: model.isTable ? 650 : 590)
             .onAppear { model.inspect() }
             .onDisappear { model.request.cancel() }
     }
@@ -248,7 +286,7 @@ extension MapDocument {
         guard let presenter = windowForSheet?.contentViewController else { return }
         let panel = NSOpenPanel()
         panel.title = "Inspect and Import Local Data"
-        panel.message = "Choose a GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, Parquet or GeoTIFF."
+        panel.message = "Choose a GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, Parquet or GeoTIFF."
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let file = panel.url else { return }
         let model = LocalIntakeModel(document: self, path: file)
