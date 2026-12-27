@@ -1,0 +1,28 @@
+{
+  "id": "road-guide",
+  "name": "Road guide",
+  "description": "Light road cores with dark continuous casings.",
+  "geometry": "line",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#44586c",
+              "width": 2.8
+            },
+            {
+              "type": "stroke",
+              "color": "#fff6d8",
+              "width": 1.6
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

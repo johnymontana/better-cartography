@@ -485,6 +485,21 @@ impl Session {
             Some(saved) => SourceSnapshot::from_stored(saved).map(Some),
             None => parse_snapshot(layer),
         };
+        if let Some(carto_core::derived::DerivedRecipe::ProcessV1 {
+            other_catalog_snapshot: Some(saved),
+            ..
+        }) = layer.derived_result.as_ref().map(|d| &d.recipe)
+        {
+            match SourceSnapshot::from_stored(saved) {
+                Ok(snapshot) => self.collect_snapshot(layer, &snapshot, out),
+                Err(error) => out.about_layer(
+                    layer,
+                    None,
+                    AttributionCode::UnreadableSource,
+                    format!("Secondary source credit is unreadable ({error})"),
+                ),
+            }
+        }
         match credit {
             Ok(None) => {}
             Ok(Some(snapshot)) => self.collect_snapshot(layer, &snapshot, out),

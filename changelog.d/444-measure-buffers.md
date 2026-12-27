@@ -1,0 +1,1 @@
+Measure length and area, find the nearest feature or build planar buffers in Prepare Vector Layer. Review a local projection suggestion, choose metres or feet and inspect ties, approximation error and collapsed polygons before adding a layer.

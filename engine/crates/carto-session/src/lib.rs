@@ -57,6 +57,7 @@ pub mod map_export;
 pub mod measurement;
 mod pmtiles;
 pub mod policy;
+pub mod raster_prepare;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
