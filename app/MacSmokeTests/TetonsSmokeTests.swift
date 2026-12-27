@@ -181,8 +181,12 @@ struct Journey {
     /// Require current Final pixels and placed labels in the same settled draw.
     func rendered(_ document: MapDocument, _ name: String, terrainIDs: Set<String>) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
+        // AppKit restores the last map window in this test process. Use the same
+        // canvas for each terrain pass and default physical SVG as the standalone test.
+        window.setContentSize(NSSize(width: 800, height: 500))
         window.makeKeyAndOrderFront(nil)
         let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
         let canvas = try XCTUnwrap(find(content) { (_: MapCanvasView) in true })
         let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
         let vectors = Set(document.state.layers.filter { $0.kind == "vector" }.map(\.id))
