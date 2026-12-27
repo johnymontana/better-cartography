@@ -166,6 +166,8 @@ impl CoverageCapture {
         *project
             .layer_mut(id)
             .ok_or_else(|| invalid("Choose an existing source."))? = layer.clone();
+        // A detached preview bypasses the history rescan for tree changes.
+        project.refresh_schema_version();
         project.validate_terrain_storage().map_err(invalid)?;
         let preview = CoveragePreview {
             ground_metres: request.settings.ground_metres(),
