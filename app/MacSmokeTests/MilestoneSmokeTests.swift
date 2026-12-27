@@ -20,6 +20,12 @@ final class MilestoneSmokeTests: XCTestCase {
         try await host.processing()
     }
 
+    @MainActor func testExchangeAndScale() async throws {
+        let host = try MilestoneHost()
+        defer { host.document.close() }
+        try await host.exchangeAndScale()
+    }
+
     @MainActor func testCartography() async throws {
         let host = try MilestoneHost()
         defer { host.document.close() }
@@ -27,7 +33,7 @@ final class MilestoneSmokeTests: XCTestCase {
     }
 }
 
-// The local intake and GPX views are file-private. Read their public
+// The local intake and export views are file-private. Read their public
 // @Bindable model references from the presented root view. The test fails
 // explicitly if the app changes its sheet or model ownership.
 @MainActor private protocol MilestoneSheet {
@@ -136,7 +142,7 @@ final class MilestoneHost {
         try journey.log("\(name) captured after native review at revision \(document.engine.revision()).")
     }
 
-    private func inspect(_ file: URL) async throws -> LocalIntakeModel {
+    func inspect(_ file: URL) async throws -> LocalIntakeModel {
         document.inspectLocalFile(file)
         let model = try await boundModel(LocalIntakeModel.self)
         try await journey.wait("Inspect \(file.lastPathComponent)", timeout: .seconds(30)) {
@@ -146,7 +152,7 @@ final class MilestoneHost {
         return model
     }
 
-    private func publish(_ intake: LocalIntakeModel) async throws {
+    func publish(_ intake: LocalIntakeModel) async throws {
         undo.beginUndoGrouping()
         let pending = intake.add()
         await pending?.value
@@ -196,7 +202,11 @@ final class MilestoneHost {
         XCTAssertEqual(review.diagnostics.unmatchedSheet, 1)
         XCTAssertEqual(review.diagnostics.unmatchedLayer, 1)
         try await capture("434-join")
-        edit { join.applyJoin() }
+        undo.beginUndoGrouping()
+        let applying = join.applyJoin()
+        await applying?.value
+        undo.endUndoGrouping()
+        XCTAssertNotNil(applying)
         XCTAssertNil(join.message)
         try await closeSheet(alreadyClosing: true)
         XCTAssertTrue(try document.engine.describeLayer(layerId: layer).columns.contains { $0.name == "sheet_label" })

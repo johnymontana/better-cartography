@@ -32,6 +32,8 @@ if [[ ${status:-0} -ne 0 ]]; then
   echo "xcodebuild failed ($status)." | tee -a "$evidence/smoke.log"
   exit "$status"
 fi
+# Check the native exports independently of the app's DuckDB/GDAL stack.
+python3 ../testdata/intake/check_delivery.py "$root" | tee -a "$evidence/smoke.log"
 python3 - "$evidence" <<'PY'
 import json
 from pathlib import Path
@@ -59,17 +61,19 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 7
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly seven passed Mac smoke tests, with no failures or skips")
 core = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
         "export", "extract", "extract-rerun"]
 milestone = [
     "433-local-data", "434-workbook", "434-join", "435-tracks", "435-export",
-    "437-filegdb", "439-breaks", "440-magnitude", "441-preset", "442-geometry",
+    "436-kmz", "436-refresh", "437-filegdb", "438-geometry", "438-revision",
+    "439-breaks", "440-magnitude", "441-preset", "442-geometry",
     "442-repair", "443-vector", "444-measurement", "444-buffer", "445-location",
-    "446-local-copy", "447-shared-edge", "449-shields", "449-shields-metal",
-    "450-raster", "451-samples",
+    "446-local-copy", "447-shared-edge", "448-overview", "448-protected",
+    "449-shields", "449-shields-metal",
+    "450-raster", "451-samples", "452-geopackage", "452-geojson", "452-csv", "453-profile",
 ]
 captures = {}
 for name in core + milestone:
