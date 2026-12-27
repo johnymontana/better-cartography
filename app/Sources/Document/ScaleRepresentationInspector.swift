@@ -3,7 +3,7 @@ import AppKit
 import CartoEngine
 import SwiftUI
 
-struct ScaleRepresentationSettings: Codable, Sendable {
+struct ScaleRepresentationSettings: Codable, Equatable, Sendable {
     var name = "Overview"
     var keyColumn = ""
     var minScale = 5_000.0
@@ -61,7 +61,7 @@ final class ScaleRepresentationModel {
     private(set) var fields: [String] = []
     private(set) var info: ScaleRepresentationInspection?
     private(set) var review: ScaleRepresentationPreview?
-    var settings = ScaleRepresentationSettings() { didSet { discard() } }
+    var settings = ScaleRepresentationSettings() { didSet { if oldValue != settings { discard() } } }
     var message: String?
     var layerName: String { document.state.layers.first { $0.id == layerID }?.name ?? "Select a polygon layer" }
 

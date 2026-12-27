@@ -36,6 +36,7 @@ struct GeographicEditInspectorTests {
         #expect(!discarded)
         #expect(document.engine.revision() == revision)
         await model.preview()?.value
+        model.draft.key = "code"
         #expect(model.review != nil)
         let forked = group { model.apply() }
         try #require(forked)
@@ -49,7 +50,7 @@ struct GeographicEditInspectorTests {
         let location = try #require(path.points.first)
         let start = CGPoint(x: location[0], y: location[1])
         let beforeDrag = document.engine.revision()
-        model.draft.drag = (start, CGPoint(x: start.x + 10, y: start.y))
+        model.draft.drag = .init(start: start, end: CGPoint(x: start.x + 10, y: start.y))
         await model.preview()?.value
         #expect(model.adjustment?.affected == [first.id])
         #expect(document.engine.revision() == beforeDrag)
