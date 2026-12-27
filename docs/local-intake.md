@@ -148,7 +148,7 @@ Use at most 128 regular components, 512 MiB expanded and 128 MiB compressed. The
 
 ## Parquet tables and GeoParquet
 
-Use **File → Inspect and Import Local Data…** for a single local Parquet file. The DuckDB 1.5.6 Parquet and spatial extensions read the footer and decode the selected WKB column. GDAL/PROJ must recognize the supplied CRS. The packaged check for #72 must repeat these cases offline with those extensions and the bundled CRS database. No Overture credentials are needed.
+Use **File → Import Data…** or **File → Inspect and Import Local Data…** for a single local Parquet file. The DuckDB 1.5.6 Parquet and spatial extensions read the footer and decode the selected WKB column. GDAL/PROJ must recognize the supplied CRS. The packaged check for #72 must repeat these cases offline with those extensions and the bundled CRS database. No Overture credentials are needed.
 
 - Without a geo entry, choose coordinates or import an attribute table. For GeoParquet 1.0.0 or 1.1.0 select the geometry column explicitly when more than one is declared. Each becomes a separate layer. We accept up to eight planar WKB columns. Review the primary column, declared type and extent, units and CRS. Supply a CRS for an absent or null definition. Unknown versions, missing encodings, spherical edges and dynamic coordinate epochs are refused.
 - The maximum file size and total uncompressed column chunks are each 512 MiB. The limit of 5,000,000 rows applies before filtering. The estimate excludes staging, indexes and project storage. The geo entry may be at most 1 MiB. Select one physical file. Directory datasets and globs are unsupported. No siblings or Hive partitions are combined.

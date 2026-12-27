@@ -5,6 +5,13 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct LocalIntakeTests {
+    @Test func bothParquetExtensionsRequireReview() {
+        for ext in ["parquet", "GeoParquet", "gpx", "KML", "kmz"] {
+            #expect(MapDocument.requiresImportReview(URL(filePath: "/tmp/input." + ext)))
+        }
+        #expect(!MapDocument.requiresImportReview(URL(filePath: "/tmp/input.geojson")))
+    }
+
     @Test func chooseGeometryAndReviewStableKeyChanges() async throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../testdata/intake").standardized
