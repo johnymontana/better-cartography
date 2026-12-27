@@ -32,14 +32,14 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#433",
         tests: TESTS,
         bindings: Bindings {
-            session: &["Session.inspect_local", "LocalStop.inspect"],
+            session: &["Session.inspect_local"],
             ffi: &[
                 "Engine.local_inspector",
                 "LocalIntakeJob.inspect",
                 "LocalIntakeJob.cancel",
             ],
             cli: &["capability invoke"],
-            native: &["LocalIntakeModel.inspect"],
+            native: &["MapDocument.inspectLocalData", "LocalIntakeModel.inspect"],
         },
     },
     Capability {
@@ -74,7 +74,6 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.import_local_job",
                 "Session.capture_local",
                 "Session.publish_local",
-                "LocalCapture.prepare",
             ],
             ffi: &[
                 "Engine.local_import",
