@@ -286,8 +286,9 @@ extension MapDocument {
         guard let presenter = windowForSheet?.contentViewController else { return }
         let panel = NSOpenPanel()
         panel.title = "Inspect and Import Local Data"
-        panel.message = "Choose a GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, Parquet or GeoTIFF."
-        panel.canChooseDirectories = false
+        panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, Parquet or GeoTIFF."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
         guard panel.runModal() == .OK, let file = panel.url else { return }
         let model = LocalIntakeModel(document: self, path: file)
         let sheet = NSHostingController(rootView: LocalIntakeView(model: model))

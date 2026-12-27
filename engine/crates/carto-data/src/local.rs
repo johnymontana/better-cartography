@@ -1,5 +1,6 @@
 //! Version 1 of the file intake matrix (#433). The digest binds the entire
 //! reviewed input, including sidecars. Never accept a caller's schema or SQL.
+mod filegdb;
 mod parquet;
 pub mod sheet;
 mod snapshot;

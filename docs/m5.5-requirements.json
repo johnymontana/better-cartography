@@ -241,13 +241,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/vector.rs"
+          "engine/crates/carto-data/src/local/filegdb.rs",
+          "engine/crates/carto-data/src/local/snapshot/gdb.rs",
+          "testdata/intake/survey.gdb.zip",
+          "deps/preview/native-smoke.c",
+          "docs/local-intake.md"
         ],
-        "outstanding": "Multi-class real geodatabase, independent reader, production driver matrix; report unsupported variants."
+        "outstanding": "Verify the packaged OpenFileGDB build against a customer geodatabase and a separate GIS reader. No relationship, topology or curve editing support."
       }
     },
     {

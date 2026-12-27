@@ -10,6 +10,7 @@ use std::{
 };
 
 use super::{DataError, Result, check, invalid};
+mod gdb;
 
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FILES: usize = 128;
@@ -186,27 +187,36 @@ impl Snapshot {
             stop,
         };
         let ext = extension(path);
-        match ext.as_str() {
-            "zip" => b.archive(path)?,
-            "shp" => b.adjacent(path, SHAPE)?,
-            "tif" | "tiff" => b.adjacent(path, TIFF)?,
-            "gpkg" => {
-                for suffix in ["-wal", "-journal"] {
-                    if PathBuf::from(format!("{}{suffix}", path.display()))
-                        .try_exists()
-                        .map_err(io)?
-                    {
-                        return Err(invalid(
-                            "Close the GeoPackage writer and checkpoint pending changes before import",
-                        ));
+        let geodatabase = ext == "gdb"
+            || (ext == "zip"
+                && path
+                    .file_stem()
+                    .is_some_and(|stem| extension(Path::new(stem)) == "gdb"));
+        if geodatabase {
+            b.geodatabase(path, ext == "zip")?;
+        } else {
+            match ext.as_str() {
+                "zip" => b.archive(path)?,
+                "shp" => b.adjacent(path, SHAPE)?,
+                "tif" | "tiff" => b.adjacent(path, TIFF)?,
+                "gpkg" => {
+                    for suffix in ["-wal", "-journal"] {
+                        if PathBuf::from(format!("{}{suffix}", path.display()))
+                            .try_exists()
+                            .map_err(io)?
+                        {
+                            return Err(invalid(
+                                "Close the GeoPackage writer and checkpoint pending changes before import",
+                            ));
+                        }
                     }
+                    b.file(path)?;
                 }
-                b.file(path)?;
+                "json" | "geojson" | "csv" | "tsv" | "xlsx" | "parquet" | "geoparquet" => {
+                    b.file(path)?
+                }
+                _ => return Err(invalid("No qualified local adapter for this format")),
             }
-            "json" | "geojson" | "csv" | "tsv" | "xlsx" | "parquet" | "geoparquet" => {
-                b.file(path)?
-            }
-            _ => return Err(invalid("No qualified local adapter for this format")),
         }
         let mut files = Vec::new();
         let mut hash = Sha256::new();
@@ -217,7 +227,9 @@ impl Snapshot {
             hash.update(digest);
             let file = Path::new(name);
             let kind = extension(file);
-            if ext == "zip" || ext == "shp" {
+            if geodatabase {
+                continue;
+            } else if ext == "zip" || ext == "shp" {
                 for required in ["shp", "shx", "dbf"] {
                     let peer = file
                         .with_extension(required)
@@ -236,6 +248,9 @@ impl Snapshot {
             } else if kind == ext {
                 files.push(name.clone());
             }
+        }
+        if geodatabase {
+            files.push("snapshot.gdb".into())
         }
         if files.is_empty() {
             return Err(invalid("Dataset contains no readable layers"));
