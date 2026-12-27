@@ -1,0 +1,203 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Testing
+
+@MainActor @Suite(.serialized)
+struct DerivedVectorRecipeTests {
+    private func step<T>(_ manager: UndoManager, _ action: () -> T) -> T {
+        manager.beginUndoGrouping()
+        defer { manager.endUndoGrouping() }
+        return action()
+    }
+
+    private func fixture(_ document: MapDocument, manager: UndoManager) async throws -> DerivedVectorRecipeModel {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"""
+        {"type":"FeatureCollection","features":[
+         {"type":"Feature","properties":{"code":"B","name":"South"},"geometry":{"type":"Point","coordinates":[1,1]}},
+         {"type":"Feature","properties":{"code":"C","name":"West"},"geometry":{"type":"Point","coordinates":[0,2]}},
+         {"type":"Feature","properties":{"code":"A","name":"North"},"geometry":{"type":"Point","coordinates":[1,3]}}
+        ]}
+        """#.utf8).write(to: file)
+        manager.groupsByEvent = false
+        let imported = step(manager) {
+            document.performEngineEdit("Import", changesSchema: true, onError: { Issue.record($0) }) { engine in
+                _ = try engine.importVector(path: file.path, name: "Trailheads")
+                return true
+            }
+        }
+        try #require(imported)
+        let source = try #require(document.state.layers.first?.id)
+        let model = DerivedVectorRecipeModel(document: document)
+        let ready = try #require(model.refresh(selecting: source))
+        await ready.value
+        try #require(model.sourceID == source, "\(model.listingError ?? "No vector source")")
+        model.keyColumn = "code"
+        model.name = "Trailhead extract"
+        model.useKeys = true
+        model.keys = "A\nB"
+        return model
+    }
+
+    private func review(_ model: DerivedVectorRecipeModel) async throws -> DerivedVectorReport {
+        let estimate = try #require(model.estimate(), "\(model.listingError ?? "Cannot estimate")")
+        await estimate.value
+        let plan = try #require(model.plan, "\(model.notice ?? "No estimate")")
+        #expect(plan.sourceRows == 3 && plan.maximumRows >= 2 && plan.maxOutputBytes > 0)
+        let prepared = try #require(model.run())
+        await prepared.value
+        return try #require(model.preview, "\(model.notice ?? "No preview")")
+    }
+
+    @Test func stagedExtractCommitsOnceAndRerunsWithNativeUndo() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        let model = try await fixture(document, manager: manager)
+        let source = model.sourceID
+        let engine = document.engine
+        let initial = engine.revision()
+        let first = try await review(model)
+        #expect(first.rows == 2 && first.request.keys == ["A", "B"])
+        #expect(engine.revision() == initial && engine.listLayers().count == 1)
+        try #require(model.canApply)
+        let added = step(manager) { model.apply() }
+        try #require(added)
+        let result = try #require(document.state.selectedLayerID)
+        // Reports cover the whole review including previous and output data.
+        // The saved layer retains the fingerprint of the source alone.
+        func savedSource() throws -> DerivedVectorStatus {
+            let rows = try CatalogJSON.decode([DerivedVectorStatus].self, from: engine.derivedResults())
+            return try #require(rows.first { $0.layer == result })
+        }
+        let original = try savedSource()
+        #expect(!original.stale && !original.snapshot.isEmpty)
+        #expect(result != source && engine.revision() == initial + 1)
+        #expect(!model.apply())
+        #expect(manager.undoActionName == "Extract Vector")
+        manager.undo()
+        #expect(engine.listLayers().map(\.id) == [source])
+        manager.redo()
+
+        func count(_ engine: Engine, _ id: String, _ condition: String?) throws -> Int64 {
+            try engine.queryTable(layerId: id, query: TableQuery(offset: 0, limit: 10, sort: nil, filter: condition)).total
+        }
+        #expect(try count(engine, source, nil) == 3)
+        #expect(try count(engine, result, nil) == 2)
+        #expect(try count(engine, result, "code = 'C'") == 0)
+        let edited = step(manager) {
+            document.performEngineEdit("Update trailheads", onError: { Issue.record($0) }) { engine in
+                try engine.setColumn(layerId: source, name: "name", expr: "'Changed'")
+                return true
+            }
+        }
+        try #require(edited)
+        let loaded = try #require(model.refresh(selecting: result))
+        await loaded.value
+        let prior = try #require(model.selected)
+        #expect(prior.stale && prior.request.replace == result && prior.request.source == source)
+        #expect(prior.snapshot == original.snapshot)
+        let replacement = try await review(model)
+        #expect(replacement.snapshot != first.snapshot)
+        #expect(replacement.changed == 2 && replacement.added == 0 && replacement.removed == 0)
+        #expect(try count(engine, result, "name = 'Changed'") == 0)
+        model.discard()
+        #expect(!model.apply())
+        #expect(try count(engine, result, "name = 'Changed'") == 0)
+        let reviewed = try await review(model)
+        #expect(reviewed.snapshot == replacement.snapshot)
+        let replaced = step(manager) { model.apply() }
+        try #require(replaced)
+        #expect(manager.undoActionName == "Replace Extract")
+        #expect(document.state.selectedLayerID == result)
+        #expect(try count(engine, result, "name = 'Changed'") == 2)
+        let updated = try savedSource()
+        #expect(!updated.stale && updated.snapshot != original.snapshot)
+        manager.undo()
+        let restored = try savedSource()
+        #expect(restored.stale && restored.snapshot == original.snapshot)
+        #expect(try count(engine, result, "name = 'Changed'") == 0)
+        manager.redo()
+
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).bcarto")
+        defer { try? FileManager.default.removeItem(at: package) }
+        let type = "com.bettercartography.bcarto.project"
+        try document.write(to: package, ofType: type, for: .saveOperation, originalContentsURL: nil)
+        let reopened = MapDocument()
+        defer { reopened.close() }
+        try reopened.read(from: package, ofType: type)
+        reopened.changed()
+        let saved = DerivedVectorRecipeModel(document: reopened)
+        let refresh = try #require(saved.refresh(selecting: result))
+        await refresh.value
+        let status = try #require(saved.selected)
+        #expect(!status.stale && status.snapshot == updated.snapshot && status.request.keys == ["A", "B"])
+        #expect(try count(reopened.engine, result, "name = 'Changed'") == 2)
+    }
+
+    @Test func aLateHistoryRefreshKeepsAnEstimateOnlyAtTheSameRevision() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        let model = try await fixture(document, manager: manager)
+        let estimate = try #require(model.estimate())
+        document.changed()
+        model.documentRefreshed()
+        await estimate.value
+        document.changed()
+        model.documentRefreshed()
+        try #require(model.plan != nil)
+        let run = try #require(model.run())
+        await run.value
+        try #require(model.preview != nil)
+        let changed = step(manager) {
+            document.performEngineEdit("Lock", onError: { Issue.record($0) }) { engine in
+                try engine.setLayerLocked(id: model.sourceID, locked: true)
+            }
+        }
+        try #require(changed)
+        model.documentRefreshed()
+        #expect(model.plan == nil && model.preview == nil && !model.apply())
+        #expect(model.listingError != nil)
+    }
+
+    @Test func cancelAndStaleInputsCannotPublish() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        let model = try await fixture(document, manager: manager)
+        let revision = document.engine.revision()
+        model.keys = ""
+        #expect(!model.canEstimate)
+        model.useKeys = false
+        let estimate = try #require(model.estimate())
+        await estimate.value
+        let staged = try #require(model.run())
+        model.discard()
+        await staged.value
+        #expect(model.preview == nil && !model.apply())
+
+        let all = try await review(model)
+        #expect(all.rows == 3 && all.request.keys == nil)
+        model.name = "New title"
+        model.name = "Trailhead extract"
+        #expect(model.plan == nil && model.preview == nil && !model.apply())
+        #expect(document.engine.revision() == revision && manager.undoActionName == "Import")
+
+        _ = try await review(model)
+        let locked = step(manager) {
+            document.performEngineEdit("Lock", onError: { Issue.record($0) }) { engine in
+                try engine.setLayerLocked(id: model.sourceID, locked: true)
+            }
+        }
+        try #require(locked)
+        #expect(!model.apply())
+        #expect(model.preview == nil && model.listingError != nil)
+        #expect(document.engine.listLayers().count == 1 && manager.undoActionName == "Lock")
+    }
+}

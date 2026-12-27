@@ -13,6 +13,10 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 ## What it checks
 
+- Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
+  cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
+  Edit the source, preview the changed rows and verify replacement and Undo retain the
+  layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.

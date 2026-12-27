@@ -1,0 +1,282 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DerivedSchemas",
+  "type": "object",
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/DerivedRequest"
+    },
+    "estimate": {
+      "$ref": "#/$defs/DerivedEstimate"
+    },
+    "report": {
+      "$ref": "#/$defs/DerivedReport"
+    },
+    "result": {
+      "$ref": "#/$defs/DerivedResult"
+    },
+    "status": {
+      "$ref": "#/$defs/DerivedStatus"
+    }
+  },
+  "required": [
+    "request",
+    "estimate",
+    "report",
+    "result",
+    "status"
+  ],
+  "$defs": {
+    "DerivedRequest": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Null selects every row. Otherwise supply unique text or decimal integer keys.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "replace": {
+          "description": "Reruns must use the saved recipe of this result, including its selection.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "key_column",
+        "name"
+      ]
+    },
+    "DerivedEstimate": {
+      "type": "object",
+      "properties": {
+        "source_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "maximum_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_output_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "crs": {
+          "type": "string"
+        },
+        "columns": {
+          "description": "Potential stable keys. Uniqueness and completeness are checked at preview.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_rows",
+        "maximum_rows",
+        "max_output_bytes",
+        "crs",
+        "columns"
+      ]
+    },
+    "DerivedReport": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/DerivedRequest"
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "operation_id": {
+          "description": "Digest of the reviewed receipt, used to recognize a completed operation.",
+          "type": "string"
+        },
+        "snapshot": {
+          "description": "Input and output content, previous generation and document state.",
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "source_rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "estimated_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "changed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "schema_changed": {
+          "type": "boolean"
+        },
+        "affected_labels": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "affected_overrides": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conflicts": {
+          "description": "Nonempty conflicts always block publication, including with approval.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "document_id",
+        "revision",
+        "operation_id",
+        "snapshot",
+        "crs",
+        "source_rows",
+        "rows",
+        "estimated_bytes",
+        "added",
+        "removed",
+        "changed",
+        "schema_changed",
+        "affected_labels",
+        "affected_overrides",
+        "warnings",
+        "conflicts"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "DerivedResult": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "report": {
+          "$ref": "#/$defs/DerivedReport"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "report"
+      ]
+    },
+    "DerivedStatus": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "request": {
+          "description": "Includes the current layer name and result id for a rerun.",
+          "$ref": "#/$defs/DerivedRequest"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "request",
+        "stale",
+        "rows",
+        "warnings",
+        "snapshot",
+        "crs",
+        "version"
+      ]
+    }
+  }
+}

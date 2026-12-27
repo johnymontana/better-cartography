@@ -10,6 +10,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
     case classes = "Generate Class Polygons"
     case importDEM = "Import Elevation"
     case settings = "Edit Relief Settings"
+    case extract = "Extract Vector"
 
     var id: Self { self }
 
@@ -20,6 +21,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
         case .classes: ["terrain.classes.run"]
         case .importDEM: ["terrain.layer.import"]
         case .settings: ["terrain.pipeline.set"]
+        case .extract: ["data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
         }
     }
 
@@ -30,6 +32,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
         case .classes: "square.3.layers.3d"
         case .importDEM: "square.and.arrow.down"
         case .settings: "slider.horizontal.3"
+        case .extract: "line.3.horizontal.decrease.circle"
         }
     }
 }
@@ -38,6 +41,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
 final class TerrainWorkspaceController {
     let document: MapDocument
     let surface: TerrainSurfaceRecipeModel
+    let derived: DerivedVectorRecipeModel
     private(set) var recipe = TerrainWorkspaceRecipe.surface
     private(set) var sourceID: String?
     private(set) var issue: String?
@@ -58,6 +62,7 @@ final class TerrainWorkspaceController {
     init(document: MapDocument) {
         self.document = document
         surface = TerrainSurfaceRecipeModel(document: document)
+        derived = DerivedVectorRecipeModel(document: document)
     }
 
     /// Resolve bounded recipe names against the actual local tool manifest.
@@ -67,7 +72,7 @@ final class TerrainWorkspaceController {
         guard let proposed = TerrainWorkspaceRecipe.allCases.first(where: {
             $0.rawValue.caseInsensitiveCompare(title) == .orderedSame
         }) else {
-            goalFeedback = "No available terrain recipe matches “\(title)”. Choose a recipe from the list."
+            goalFeedback = "No available recipe matches “\(title)”. Choose a recipe from the list."
             return
         }
         if manifest == nil { manifest = try? CapabilityManifest(json: document.engine.capabilitiesJson()) }
@@ -100,6 +105,7 @@ final class TerrainWorkspaceController {
         let initial = document.state.selectedLayerID.flatMap { selected in eligible.first { $0.id == selected } }
         let id = requested ?? initial?.id ?? eligible.first?.id
         if active, previous == choice, id == sourceID, choice != .surface { return }
+        if previous == .extract { derived.retire() }
         editor?.shutdown()
         editor = nil
         classRequest.cancel()
@@ -110,6 +116,11 @@ final class TerrainWorkspaceController {
         issue = nil
         if choice == .surface {
             if let requested { surface.reopen(layerID: requested) }
+            return
+        }
+        if choice == .extract {
+            let selected = document.state.layers.first { $0.kind == "vector" && $0.id == document.state.selectedLayerID }
+            derived.refresh(selecting: requested ?? selected?.id)
             return
         }
         guard let id else { return }
@@ -128,6 +139,7 @@ final class TerrainWorkspaceController {
         editor?.shutdown()
         editor = nil
         classRequest.cancel()
+        derived.retire()
     }
 }
 
@@ -166,7 +178,7 @@ private struct TerrainRecipeEditor: View {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
-                    if workspace.recipe != .surface && workspace.recipe != .importDEM {
+                    if [.contours, .classes, .settings].contains(workspace.recipe) {
                         Picker("Elevation input", selection: Binding(get: { workspace.sourceID ?? "" }, set: {
                             workspace.onChoose?(workspace.recipe, $0)
                         })) {
@@ -176,6 +188,7 @@ private struct TerrainRecipeEditor: View {
                     }
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
                     switch workspace.recipe {
+                    case .extract: DerivedVectorRecipeForm(model: workspace.derived)
                     case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
                     case .importDEM: TerrainImportSheet(document: document) { workspace.onClose?() }
                     case .contours:
@@ -216,6 +229,8 @@ private struct TerrainRecipeReview: View {
                     Text("Recipe results").font(.headline)
                     if workspace.recipe == .surface {
                         TerrainSurfaceRecipeResults(model: workspace.surface)
+                    } else if workspace.recipe == .extract {
+                        DerivedVectorRecipeResults(model: workspace.derived) { workspace.onClose?() }
                     } else if workspace.recipe == .settings {
                         Text("Relief settings edit the selected layer. Each accepted edit is undoable.")
                     } else {

@@ -11444,6 +11444,207 @@
       }
     },
     {
+      "id": "data.derived.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Recheck the complete reviewed vector extract, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+      "arguments": [
+        {
+          "name": "report",
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/DerivedReport",
+          "unit": "none",
+          "required": true,
+          "doc": "Complete report from data.derived.preview, including the stable operation ID."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/DerivedResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#432",
+      "tests": [
+        "derived_extract_round_trip_through_the_registry",
+        "extraction_retries_reopens_and_undoes",
+        "cancelled_or_stale_preparation_keeps_the_project"
+      ],
+      "bindings": {
+        "session": [
+          "Session.derived_apply",
+          "Session.derived_apply_with_cancel",
+          "Session.insert_derived"
+        ],
+        "ffi": [
+          "Engine.commit_derived_result_native"
+        ],
+        "cli": [
+          "derived apply"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.apply"
+        ]
+      }
+    },
+    {
+      "id": "data.derived.describe",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Estimate a vector extract before running it. Report source rows, output limits, coordinate system and columns.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/DerivedRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/DerivedEstimate"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "derived_extract_round_trip_through_the_registry",
+        "extraction_retries_reopens_and_undoes",
+        "cancelled_or_stale_preparation_keeps_the_project"
+      ],
+      "bindings": {
+        "session": [
+          "Session.derived_estimate"
+        ],
+        "ffi": [
+          "Engine.estimate_derived_result"
+        ],
+        "cli": [
+          "derived estimate"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.estimate"
+        ]
+      }
+    },
+    {
+      "id": "data.derived.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "List saved vector extracts with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/DerivedStatus"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "derived_extract_round_trip_through_the_registry",
+        "extraction_retries_reopens_and_undoes",
+        "cancelled_or_stale_preparation_keeps_the_project"
+      ],
+      "bindings": {
+        "session": [
+          "Session.derived_list"
+        ],
+        "ffi": [
+          "Engine.derived_results"
+        ],
+        "cli": [
+          "derived list"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.refresh"
+        ]
+      }
+    },
+    {
+      "id": "data.derived.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Preview a keyed extract or rerun without changing the map. Review snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/DerivedRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/DerivedReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#432",
+      "tests": [
+        "derived_extract_round_trip_through_the_registry",
+        "extraction_retries_reopens_and_undoes",
+        "cancelled_or_stale_preparation_keeps_the_project"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_derived",
+          "Session.derived_prepare",
+          "Session.derived_prepare_with_cancel"
+        ],
+        "ffi": [
+          "Engine.prepare_derived_result",
+          "DerivedResultJob.run",
+          "DerivedResultJob.cancel"
+        ],
+        "cli": [
+          "derived preview"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.run",
+          "DerivedVectorRecipeModel.discard"
+        ]
+      }
+    },
+    {
       "id": "data.file.describe",
       "version": 1,
       "domain": "data",
