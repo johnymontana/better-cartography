@@ -16,7 +16,7 @@ fn inspect(bytes: &[u8]) -> Result<LocalFile, carto_data::DataError> {
     LocalFile::inspect(&path, &AtomicBool::default())
 }
 fn fixture() -> LocalFile {
-    inspect(include_bytes!("../../../testdata/intake/walk.gpx")).unwrap()
+    inspect(include_bytes!("../../../../testdata/intake/walk.gpx")).unwrap()
 }
 fn choice(file: &LocalFile, i: usize) -> LocalChoice {
     serde_json::from_value(serde_json::json!({
