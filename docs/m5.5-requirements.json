@@ -54,12 +54,16 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/projection.rs",
-          "engine/crates/carto-data/src/terrain/projection.rs"
+          "engine/crates/carto-core/src/measurement.rs",
+          "engine/crates/carto-data/src/measurement.rs",
+          "engine/crates/carto-session/src/measurement.rs",
+          "engine/crates/carto-session/src/capabilities/adapters/measurement.rs",
+          "app/Sources/Document/MeasurementInspector.swift",
+          "app/Tests/MeasurementInspectorTests.swift"
         ],
         "outstanding": "Cross-interface comparisons against independent geodesics, unsuitable planar extent and missing-grid refusal."
       }

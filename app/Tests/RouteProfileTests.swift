@@ -22,7 +22,7 @@ struct RouteProfileTests {
         let route = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
         defer { try? FileManager.default.removeItem(at: route) }
         try Data(#"""
-        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"walk"},
+        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"caf\u00e9"},
         "geometry":{"type":"LineString","coordinates":[[10.015,50.075],[10.065,50.075]]}}]}
         """#.utf8).write(to: route)
         let vector = group(manager) {
@@ -50,7 +50,7 @@ struct RouteProfileTests {
         model.request.source.missingUnit = "metres"
         await model.preview()
         #expect(model.errorMessage != nil && !model.canApply)
-        model.request.source.key = "walk"
+        model.request.source.key = "caf\u{00e9}"
         model.request.chart.showTotals = true
         await model.preview()
         let sample = try #require(model.review, "\(model.errorMessage ?? "No sample")")
@@ -58,6 +58,11 @@ struct RouteProfileTests {
         #expect(sample.positions.first?.elevationM == 101)
         #expect(sample.report.metrics.lengthM > 3_500 && sample.report.metrics.lengthM < 3_600)
         #expect(document.engine.revision() == revision)
+        model.request.source.key = "cafe\u{0301}"
+        #expect(!model.canApply && model.review == nil)
+        model.request.source.key = "caf\u{00e9}"
+        await model.preview()
+        try #require(model.canApply)
         model.request.chart.title = "High route"
         #expect(!model.canApply)
         await model.preview()
