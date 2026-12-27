@@ -205,13 +205,13 @@ pub(crate) fn open_geotiff_only(path: &Path) -> Result<Dataset, GdalError> {
 
 /// A thread-local GDAL option, restored to its previous thread-local value
 /// when dropped.
-struct ThreadConfig {
+pub(crate) struct ThreadConfig {
     key: &'static str,
     previous: Option<String>,
 }
 
 impl ThreadConfig {
-    fn set(key: &'static str, value: &str) -> Self {
+    pub(crate) fn set(key: &'static str, value: &str) -> Self {
         const UNSET: &str = "__carto_unset__";
         let previous = gdal::config::get_thread_local_config_option(key, UNSET)
             .ok()

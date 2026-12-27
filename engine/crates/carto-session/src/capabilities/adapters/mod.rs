@@ -100,6 +100,7 @@ mod feature_override_tests;
 mod fonts;
 #[cfg(test)]
 mod fonts_tests;
+mod gpx;
 mod host;
 mod jobs;
 mod label;
@@ -119,6 +120,7 @@ mod page_furniture;
 mod page_furniture_tests;
 mod page_preflight;
 mod print_delivery;
+mod raster_prepare;
 // Graticules and projected grids of a map frame (#872).
 mod measurement;
 mod page_frame_grid;
@@ -165,6 +167,8 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     data::HANDLERS,
     delivery::HANDLERS,
     derived::HANDLERS,
+    gpx::HANDLERS,
+    raster_prepare::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,
     visibility::HANDLERS,

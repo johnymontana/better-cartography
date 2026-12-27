@@ -1,7 +1,7 @@
 ---
 id: style-labels
-version: "2"
-tools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.simple.set", "label.simple.set", "layer.style.set_patch", "label.override.set", "agent.proposal.begin", "label.preview.render", "agent.proposal.begin_labels"]
+version: "3"
+tools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.simple.set", "label.simple.set", "layer.style.set_patch", "label.override.set", "agent.proposal.begin", "label.preview.render", "agent.proposal.begin_labels", "data.join_file.describe", "data.join.apply", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.get_preset", "style.thematic.query_binding", "style.thematic.preview", "style.thematic.apply", "style.thematic.query_sizes", "art.frame.add", "page.legend.add", "page.legend.get"]
 ---
 # Styles and labels
 
@@ -56,6 +56,36 @@ To hide, move or reword one feature's label, read `label_override_list` and stag
 label.override.set step {"layer_id":"<id>","feature_id":<id from the list>,
 "override":{...existing fields..., "hidden":true}}. Keep every field the user did
 not ask to change. An override has no size or colour.
+
+## Choropleth or proportional circles
+
+For a requested table join, inspect data.layer.describe and data.join_file.describe.
+Use only an authorized path. For example, data.join.apply takes
+{"layer_id":"<id>","path":"<approved CSV>","key":"gnis_id","other_key":"gnis_id","columns":["numerator","denominator"]}.
+Stop for duplicate keys. Never pick a winner or change a manual label.
+
+Read style.thematic.get and style.thematic.list with {"layer_id":"<id>"}.
+Use the actual joined field names, including any prefix. For a new area
+map pick the watershed-area starter spec. For points use population-circles.
+In style.thematic.query_binding provide layer_id, spec and
+{"field":"numerator","policy":"recalculate"} as request. A saved normalized
+preset needs an explicit denominator field too. To share breaks across an
+atlas, take the thematic property of style.thematic.get_preset and bind
+with policy fixed. Keep the target layer's labels and symbol.
+
+For an explicitly requested rate, use the denominator's quoted SQL from the
+field list as denominator_sql. Confirm the units and meaning with the user.
+Pass layer_id and the resulting spec to style.thematic.preview. Show class
+labels, counts, units, exclusions, size warnings and affected legends.
+If asked only for a suggestion, stop after the preview. On an authorized
+edit, send its exact review and layer_id to style.thematic.apply and wait for
+approval. Never use a generic style step to bypass review. When only proposal
+steps are available, report the preview and leave the map unchanged.
+
+Check circle diameters with style.thematic.query_sizes. Use a map frame
+on the target page or add one with art.frame.add. Send its id as frame in
+page.legend.add with page_id and at_pt. Read page.legend.get with the
+returned art_id to check entries and overflow before reporting success.
 
 ## Ending
 

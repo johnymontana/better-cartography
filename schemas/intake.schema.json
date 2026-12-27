@@ -9,6 +9,12 @@
         "$ref": "#/$defs/KmlBatch"
       }
     },
+    "parquet": {
+      "$ref": "#/$defs/ParquetReview"
+    },
+    "join": {
+      "$ref": "#/$defs/SheetReview"
+    },
     "report": {
       "$ref": "#/$defs/LocalReport"
     },
@@ -18,6 +24,8 @@
   },
   "required": [
     "imports",
+    "parquet",
+    "join",
     "report",
     "selection"
   ],
@@ -212,6 +220,26 @@
     "LocalChoice": {
       "type": "object",
       "properties": {
+        "parquet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParquetRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "index": {
           "type": "integer",
           "format": "uint32",
@@ -253,6 +281,86 @@
         "accept_warnings"
       ]
     },
+    "ParquetRead": {
+      "type": "object",
+      "properties": {
+        "stable_key": {
+          "type": "string"
+        },
+        "filter_field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter_equals": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stable_key"
+      ]
+    },
+    "TableRead": {
+      "type": "object",
+      "properties": {
+        "worksheet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "header_row": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
+        "encoding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Encoding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "delimiter": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Encoding": {
+      "type": "string",
+      "enum": [
+        "utf8",
+        "latin1",
+        "utf16_le",
+        "utf16_be"
+      ]
+    },
     "FieldChoice": {
       "type": "object",
       "properties": {
@@ -278,6 +386,254 @@
         "boolean"
       ]
     },
+    "ParquetReview": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "$ref": "#/$defs/LocalSelection"
+        },
+        "column": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "retained": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "added": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "removed": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selection",
+        "key",
+        "rows",
+        "retained",
+        "added",
+        "removed",
+        "warnings"
+      ]
+    },
+    "LocalSelection": {
+      "type": "object",
+      "properties": {
+        "refresh": {
+          "description": "Reinspect a KML/KMZ snapshot as a new version of this group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KmlRefresh"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalChoice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "layers"
+      ]
+    },
+    "SheetReview": {
+      "type": "object",
+      "properties": {
+        "incarnation": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "mapping": {
+          "$ref": "#/$defs/SheetMapping"
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inferred": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/FieldPolicy"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refresh": {
+          "type": "boolean"
+        },
+        "changed_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/SheetDiagnostics"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "incarnation",
+        "revision",
+        "layer_id",
+        "mapping",
+        "file_name",
+        "targets",
+        "inferred",
+        "warnings",
+        "refresh",
+        "changed_types",
+        "diagnostics"
+      ]
+    },
+    "SheetMapping": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "other_key": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/LocalSelection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "other_key",
+        "prefix",
+        "selection"
+      ]
+    },
+    "SheetDiagnostics": {
+      "type": "object",
+      "properties": {
+        "matched": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unmatched_layer": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unmatched_sheet": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "null_layer": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "null_sheet": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "duplicate_layer": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "duplicate_sheet": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unconvertible": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "added_keys": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "removed_keys": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "edited_rows": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched",
+        "unmatched_layer",
+        "unmatched_sheet",
+        "null_layer",
+        "null_sheet",
+        "duplicate_layer",
+        "duplicate_sheet",
+        "unconvertible",
+        "added_keys",
+        "removed_keys",
+        "edited_rows"
+      ]
+    },
     "LocalReport": {
       "type": "object",
       "properties": {
@@ -290,6 +646,16 @@
           "items": {
             "$ref": "#/$defs/KmlInfo"
           }
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SheetFacts"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "version": {
           "type": "integer",
@@ -317,6 +683,103 @@
         "digest",
         "bytes",
         "layers"
+      ]
+    },
+    "SheetFacts": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/TableRead"
+        },
+        "worksheets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ColumnFacts"
+          }
+        },
+        "first_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "last_row": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "date_system": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "options",
+        "worksheets",
+        "columns",
+        "first_row",
+        "last_row"
+      ]
+    },
+    "ColumnFacts": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "inferred": {
+          "$ref": "#/$defs/FieldPolicy"
+        },
+        "empty": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "cached_formulas": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "uncached_formulas": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "dates": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "errors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "inferred",
+        "empty",
+        "cached_formulas",
+        "uncached_formulas",
+        "dates",
+        "errors",
+        "samples"
       ]
     },
     "LocalLayer": {
@@ -417,42 +880,6 @@
       "required": [
         "name",
         "source_type"
-      ]
-    },
-    "LocalSelection": {
-      "type": "object",
-      "properties": {
-        "refresh": {
-          "description": "Reinspect a KML/KMZ snapshot as a new version of this group.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/KmlRefresh"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "version": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "digest": {
-          "type": "string"
-        },
-        "layers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LocalChoice"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "version",
-        "digest",
-        "layers"
       ]
     }
   }

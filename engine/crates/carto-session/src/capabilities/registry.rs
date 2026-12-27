@@ -368,6 +368,8 @@ fn schema_file(file: &str) -> Option<Value> {
         "project.schema.json" => schema::project(),
         "measurement.schema.json" => schema::measurement(),
         "thematic.schema.json" => schema::thematic(),
+        "editable.schema.json" => schema::editable(),
+        "coverage.schema.json" => schema::coverage(),
         "style.schema.json" => schema::style(),
         "preset.schema.json" => schema::preset(),
         "terrain.schema.json" => schema::terrain(),
@@ -409,6 +411,12 @@ fn schema_file(file: &str) -> Option<Value> {
         }
         "delivery.schema.json" => {
             return serde_json::from_str(&carto_data::delivery::schema_file_contents()).ok();
+        }
+        "gpx.schema.json" => {
+            return serde_json::from_str(&carto_data::local::gpx::schema_file_contents()).ok();
+        }
+        "raster-preparation.schema.json" => {
+            return serde_json::from_str(&crate::raster_prepare::schema_file_contents()).ok();
         }
         "intake.schema.json" => {
             return serde_json::from_str(&carto_data::local::schema_file_contents()).ok();

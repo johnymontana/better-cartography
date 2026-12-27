@@ -1196,7 +1196,19 @@ fn build_fragment_turned(
     // The geometry simplified for the scale (#11), unless the style asks for
     // it as stored. If the simplified copy cannot be made the layer draws
     // its own geometry, with a warning.
-    let generalized = if style.generalize && tile_filter.is_none() {
+    // Named coverage representations replace per-feature simplification
+    // entirely for this layer. Outside a named range or on a stale source,
+    // preserve the complete original coverage, including protected keys.
+    let generalized = if !layer.coverage.is_empty() {
+        layer.coverage.iter().find(|v|style.generalize && v.settings.matches(scale_denominator)).and_then(|v|{
+            if db.coverage_current(table,geometry_column,&source_crs,v).unwrap_or(false){
+                Some(v.table.clone())
+            }else{
+                warnings.push(format!("Layer “{}” uses original geometry. Review scale representation “{}” after source changes.",layer.name,v.settings.name));
+                None
+            }
+        })
+    } else if style.generalize && tile_filter.is_none() {
         db.generalized_for_scale(table, geometry_column, &source_crs, scale_denominator)
             .unwrap_or_else(|e| {
                 warnings.push(format!(

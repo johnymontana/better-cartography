@@ -33,7 +33,32 @@ fn detach(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         "Detached classification, keeping its rules",
     ))
 }
+fn catalog(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.thematic_catalog(&a.layer_id("layer_id")?)?)?,
+        "Discover fields and thematic starters",
+    ))
+}
+fn preset(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.thematic_preset(&a.layer_id("layer_id")?)?)?,
+        "Reusable thematic preset",
+    ))
+}
+fn rebind(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.thematic_rebind(
+            &a.layer_id("layer_id")?,
+            a.get("spec")?,
+            a.get("request")?,
+        )?)?,
+        "Rebound thematic specification",
+    ))
+}
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("style.thematic.list", catalog),
+    ("style.thematic.get_preset", preset),
+    ("style.thematic.query_binding", rebind),
     ("style.thematic.get", get),
     ("style.thematic.query_sizes", sizes),
     ("style.thematic.preview", preview),

@@ -5,6 +5,102 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct LocalIntakeTests {
+    @Test func chooseGeometryAndReviewStableKeyChanges() async throws {
+        let folder = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/intake").standardized
+        let doc = MapDocument()
+        defer { doc.close() }
+        let model = LocalIntakeModel(document: doc, path: folder.appending(path: "two-geometries.parquet"))
+        await model.inspect().value
+        let report = try #require(model.report)
+        #expect(report.layers.count == 2)
+        #expect(model.drafts.allSatisfy { !$0.include })
+        let layer = try #require(report.layers.first { $0.name.hasSuffix("/ survey") })
+        #expect(layer.crs == "EPSG:4326")
+        model.drafts[layer.index].include = true
+        model.drafts[layer.index].accepted = true
+        model.drafts[layer.index].parquet.key = "code"
+        await model.add()?.value
+        let id = try #require(doc.state.selectedLayerID)
+        let update = LocalIntakeModel(document: doc, path: folder.appending(path: "revised.parquet"))
+        await update.inspect().value
+        await update.reviewParquet()?.value
+        let counts = try #require(update.revisionPreview?.counts)
+        #expect(counts.column == "survey")
+        #expect(counts.added == 1)
+        #expect(counts.retained == 1)
+        #expect(counts.removed == 1)
+        #expect(doc.engine.listLayers().map(\.id) == [id])
+        await update.add()?.value
+        #expect(update.message == nil)
+        #expect(doc.engine.listLayers().count == 2)
+        #expect(doc.state.selectedLayerID != id)
+    }
+
+    @Test func inspectReadOnlyGeodatabaseBeforeSelection() async throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/intake/survey.gdb.zip").standardized
+        let before = try Data(contentsOf: file)
+        let doc = MapDocument()
+        defer { doc.close() }
+        let model = LocalIntakeModel(document: doc, path: file)
+        await model.inspect().value
+        let report = try #require(model.report)
+        #expect(report.layers.count == 4)
+        let sites = try #require(report.layers.first(where: { $0.name == "Survey / Sites" }))
+        #expect(sites.rows == 2)
+        #expect(sites.fields.last?.name == "gdb_objectid")
+        let arcs = try #require(report.layers.first(where: { $0.name == "Arcs" }))
+        #expect(arcs.blocked != nil)
+        #expect(!model.drafts[arcs.index].include)
+        #expect(doc.engine.listLayers().isEmpty)
+        let after = try Data(contentsOf: file)
+        #expect(after == before)
+    }
+
+    @Test func reviewASelectedRangeAndRefreshOnlyAfterApproval() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let layer = file.deletingPathExtension().appendingPathExtension("geojson")
+        defer { try? FileManager.default.removeItem(at: layer) }
+        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"001"},"geometry":{"type":"Point","coordinates":[1,1]}}]}"#.utf8).write(to: layer)
+        try Data("header\nid;label\n001;Alpha\n002;Bravo\n".utf8).write(to: file)
+        let doc = MapDocument()
+        defer { doc.close() }
+        let id = try doc.engine.importVector(path: layer.path, name: "Sites").id
+        doc.state.selectedLayerIDs = [id]
+        let undo = try #require(doc.undoManager)
+        undo.groupsByEvent = false
+        let model = LocalIntakeModel(document: doc, path: file)
+        model.table.header = "2"
+        model.table.delimiter = ";"
+        model.table.range = "A2:B4"
+        await model.inspect().value
+        let sheet = try #require(model.report?.sheet)
+        #expect(sheet.columns.first?.samples == ["001", "002"])
+        model.drafts[0].accepted = true
+        model.join.key = "code"
+        model.join.otherKey = "id"
+        await model.reviewJoin(refresh: false)?.value
+        let review = try #require(model.joinResult?.review)
+        #expect(review.diagnostics.matched == 1)
+        #expect(review.diagnostics.unmatchedSheet == 1)
+        #expect(review.targets == ["sheet_label"])
+        #expect(!undo.canUndo)
+        undo.beginUndoGrouping()
+        model.applyJoin()
+        undo.endUndoGrouping()
+        #expect(model.message == nil)
+        #expect(undo.undoActionName == "Join Spreadsheet")
+        undo.undo()
+        undo.redo()
+        try Data("header\nid;label\n001;Alfa\n003;Charlie\n".utf8).write(to: file)
+        await model.reviewJoin(refresh: true)?.value
+        let refreshed = try #require(model.joinResult?.review)
+        #expect(refreshed.diagnostics.addedKeys == 1)
+        #expect(refreshed.diagnostics.removedKeys == 1)
+    }
+
     @Test func chooseCoordinatesAndCancelBeforePublication() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
         defer { try? FileManager.default.removeItem(at: file) }

@@ -54,6 +54,11 @@ fn geojson_counts(path: &Path) -> Result<(u64, u64)> {
 
 fn open(path: &Path) -> Result<Dataset> {
     let (driver, options): (&str, &[&str]) = match extension(path).as_str() {
+        "gdb" => {
+            gdal::DriverManager::get_driver_by_name("OpenFileGDB")
+                .map_err(|_|invalid("OpenFileGDB is unavailable in this build. Use a build with the packaged vector driver."))?;
+            ("OpenFileGDB", &["LIST_ALL_TABLES=NO"])
+        }
         "gpkg" => ("GPKG", &["LIST_ALL_TABLES=NO"]),
         "shp" => ("ESRI Shapefile", &["ADJUST_GEOM_TYPE=ALL_SHAPES"]),
         "csv" => (
@@ -80,7 +85,7 @@ fn open(path: &Path) -> Result<Dataset> {
         ),
         _ => return Err(invalid("Unsupported local vector file")),
     };
-    Ok(Dataset::open_ex(
+    let result = Dataset::open_ex(
         path,
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_VECTOR,
@@ -88,7 +93,15 @@ fn open(path: &Path) -> Result<Dataset> {
             open_options: Some(options),
             ..Default::default()
         },
-    )?)
+    );
+    if driver == "OpenFileGDB" {
+        return result.map_err(|e| {
+            invalid(format!(
+                "OpenFileGDB could not open this copy. Check the catalog and file version. {e}"
+            ))
+        });
+    }
+    Ok(result?)
 }
 
 fn units(s: &gdal::spatial_ref::SpatialRef) -> Option<String> {
@@ -185,6 +198,9 @@ pub(super) fn inspect(file: &Path, stop: &AtomicBool) -> Result<Vec<(LocalLayer,
     };
     let ds = open(file)?;
     let driver = ds.driver().short_name();
+    let catalog = (driver == "OpenFileGDB")
+        .then(|| filegdb::Catalog::read(&ds))
+        .transpose()?;
     if driver == "GPKG" {
         check_package(&ds)?
     }
@@ -250,7 +266,23 @@ pub(super) fn inspect(file: &Path, stop: &AtomicBool) -> Result<Vec<(LocalLayer,
         if geometry.is_none() {
             warnings.push("Attribute table. Choose X and Y to map points, or leave both blank to keep unlocated rows.".into())
         }
-        let name = layer.name();
+        let mut blocked = None;
+        let name = if let Some(catalog) = &catalog {
+            if fields
+                .iter()
+                .any(|f| f.name.eq_ignore_ascii_case(filegdb::SOURCE_ID))
+            {
+                blocked=Some("Source field collides with gdb_objectid. Rename that attribute in a copy first.".into());
+            }
+            fields.push(LocalField {
+                name: filegdb::SOURCE_ID.into(),
+                source_type: "Source object ID".into(),
+                suggested: Some(FieldPolicy::Integer),
+            });
+            catalog.describe(&layer.name(), def, &mut warnings)?
+        } else {
+            layer.name()
+        };
         let mut rows = 0;
         let mut nulls = 0;
         // OGR may stop early on a read error. Check the native error after
@@ -265,6 +297,14 @@ pub(super) fn inspect(file: &Path, stop: &AtomicBool) -> Result<Vec<(LocalLayer,
             }
             if geometry.is_some() && feature.geometry_by_index(0).is_err() {
                 nulls += 1
+            }
+            if catalog.is_some() {
+                if feature.fid().and_then(|v| i64::try_from(v).ok()).is_none() {
+                    blocked = Some("Missing or oversized FileGDB object ID.".into());
+                }
+                if geometry.is_some() && feature.geometry_by_index(0).is_ok_and(filegdb::curved) {
+                    blocked=Some("Curved FileGDB geometry cannot be imported. No linearization tolerance was supplied or assumed.".into());
+                }
             }
             check_error()?;
         }
@@ -291,7 +331,7 @@ pub(super) fn inspect(file: &Path, stop: &AtomicBool) -> Result<Vec<(LocalLayer,
             units,
             bands: vec![],
             warnings,
-            blocked: None,
+            blocked,
         };
         layers.push((layer, Source::Vector(file.to_owned(), i)));
     }
@@ -369,7 +409,16 @@ pub(super) fn load(
             };
             values.push(geometry);
             for (i, _) in &columns {
-                values.push(text(feature.field(*i)?)?)
+                if layer.driver == "OpenFileGDB" && *i + 1 == layer.fields.len() {
+                    values.push(Value::Text(
+                        feature
+                            .fid()
+                            .ok_or_else(|| invalid("Missing FileGDB object ID"))?
+                            .to_string(),
+                    ))
+                } else {
+                    values.push(text(feature.field(*i)?)?)
+                }
             }
             check_error()?;
             writer.append_row(duckdb::appender_params_from_iter(values))?;

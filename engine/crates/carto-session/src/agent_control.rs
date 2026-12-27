@@ -961,7 +961,10 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.database.import",
     "data.file.import",
     "data.local.import",
+    // Explicit destination approval, reviewed bytes, and an absent-only publication stage.
+    "data.gpx.export",
     "data.join.apply",
+    "data.sheet.apply",
     "data.vector.import",
     "document.package.save",
     "export.job.cancel",
@@ -971,7 +974,11 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.column.set",
     // A rechecked, single History publication. Reruns name their protected
     // destination in the report (policy::layer_ids_of).
+    "data.coverage.apply",
     "data.derived.apply",
+    "data.editable.apply",
+    "data.raster.apply",
+    "data.raster.export",
     "data.raster.import",
     "data.raster_url.import",
     "document.history.redo",

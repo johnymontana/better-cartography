@@ -445,7 +445,9 @@ impl Database {
             // Generalized copies (#11) are the engine's, not the project's.
             tables
                 .into_iter()
-                .filter(|t| !generalization::is_derived(&t.name))
+                .filter(|t| {
+                    !generalization::is_derived(&t.name) && !t.name.starts_with("__carto_gpx_")
+                })
                 .collect()
         })
     }

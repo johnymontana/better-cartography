@@ -427,10 +427,15 @@ class MapDocument: DraftAwareDocument {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Self.importableTypes
         guard panel.runModal() == .OK else { return }
-        if panel.urls.count > 1, panel.urls.contains(where: { ["kml", "kmz"].contains($0.pathExtension.lowercased()) }) {
-            let alert = NSAlert()
-            alert.messageText = "Choose one KML or KMZ file at a time to review its folders and warnings."
-            alert.runModal()
+        if let file = panel.urls.first(where: { ["kml", "kmz", "gpx"].contains($0.pathExtension.lowercased()) }) {
+            guard panel.urls.count == 1 else {
+                let alert = NSAlert()
+                alert.messageText = "Choose one GPX, KML or KMZ file at a time to review its layers and metadata."
+                alert.informativeText = "No files were imported."
+                alert.runModal()
+                return
+            }
+            inspectLocalFile(file)
             return
         }
         for url in panel.urls {
@@ -474,7 +479,7 @@ class MapDocument: DraftAwareDocument {
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
     func importFile(at url: URL) {
-        if ["kml", "kmz"].contains(url.pathExtension.lowercased()) {
+        if ["kml", "kmz", "gpx"].contains(url.pathExtension.lowercased()) {
             inspectLocalFile(url)
             return
         }
@@ -824,6 +829,9 @@ class MapDocument: DraftAwareDocument {
         if menuItem.action == #selector(exportGeographicData(_:)) {
             let selection = state.layers.filter { state.selectedLayerIDs.contains($0.id) }
             return (1...16).contains(selection.count) && selection.allSatisfy { $0.kind == "vector" }
+        }
+        if menuItem.action == #selector(exportGPX(_:)) {
+            return state.layers.contains { $0.id == state.selectedLayerID && $0.kind == "vector" }
         }
         if menuItem.action == #selector(exportMap(_:)) {
             return !state.layers.isEmpty

@@ -87,6 +87,7 @@ pub(crate) mod fake;
 mod feature_override;
 mod feature_override_conflict;
 mod fonts;
+mod gpx;
 mod host;
 mod intake;
 mod label;
@@ -101,6 +102,7 @@ mod page_export;
 mod page_furniture;
 mod page_preflight;
 mod print_delivery;
+mod raster_prepare;
 // Graticules and projected grids of a map frame (#872).
 mod measurement;
 mod page_frame_grid;
@@ -584,7 +586,9 @@ pub fn manifest() -> &'static [Capability] {
             data::ROWS,
             delivery::ROWS,
             derived::ROWS,
+            raster_prepare::ROWS,
             intake::ROWS,
+            gpx::ROWS,
             document::ROWS,
             eval::ROWS,
             export::ROWS,
@@ -1049,7 +1053,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 21] {
+pub fn files() -> [(&'static str, String); 23] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1057,8 +1061,16 @@ pub fn files() -> [(&'static str, String); 21] {
             carto_data::delivery::schema_file_contents(),
         ),
         (
+            "gpx.schema.json",
+            carto_data::local::gpx::schema_file_contents(),
+        ),
+        (
             "intake.schema.json",
             carto_data::local::schema_file_contents(),
+        ),
+        (
+            "raster-preparation.schema.json",
+            crate::raster_prepare::schema_file_contents(),
         ),
         (
             "derived.schema.json",

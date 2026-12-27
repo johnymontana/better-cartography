@@ -2,7 +2,10 @@
 //! reviewed input, including sidecars. Never accept a caller's schema or SQL.
 mod kml;
 pub use kml::{KmlBatch, KmlInfo, KmlRefresh, KmlSaved};
-mod parquet;
+mod filegdb;
+pub mod gpx;
+pub mod parquet;
+pub mod sheet;
 mod snapshot;
 mod vector;
 
@@ -33,6 +36,8 @@ pub struct LocalReport {
     /// Per-layer folder and rendering choices, aligned with layers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kml: Option<Vec<KmlInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<sheet::SheetFacts>,
     pub version: u32,
     pub digest: String,
     pub bytes: u64,
@@ -98,6 +103,10 @@ pub struct LocalSelection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parquet: Option<parquet::ParquetRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<sheet::TableRead>,
     pub index: u32,
     pub fields: Vec<FieldChoice>,
     pub missing_crs: Option<String>,
@@ -118,6 +127,8 @@ pub struct FieldChoice {
 #[allow(dead_code)]
 struct IntakeSchemas {
     imports: Vec<KmlBatch>,
+    parquet: parquet::ParquetReview,
+    join: crate::join::sheet::SheetReview,
     report: LocalReport,
     selection: LocalSelection,
 }
@@ -134,9 +145,11 @@ pub fn schema_file_contents() -> String {
 #[derive(Debug)]
 enum Source {
     Kml(kml::Table),
+    Gpx(Box<gpx::Table>),
+    Table(sheet::Cells),
     Vector(PathBuf, usize),
     Raster(Box<RasterInfo>),
-    Parquet(PathBuf, Option<String>),
+    Parquet(Box<parquet::ParquetColumn>),
 }
 
 pub struct LocalFile {
@@ -147,7 +160,19 @@ pub struct LocalFile {
 
 impl LocalFile {
     pub fn inspect(path: &Path, stop: &AtomicBool) -> Result<Self> {
+        Self::inspect_with(path, None, stop)
+    }
+
+    pub fn inspect_with(
+        path: &Path,
+        options: Option<&sheet::TableRead>,
+        stop: &AtomicBool,
+    ) -> Result<Self> {
         let snapshot = Snapshot::capture(path, stop)?;
+        let mut facts = None;
+        if options.is_some() && !matches!(extension(path).as_str(), "csv" | "tsv" | "xlsx") {
+            return Err(invalid("Sheet choices require CSV, TSV or XLSX"));
+        }
         let mut layers = vec![];
         let mut sources = vec![];
         for name in &snapshot.files {
@@ -155,6 +180,13 @@ impl LocalFile {
             let file = snapshot.root.path().join(name);
             let entries = match extension(&file).as_str() {
                 "kml" | "kmz" => kml::inspect(&file, stop)?,
+                "gpx" => gpx::inspect(&file, stop)?,
+                "xlsx" | "csv" | "tsv" => {
+                    let (layer, cells, report) =
+                        sheet::inspect(&file, options.cloned().unwrap_or_default(), stop)?;
+                    facts = Some(report);
+                    vec![(layer, Source::Table(cells))]
+                }
                 "tif" | "tiff" => vec![vector::raster(&file)?],
                 "parquet" | "geoparquet" => parquet::inspect(&file)?,
                 _ => vector::inspect(&file, stop)?,
@@ -184,10 +216,21 @@ impl LocalFile {
                 _ => None,
             })
             .collect();
+        let digest = if let Some(f) = &facts {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(b"carto/table-read/v1");
+            hash.update(&snapshot.digest);
+            hash.update(serde_json::to_vec(&f.options).map_err(|e| invalid(e.to_string()))?);
+            format!("{:x}", hash.finalize())
+        } else {
+            snapshot.digest.clone()
+        };
         let report = LocalReport {
+            sheet: facts,
             kml,
             version: 1,
-            digest: snapshot.digest.clone(),
+            digest,
             bytes: snapshot.bytes,
             layers,
         };
@@ -218,6 +261,20 @@ impl LocalFile {
                 return Err(invalid("Repeated layer index"));
             }
             let layer = self.layer(choice)?;
+            if choice.parquet.is_some()
+                && !matches!(self.sources[choice.index as usize], Source::Parquet(_))
+            {
+                return Err(invalid("Parquet choices require a Parquet source"));
+            }
+            if let Some(opts) = &choice.sheet
+                && self
+                    .report
+                    .sheet
+                    .as_ref()
+                    .is_none_or(|f| f.options != *opts)
+            {
+                return Err(invalid("Sheet options changed. Inspect the source again"));
+            }
             if let Some(reason) = &layer.blocked {
                 return Err(invalid(reason));
             }
@@ -238,6 +295,9 @@ impl LocalFile {
                 }
             }
             let columns = choice.columns(layer)?;
+            if let Source::Gpx(_) = &self.sources[choice.index as usize] {
+                gpx::verify(layer, choice)?;
+            }
             if !layer.bands.is_empty() {
                 if !columns.is_empty() || choice.missing_crs.is_some() || choice.x.is_some() {
                     return Err(invalid(
@@ -268,6 +328,19 @@ impl LocalFile {
         }
     }
 
+    pub fn materialize_interruptible(
+        &self,
+        db: &Database,
+        table: &str,
+        choice: &LocalChoice,
+        stop: &std::sync::Arc<AtomicBool>,
+    ) -> Result<ImportSummary> {
+        let _cancel =
+            crate::interrupt_guard::InterruptGuard::new(db.conn(), stop.clone(), "local-file")
+                .map_err(|e| invalid(e.to_string()))?;
+        self.materialize(db, table, choice, stop)
+    }
+
     /// Populate one *fresh* table on a private candidate database. The caller
     /// discards the entire database on failure, including failed conversions.
     pub fn materialize(
@@ -287,10 +360,16 @@ impl LocalFile {
         check(stop)?;
         match &self.sources[choice.index as usize] {
             Source::Kml(data) => data.load(db, table, layer, choice, stop)?,
+            Source::Gpx(data) => data.load(db, table, layer, choice, stop)?,
+            Source::Table(cells) => cells.load(db, table, layer, choice, stop)?,
             Source::Vector(path, index) => {
                 vector::load(db, table, path, *index, layer, choice, stop)?
             }
-            Source::Parquet(path, geom) => parquet::load(db, table, path, geom.as_deref(), choice)?,
+            Source::Parquet(column) => {
+                let rows = column.load(db, table, layer, choice, stop)?;
+                check(stop)?;
+                return db.finish_local(table, rows, choice.crs(layer)?);
+            }
             Source::Raster(_) => return Err(invalid("Use raster intake for GeoTIFF")),
         }
         check(stop)?;

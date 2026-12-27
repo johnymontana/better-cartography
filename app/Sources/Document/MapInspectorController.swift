@@ -182,6 +182,16 @@ private struct InspectorDataView: View {
                     LabeledContent("Kind", value: layer.kind.capitalized)
                     if layer.kind == "vector" {
                         Button("Show Attribute Table", action: showAttributes)
+                        Button("Prepare Vector Layer…") {
+                            let controller = document.windowForSheet?.windowController as? MapWindowController
+                            controller?.showProcessing(.vectorTools, sourceID: layer.id)
+                        }
+                        .help("Extract, merge, clip, intersect, subtract or dissolve vector features.")
+                        Button("Sample Raster at Points…") {
+                            let controller = document.windowForSheet?.windowController as? MapWindowController
+                            controller?.showProcessing(.sampleRaster, sourceID: layer.id)
+                        }
+                        .help("Inspect local GeoTIFF values at stored point coordinates or add them to a new layer.")
                         Button("Check and Repair Geometry…") {
                             let controller = document.windowForSheet?.windowController as? MapWindowController
                             controller?.showProcessing(.repair, sourceID: layer.id)
