@@ -41,7 +41,7 @@ struct RasterPreparationSheet: View {
         .padding(20)
         .frame(width: 680, height: 710)
         .onAppear { model.inspect(layerID); model.refresh() }
-        .onChange(of: model.document.state.refreshGeneration) { model.mapChanged() }
+        .onChange(of: model.document.state.refreshGeneration) { model.documentRefreshed() }
         .onDisappear { model.retire() }
         .interactiveDismissDisabled(model.delivery.isLoading)
     }

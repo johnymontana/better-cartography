@@ -194,6 +194,7 @@ final class RasterPreparationModel {
         let input: RasterGridRequest
     }
     private var review: Review?
+    @ObservationIgnored private var inputOwner: (history: DocumentLifecycleControl, revision: UInt64)?
     var draft = RasterGridDraft() {
         didSet {
             if oldValue != draft && review != nil { discard() }
@@ -214,6 +215,7 @@ final class RasterPreparationModel {
         discard()
         info = nil
         let engine = document.engine
+        inputOwner = (engine.documentLifecycleControl(), engine.revision())
         return request.start(prepare: {
             try CatalogJSON.decode(RasterGridInput.self, from: engine.rasterInputInfo(layerId: id))
         }, apply: { input in
@@ -244,7 +246,21 @@ final class RasterPreparationModel {
         notice = "Using the saved settings. Recheck the current input before creating a new layer."
     }
 
+    // The native history notification for the import can arrive after the
+    // sheet opens even though its source already reflects that edit.
+    func documentRefreshed() {
+        guard let owner = inputOwner else { return }
+        let current = document.engine.documentLifecycleControl()
+        if owner.history.isClosed() || current.isClosed() ||
+            !owner.history.sharesHistoryWith(other: current) ||
+            owner.history.incarnationId() != current.incarnationId() ||
+            Int(clamping: owner.revision) != document.state.revision {
+            mapChanged()
+        }
+    }
+
     func mapChanged() {
+        inputOwner = nil
         listing.cancel()
         saved = []
         discard("The map changed. Reopen this sheet to review the current layers.")
@@ -272,6 +288,7 @@ final class RasterPreparationModel {
     }
 
     func retire() {
+        inputOwner = nil
         listing.cancel()
         discard()
     }
