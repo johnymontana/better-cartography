@@ -51,6 +51,15 @@ pub enum LayerSource {
     RasterPreparationV1 {
         recipe: Box<crate::raster_preparation::RasterPreparation>,
     },
+    /// Content identity, displayed file name and the exact reviewed choices.
+    /// Local paths stay out of provenance and no source is reopened on load.
+    LocalFileV1 {
+        file: String,
+        driver: String,
+        sublayer: String,
+        sha256: String,
+        selection: serde_json::Value,
+    },
     /// A group built in Geoprocessing (#760); versioned independently of
     /// the editable child layers and their current visual styles.
     TerrainSurfaceV1 { recipe: TerrainSurfaceRecipe },

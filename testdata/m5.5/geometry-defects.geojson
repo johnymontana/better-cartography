@@ -1,0 +1,13 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"code":"bow","label":"Crossed"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,2],[2,0],[0,2],[0,0]]]}},
+    {"type":"Feature","properties":{"code":"collapse","label":"Collinear"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[1,1],[2,2],[0,0]]]}},
+    {"type":"Feature","properties":{"code":"line","label":"Same point"},"geometry":{"type":"LineString","coordinates":[[5,5],[5,5]]}},
+    {"type":"Feature","properties":{"code":"hole","label":"Outside shell"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[3,0],[3,1],[4,0],[3,0]]]}},
+    {"type":"Feature","properties":{"code":"repeat","label":"Extra vertex"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[0,0],[0,1],[1,1],[1,0],[0,0]]]}},
+    {"type":"Feature","properties":{"code":"same1","label":"First"},"geometry":{"type":"Point","coordinates":[7,7]}},
+    {"type":"Feature","properties":{"code":"same2","label":"Second"},"geometry":{"type":"Point","coordinates":[7,7]}},
+    {"type":"Feature","properties":{"code":"missing","label":"Missing"},"geometry":null}
+  ]
+}

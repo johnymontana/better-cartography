@@ -31,6 +31,12 @@ struct TerrainWorkspaceTests {
         workspace.draftGoal()
         #expect(workspace.recipe == .extract)
         #expect(!workspace.derived.canEstimate)
+        workspace.goal = "Check and Repair Geometry"
+        workspace.draftGoal()
+        #expect(workspace.recipe == .repair && workspace.derived.repairMode)
+        workspace.goal = "Prepare Vector Layer"
+        workspace.draftGoal()
+        #expect(workspace.recipe == .vectorTools && workspace.derived.processMode)
         controller.showCatalog()
         #expect(controller.isCatalogVisible && !workspace.active)
         #expect(!workspace.derived.listing.isLoading)

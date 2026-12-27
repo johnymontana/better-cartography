@@ -159,4 +159,107 @@ struct DerivedVectorRecipeTests {
         #expect(model.preview == nil && model.listingError != nil)
         #expect(document.engine.listLayers().count == 1 && manager.undoActionName == "Lock")
     }
+
+    @Test func invalidFeatureSelectionAndRepairUseTheReviewedRevision() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        undo.groupsByEvent = false
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"""
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"code":"bow"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,2],[2,0],[0,2],[0,0]]]}},
+          {"type":"Feature","properties":{"code":"good"},"geometry":{"type":"Polygon","coordinates":[[[5,0],[6,0],[6,1],[5,0]]]}}
+        ]}
+        """#.utf8).write(to: file)
+        let imported = step(undo) {
+            document.performEngineEdit("Import", changesSchema: true, onError: { Issue.record($0) }) { engine in
+                _ = try engine.importVector(path: file.path, name: "Parcels")
+                return true
+            }
+        }
+        try #require(imported)
+        let layer = try #require(document.state.layers.first?.id)
+        let model = DerivedVectorRecipeModel(document: document)
+        model.setRepairMode(true)
+        let refresh = try #require(model.refresh(selecting: layer))
+        await refresh.value
+        model.keyColumn = "code"
+        model.coverage = true
+        model.tolerance = "-1"
+        #expect(model.checkGeometry() == nil)
+        model.tolerance = "0"
+        let original = document.engine.revision()
+        let check = try #require(model.checkGeometry())
+        await check.value
+        let findings = try #require(model.inspection?.findings)
+        #expect(findings.invalid == 1 && !findings.coverageChecked)
+        let issue = try #require(findings.diagnostics.first)
+        #expect(issue.reason == "self_intersection" && issue.key == "bow")
+        model.selectIssue(issue, zoom: false)
+        #expect(document.state.selectedFeatureLayerID == layer)
+        #expect(document.state.selectedFeatureIDs == [issue.rowId])
+        #expect(document.engine.revision() == original)
+        step(undo) { model.selectIssue(issue, zoom: true) }
+        #expect(document.engine.revision() == original + 1)
+        model.useIssue(issue)
+        #expect(model.inspection == nil && !model.useKeys)
+
+        let again = try #require(model.refresh(selecting: layer))
+        await again.value
+        model.keyColumn = "code"
+        let inspect = try #require(model.checkGeometry())
+        await inspect.value
+        let current = try #require(model.inspection?.findings.diagnostics.first)
+        model.useIssue(current)
+        #expect(model.keys == "bow" && model.useKeys)
+        let estimate = try #require(model.estimate())
+        await estimate.value
+        let run = try #require(model.run())
+        await run.value
+        let changes = try #require(model.preview?.repair, "\(model.notice ?? "No review")")
+        #expect(changes.changed == 1 && changes.changes.first?.after?.pieces == 2)
+        let committed = step(undo) { model.apply() }
+        try #require(committed)
+        #expect(document.engine.listLayers().count == 2)
+        #expect(undo.undoActionName == "Repair Geometry")
+        undo.undo()
+        #expect(document.engine.listLayers().map(\.id) == [layer])
+    }
+
+    @Test func vectorOperationFiltersProjectsAndReopensTheSavedInputs() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        let model = try await fixture(document, manager: undo)
+        let layer = model.sourceID
+        model.setRepairMode(false, process: true)
+        let refresh = try #require(model.refresh(selecting: layer))
+        await refresh.value
+        model.keyColumn = "code"
+        #expect(!model.canEstimate)
+        model.spatial.epsg = "3857"
+        model.spatial.decimals = 3
+        model.spatial.filterField = "code"
+        model.spatial.literal = "B"
+        let estimate = try #require(model.estimate())
+        await estimate.value
+        let run = try #require(model.run())
+        await run.value
+        let report = try #require(model.preview, "\(model.notice ?? "No result")")
+        #expect(report.rows == 1 && report.crs == "EPSG:3857")
+        #expect(report.process?.fields.contains(where: { $0.name == "bc_left_ids" }) == true)
+        let added = step(undo) { model.apply() }
+        try #require(added)
+        let result = try #require(document.state.selectedLayerID)
+        let list = try #require(model.refresh(selecting: result))
+        await list.value
+        #expect(model.selected?.request.process?.operation.filter?.value == "B")
+        #expect(model.selected?.request.process?.processingEpsg == 3857)
+        undo.undo()
+        #expect(document.engine.listLayers().map(\.id) == [layer])
+    }
 }

@@ -743,3 +743,42 @@ fn thematic_cli_replays_an_editorial_review_across_package_opens() {
         report["summary"]
     );
 }
+
+#[test]
+fn magnitude_cli_checks_physical_size_without_writing_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("People.bcarto");
+    let source = dir.path().join("values.geojson");
+    std::fs::write(&source,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":4},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#).unwrap();
+    let mut s = carto_session::Session::new("People");
+    let id = s.import_vector(&source, None).unwrap().id;
+    let spec = serde_json::from_value(serde_json::json!({
+        "value_sql":"n","method":"quantile","classes":1,"units":"people",
+        "low":"#abc","high":"#456","null_color":"#999","invalid_color":"#ccc",
+        "size":{"reference_value":4,"reference_pt":6,"minimum_pt":1,"maximum_pt":12,"decimals":0}
+    }))
+    .unwrap();
+    let preview = s.thematic_preview(&id, spec).unwrap();
+    s.thematic_apply(&id, preview.review).unwrap();
+    s.save_package(&path).unwrap();
+    drop(s);
+    let before = std::fs::read(path.join("project.json")).unwrap();
+    let args = serde_json::json!({"layer_id":id,"probe":{"values":[0,1,4,null]}});
+    let out = carto(
+        &[
+            "capability",
+            "invoke",
+            path.to_str().unwrap(),
+            "style.thematic.query_sizes",
+            "--args",
+            "-",
+        ],
+        Some(&args.to_string()),
+    );
+    let result = &lines(ok(&out))[0]["result"]["entries"];
+    assert_eq!(result[0]["status"], "omitted");
+    assert_eq!(result[1]["diameter_pt"], 6.0);
+    assert_eq!(result[2]["diameter_pt"], 12.0);
+    assert_eq!(result[3]["status"], "omitted");
+    assert_eq!(std::fs::read(path.join("project.json")).unwrap(), before);
+}

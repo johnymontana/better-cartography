@@ -285,6 +285,13 @@ pub(super) fn render(
         control,
         [layout.width as f32, layout.height as f32],
     )?;
+    let placement = job
+        .display_list()
+        .root
+        .label_diagnostics
+        .as_deref()
+        .cloned()
+        .unwrap_or_default();
     let warnings = job.display_list().warnings.clone();
     let preview = job.render_preview()?;
     let png = preview
@@ -313,6 +320,7 @@ pub(super) fn render(
         warnings,
     };
     Ok(Rendered {
+        placement,
         record,
         labels,
         glyphs,

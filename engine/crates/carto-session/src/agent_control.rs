@@ -960,6 +960,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "asset.file.import",
     "data.database.import",
     "data.file.import",
+    "data.local.import",
     "data.join.apply",
     "data.vector.import",
     "document.package.save",
@@ -971,6 +972,8 @@ const SAFE_ACTIONS: &[&str] = &[
     // A rechecked, single History publication. Reruns name their protected
     // destination in the report (policy::layer_ids_of).
     "data.derived.apply",
+    "data.raster.apply",
+    "data.raster.export",
     "data.raster.import",
     "data.raster_url.import",
     "document.history.redo",
@@ -1182,6 +1185,8 @@ mod tests {
             // Direct Rust requests can carry caller-sized metadata. Stop does
             // not wait for any of its copying/cleanup under the commit permit.
             let mut spec = crate::jobs::JobSpec::import(
+    "data.raster.apply",
+    "data.raster.export",
                 "data.raster.import",
                 crate::jobs::JobRequest {
                     idempotency_key: Some("retry".repeat(512 * 1024)),
@@ -1229,6 +1234,8 @@ mod tests {
         })));
         let worker = std::thread::spawn(move || {
             let result = session.register_job(crate::jobs::JobSpec::import(
+    "data.raster.apply",
+    "data.raster.export",
                 "data.raster.import",
                 crate::jobs::JobRequest::default(),
             ));
@@ -1261,6 +1268,8 @@ mod tests {
         session.active_agent_control = Some(control.clone());
         let JobTicket::New(handle) = session
             .register_job(crate::jobs::JobSpec::import(
+    "data.raster.apply",
+    "data.raster.export",
                 "data.raster.import",
                 crate::jobs::JobRequest::default(),
             ))

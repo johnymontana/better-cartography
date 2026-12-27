@@ -11448,7 +11448,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the complete reviewed vector extract, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+      "summary": "Recheck the complete reviewed vector result, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
       "arguments": [
         {
           "name": "report",
@@ -11475,6 +11475,9 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11500,7 +11503,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Estimate a vector extract before running it. Report source rows, output limits, coordinate system and columns.",
+      "summary": "Estimate a vector operation, extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
       "arguments": [
         {
           "name": "request",
@@ -11508,7 +11511,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11527,6 +11530,9 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11550,7 +11556,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "List saved vector extracts with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+      "summary": "List saved vector processing results with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
       "arguments": [],
       "result": {
         "type": "array",
@@ -11571,6 +11577,9 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11594,7 +11603,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Preview a keyed extract or rerun without changing the map. Review snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+      "summary": "Preview a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
       "arguments": [
         {
           "name": "request",
@@ -11602,7 +11611,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name and optional result UUID to replace."
+          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace."
         }
       ],
       "result": {
@@ -11621,6 +11630,9 @@
       "owner": "#432",
       "tests": [
         "derived_extract_round_trip_through_the_registry",
+        "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11753,6 +11765,59 @@
         "native": [
           "MapDocument",
           "LayerDropDelegate"
+        ]
+      }
+    },
+    {
+      "id": "data.geometry.check",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Check keyed feature validity and duplicate coordinates. Optionally inspect shared polygon edges, overlaps and narrow gaps. Does not infer network connectivity.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "derived.schema.json#/$defs/GeometryCheckRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Source layer UUID and stable key column. Null coverage_tolerance skips polygon coverage. Set zero for edge agreement or a positive gap width in raw layer coordinates."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/GeometryCheckReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#442",
+      "tests": [
+        "geometry_check_through_the_registry",
+        "coverage_distinguishes_gaps_overlaps_and_contacts"
+      ],
+      "bindings": {
+        "session": [
+          "Session.geometry_check",
+          "Session.geometry_check_with_cancel",
+          "Session.capture_geometry"
+        ],
+        "ffi": [
+          "Engine.prepare_geometry_check",
+          "GeometryCheckJob.run",
+          "GeometryCheckJob.cancel"
+        ],
+        "cli": [
+          "derived check"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.checkGeometry"
         ]
       }
     },
@@ -11952,23 +12017,83 @@
       }
     },
     {
-      "id": "data.raster.apply",
+      "id": "data.local.describe",
       "version": 1,
       "domain": "data",
-      "kind": "action",
-      "summary": "Verify the reviewed raster against the current source and add a new managed GeoTIFF layer as one Undo step.",
+      "kind": "inspect",
+      "summary": "Inspect a bounded local vector, table, shapefile ZIP or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
       "arguments": [
         {
-          "name": "report",
-          "type": "json",
-          "schema": "raster-preparation.schema.json#/$defs/RasterReport",
+          "name": "path",
+          "type": "path",
           "unit": "none",
           "required": true,
-          "doc": "Complete, unmodified receipt from data.raster.preview."
+          "doc": "Absolute local file path."
         }
       ],
       "result": {
-        "type": "layer_id"
+        "type": "json",
+        "schema": "intake.schema.json#/$defs/LocalReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#433",
+      "tests": [
+        "local_selection_through_registry",
+        "local_import_checks_sources_and_cancellation",
+        "path_arguments_refuse_remote_locations"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_local"
+        ],
+        "ffi": [
+          "Engine.local_inspector",
+          "LocalIntakeJob.inspect",
+          "LocalIntakeJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.inspectLocalData",
+          "LocalIntakeModel.inspect"
+        ]
+      }
+    },
+    {
+      "id": "data.local.import",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute local file path."
+        },
+        {
+          "name": "selection",
+          "type": "json",
+          "schema": "intake.schema.json#/$defs/LocalSelection",
+          "unit": "none",
+          "required": true,
+          "doc": "Use version and digest from data.local.describe. For each index include ordered fields and conversions, optional missing CRS, optional X/Y table point columns and explicit warning acknowledgement."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "LayerSummary of the added layer or group."
       },
       "availability": {
         "state": "implemented"
@@ -11980,183 +12105,29 @@
       ],
       "cancellable": false,
       "undoable": true,
-      "owner": "#450",
+      "owner": "#433",
       "tests": [
-        "raster_preparation_registry",
-        "raster_round_trip_and_atomic_delivery",
-        "raster_cancel_lock_and_stale_preserve_results"
+        "local_selection_through_registry",
+        "local_import_checks_sources_and_cancellation",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
-          "Session.raster_apply",
-          "Session.insert_prepared_raster"
+          "Session.import_local_job",
+          "Session.capture_local",
+          "Session.publish_local"
         ],
         "ffi": [
-          "Engine.commit_prepared_raster_native"
+          "Engine.local_import",
+          "LocalIntakeJob.prepare",
+          "LocalIntakeJob.cancel",
+          "Engine.publish_local_native"
         ],
         "cli": [
-          "raster-prepare apply"
+          "capability invoke"
         ],
         "native": [
-          "RasterPreparationModel.apply"
-        ]
-      }
-    },
-    {
-      "id": "data.raster.describe",
-      "version": 1,
-      "domain": "data",
-      "kind": "inspect",
-      "summary": "Check grid choices and estimate temporary storage, output size and working memory.",
-      "arguments": [
-        {
-          "name": "request",
-          "type": "json",
-          "schema": "raster-preparation.schema.json#/$defs/RasterRequest",
-          "unit": "none",
-          "required": true,
-          "doc": "Local source layer UUID, name, ordered one-based bands, target EPSG, origin (top-left edge), positive resolutions, size (columns and rows), optional open polygon ring, categorical flag, resampling, output type, scale policy, nodata and mask."
-        }
-      ],
-      "result": {
-        "type": "json",
-        "schema": "raster-preparation.schema.json#/$defs/RasterEstimate"
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document",
-        "file_read"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#450",
-      "tests": [
-        "raster_preparation_registry",
-        "raster_round_trip_and_atomic_delivery",
-        "raster_cancel_lock_and_stale_preserve_results"
-      ],
-      "bindings": {
-        "session": [
-          "Session.raster_estimate"
-        ],
-        "ffi": [
-          "Engine.estimate_raster_preparation"
-        ],
-        "cli": [
-          "raster-prepare estimate"
-        ],
-        "native": [
-          "RasterPreparationModel.estimate"
-        ]
-      }
-    },
-    {
-      "id": "data.raster.export",
-      "version": 1,
-      "domain": "data",
-      "kind": "action",
-      "summary": "Write an exact copy of a prepared raster to a new GeoTIFF. Existing files are refused.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "Raster layer UUID."
-        },
-        {
-          "name": "path",
-          "type": "path",
-          "unit": "none",
-          "required": true,
-          "doc": "New absolute .tif or .tiff path outside the document."
-        }
-      ],
-      "result": {
-        "type": "boolean"
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "file_overwrite",
-      "prerequisites": [
-        "open_document",
-        "file_read",
-        "file_write"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#450",
-      "tests": [
-        "raster_preparation_registry",
-        "raster_round_trip_and_atomic_delivery",
-        "raster_cancel_lock_and_stale_preserve_results"
-      ],
-      "bindings": {
-        "session": [
-          "Session.export_prepared_raster"
-        ],
-        "ffi": [
-          "Engine.export_prepared_raster"
-        ],
-        "cli": [
-          "raster-prepare export"
-        ],
-        "native": [
-          "RasterPreparationModel.export"
-        ]
-      }
-    },
-    {
-      "id": "data.raster.get",
-      "version": 1,
-      "domain": "data",
-      "kind": "inspect",
-      "summary": "Inspect a local GeoTIFF, its native grid, bands, masks, nodata and scaling.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "Raster layer UUID."
-        }
-      ],
-      "result": {
-        "type": "json",
-        "schema": "raster-preparation.schema.json#/$defs/RasterSourceFacts"
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document",
-        "file_read"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#450",
-      "tests": [
-        "raster_preparation_registry",
-        "raster_round_trip_and_atomic_delivery",
-        "raster_cancel_lock_and_stale_preserve_results"
-      ],
-      "bindings": {
-        "session": [
-          "Session.raster_input"
-        ],
-        "ffi": [
-          "Engine.raster_input_info"
-        ],
-        "cli": [
-          "raster-prepare info"
-        ],
-        "native": [
-          "RasterPreparationModel.inspect"
+          "LocalIntakeModel.add"
         ]
       }
     },
@@ -12220,107 +12191,6 @@
           "add"
         ],
         "native": []
-      }
-    },
-    {
-      "id": "data.raster.list",
-      "version": 1,
-      "domain": "data",
-      "kind": "inspect",
-      "summary": "Review saved preparation recipes and refresh stale source indicators.",
-      "arguments": [],
-      "result": {
-        "type": "array",
-        "of": {
-          "type": "json",
-          "schema": "raster-preparation.schema.json#/$defs/RasterStatus"
-        }
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document",
-        "file_read"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#450",
-      "tests": [
-        "raster_preparation_registry",
-        "raster_round_trip_and_atomic_delivery",
-        "raster_cancel_lock_and_stale_preserve_results"
-      ],
-      "bindings": {
-        "session": [
-          "Session.raster_review"
-        ],
-        "ffi": [
-          "Engine.prepared_rasters"
-        ],
-        "cli": [
-          "raster-prepare list"
-        ],
-        "native": [
-          "RasterPreparationModel.refresh"
-        ]
-      }
-    },
-    {
-      "id": "data.raster.preview",
-      "version": 1,
-      "domain": "data",
-      "kind": "inspect",
-      "summary": "Crop, mask and reproject into private staging. Review valid counts, numeric ranges, precision loss and unsupported metadata before adding a layer.",
-      "arguments": [
-        {
-          "name": "request",
-          "type": "json",
-          "schema": "raster-preparation.schema.json#/$defs/RasterRequest",
-          "unit": "none",
-          "required": true,
-          "doc": "Local source layer UUID, name, ordered one-based bands, target EPSG, origin (top-left edge), positive resolutions, size (columns and rows), optional open polygon ring, categorical flag, resampling, output type, scale policy, nodata and mask."
-        }
-      ],
-      "result": {
-        "type": "json",
-        "schema": "raster-preparation.schema.json#/$defs/RasterReport"
-      },
-      "availability": {
-        "state": "implemented"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document",
-        "file_read"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#450",
-      "tests": [
-        "raster_preparation_registry",
-        "raster_round_trip_and_atomic_delivery",
-        "raster_cancel_lock_and_stale_preserve_results"
-      ],
-      "bindings": {
-        "session": [
-          "Session.capture_raster",
-          "Session.raster_preview"
-        ],
-        "ffi": [
-          "Engine.prepare_raster",
-          "RasterPreparationJob.run",
-          "RasterPreparationJob.cancel",
-          "RasterPreparationJob.progress_percent"
-        ],
-        "cli": [
-          "raster-prepare preview"
-        ],
-        "native": [
-          "RasterPreparationModel.run",
-          "RasterPreparationModel.discard"
-        ]
       }
     },
     {
@@ -17020,7 +16890,7 @@
       "version": 1,
       "domain": "label",
       "kind": "inspect",
-      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels and glyph collision pairs in preview pixels; refused once the document revision moved. Measured glyph boxes, not a look at the image.",
+      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels, glyph collision pairs and placement report in preview pixels. Includes up to 256 feature/class decisions with reasons and blocker IDs. Narrow the preview extent to inspect a crowded region. Hidden and duplicate labels are intentional. Inspection is refused once the document revision moved. Measured glyph boxes, not a look at the image.",
       "arguments": [
         {
           "name": "preview_id",
@@ -17046,22 +16916,29 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "label_preview_is_revision_bound_and_leaves_history_unchanged",
+        "first_nonblank_name_tracks_refresh_and_keeps_hand_edits_across_reopen",
+        "label_inspect_reads_the_actual_arrangement_without_starting_a_proposal",
         "label_placed_and_anchor_need_a_drawn_frame",
         "placed_labels_and_anchors_come_from_the_last_canvas_frame"
       ],
       "bindings": {
         "session": [
           "Session.placed_labels",
-          "Session.label_placement_diagnostics"
+          "Session.label_placement_diagnostics",
+          "Session.canvas_label_diagnostics"
         ],
         "ffi": [
-          "Engine.placed_labels"
+          "Engine.placed_labels",
+          "Engine.canvas_label_diagnostics"
         ],
         "cli": [
-          "capability invoke"
+          "capability invoke",
+          "label inspect"
         ],
         "native": [
-          "CanvasLabelEditor"
+          "CanvasLabelEditor",
+          "LabelDiagnosticsView"
         ]
       }
     },
@@ -22058,7 +21935,7 @@
       "version": 1,
       "domain": "style",
       "kind": "action",
-      "summary": "Install the exact reviewed classes and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
+      "summary": "Install the exact reviewed classes, optional magnitude samples and ordinary SQL style rules as one undoable edit. Breaks remain fixed until a new preview and apply.",
       "arguments": [
         {
           "name": "layer_id",
@@ -22095,6 +21972,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],
@@ -22147,6 +22025,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],
@@ -22163,6 +22042,104 @@
         "native": [
           "ThematicInspector",
           "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.get_preset",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Inspect an applied classification as a reusable style preset with a frozen domain and template, without writing a file.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "preset.schema.json"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_preset"
+        ],
+        "ffi": [
+          "Engine.thematic_preset"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.list",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "List exact field names and quoted SQL, bundled thematic starters and curated palettes with source and actual stops.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/Catalog"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_catalog"
+        ],
+        "ffi": [
+          "Engine.thematic_catalog"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
         ]
       }
     },
@@ -22186,7 +22163,7 @@
           "schema": "thematic.schema.json#/$defs/ThematicSpec",
           "unit": "none",
           "required": true,
-          "doc": "SQL field or scalar expression, method, class count, optional cuts and normalization, units and ramp endpoint, null and invalid colors. Exact cut values enter the higher class. Density uses square kilometres under the document measurement policy."
+          "doc": "SQL value, method, classes, optional lower-inclusive cuts and normalization, units, ramp, null and invalid colors. Optional size maps numeric values to area, linear or graduated circles. Specify reference value and point length, radius or diameter, limits, special policies, decimals and optional samples."
         }
       ],
       "result": {
@@ -22207,6 +22184,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],
@@ -22226,6 +22204,130 @@
         "native": [
           "ThematicInspector",
           "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.query_binding",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Bind a saved spec to selected fields with fixed thresholds or deliberate recalculation. Pass the result to style.thematic.preview.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "spec",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/ThematicSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "The thematic property of the saved preset or a starter spec."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/Rebind",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit field, optional denominator field and fixed or recalculate policy."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/ThematicSpec"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_rebind"
+        ],
+        "ffi": [
+          "Engine.thematic_rebind"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.query_sizes",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Check effective circle diameters in points, classes, labels, and clipping or omission for normalized values under a saved magnitude mapping.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "probe",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/SizeProbe",
+          "unit": "none",
+          "required": true,
+          "doc": "One to 128 normalized numbers in classification units, or nulls to test missing values."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/EffectiveSizes"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#440",
+      "tests": [
+        "magnitude_review_probe_and_legend_survive_refresh",
+        "magnitude_sizes_ffi_uses_saved_reference",
+        "magnitude_cli_checks_physical_size_without_writing_the_package"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_sizes"
+        ],
+        "ffi": [
+          "Engine.thematic_sizes"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MagnitudeControls",
+          "ThematicInspector"
         ]
       }
     },
@@ -22269,6 +22371,7 @@
       "owner": "#439",
       "tests": [
         "thematic_adapters_replay_review_and_preserve_fixed_rules",
+        "magnitude_review_probe_and_legend_survive_refresh",
         "thematic_native_review_is_single_use_and_cancellable",
         "thematic_cli_replays_an_editorial_review_across_package_opens"
       ],

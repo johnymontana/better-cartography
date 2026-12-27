@@ -103,9 +103,11 @@ fn snapshot_of(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
 pub(crate) fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
     match &layer.source {
         None
-        | Some(LayerSource::TerrainSurfaceV1 { .. } | LayerSource::RasterPreparationV1 { .. }) => {
-            Ok(None)
-        }
+        | Some(
+            LayerSource::TerrainSurfaceV1 { .. }
+            | LayerSource::RasterPreparationV1 { .. }
+            | LayerSource::LocalFileV1 { .. },
+        ) => Ok(None),
         Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::from_stored(snapshot).map(Some),
     }
 }
