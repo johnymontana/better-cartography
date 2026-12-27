@@ -593,14 +593,18 @@
         "editorial",
         "multiscale"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-labels/src/lib.rs",
-          "engine/crates/carto-session/src/label_visual.rs"
+          "engine/crates/carto-render/src/labels/diagnostics.rs",
+          "engine/crates/carto-render/src/labels/shield.rs",
+          "engine/crates/carto-session/src/label_visual.rs",
+          "engine/crates/carto-session/src/preflight.rs",
+          "app/Sources/Inspectors/LabelDiagnosticsView.swift",
+          "docs/label-placement.md"
         ],
-        "outstanding": "Crowded multilingual real layout, every rejected placement explained, shared geometry across writers."
+        "outstanding": "Independent readback of crowded multilingual visitor layouts across export writers, native keyboard and accessibility review, and local-model qualification remain open."
       }
     },
     {

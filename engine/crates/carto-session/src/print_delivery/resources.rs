@@ -65,6 +65,7 @@ impl Resources {
     }
     fn group(&mut self, g: &Group) -> Result<(), SessionError> {
         let Group {
+            label_diagnostics: _,
             id,
             name,
             knockout,

@@ -12,6 +12,10 @@ struct LabelLayerEditor: View {
     /// The engine's new label layer for this layer, if it gave one.
     let defaults: LabelSpec?
     let swatches: [Swatch]
+    @Environment(\.styleSQLContext) private var context
+    @State private var preferred = ""
+    @State private var abbreviated = ""
+    @State private var language = ""
 
     /// Read once: the families do not change while the app runs often enough
     /// to rebuild a menu of hundreds of names on every edit.
@@ -26,6 +30,16 @@ struct LabelLayerEditor: View {
                 defaultText: defaults?.text.constantValue ?? "Label")
                 .help("The label’s text: a constant, or SQL such as NAME or upper(NAME); "
                     + "a NULL or blank text means no label for that feature")
+            nameFallback
+            Picker("Backplate", selection: $label.shield) {
+                Text("None").tag(ShieldSpec?.none)
+                Text("Road").tag(ShieldSpec?.some(.road))
+                Text("Trail").tag(ShieldSpec?.some(.trail))
+                Text("Callout").tag(ShieldSpec?.some(.callout))
+            }
+            .help("Fits one line of up to 128 characters in 512 × 256 pt with 4 pt padding. One shield per feature.")
+            Toggle("Suppress duplicate names", isOn: $label.suppressDuplicates)
+                .help("Keep the lowest feature ID for each exact name in this rule and label layer. Hand edits take precedence.")
             NumberProperty(
                 title: "Size", unit: "pt", value: $label.size,
                 defaultValue: defaults?.size.constantValue ?? 10, range: 0...500, step: 0.5)
@@ -50,6 +64,35 @@ struct LabelLayerEditor: View {
                 defaultValue: defaults?.priority.constantValue ?? 0,
                 range: -1_000_000_000...1_000_000_000, step: 1)
                 .help("Higher places first, across all layers, e.g. SQL POP_MAX")
+        }
+    }
+
+    /// Build ordinary, editable style SQL from quoted column names. The
+    /// existing rule bounds determine the scale range for this class.
+    @ViewBuilder private var nameFallback: some View {
+        if let context {
+            let names = (context.schemas.columns[context.layerID] ?? []).map(\.name)
+            DisclosureGroup("Name fallback") {
+                VStack(alignment: .leading) {
+                    columnPicker("Preferred", $preferred, names)
+                    columnPicker("Short", $abbreviated, names)
+                    columnPicker("Language", $language, names)
+                    Button("Use first nonblank name") {
+                        label.text = .sql(LabelNameFallback.sql([preferred, abbreviated, language]))
+                    }
+                    .disabled(!names.contains(preferred) ||
+                        ![abbreviated, language].allSatisfy { $0.isEmpty || names.contains($0) })
+                    .help("Replace the text expression with SQL for these columns in order. Blank and NULL names fall through.")
+                }
+            }
+            .onAppear { context.schemas.load(context.layerID, engine: context.engine) }
+        }
+    }
+
+    private func columnPicker(_ title: String, _ value: Binding<String>, _ names: [String]) -> some View {
+        Picker(title, selection: value) {
+            Text("None").tag("")
+            ForEach(names, id: \.self) { Text($0).tag($0) }
         }
     }
 
@@ -316,5 +359,15 @@ private struct OptionalLengthField: View {
             .frame(width: 64)
             Text(unit).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// No SQL fragments are accepted from the name menus.
+enum LabelNameFallback {
+    static func sql(_ names: [String]) -> String {
+        let fields = names.filter { !$0.isEmpty }.map {
+            "NULLIF(TRIM(CAST(\(SQLCompletion.quoted($0)) AS VARCHAR)), '')"
+        }
+        return fields.count > 1 ? "COALESCE(\(fields.joined(separator: ", ")))" : (fields.first ?? "NULL")
     }
 }

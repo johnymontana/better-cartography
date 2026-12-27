@@ -34,8 +34,9 @@ pub(crate) const LIBRARY_SCHEMA_VERSION: u32 = 18;
 pub(crate) const STOP_LINK_SCHEMA_VERSION: u32 = 19;
 pub(crate) const SHAPE_SCHEMA_VERSION: u32 = 20;
 pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
-pub const SCHEMA_VERSION: u32 = INDICATOR_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–21";
+pub(crate) const LABEL_STYLE_SCHEMA_VERSION: u32 = 24;
+pub const SCHEMA_VERSION: u32 = LABEL_STYLE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–21 and 24";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -44,6 +45,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(FREEZE_SCHEMA_VERSION)
         || version == u64::from(LIBRARY_SCHEMA_VERSION)
         || version == u64::from(STOP_LINK_SCHEMA_VERSION)
+        || version == u64::from(LABEL_STYLE_SCHEMA_VERSION)
         || version == u64::from(INDICATOR_SCHEMA_VERSION)
         || version == u64::from(SHAPE_SCHEMA_VERSION)
 }
@@ -346,13 +348,32 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":INDICATOR_SCHEMA_VERSION}}}));
+    let label = json!({"allOf":[field("type",json!({"const":"label"})),{"anyOf":[
+        field("shield",json!({"type":"string"})),
+        field("suppress_duplicates",json!({"const":true}))
+    ]}]});
+    let labelled = json!({"$anchor":"labelledLayer","anyOf":[
+        field("style",contains("rules",field("symbol",contains("layers",label)))),
+        contains("children",json!({"$ref":"#labelledLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", labelled));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":LABEL_STYLE_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":LABEL_STYLE_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 21))]
+    #[schemars(range(min = 6, max = 24))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -683,6 +704,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.layers.iter().any(Layer::uses_label_styles) {
+            return LABEL_STYLE_SCHEMA_VERSION;
+        }
         if self.pages.iter().flat_map(|p| crate::art::group::all_nodes(&p.items)).any(|n|
             matches!(&n.kind, crate::art::ArtKind::Frame { view, .. } if !view.extent_indicators.is_empty())) {
             return INDICATOR_SCHEMA_VERSION;
@@ -1120,8 +1144,21 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
+    fn uses_label_styles(&self) -> bool {
+        match &self.kind {
+            LayerKind::Group {children} => children.iter().any(Self::uses_label_styles),
+            LayerKind::Vector {style,..} => style.rules.iter().flat_map(|rule| &rule.symbol.layers).any(|layer|
+                matches!(layer, crate::SymbolLayer::Label(label) if label.shield.is_some() || label.suppress_duplicates)
+            ),
+            _ => false,
+        }
+    }
+
     /// Highest-feature reader needed to preserve this subtree on attach or detach.
     fn required_reader(&self) -> u32 {
+        if self.uses_label_styles() {
+            return LABEL_STYLE_SCHEMA_VERSION;
+        }
         if self.feature_overrides.geometries().next().is_some() {
             return REPRESENTATION_SCHEMA_VERSION;
         }

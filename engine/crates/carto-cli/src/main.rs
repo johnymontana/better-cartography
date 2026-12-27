@@ -1170,6 +1170,8 @@ enum StyleAction {
 
 #[derive(Subcommand, Debug, PartialEq)]
 enum LabelAction {
+    /// Inspect the labels and explanations for a bounded preview as JSON.
+    Inspect(label_tidy::InspectArgs),
     /// Measure and stage a bounded label repair in one Session.
     Tidy(label_tidy::LabelTidyArgs),
     /// Print a layer's label overrides, one feature per line: its id, then
@@ -2078,6 +2080,9 @@ fn main() -> Result<()> {
                 println!("the style of layer {layer} is unchanged");
             }
         }
+        Command::Label {
+            action: LabelAction::Inspect(args),
+        } => label_tidy::inspect(args)?,
         Command::Label {
             action: LabelAction::Tidy(args),
         } => label_tidy::run(args, events)?,

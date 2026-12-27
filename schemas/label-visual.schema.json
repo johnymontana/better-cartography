@@ -229,6 +229,10 @@
     "LabelPlacementDiagnostics": {
       "type": "object",
       "properties": {
+        "placement": {
+          "description": "All resolved requests, including those with no drawn glyphs.",
+          "$ref": "#/$defs/LabelDiagnostics"
+        },
         "preview": {
           "$ref": "#/$defs/LabelPreviewRecord"
         },
@@ -246,9 +250,198 @@
         }
       },
       "required": [
+        "placement",
         "preview",
         "labels",
         "collisions"
+      ]
+    },
+    "LabelDiagnostics": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "description": "Totals count feature/class requests, not individual repeated copies.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "placed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unplaced": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "clipped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "suppressed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "evidence_limited": {
+          "description": "The evidence budget was reached, so some blockers may be unspecified.",
+          "type": "boolean"
+        },
+        "decisions": {
+          "description": "At most 256 rows. Problems first, then layer order, class and feature ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LabelDecision"
+          }
+        }
+      },
+      "required": [
+        "total",
+        "placed",
+        "unplaced",
+        "hidden",
+        "clipped",
+        "suppressed",
+        "truncated",
+        "evidence_limited",
+        "decisions"
+      ]
+    },
+    "LabelDecision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable within a feature and style class (rule and symbol layer indices).",
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "feature_id": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "rule": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "symbol": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "text": {
+          "description": "At most 128 Unicode scalar values.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/LabelState"
+        },
+        "reason": {
+          "$ref": "#/$defs/LabelReason"
+        },
+        "overridden": {
+          "description": "Any hand edit, including text only or hidden.",
+          "type": "boolean"
+        },
+        "placed": {
+          "description": "Count of copies as drawn, including repeats.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "candidates": {
+          "description": "Count of automatic placement groups with in-view candidates.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "other_label": {
+          "description": "First observed collision against the final arrangement, or duplicate owner.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "obstacle": {
+          "description": "Scene-local obstacle index, owning layer when known, and scene-space bounds.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "obstacle_layer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "obstacle_box": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "id",
+        "layer_id",
+        "feature_id",
+        "rule",
+        "symbol",
+        "text",
+        "state",
+        "reason",
+        "overridden",
+        "placed",
+        "candidates"
+      ]
+    },
+    "LabelState": {
+      "type": "string",
+      "enum": [
+        "placed",
+        "unplaced",
+        "hidden",
+        "clipped",
+        "suppressed"
+      ]
+    },
+    "LabelReason": {
+      "type": "string",
+      "enum": [
+        "automatic",
+        "manual_position",
+        "hidden_by_editor",
+        "duplicate_name",
+        "outside_viewport",
+        "cannot_measure",
+        "shield_limit",
+        "no_candidate",
+        "label_collision",
+        "obstacle",
+        "no_free_position"
       ]
     },
     "PlacedLabel": {

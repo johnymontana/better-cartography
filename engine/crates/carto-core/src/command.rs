@@ -1521,6 +1521,7 @@ impl Command for SetStyle {
             }
         }
         self.previous = Some(before);
+        project.refresh_schema_version();
         Ok(())
     }
 
@@ -1542,6 +1543,7 @@ impl Command for SetStyle {
                 *overrides = saved;
             }
         }
+        project.refresh_schema_version();
         Ok(())
     }
 }
@@ -3139,6 +3141,30 @@ mod tests {
             .execute(&mut p, Box::new(SetRasterStyle::new(a_id, stepped)))
             .unwrap_err();
         assert_eq!(err.to_string(), "layer “A” is not a raster layer");
+    }
+
+    #[test]
+    fn shield_and_duplicate_policy_require_a_reader_that_preserves_them() {
+        for choice in [r#""shield":"trail""#, r#""suppress_duplicates":true"#] {
+            let mut p = Project::new("Visitor map");
+            let a = layer("Trails");
+            let id = a.id;
+            p.layers.push(Layer::group("Group", vec![a]));
+            let mut h = History::new();
+            let style=VectorStyle::from_json(&r#"{"rules":[{"name":"Local","symbol":{"layers":[{"type":"label","text":"École",EXTRA}]}}]}"#.replace("EXTRA",choice)).unwrap();
+            h.execute(&mut p, Box::new(SetStyle::new(id, style)))
+                .unwrap();
+            assert_eq!(p.schema_version, 24);
+            let json = p.to_json().unwrap();
+            assert_eq!(Project::from_json(&json).unwrap(), p);
+            let mut older: serde_json::Value = serde_json::from_str(&json).unwrap();
+            older["schema_version"] = 21.into();
+            assert!(Project::from_json(&older.to_string()).is_err());
+            h.undo(&mut p).unwrap();
+            assert_eq!(p.schema_version, crate::project::BASE_SCHEMA_VERSION);
+            h.redo(&mut p).unwrap();
+            assert_eq!(p.schema_version, 24);
+        }
     }
 
     #[test]

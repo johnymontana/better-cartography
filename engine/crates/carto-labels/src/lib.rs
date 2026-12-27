@@ -39,7 +39,8 @@ pub use candidates::{
 pub use geom::{clip_polyline, clip_polylines_bounded, clip_ring, ring_area};
 pub use obstacles::{Obstacle, fill_obstacles, stroke_obstacles};
 
-use geom::{Box2, overlaps};
+use geom::Box2;
+pub use geom::overlaps;
 use rstar::{AABB, RTree, RTreeObject};
 
 /// One possible position for a label. Boxes are `[min_x, min_y, max_x,
