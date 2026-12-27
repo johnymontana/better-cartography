@@ -341,10 +341,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "by_location"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
@@ -353,6 +349,10 @@
             },
             "output": {
               "$ref": "#/$defs/LocationOutput"
+            },
+            "kind": {
+              "type": "string",
+              "const": "by_location"
             }
           },
           "additionalProperties": false,
@@ -366,10 +366,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "nearest_join"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
@@ -392,6 +388,10 @@
             "keep_unmatched": {
               "type": "boolean",
               "default": true
+            },
+            "kind": {
+              "type": "string",
+              "const": "nearest_join"
             }
           },
           "additionalProperties": false,
@@ -406,12 +406,12 @@
         {
           "type": "object",
           "properties": {
+            "settings": {
+              "$ref": "#/$defs/BufferSettings"
+            },
             "kind": {
               "type": "string",
               "const": "buffer"
-            },
-            "settings": {
-              "$ref": "#/$defs/BufferSettings"
             }
           },
           "additionalProperties": false,
@@ -423,15 +423,15 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "measure"
-            },
             "method": {
               "$ref": "#/$defs/MeasurementMethod"
             },
             "unit": {
               "$ref": "#/$defs/DistanceUnit"
+            },
+            "kind": {
+              "type": "string",
+              "const": "measure"
             }
           },
           "additionalProperties": false,
@@ -444,10 +444,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "nearest"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
@@ -463,6 +459,10 @@
                 "null"
               ],
               "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "nearest"
             }
           },
           "additionalProperties": false,
@@ -476,10 +476,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "extract"
-            },
             "filter": {
               "anyOf": [
                 {
@@ -489,6 +485,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "extract"
             }
           },
           "additionalProperties": false,
@@ -499,12 +499,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "merge"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -516,12 +516,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "clip"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -533,15 +533,15 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "intersect"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
             "prefix": {
               "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "intersect"
             }
           },
           "additionalProperties": false,
@@ -554,12 +554,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "difference"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -571,10 +571,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "dissolve"
-            },
             "group_by": {
               "type": "array",
               "items": {
@@ -586,6 +582,10 @@
               "items": {
                 "$ref": "#/$defs/Aggregate"
               }
+            },
+            "kind": {
+              "type": "string",
+              "const": "dissolve"
             }
           },
           "additionalProperties": false,
@@ -647,16 +647,16 @@
         {
           "type": "object",
           "properties": {
-            "mode": {
-              "type": "string",
-              "const": "one_to_many"
-            },
             "prefix": {
               "type": "string"
             },
             "keep_unmatched": {
               "type": "boolean",
               "default": true
+            },
+            "mode": {
+              "type": "string",
+              "const": "one_to_many"
             }
           },
           "additionalProperties": false,
@@ -668,10 +668,6 @@
         {
           "type": "object",
           "properties": {
-            "mode": {
-              "type": "string",
-              "const": "summary"
-            },
             "aggregates": {
               "type": "array",
               "items": {
@@ -681,6 +677,10 @@
             "keep_unmatched": {
               "type": "boolean",
               "default": true
+            },
+            "mode": {
+              "type": "string",
+              "const": "summary"
             }
           },
           "additionalProperties": false,
@@ -790,13 +790,13 @@
         {
           "type": "object",
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "fixed"
-            },
             "value": {
               "type": "number",
               "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "fixed"
             }
           },
           "additionalProperties": false,
@@ -808,12 +808,12 @@
         {
           "type": "object",
           "properties": {
+            "field": {
+              "type": "string"
+            },
             "type": {
               "type": "string",
               "const": "field"
-            },
-            "field": {
-              "type": "string"
             }
           },
           "additionalProperties": false,
@@ -825,12 +825,12 @@
         {
           "type": "object",
           "properties": {
+            "expression": {
+              "type": "string"
+            },
             "type": {
               "type": "string",
               "const": "expression"
-            },
-            "expression": {
-              "type": "string"
             }
           },
           "additionalProperties": false,
@@ -1724,14 +1724,14 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "epsg"
-            },
             "code": {
               "type": "integer",
               "format": "uint32",
               "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
             }
           },
           "required": [
@@ -1742,12 +1742,12 @@
         {
           "type": "object",
           "properties": {
+            "definition": {
+              "type": "string"
+            },
             "kind": {
               "type": "string",
               "const": "proj"
-            },
-            "definition": {
-              "type": "string"
             }
           },
           "required": [
