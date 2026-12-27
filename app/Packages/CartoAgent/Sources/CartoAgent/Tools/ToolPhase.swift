@@ -47,6 +47,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
             ["style", "styles", "restyle", "colour", "color", "colours", "colors", "fill", "stroke", "outline",
              "symbol", "symbols", "symbology", "rule", "rules", "ramp", "palette", "swatch", "preset", "blue", "red",
              "green", "yellow", "orange", "purple", "brown", "grey", "gray", "black", "white", "pink", "label",
+             "thematic", "classify", "quantiles", "choropleth", "proportional", "magnitude", "graduated",
              "labels", "font", "halo", "dash", "dashed", "marker", "markers", "thicker", "thinner"]
         case .terrain:
             ["terrain", "relief", "hillshade", "hillshading", "shade", "shaded", "shading", "elevation", "dem",
@@ -100,6 +101,13 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         "font": ["label.simple.get", "label.simple.set"], "larger": ["label.simple.get", "label.simple.set"],
         "bigger": ["label.simple.get", "label.simple.set"], "smaller": ["label.simple.get", "label.simple.set"],
         "preset": ["style.preset.apply"],
+        "thematic": ["style.thematic.list", "style.thematic.get", "style.thematic.query_binding", "style.thematic.get_preset", "style.thematic.preview", "style.thematic.apply", "style.thematic.remove_binding"],
+        "classify": ["style.thematic.list", "style.thematic.get", "style.thematic.preview", "style.thematic.apply"],
+        "quantiles": ["style.thematic.preview", "style.thematic.apply"],
+        "choropleth": ["style.thematic.list", "style.thematic.query_binding", "style.thematic.preview", "style.thematic.apply"],
+        "proportional": ["style.thematic.get", "style.thematic.preview", "style.thematic.apply", "style.thematic.query_sizes"],
+        "magnitude": ["style.thematic.preview", "style.thematic.apply", "style.thematic.query_sizes"],
+        "graduated": ["style.thematic.preview", "style.thematic.apply", "style.thematic.query_sizes"],
         "proposal": ["agent.proposal.begin"], "stand": ["agent.proposal.begin"],
         "overlap": ["agent.proposal.begin_labels"], "overlapping": ["agent.proposal.begin_labels"],
         "export": ["export.raster.run"], "png": ["export.raster.run"], "tiff": ["export.raster.run"],

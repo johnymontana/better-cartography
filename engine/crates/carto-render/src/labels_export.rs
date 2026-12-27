@@ -32,7 +32,7 @@ impl LabelPass {
     }
     pub(crate) fn finish_export(
         mut self,
-        root: &Group,
+        root: &mut Group,
         vp: &Viewport,
         turn: Option<&SceneTurn>,
         warnings: &mut Vec<String>,
@@ -82,6 +82,15 @@ impl LabelPass {
             &admission,
         )?;
 
+        admission.charge(
+            (self.requests.len() as u64)
+                .saturating_mul(256)
+                .saturating_add(
+                    (self.requests.len().min(diagnostics::LIMIT) as u64).saturating_mul(2048),
+                ),
+            "label decision indexes and bounded diagnostics",
+        )?;
+        let mut trace = DecisionTrace::start(&self.requests);
         let mut candidates = Vec::new();
         // Per label id: the request it labels.
         let mut owners: Vec<usize> = Vec::new();
@@ -91,11 +100,7 @@ impl LabelPass {
         for (r, request) in self.requests.iter().enumerate() {
             admission.check()?;
             admit_text(&admission, request, 1)?;
-            let edit = request.label_override.as_ref();
-            if edit.is_some_and(|o| o.hidden) {
-                continue;
-            }
-            let Some(extent) = extent_of(request) else {
+            let Some(extent) = trace[r].extent(request) else {
                 continue;
             };
             let rotation = angle_of(request);
@@ -104,7 +109,10 @@ impl LabelPass {
                 let position = turned(extent, anchor, rotation.unwrap_or(0.0));
                 if position.boxes.iter().any(|b| meets(b, &view)) {
                     obstacles.extend(position.boxes.iter().map(|b| Obstacle::new(*b)));
+                    trace[r].clipped = position.boxes.iter().any(|b| !within(b, &view));
                     fixed.push((r, position));
+                } else {
+                    trace[r].clipped = true;
                 }
                 continue;
             }
@@ -120,6 +128,7 @@ impl LabelPass {
                     "label candidates",
                 )?;
                 let id = owners.len() as u64;
+                let generated = !group.is_empty();
                 let inside: Vec<Position> = group
                     .into_iter()
                     .map(|p| match rotation {
@@ -135,6 +144,7 @@ impl LabelPass {
                     .filter(|p| p.boxes.iter().all(|b| within(b, &view)))
                     .collect();
                 if inside.is_empty() {
+                    trace[r].clipped |= generated;
                     continue;
                 }
                 owners.push(r);
@@ -153,6 +163,16 @@ impl LabelPass {
             &mut admit,
         )
         .map_err(RenderError::Build)?;
+
+        root.label_diagnostics = Some(Arc::new(diagnostics(
+            &self,
+            trace,
+            &fixed,
+            &owners,
+            &candidates,
+            &placed,
+            &obstacles,
+        )));
 
         // One group per layer, in layer order: its leader lines under its
         // texts. Its id is the layer's with `-labels`, so that it differs
@@ -189,6 +209,10 @@ impl LabelPass {
                     feature: Some(request.feature),
                 }));
             }
+            if request.shield.is_some() {
+                admission.charge(2048, "label shield paths")?;
+            }
+            shield::draw(&mut texts[request.layer], request, position);
             texts[request.layer].push(Item::Text(TextItem {
                 origin: position.anchor,
                 path: position.path.as_deref().map(Path::polyline),
@@ -564,6 +588,12 @@ fn positions_export(
             .filter(|rings: &Vec<Vec<[f32; 2]>>| !rings.is_empty())
             .collect();
         return match r.placement {
+            _ if r.shield.is_some() => Ok(vec![polygon_candidates_bounded(
+                extent,
+                &parts,
+                PolygonOptions::default(),
+                admit,
+            )?]),
             Some(Placement::Line { .. }) => {
                 let rings: Vec<Vec<[f32; 2]>> = g
                     .polygons
@@ -609,6 +639,10 @@ fn positions_export(
     }
     if !g.lines.is_empty() {
         let runs = carto_labels::clip_polylines_bounded(&g.lines, view, admit)?;
+        if r.shield.is_some() {
+            admit(1024)?;
+            return Ok(shield::on_line(&runs, extent));
+        }
         return match r.placement {
             Some(Placement::Point { .. }) => {
                 let Some(longest) = longest(&runs) else {
@@ -689,6 +723,9 @@ mod tests {
     }
     fn line_request(lines: Vec<Vec<[f32; 2]>>) -> LabelRequest {
         LabelRequest {
+            class: [0, 0],
+            shield: None,
+            suppress_duplicates: false,
             layer: 0,
             feature: FeatureRef {
                 layer: LayerId::new(),
@@ -782,7 +819,7 @@ mod tests {
     #[test]
     fn selected_text_output_is_admitted_before_any_group_can_be_published() {
         let layer = Layer::group("Contours", Vec::new());
-        let root = Group::default();
+        let mut root = Group::default();
         let vp = Viewport {
             extent: carto_core::Bbox::new(0., 0., 400., 200.),
             width_px: 400,
@@ -801,12 +838,12 @@ mod tests {
                 pass
             };
             let mut normal_warnings = Vec::new();
-            let ordinary = make(None).finish(&root, &vp, None, &mut normal_warnings);
+            let ordinary = make(None).finish(&mut root, &vp, None, &mut normal_warnings);
             assert!(ordinary.is_some());
             let a = admission(2 << 20);
             let mut warnings = Vec::new();
             let output = make(Some(a.clone()))
-                .finish_export(&root, &vp, None, &mut warnings)
+                .finish_export(&mut root, &vp, None, &mut warnings)
                 .unwrap();
             assert_eq!(output, ordinary);
             assert_eq!(warnings, normal_warnings);
@@ -818,9 +855,9 @@ mod tests {
                 view_deg: 90.,
                 page_deg: 105.,
             };
-            let rotated = make(None).finish(&root, &vp, Some(&turn), &mut Vec::new());
+            let rotated = make(None).finish(&mut root, &vp, Some(&turn), &mut Vec::new());
             let frozen = make(Some(admission(2 << 20)))
-                .finish_export(&root, &vp, Some(&turn), &mut Vec::new())
+                .finish_export(&mut root, &vp, Some(&turn), &mut Vec::new())
                 .unwrap();
             assert_eq!(rotated, frozen);
             let full = a.used();
@@ -829,10 +866,89 @@ mod tests {
             const OUTPUT_CHARGE: u64 = 4 * 512 + 1024;
             let short = admission(full - 1);
             let error = make(Some(short.clone()))
-                .finish_export(&root, &vp, None, &mut Vec::new())
+                .finish_export(&mut root, &vp, None, &mut Vec::new())
                 .unwrap_err();
             assert!(error.to_string().contains("label shaping and output"));
             assert_eq!(short.used() + OUTPUT_CHARGE, full);
+        }
+    }
+
+    #[test]
+    fn shield_paths_and_collision_envelope_match_the_export_pass_and_writers() {
+        use crate::pdf::{PdfOptions, PdfPage, write_pdf_page};
+        use carto_core::display_list::{DisplayList, LabelReason};
+        let layer = Layer::group("Routes", Vec::new());
+        let vp = Viewport {
+            extent: carto_core::Bbox::new(0., 0., 400., 200.),
+            width_px: 400,
+            height_px: 200,
+        };
+        for kind in [LabelShield::Road, LabelShield::Trail, LabelShield::Callout] {
+            let mut r = line_request(vec![vec![[10., 100.], [390., 100.]]]);
+            r.feature.layer = layer.id;
+            r.placement = Some(Placement::Line {
+                repeat: Some(40.),
+                upright: true,
+            });
+            let plain = extent_of(&r).unwrap();
+            r.shield = Some(kind);
+            let padded = extent_of(&r).unwrap();
+            assert_eq!(
+                padded,
+                [plain[0] - 4., plain[1] - 4., plain[2] + 4., plain[3] + 4.]
+            );
+            // Stagger two identical copies just beyond the bare glyph box.
+            // Their only candidate overlaps the other padded body.
+            let mut second = r.clone();
+            second.feature.feature_id = 2;
+            let y = 100. + plain[3] - plain[1] + 1.;
+            second.geometry.lines = vec![vec![[10., y], [390., y]]];
+            let make = |a: Option<Arc<ExportSceneAdmission>>| {
+                let mut pass = a.map_or_else(LabelPass::default, LabelPass::for_export);
+                pass.layer(&layer, LabelObstacle::Off);
+                pass.requests = vec![r.clone(), second.clone()];
+                pass
+            };
+            let mut root = Group::default();
+            let ordinary = make(None)
+                .finish(&mut root, &vp, None, &mut Vec::new())
+                .unwrap();
+            let mut export = Group::default();
+            let output = make(Some(admission(2 << 20)))
+                .finish_export(&mut export, &vp, None, &mut Vec::new())
+                .unwrap()
+                .unwrap();
+            assert_eq!(ordinary, output);
+            assert_eq!(root.label_diagnostics, export.label_diagnostics);
+            let d = root.label_diagnostics.as_ref().unwrap();
+            assert_eq!((d.placed, d.unplaced), (1, 1));
+            assert_eq!(d.decisions[0].reason, LabelReason::LabelCollision);
+            assert_eq!(
+                d.decisions[0].other_label.as_ref(),
+                Some(&d.decisions[1].id)
+            );
+            let [Item::Group(group)] = output.items.as_slice() else {
+                panic!("expected layer")
+            };
+            let [Item::Path(_), Item::Path(_), Item::Text(t)] = group.items.as_slice() else {
+                panic!("expected one composed symbol")
+            };
+            assert_eq!(t.text, "120");
+            assert!(t.path.is_none());
+            export.push(Item::Group(output));
+            let dl = DisplayList {
+                root: export,
+                warnings: Vec::new(),
+            };
+            let svg = crate::write_svg(&dl, 400, 200, None, &crate::SvgOptions::default())
+                .unwrap()
+                .svg;
+            assert!(svg.matches("<path").count() >= 2);
+            let pdf = write_pdf_page(&dl, &PdfPage::trimmed([400., 200.]), &PdfOptions::default())
+                .unwrap();
+            assert!(pdf.starts_with(b"%PDF"));
+            let rgba = crate::render_rgba(&dl, 400, 200, None).unwrap();
+            assert!(rgba.chunks_exact(4).any(|p| p[3] != 0));
         }
     }
 

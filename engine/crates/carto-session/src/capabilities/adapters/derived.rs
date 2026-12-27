@@ -27,7 +27,7 @@ fn describe(session: &mut Session, args: &mut Arguments) -> Result<Reply, Sessio
 
 // The host may issue Stop without taking the session lock. Forward that
 // run's signal while computing. History checks the same control at commit.
-fn controlled<T>(
+pub(super) fn controlled<T>(
     session: &mut Session,
     work: impl FnOnce(&mut Session, Arc<AtomicBool>) -> Result<T, SessionError>,
 ) -> Result<T, SessionError> {
@@ -39,7 +39,7 @@ fn controlled<T>(
         let (done, signal) = mpsc::channel::<()>();
         let cancel = token.clone();
         let _watcher = std::thread::Builder::new()
-            .name("extract-stop".into())
+            .name("preparation-stop".into())
             .spawn_scoped(scope, move || {
                 while !run.is_stopped() {
                     if !matches!(

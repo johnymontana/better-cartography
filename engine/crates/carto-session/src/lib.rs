@@ -34,6 +34,9 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod vector_import;
+pub mod local {
+    pub use crate::vector_import::local::*;
+}
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
 pub mod capabilities;
@@ -53,11 +56,13 @@ pub mod map_export;
 pub mod measurement;
 mod pmtiles;
 pub mod policy;
+pub mod raster_prepare;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
 pub mod terrain_masks;
 pub mod terrain_render;
+pub mod thematic;
 pub use terrain_assets::{
     ManagedAssetLease, TerrainAssetStore, TerrainSourceCheck, TerrainSourceOwnership,
     TerrainSourceVerification,
@@ -448,6 +453,11 @@ pub struct PlacedLabel {
 /// The labels of the scene the last canvas frame drew, and where it drew it.
 #[derive(Debug, Clone, Default)]
 struct CanvasLabels {
+    /// Omitted while an old scene stands in for a pending render.
+    diagnostics: Option<(
+        u64,
+        Option<std::sync::Arc<carto_core::display_list::LabelDiagnostics>>,
+    )>,
     /// [`carto_render::PictureKeys::scene`] of the scene, to measure the
     /// labels once per scene rather than per frame.
     scene: Option<u64>,
@@ -4610,6 +4620,23 @@ impl Session {
         self.canvas_labels.viewport.is_some()
     }
 
+    /// The last settled canvas scene, guarded against an edit or pending frame.
+    pub fn canvas_label_diagnostics(
+        &self,
+    ) -> Result<carto_core::display_list::LabelDiagnostics, SessionError> {
+        let Some((revision, report)) = &self.canvas_labels.diagnostics else {
+            return Err(SessionError::Other(
+                "Wait for the map to finish drawing, then refresh labels.".into(),
+            ));
+        };
+        if *revision != self.revision() {
+            return Err(SessionError::Other(
+                "The map changed. Wait for it to draw and refresh labels.".into(),
+            ));
+        }
+        Ok(report.as_deref().cloned().unwrap_or_default())
+    }
+
     /// The labels the last canvas frame
     /// ([`render_into_texture`](Self::render_into_texture)) drew, in drawing
     /// order, in that frame's canvas points; empty before the first frame.
@@ -4993,6 +5020,12 @@ impl Session {
             self.canvas_labels.labels = scene_labels(frame.list);
             self.canvas_labels.scene = scene;
         }
+        self.canvas_labels.diagnostics = (!frame.stale).then(|| {
+            (
+                self.project.revision,
+                frame.list.root.label_diagnostics.clone(),
+            )
+        });
         self.canvas_labels.transform = Some(frame.transform);
         self.canvas_labels.viewport = Some(viewport);
         let transform = frame.transform.then_scale(scale);

@@ -161,7 +161,7 @@ pub fn vector_crs(path: &Path) -> Option<Crs> {
     vector_info(path).ok()?.layers.into_iter().next()?.crs
 }
 
-fn crs_from_srs(srs: &gdal::spatial_ref::SpatialRef) -> Option<Crs> {
+pub(crate) fn crs_from_srs(srs: &gdal::spatial_ref::SpatialRef) -> Option<Crs> {
     match (srs.auth_name(), srs.auth_code().ok()) {
         (Some(name), Some(code)) if name.eq_ignore_ascii_case("EPSG") && code > 0 => {
             Some(Crs::Epsg { code: code as u32 })

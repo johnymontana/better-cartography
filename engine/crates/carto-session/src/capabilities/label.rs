@@ -283,7 +283,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Inspect,
-        summary: "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels and glyph collision pairs in preview pixels; refused once the document revision moved. Measured glyph boxes, not a look at the image.",
+        summary: "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels, glyph collision pairs and placement report in preview pixels. Includes up to 256 feature/class decisions with reasons and blocker IDs. Narrow the preview extent to inspect a crowded region. Hidden and duplicate labels are intentional. Inspection is refused once the document revision moved. Measured glyph boxes, not a look at the image.",
         arguments: &[opt(
             "preview_id",
             ValueType::Json {
@@ -302,6 +302,9 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#327",
         tests: &[
+            "label_preview_is_revision_bound_and_leaves_history_unchanged",
+            "first_nonblank_name_tracks_refresh_and_keeps_hand_edits_across_reopen",
+            "label_inspect_reads_the_actual_arrangement_without_starting_a_proposal",
             "label_placed_and_anchor_need_a_drawn_frame",
             "placed_labels_and_anchors_come_from_the_last_canvas_frame",
         ],
@@ -309,10 +312,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.placed_labels",
                 "Session.label_placement_diagnostics",
+                "Session.canvas_label_diagnostics",
             ],
-            ffi: &["Engine.placed_labels"],
-            cli: &["capability invoke"],
-            native: &["CanvasLabelEditor"],
+            ffi: &["Engine.placed_labels", "Engine.canvas_label_diagnostics"],
+            cli: &["capability invoke", "label inspect"],
+            native: &["CanvasLabelEditor", "LabelDiagnosticsView"],
         },
     },
     Capability {

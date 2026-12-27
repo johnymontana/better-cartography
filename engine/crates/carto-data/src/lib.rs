@@ -15,6 +15,7 @@ pub mod gml;
 // Bounded, cancellable HTTP GET for data acquisition (#336).
 pub mod http;
 pub mod join;
+pub mod local;
 // OGC service CRS identifiers, axis order and units (#348).
 pub mod ogc_crs;
 pub use join::JoinSummary;
@@ -32,6 +33,7 @@ pub mod provider_connection;
 pub mod raster;
 pub mod raster_crop;
 mod raster_pmtiles;
+pub mod raster_preparation;
 pub mod runtime;
 mod sql_functions;
 mod strict_feature_bounds;
@@ -41,6 +43,7 @@ pub mod terrain;
 pub mod tiles;
 // Read-only, snapshot-scoped attribute reads of a tile cache (#273).
 pub mod measurement;
+pub mod thematic;
 pub mod tile_table;
 pub mod vector;
 pub mod window;

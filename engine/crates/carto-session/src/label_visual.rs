@@ -77,6 +77,8 @@ pub struct LabelCollision {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LabelPlacementDiagnostics {
+    /// All resolved requests, including those with no drawn glyphs.
+    pub placement: carto_core::display_list::LabelDiagnostics,
     pub preview: LabelPreviewRecord,
     pub labels: Vec<PlacedLabel>,
     pub collisions: Vec<LabelCollision>,
@@ -305,6 +307,7 @@ fn worker_error(
 }
 /// One measured CPU/Final render. The PNG is hashed and dropped.
 struct Rendered {
+    placement: carto_core::display_list::LabelDiagnostics,
     record: LabelPreviewRecord,
     labels: Vec<PlacedLabel>,
     glyphs: Vec<Vec<[[f32; 2]; 4]>>,
@@ -462,6 +465,7 @@ impl Session {
     ) -> Result<LabelPlacementDiagnostics, ProposalError> {
         let preview = self.cached_label_preview(preview_id, "label.placed.list")?;
         Ok(LabelPlacementDiagnostics {
+            placement: preview.rendered.placement.clone(),
             preview: preview.rendered.record.clone(),
             labels: preview.rendered.labels.clone(),
             collisions: preview.rendered.collisions.clone(),
