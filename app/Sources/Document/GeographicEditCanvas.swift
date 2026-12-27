@@ -99,7 +99,7 @@ struct GeographicEditCanvas: View {
         .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .local)
             .updating($gesture) { value, state, _ in state = value }
             .onEnded { value in
-                model.draft.drag = (value.startLocation, value.location)
+                model.draft.drag = .init(start: value.startLocation, end: value.location)
                 model.preview()
             })
         .accessibilityLabel("Geographic canvas. Use the feature, move and coordinate controls for keyboard editing.")

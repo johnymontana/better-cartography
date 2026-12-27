@@ -24,17 +24,27 @@ struct GeographicDraft: Equatable {
     var action: GeographicAction = .move { didSet { if action != oldValue { clearFields() } } }
     var id = "" { didSet { if id != oldValue { clearFields() } } }
     var secondID = "" { didSet { if secondID != oldValue { clearFields() } } }
-    var mode = "vertex" { didSet { drag = nil; neighbor = "" } }
+    var mode = "vertex" {
+        didSet {
+            if mode != oldValue {
+                drag = nil
+                neighbor = ""
+            }
+        }
+    }
     var snap = "off" {
         didSet {
-            if snap == "off" { target = ""; tolerance = "8"; snapUnit = "screen_points" }
+            if snap != oldValue && snap == "off" { target = ""; tolerance = "8"; snapUnit = "screen_points" }
         }
     }
     var snapUnit = "screen_points"
     var tolerance = "8"
     var target = ""
     var neighbor = ""
-    var drag: (start: CGPoint, end: CGPoint)?
+    struct Movement: Equatable {
+        let start, end: CGPoint
+    }
+    var drag: Movement?
     var sourceKey = ""
     var choice = "keep_local"
     var part = 0
