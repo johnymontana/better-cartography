@@ -34,8 +34,9 @@ pub(crate) const LIBRARY_SCHEMA_VERSION: u32 = 18;
 pub(crate) const STOP_LINK_SCHEMA_VERSION: u32 = 19;
 pub(crate) const SHAPE_SCHEMA_VERSION: u32 = 20;
 pub(crate) const INDICATOR_SCHEMA_VERSION: u32 = 21;
-pub const SCHEMA_VERSION: u32 = INDICATOR_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–21";
+pub(crate) const THEMATIC_SCHEMA_VERSION: u32 = 23;
+pub const SCHEMA_VERSION: u32 = THEMATIC_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–21 and 23";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -46,6 +47,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(STOP_LINK_SCHEMA_VERSION)
         || version == u64::from(INDICATOR_SCHEMA_VERSION)
         || version == u64::from(SHAPE_SCHEMA_VERSION)
+        || version == u64::from(THEMATIC_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -346,6 +348,18 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":INDICATOR_SCHEMA_VERSION}}}));
+    let thematic = json!({"$anchor":"thematicLayer","anyOf":[
+        field("thematic", json!({"type":"object"})),
+        contains("children",json!({"$ref":"#thematicLayer"}))
+    ]});
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), contains("layers", thematic));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":THEMATIC_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":THEMATIC_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
@@ -683,6 +697,15 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        fn thematic(layer: &Layer) -> bool {
+            layer.thematic.is_some()
+                || layer
+                    .children()
+                    .is_some_and(|children| children.iter().any(thematic))
+        }
+        if self.layers.iter().any(thematic) {
+            return THEMATIC_SCHEMA_VERSION;
+        }
         if self.pages.iter().flat_map(|p| crate::art::group::all_nodes(&p.items)).any(|n|
             matches!(&n.kind, crate::art::ArtKind::Frame { view, .. } if !view.extent_indicators.is_empty())) {
             return INDICATOR_SCHEMA_VERSION;
@@ -1041,6 +1064,9 @@ pub struct Layer {
     /// see [`FeatureOverrides`]. Vector layers only. Omitted when empty.
     #[serde(default, skip_serializing_if = "FeatureOverrides::is_empty")]
     pub feature_overrides: FeatureOverrides,
+    /// Saved break points and the generating rule for a classified vector table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thematic: Option<Box<crate::thematic::Binding>>,
     /// Composited on the layer’s drawn features and imagery. Placed map labels draw above these effects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<crate::art::Effect>,
@@ -1070,6 +1096,7 @@ impl Layer {
             max_scale: None,
             source: None,
             feature_overrides: FeatureOverrides::default(),
+            thematic: None,
             effects: Vec::new(),
             kind,
         }
@@ -1143,6 +1170,20 @@ impl Layer {
     }
 
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        if let Some(binding) = &self.thematic {
+            let LayerKind::Vector {
+                source: VectorSource::Table { .. },
+                style,
+                ..
+            } = &self.kind
+            else {
+                return Err("Thematic bindings require a vector table.".into());
+            };
+            binding.validate()?;
+            if style.rules.len() != binding.classes.len() + 2 {
+                return Err("The saved rules do not match the thematic class count.".into());
+            }
+        }
         if let Some(crate::LayerSource::TerrainSurfaceV1 { recipe }) = &self.source {
             if !matches!(self.kind, LayerKind::Group { .. }) {
                 return Err("terrain surface lineage belongs to a group".into());

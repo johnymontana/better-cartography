@@ -27,6 +27,7 @@ pub mod raster_style;
 pub mod schema;
 pub mod style;
 pub mod terrain;
+pub mod thematic;
 pub mod visibility;
 
 pub use art::{Appearance, ArtId, ArtKind, ArtNode, Guide, GuideAxis, Page, PageId, Paint, Stroke};

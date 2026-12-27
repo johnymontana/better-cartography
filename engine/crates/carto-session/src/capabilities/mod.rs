@@ -111,6 +111,7 @@ mod service;
 mod stac;
 mod style;
 mod terrain;
+mod thematic;
 mod tile;
 mod view;
 mod visibility;
@@ -629,6 +630,7 @@ pub fn manifest() -> &'static [Capability] {
             art_mask::ROWS,
             page_legend::ROWS,
             measurement::ROWS,
+            thematic::ROWS,
             page_furniture::NORTH_ROWS,
             art_boolean::ROWS,
             art_svg::ROWS,
