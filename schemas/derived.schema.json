@@ -330,12 +330,12 @@
         {
           "type": "object",
           "properties": {
+            "settings": {
+              "$ref": "#/$defs/BufferSettings"
+            },
             "kind": {
               "type": "string",
               "const": "buffer"
-            },
-            "settings": {
-              "$ref": "#/$defs/BufferSettings"
             }
           },
           "additionalProperties": false,
@@ -347,15 +347,15 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "measure"
-            },
             "method": {
               "$ref": "#/$defs/MeasurementMethod"
             },
             "unit": {
               "$ref": "#/$defs/DistanceUnit"
+            },
+            "kind": {
+              "type": "string",
+              "const": "measure"
             }
           },
           "additionalProperties": false,
@@ -368,10 +368,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "nearest"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
@@ -387,6 +383,10 @@
                 "null"
               ],
               "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "nearest"
             }
           },
           "additionalProperties": false,
@@ -400,10 +400,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "extract"
-            },
             "filter": {
               "anyOf": [
                 {
@@ -413,6 +409,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "extract"
             }
           },
           "additionalProperties": false,
@@ -423,12 +423,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "merge"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -440,12 +440,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "clip"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -457,15 +457,15 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "intersect"
-            },
             "other": {
               "$ref": "#/$defs/SecondaryLayer"
             },
             "prefix": {
               "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "intersect"
             }
           },
           "additionalProperties": false,
@@ -478,12 +478,12 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
             "kind": {
               "type": "string",
               "const": "difference"
-            },
-            "other": {
-              "$ref": "#/$defs/SecondaryLayer"
             }
           },
           "additionalProperties": false,
@@ -495,10 +495,6 @@
         {
           "type": "object",
           "properties": {
-            "kind": {
-              "type": "string",
-              "const": "dissolve"
-            },
             "group_by": {
               "type": "array",
               "items": {
@@ -510,6 +506,10 @@
               "items": {
                 "$ref": "#/$defs/Aggregate"
               }
+            },
+            "kind": {
+              "type": "string",
+              "const": "dissolve"
             }
           },
           "additionalProperties": false,
@@ -572,13 +572,13 @@
         {
           "type": "object",
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "fixed"
-            },
             "value": {
               "type": "number",
               "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "fixed"
             }
           },
           "additionalProperties": false,
@@ -590,12 +590,12 @@
         {
           "type": "object",
           "properties": {
+            "field": {
+              "type": "string"
+            },
             "type": {
               "type": "string",
               "const": "field"
-            },
-            "field": {
-              "type": "string"
             }
           },
           "additionalProperties": false,
@@ -607,12 +607,12 @@
         {
           "type": "object",
           "properties": {
+            "expression": {
+              "type": "string"
+            },
             "type": {
               "type": "string",
               "const": "expression"
-            },
-            "expression": {
-              "type": "string"
             }
           },
           "additionalProperties": false,
