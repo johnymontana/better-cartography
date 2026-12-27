@@ -66,7 +66,7 @@ struct DerivedVectorRecipeForm: View {
             }
         }
         .frame(maxWidth: 470, alignment: .leading)
-        .onChange(of: document.state.refreshGeneration) { model.mapChanged() }
+        .onChange(of: document.state.refreshGeneration) { model.documentRefreshed() }
         .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { value in
             locked = value
             if value { model.discard() }
