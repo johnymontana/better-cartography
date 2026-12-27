@@ -24,7 +24,8 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
         case .importDEM: ["terrain.layer.import"]
         case .settings: ["terrain.pipeline.set"]
         case .repair: ["data.geometry.check", "data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
-        case .extract, .vectorTools: ["data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
+        case .vectorTools: ["data.projection.describe", "data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
+        case .extract: ["data.derived.describe", "data.derived.preview", "data.derived.apply", "data.derived.list"]
         }
     }
 

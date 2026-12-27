@@ -58,6 +58,16 @@ fn controlled<T>(
     })
 }
 
+fn projection(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let key: String = args.get("key_column")?;
+    let suggestion = session.suggest_spatial_crs(
+        id.parse().map_err(|_| SessionError::LayerNotFound(id))?,
+        &key,
+    )?;
+    Ok(Reply::value(result_json(&suggestion)?, suggestion.reason))
+}
+
 fn check(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let request = args.get("request")?;
     let report = controlled(session, |s, cancel| {
@@ -102,6 +112,7 @@ fn apply(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionEr
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("data.projection.describe", projection),
     ("data.geometry.check", check),
     ("data.derived.list", list),
     ("data.derived.describe", describe),
@@ -117,6 +128,45 @@ mod tests {
     use crate::derived::DerivedRequest;
     use crate::{InvokeRequest, Outcome};
     use serde_json::json;
+
+    #[test]
+    fn measurement_tools_through_the_registry() {
+        let (mut s, _dir, id) = session_with_layer();
+        let suggestion = s.suggest_spatial_crs(id.parse().unwrap(), "name").unwrap();
+        let args = json!({"layer_id":id,"key_column":"name"});
+        assert_inspect_matches(
+            &mut s,
+            "data.projection.describe",
+            args.clone(),
+            json!(suggestion),
+        );
+        assert_reads_every_argument(&mut s, "data.projection.describe", args);
+        let input:DerivedRequest=serde_json::from_value(json!({
+            "source":id,"name":"Measured","key_column":"name","process":{
+                "processing_epsg":3857,"operation":{"kind":"measure","method":"planar","unit":"metres"}
+            }
+        })).unwrap();
+        let report = s.derived_prepare(input.clone()).unwrap();
+        assert!(
+            report
+                .process
+                .as_ref()
+                .unwrap()
+                .distance
+                .as_ref()
+                .unwrap()
+                .samples[0]
+                .area
+                .unwrap()
+                > 0.
+        );
+        assert_inspect_matches(
+            &mut s,
+            "data.derived.preview",
+            json!({"request":input}),
+            json!(report),
+        );
+    }
 
     #[test]
     fn geometry_check_through_the_registry() {

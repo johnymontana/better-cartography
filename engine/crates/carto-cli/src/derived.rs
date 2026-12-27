@@ -82,6 +82,16 @@ impl Recipe {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Action {
+    /// Suggest a projected CRS covering the full extent of a layer.
+    Projection {
+        package: PathBuf,
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        key_column: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Check individual geometries and optionally shared polygon edges.
     Check {
         package: PathBuf,
@@ -167,6 +177,21 @@ fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> 
 pub(crate) fn run(action: Action, events: bool) -> Result<()> {
     let _signals = interrupt::SignalGuard::install()?;
     match action {
+        Action::Projection {
+            package,
+            source,
+            key_column,
+            json,
+        } => {
+            let session = open_cli_session(&package)?;
+            let suggestion = session
+                .suggest_spatial_crs(resolve_layer(&session, &source)?.parse()?, &key_column)?;
+            if json {
+                println!("{}", serde_json::to_string(&suggestion)?);
+            } else {
+                println!("{} — {}", suggestion.target_crs, suggestion.reason);
+            }
+        }
         Action::Check {
             package,
             source,
@@ -265,6 +290,28 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
                         "Processing in {} — {} primary rows, {} secondary rows, {} empty results omitted",
                         report.crs, review.left_rows, review.right_rows, review.empty_omitted
                     );
+                    if let Some(distance) = review.distance {
+                        println!(
+                            "Source revision {} — {:?} in {:?}",
+                            report.revision, distance.method, distance.unit
+                        );
+                        if let Some(p) = distance.projection {
+                            println!("{}", p.reason);
+                        }
+                        if let Some(error) = distance.max_chord_error {
+                            println!(
+                                "Maximum chord error {error}, collapsed keys {:?}",
+                                distance.collapsed_keys
+                            );
+                        }
+                        println!(
+                            "{} unmatched rows, {} rows with nearest ties",
+                            distance.unmatched, distance.tied
+                        );
+                        for item in distance.samples {
+                            println!("{}", serde_json::to_string(&item)?);
+                        }
+                    }
                     for field in review.fields {
                         println!("{}  {}", field.name, field.data_type);
                     }

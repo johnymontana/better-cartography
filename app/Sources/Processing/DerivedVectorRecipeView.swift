@@ -175,7 +175,10 @@ struct DerivedVectorRecipeResults: View {
         VStack(alignment: .leading, spacing: 9) {
             if let report = model.preview {
                 Text(model.processMode ? "Staged result" : model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
-                if let details = report.process { SpatialReview(details: details) }
+                if let details = report.process {
+                    LabeledContent("Source revision", value: report.revision.formatted())
+                    SpatialReview(details: details)
+                }
                 if let repair = report.repair { GeometryChanges(review: repair) }
                 LabeledContent("Source features", value: report.sourceRows.formatted())
                 LabeledContent("Output features", value: report.rows.formatted())
