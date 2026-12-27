@@ -36,7 +36,11 @@ struct RasterPreparationTests {
         #expect(!model.canEstimate)
         model.draft.resampling = "nearest"
         let estimate = try #require(model.estimate())
+        document.changed()
+        model.documentRefreshed()
         await estimate.value
+        document.changed()
+        model.documentRefreshed()
         let plan = try #require(model.plan, "\(model.notice ?? "No storage estimate")")
         #expect(plan.outputBytes > 0 && plan.temporaryBytes >= plan.outputBytes)
         let first = try #require(model.run())
