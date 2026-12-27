@@ -3864,7 +3864,7 @@
           "$ref": "#/$defs/RampKind"
         },
         "source": {
-          "description": "Where the colours come from: `matplotlib`, `ColorBrewer`, or\n`Better Cartography` for the hypsometric sets.",
+          "description": "Where the colours come from: `matplotlib`, `ColorBrewer`, or\n`Better Cartography` for the original thematic and elevation sets.",
           "type": "string"
         },
         "stops": {
