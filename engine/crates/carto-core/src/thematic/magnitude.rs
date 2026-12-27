@@ -228,7 +228,9 @@ impl SizeSpec {
         } else {
             SizeStatus::Mapped
         };
-        if target == 0. || status != SizeStatus::Mapped && self.outside == Outside::Omit {
+        if (target == 0. && self.minimum_pt == 0.)
+            || (status != SizeStatus::Mapped && self.outside == Outside::Omit)
+        {
             return (0., SizeStatus::Omitted);
         }
         (
@@ -466,6 +468,22 @@ mod tests {
         };
         binding.sizes = binding.size_report(&rows).unwrap();
         (binding, rows)
+    }
+
+    #[test]
+    fn positive_values_that_underflow_still_obey_the_minimum_policy() {
+        let (binding, _) = fixture();
+        let mut spec = binding.spec.size.unwrap();
+        spec.minimum_pt = 1.;
+        spec.outside = Outside::Clamp;
+        spec.reference_value = f64::MAX;
+        let tiny = Some(f64::MIN_POSITIVE);
+        assert_eq!(
+            spec.dimension(tiny, 0),
+            (spec.factor(), SizeStatus::Minimum)
+        );
+        spec.outside = Outside::Omit;
+        assert_eq!(spec.dimension(tiny, 0), (0., SizeStatus::Omitted));
     }
 
     #[test]
