@@ -2,14 +2,20 @@
 //! Their change and the column commands share a single History transaction.
 use super::*;
 use crate::{
-    data_commands::DataLink,
+    DataVersion,
+    data_commands::{DataLink, DropColumn},
     local::{LocalFile, LocalStop, SheetMapping, SheetReview},
+    prepared_data::PreparedDataPublication,
 };
 use carto_core::{
     LayerId, Project,
     command::{ChangeFacet, ChangeSet, CommandError},
 };
 use carto_data::quote_ident;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 fn error(e: impl std::fmt::Display) -> SessionError {
     SessionError::Other(e.to_string())
@@ -50,16 +56,99 @@ impl Command for SetMapping {
     }
 }
 
+/// The worker owns a separate connection. Its commands only see a private
+/// copy, never the session's live connection or the document's Project.
+pub struct SheetCapture {
+    live: Database,
+    destination: DataLink,
+    version: DataVersion,
+    incarnation: String,
+    revision: u64,
+    layer: LayerId,
+    id: String,
+    table: String,
+    geometry: String,
+}
+
+pub struct PreparedSheetJoin {
+    prepared: PreparedDataPublication,
+    version: DataVersion,
+    commands: Vec<Box<dyn Command>>,
+    report: SheetReview,
+    label: String,
+    stop: LocalStop,
+}
+
+/// SQL has already run against the candidate. Before publication both the
+/// initial History apply and any compensation are no-ops. Once the database
+/// swap wins, Undo and Redo use the ordinary commands and backup tables.
+#[derive(Debug)]
+struct StagedSheetCommand {
+    command: Box<dyn Command>,
+    published: Arc<AtomicBool>,
+}
+impl Command for StagedSheetCommand {
+    fn changes(&self) -> ChangeSet {
+        self.command.changes()
+    }
+    fn touches_data(&self) -> bool {
+        true
+    }
+    fn label(&self) -> String {
+        self.command.label()
+    }
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if self.published.load(Ordering::Acquire) {
+            self.command.apply(project)?;
+        }
+        Ok(())
+    }
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if self.published.load(Ordering::Acquire) {
+            self.command.revert(project)?;
+        }
+        Ok(())
+    }
+}
+
 impl Session {
+    pub fn capture_sheet_join(&self, id: &str) -> Result<SheetCapture, SessionError> {
+        self.require_mutable_vector_data(id)?;
+        let layer = Self::parse_id(id)?;
+        self.check_unlocked(layer)?;
+        let (table, geometry, _) = self.layer_table(id)?;
+        Ok(SheetCapture {
+            live: self
+                .db
+                .as_ref()
+                .ok_or(SessionError::NoDatabase)?
+                .try_clone()?,
+            destination: self.data.clone(),
+            version: self
+                .vector_import_version()
+                .ok_or(SessionError::NoDatabase)?,
+            incarnation: self.agent_document_control().incarnation_id().to_string(),
+            revision: self.revision(),
+            layer,
+            id: id.into(),
+            table: table.into(),
+            geometry: geometry.into(),
+        })
+    }
+
     /// Omit the mapping to re-inspect with the saved worksheet, key and types.
     pub fn review_sheet_join(
-        &mut self,
+        &self,
         id: &str,
         path: &Path,
         mapping: Option<SheetMapping>,
         stop: &LocalStop,
     ) -> Result<SheetReview, SessionError> {
-        self.sheet_join(id, path, mapping, None, stop)
+        let _lease = self
+            .active_agent_run()
+            .map(|a| a.track_read_cancellation(&stop.token))
+            .transpose()?;
+        self.capture_sheet_join(id)?.review(path, mapping, stop)
     }
 
     pub fn apply_sheet_join(
@@ -68,34 +157,70 @@ impl Session {
         path: &Path,
         report: &SheetReview,
     ) -> Result<(), SessionError> {
-        self.check_page_snapshot(&report.incarnation, report.revision)?;
-        if id != report.layer_id {
-            return Err(error("Join target changed"));
-        }
-        let request = (!report.refresh).then(|| report.mapping.clone());
-        self.sheet_join(id, path, request, Some(report), &LocalStop::default())?;
-        Ok(())
-    }
-
-    fn sheet_join(
-        &mut self,
-        id: &str,
-        path: &Path,
-        request: Option<SheetMapping>,
-        reviewed: Option<&SheetReview>,
-        stop: &LocalStop,
-    ) -> Result<SheetReview, SessionError> {
-        self.require_mutable_vector_data(id)?;
-        let layer = Self::parse_id(id)?;
-        self.check_unlocked(layer)?;
+        let stop = LocalStop::default();
         let _lease = self
             .active_agent_run()
             .map(|a| a.track_read_cancellation(&stop.token))
             .transpose()?;
+        let ready = self.capture_sheet_join(id)?.prepare(path, report, &stop)?;
+        self.publish_sheet_join(ready)
+    }
+
+    pub fn publish_sheet_join(&mut self, ready: PreparedSheetJoin) -> Result<(), SessionError> {
+        let PreparedSheetJoin {
+            prepared,
+            version,
+            commands,
+            report,
+            label,
+            stop,
+        } = ready;
         stop.check()?;
-        let policy = format!("__carto_join_sheet_{layer}");
-        let live = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let old = live.sheet_policy(&policy)?;
+        self.terrain_writable()?;
+        if self.history.is_open()
+            || self.vector_import_version() != Some(version)
+            || self.revision() != report.revision
+            || self.agent_document_control().incarnation_id().to_string() != report.incarnation
+        {
+            return Err(error("The map changed. Review the spreadsheet again."));
+        }
+        self.require_mutable_vector_data(&report.layer_id)?;
+        self.check_unlocked(Self::parse_id(&report.layer_id)?)?;
+        self.commit_prepared_data_with_job(prepared, label, None, commands, Some(&stop.publication))
+    }
+}
+
+struct Analysis {
+    prepared: PreparedDataPublication,
+    report: SheetReview,
+    command: JoinColumns,
+    policy: String,
+    old: Option<String>,
+    replacing: Vec<String>,
+}
+
+impl SheetCapture {
+    pub fn review(
+        self,
+        path: &Path,
+        mapping: Option<SheetMapping>,
+        stop: &LocalStop,
+    ) -> Result<SheetReview, SessionError> {
+        Ok(self.analyze(path, mapping, stop)?.report)
+    }
+
+    fn analyze(
+        &self,
+        path: &Path,
+        request: Option<SheetMapping>,
+        stop: &LocalStop,
+    ) -> Result<Analysis, SessionError> {
+        stop.check()?;
+        let policy = format!("__carto_join_sheet_{}", self.layer);
+        let prepared = Session::stage_database(&self.live, self.destination.clone(), true)?;
+        stop.check()?;
+        let db = &prepared.database;
+        let old = db.sheet_policy(&policy)?;
         let saved: Option<Saved> = old
             .as_deref()
             .map(serde_json::from_str)
@@ -103,7 +228,7 @@ impl Session {
             .map_err(error)?;
         let mut mapping = match (&saved, request) {
             (Some(prior), None) => {
-                if prior.review.layer_id != id
+                if prior.review.layer_id != self.id
                     || prior
                         .snapshot
                         .strip_prefix(JOIN_SNAPSHOT_PREFIX)
@@ -174,10 +299,8 @@ impl Session {
             }
         }
         stop.check()?;
-        let snapshot = next_snapshot_name(live)?;
+        let snapshot = next_snapshot_name(db)?;
         let stage = format!("sheet_{}", uuid::Uuid::new_v4().simple());
-        let prepared = self.stage_publication(true)?;
-        let db = &prepared.database;
         file.materialize(db, &stage, choice, &stop.token)?;
         db.execute_batch(&format!(
             "ALTER TABLE {} RENAME TO {}",
@@ -187,19 +310,21 @@ impl Session {
         let replacing = saved
             .as_ref()
             .map_or(&[][..], |prev| prev.review.targets.as_slice());
-        let command = self.with_preparing_data(prepared.link.clone(), |s| {
-            s.build_join(
-                id,
-                path,
-                &mapping.key,
-                &mapping.other_key,
-                Some(&columns),
-                Some(&mapping.prefix),
-                snapshot.clone(),
-                Some(db.describe(&snapshot)?),
-                replacing,
-            )
-        })?;
+        let command = Session::build_join(
+            db,
+            prepared.link.clone(),
+            self.table.clone(),
+            self.layer,
+            path,
+            &mapping.key,
+            &mapping.other_key,
+            Some(&columns),
+            Some(&mapping.prefix),
+            snapshot.clone(),
+            db.describe(&snapshot)?,
+            replacing,
+        )?;
+        stop.check()?;
         let diagnostics = db.sheet_diagnostics(
             &command.table,
             &command.key,
@@ -209,9 +334,9 @@ impl Session {
             &command.columns,
         )?;
         let report = SheetReview {
-            incarnation: self.agent_document_control().incarnation_id().to_string(),
-            revision: self.revision(),
-            layer_id: id.into(),
+            incarnation: self.incarnation.clone(),
+            revision: self.revision,
+            layer_id: self.id.clone(),
             file_name: command.file_name.clone(),
             warnings: file.report.layers[0].warnings.clone(),
             mapping,
@@ -222,9 +347,37 @@ impl Session {
             diagnostics,
         };
         stop.check()?;
-        let Some(expected) = reviewed else {
-            return Ok(report);
-        };
+        Ok(Analysis {
+            prepared,
+            report,
+            command,
+            old,
+            policy,
+            replacing: replacing.to_vec(),
+        })
+    }
+
+    pub fn prepare(
+        self,
+        path: &Path,
+        expected: &SheetReview,
+        stop: &LocalStop,
+    ) -> Result<PreparedSheetJoin, SessionError> {
+        if expected.incarnation != self.incarnation
+            || expected.revision != self.revision
+            || expected.layer_id != self.id
+        {
+            return Err(error("The map changed. Review the spreadsheet again."));
+        }
+        let request = (!expected.refresh).then(|| expected.mapping.clone());
+        let Analysis {
+            prepared,
+            command,
+            report,
+            old,
+            policy,
+            replacing,
+        } = self.analyze(path, request, stop)?;
         if &report != expected {
             return Err(error(
                 "Sheet, key or layer changed after preview. Review again.",
@@ -245,17 +398,25 @@ impl Session {
                 "Some workbook keys cannot be converted. Change the key policy.",
             ));
         }
+        let db = &prepared.database;
+        let snapshot = command.other_table.clone();
         db.join_summary(&command.table, &command.key, &snapshot, &command.other_key)?;
         let label = command.label();
+        let layer = self.layer;
         let mut commands: Vec<Box<dyn Command>> = vec![];
-        self.with_preparing_data(prepared.link.clone(), |s| {
-            for target in replacing {
-                if let Some(drop) = s.prepare_drop_column(id, target, Self::fresh_undo_table())? {
-                    commands.push(drop)
-                }
-            }
-            Ok(())
-        })?;
+        for target in replacing {
+            stop.check()?;
+            let (table, column, data_type) =
+                Session::editable_table_column(db, &self.table, &self.geometry, &target)?;
+            commands.push(Box::new(DropColumn {
+                link: prepared.link.clone(),
+                layer,
+                table,
+                column,
+                data_type,
+                backup: Session::fresh_undo_table(),
+            }));
+        }
         commands.push(Box::new(command));
         commands.push(Box::new(SetMapping {
             layer,
@@ -268,8 +429,25 @@ impl Session {
             })
             .map_err(error)?,
         }));
+        // These three command types only change the candidate database.
+        let mut scratch = Project::new("Spreadsheet preparation");
+        let mut staged: Vec<Box<dyn Command>> = Vec::with_capacity(commands.len());
+        for mut command in commands {
+            stop.check()?;
+            command.apply(&mut scratch)?;
+            staged.push(Box::new(StagedSheetCommand {
+                command,
+                published: prepared.published.clone(),
+            }));
+        }
         stop.check()?;
-        self.commit_prepared_data(prepared, label, None, commands)?;
-        Ok(report)
+        Ok(PreparedSheetJoin {
+            prepared,
+            version: self.version,
+            commands: staged,
+            report,
+            label,
+            stop: stop.clone(),
+        })
     }
 }
