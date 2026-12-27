@@ -233,7 +233,9 @@ impl Session {
         let source_pinning = match &layer.source {
             None
             | Some(
-                LayerSource::TerrainSurfaceV1 { .. } | LayerSource::RasterPreparationV1 { .. },
+                LayerSource::TerrainSurfaceV1 { .. }
+                | LayerSource::RasterPreparationV1 { .. }
+                | LayerSource::LocalFileV1 { .. },
             ) => SourcePinning::NotApplicable,
             Some(LayerSource::Catalog { snapshot }) => {
                 match SourceSnapshot::from_stored(snapshot) {

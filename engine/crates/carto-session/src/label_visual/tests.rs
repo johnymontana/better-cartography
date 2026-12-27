@@ -647,3 +647,149 @@ fn label_measurement_uses_real_glyphs_rotation_curves_repeats_and_edge_contact()
     }
     assert!(measurement::measure(&s, &bad, &control).is_err());
 }
+
+#[test]
+fn first_nonblank_name_tracks_refresh_and_keeps_hand_edits_across_reopen() {
+    use carto_core::display_list::LabelState;
+    let _serial = serial();
+    let (mut s, dir, id, ids) = fixture(3);
+    s.add_column(&id, "abbr", Some("VARCHAR"), "'Éc.'").unwrap();
+    s.add_column(&id, "local_name", Some("VARCHAR"), "'École'")
+        .unwrap();
+    let style = json!({"rules":[{"name":"Visitor names","symbol":{"layers":[
+        {"type":"label","shield":"callout","text":{"sql":"coalesce(nullif(trim(name), ''), nullif(trim(abbr), ''), nullif(trim(local_name), ''))"}}
+    ]}}]});
+    s.set_style_json(&id, &style.to_string()).unwrap();
+    let manual = LabelOverride {
+        position: Some([40., 32.]),
+        text: Some("山道".into()),
+        ..Default::default()
+    };
+    s.set_label_override(&id, ids[0], manual.clone()).unwrap();
+    s.set_label_override(
+        &id,
+        ids[1],
+        LabelOverride {
+            hidden: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let read = |s: &mut Session| {
+        let preview = preview(s);
+        let report = s
+            .label_placement_diagnostics(&preview.preview_id)
+            .unwrap()
+            .placement;
+        assert_eq!(report.total, 3);
+        assert_eq!(report.hidden, 1);
+        let row = |i: usize| {
+            report
+                .decisions
+                .iter()
+                .find(|r| r.feature_id == ids[i])
+                .unwrap()
+        };
+        assert_eq!(row(0).text, "山道");
+        assert_eq!(row(1).state, LabelState::Hidden);
+        assert_eq!(s.overrides_of(&id).unwrap()[&ids[0]], manual);
+        row(2).clone()
+    };
+    let before = read(&mut s);
+    assert!(before.text.starts_with("Label "));
+    s.set_column(&id, "name", "'   '").unwrap();
+    assert_eq!(read(&mut s).text, "Éc.");
+    s.set_column(&id, "abbr", "NULL").unwrap();
+    assert_eq!(read(&mut s).text, "École");
+    s.undo().unwrap();
+    assert_eq!(read(&mut s).text, "Éc.");
+    s.redo().unwrap();
+    let package = dir.path().join("Visitor.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let mut reopened = Session::open_package(&package).unwrap();
+    let after = read(&mut reopened);
+    assert_eq!(before.id, after.id);
+    assert_eq!(after.text, "École");
+    // This targeted fix neither alters the other hand edits nor bypasses a lock.
+    let edit = || {
+        InvokeRequest::new(
+            "label.override.set",
+            json!({"layer_id":id,"feature_id":after.feature_id,"override":{"position":[60.,30.]}}),
+        )
+    };
+    reopened.set_layer_locked(&id, true).unwrap();
+    assert!(!matches!(reopened.invoke(edit()), Outcome::Success { .. }));
+    reopened.set_layer_locked(&id, false).unwrap();
+    assert!(matches!(reopened.invoke(edit()), Outcome::Success { .. }));
+    assert!(read(&mut reopened).overridden);
+    reopened.undo().unwrap();
+    assert_eq!(read(&mut reopened), after);
+}
+
+#[test]
+fn proof_warns_about_clipped_map_labels_but_excludes_deliberate_hides() {
+    let _serial = serial();
+    let (mut s, _dir, id, ids) = fixture(2);
+    let page = s
+        .add_page(crate::PageSpec {
+            name: None,
+            size_pt: [500., 400.],
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id;
+    let frame=s.add_frame(&page.to_string(),serde_json::from_value(json!({
+        "at_pt":[25.,25.],"size_pt":[400.,300.],"center":[12.,20.],"scale_denominator":30_000_000.
+    })).unwrap()).unwrap().node.id;
+    s.set_style_json(
+        &id,
+        &json!({"rules":[{"name":"Wide names","symbol":{"layers":[
+            {"type":"label","text":"A very long visitor name that cannot fit","size":70}
+        ]}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let hide = |s: &mut Session, f| {
+        s.set_label_override(
+            &id,
+            f,
+            LabelOverride {
+                hidden: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    hide(&mut s, ids[0]);
+    let inspect = |s: &Session| {
+        s.preflight_snapshot()
+            .run(&crate::PreflightRequest {
+                profile: crate::PreflightProfile::Proof,
+                scope: crate::PreflightScope::Document,
+                output_intent: None,
+                effect_dpi: None,
+                include_bleed: false,
+            })
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|r| r.code == crate::FindingCode::Label)
+            .collect::<Vec<_>>()
+    };
+    let warnings = inspect(&s);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].target,
+        crate::FindingTarget::Artwork {
+            page_id: page,
+            art_id: frame
+        }
+    );
+    assert_eq!(warnings[0].evidence["clipped"], 1);
+    assert_eq!(warnings[0].evidence["unplaced"], 0);
+    hide(&mut s, ids[1]);
+    assert!(inspect(&s).is_empty());
+}

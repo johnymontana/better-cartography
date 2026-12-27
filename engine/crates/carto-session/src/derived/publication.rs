@@ -13,6 +13,22 @@ struct Publish {
 
 impl Publish {
     fn title(&self) -> &'static str {
+        if self
+            .after
+            .derived_result
+            .as_ref()
+            .is_some_and(|d| d.recipe.process().is_some())
+        {
+            return "Prepare vector layer";
+        }
+        if self
+            .after
+            .derived_result
+            .as_ref()
+            .is_some_and(|d| matches!(d.recipe, DerivedRecipe::MakeValidV1 { .. }))
+        {
+            return "Repair geometry";
+        }
         if self.before.is_some() {
             "Rerun vector extract"
         } else {
@@ -108,6 +124,14 @@ impl Session {
             return Err(invalid(report.conflicts.join(" ")));
         }
         self.check_unlocked(report.request.source)?;
+        if let Some(other) = report
+            .request
+            .process
+            .as_ref()
+            .and_then(|p| p.operation.other())
+        {
+            self.check_unlocked(other.layer)?;
+        }
         let before = if let Some(id) = report.request.replace {
             self.check_unlocked(id)?;
             Some(
@@ -123,7 +147,13 @@ impl Session {
         let stop = control.clone();
         let token = Arc::clone(&cancel);
         let spec = JobSpec::import("data.derived.apply", JobRequest::default())
-            .labelled("Publish vector extract")
+            .labelled(if report.request.process.is_some() {
+                "Publish spatial result"
+            } else if report.request.repair {
+                "Publish geometry repair"
+            } else {
+                "Publish vector extract"
+            })
             .for_layer(layer.id)
             .run_inline()
             .on_cancel(move || {

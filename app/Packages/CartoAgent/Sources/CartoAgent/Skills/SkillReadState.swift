@@ -16,6 +16,9 @@ final class SkillReadState: Sendable {
         let text = goal.lowercased()
         if text.contains("projection") || text.contains("crs") { return "projection-selection" }
         if text.contains("export") { return "export" }
+        if ["thematic", "choropleth", "quantiles", "proportional", "classify"].contains(where: { text.contains($0) }) {
+            return "style-labels"
+        }
         if text.contains("style") || text.contains("label") || text.contains("colour") || text.contains("color") { return "style-labels" }
         return nil
     }

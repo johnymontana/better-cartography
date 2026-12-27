@@ -133,6 +133,22 @@ fn objection(found: Option<String>) -> Value {
     found.map_or(Value::Null, Value::from)
 }
 
+fn inspect_local(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = args.local_path("path")?;
+    let report = s.inspect_local(Path::new(&path))?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("{} layers, {} bytes", report.layers.len(), report.bytes),
+    ))
+}
+
+fn import_local(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = args.local_path("path")?;
+    let selection = args.get("selection")?;
+    let result = s.import_local_job(Path::new(&path), selection, job_request(args))?;
+    imported(s, result)
+}
+
 fn file_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
     let name = args.opt_str("name")?;
@@ -470,6 +486,8 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.database.query", database_query),
     ("data.file.describe", file_describe),
     ("data.file.import", file_import),
+    ("data.local.describe", inspect_local),
+    ("data.local.import", import_local),
     ("data.join.apply", join_apply),
     ("data.join_file.describe", join_file_describe),
     ("data.layer.describe", layer_describe),
@@ -686,6 +704,33 @@ pub(super) mod tests {
             "data.vector.import",
             json!({"path": file, "name": "Again"}),
         );
+    }
+
+    #[test]
+    fn local_selection_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/places.geojson");
+        let mut s = Session::new("Intake");
+        let report = s.inspect_local(&path).unwrap();
+        let input = json!({"path":path});
+        assert_inspect_matches(&mut s, "data.local.describe", input.clone(), json!(report));
+        assert_reads_every_argument(&mut s, "data.local.describe", input);
+        let selection: crate::local::LocalSelection = serde_json::from_value(json!({
+            "version":1,"digest":report.digest,
+            "layers":[{"index":0,"fields":[{"name":"code","policy":"text"}],
+            "x":null,"y":null,"missing_crs":null,"accept_warnings":true}]
+        }))
+        .unwrap();
+        let args = json!({"path":path,"selection":selection});
+        let (mut called, _) = assert_import_matches("data.local.import", args.clone(), |direct| {
+            let plan = direct
+                .capture_local(&path, selection)
+                .unwrap()
+                .prepare(Default::default())
+                .unwrap();
+            direct.publish_local(plan).unwrap()
+        });
+        assert_reads_every_argument(&mut called, "data.local.import", args);
     }
 
     #[test]

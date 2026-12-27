@@ -26,6 +26,17 @@
     },
     "style": {
       "$ref": "#/$defs/VectorStyle"
+    },
+    "thematic": {
+      "description": "Optional thematic companion. Rebinding preserves the receiving\nlayer's template and manual labels. No SQL runs while opening a preset.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ThematicSpec"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -767,6 +778,15 @@
         "size"
       ]
     },
+    "LabelShield": {
+      "description": "Original, fitted vector backplates for straight labels. The label owns\nthe text, halo, position and collision box, including all the artwork.",
+      "type": "string",
+      "enum": [
+        "road",
+        "trail",
+        "callout"
+      ]
+    },
     "Expr_of_string": {
       "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
       "anyOf": [
@@ -924,6 +944,21 @@
       "description": "Text for each feature (PLAN §3.3). Labels are not drawn with the rest\nof the symbol: every label of every layer goes through one placement\npass after the layers are drawn, which keeps them from overlapping each\nother and the map's markers, and drops those that do not fit. Sizes and\ndistances are in points.",
       "type": "object",
       "properties": {
+        "shield": {
+          "description": "A fitted vector shield. Absent for ordinary labels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LabelShield"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suppress_duplicates": {
+          "description": "Keep the lowest visible feature ID per exact name in this label class.\nHand edits take precedence and are never suppressed.",
+          "type": "boolean"
+        },
         "text": {
           "description": "The text: a constant, or SQL such as `NAME` or\n`NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text\nis `NULL` or blank gets no label.",
           "$ref": "#/$defs/Expr_of_string"
@@ -982,6 +1017,308 @@
         }
       ],
       "default": false
+    },
+    "ThematicSpec": {
+      "description": "The source is an existing DuckDB scalar expression. A column is simply\na quoted identifier. Density and a supplied ratio denominator are exclusive.",
+      "type": "object",
+      "properties": {
+        "value_sql": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "$ref": "#/$defs/Method"
+        },
+        "classes": {
+          "description": "Requested class count, or maximum category count for categorical.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "breaks": {
+          "description": "Strictly increasing, finite cut points for manual classes.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 23,
+          "default": []
+        },
+        "denominator_sql": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "per_square_km": {
+          "type": "boolean",
+          "default": false
+        },
+        "units": {
+          "type": "string"
+        },
+        "low": {
+          "$ref": "#/$defs/Color"
+        },
+        "high": {
+          "$ref": "#/$defs/Color"
+        },
+        "reverse": {
+          "type": "boolean",
+          "default": false
+        },
+        "null_color": {
+          "$ref": "#/$defs/Color"
+        },
+        "invalid_color": {
+          "$ref": "#/$defs/Color"
+        },
+        "size": {
+          "description": "Magnitude circle sizes, in addition to class colours.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "palette": {
+          "description": "The actual ramp travels with the recipe; later library revisions never recolour old maps.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorRamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixed_domain": {
+          "description": "Present only when deliberately reusing an existing domain.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixedDomain"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value_sql",
+        "method",
+        "classes",
+        "units",
+        "low",
+        "high",
+        "null_color",
+        "invalid_color"
+      ]
+    },
+    "Method": {
+      "description": "Quantiles keep ties at nearest ranks together, then start the next\nclass at the next distinct observed value. Exact cuts enter the higher class.\nNatural breaks minimize weighted within-class SSE over distinct values,\nchoosing the earliest last split on exact ties. Both coalesce tied cuts.",
+      "type": "string",
+      "enum": [
+        "categorical",
+        "manual",
+        "equal_interval",
+        "quantile",
+        "natural_breaks"
+      ]
+    },
+    "SizeSpec": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "description": "Area scales the diameter by sqrt(value/reference_value). Linear\nscales the diameter itself. Graduated uses one length per class.",
+          "$ref": "#/$defs/Mapping",
+          "default": "area"
+        },
+        "measure": {
+          "$ref": "#/$defs/Measure",
+          "default": "radius"
+        },
+        "reference_value": {
+          "type": "number",
+          "format": "double"
+        },
+        "reference_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "minimum_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "maximum_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "outside": {
+          "$ref": "#/$defs/Outside",
+          "default": "clamp"
+        },
+        "zero": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "negative": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "missing": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "samples": {
+          "description": "One optional override per resulting class. Omit for automatic samples.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 24
+        },
+        "graduated_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 24
+        },
+        "decimals": {
+          "description": "Decimal places in the legend. Units come from the classification.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 8
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "reference_value",
+        "reference_pt",
+        "minimum_pt",
+        "maximum_pt",
+        "decimals"
+      ]
+    },
+    "Mapping": {
+      "type": "string",
+      "enum": [
+        "area",
+        "linear",
+        "graduated"
+      ]
+    },
+    "Measure": {
+      "type": "string",
+      "enum": [
+        "radius",
+        "diameter"
+      ]
+    },
+    "Outside": {
+      "type": "string",
+      "enum": [
+        "clamp",
+        "omit"
+      ]
+    },
+    "Special": {
+      "type": "string",
+      "enum": [
+        "omit",
+        "minimum"
+      ]
+    },
+    "ColorRamp": {
+      "description": "A named colour ramp: evenly spaced stops, at least two.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Unique ignoring case; `color_ramp` matches it ignoring case.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RampKind"
+        },
+        "source": {
+          "description": "Where the colours come from: `matplotlib`, `ColorBrewer`, or\n`Better Cartography` for the hypsometric sets.",
+          "type": "string"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Color"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source",
+        "stops"
+      ]
+    },
+    "RampKind": {
+      "description": "What a colour ramp is for.",
+      "oneOf": [
+        {
+          "description": "Low to high: one hue or a perceptual run of hues.",
+          "type": "string",
+          "const": "sequential"
+        },
+        {
+          "description": "Two hues diverging from a light midpoint.",
+          "type": "string",
+          "const": "diverging"
+        },
+        {
+          "description": "Distinct colours for categories, in no order.",
+          "type": "string",
+          "const": "qualitative"
+        }
+      ]
+    },
+    "FixedDomain": {
+      "type": "object",
+      "properties": {
+        "cuts": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "size_samples": {
+          "description": "Representative values travel with a fixed magnitude domain, including\nacross layers where a class is empty. Explicit overrides take priority.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cuts",
+        "categories"
+      ]
     }
   }
 }

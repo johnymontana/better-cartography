@@ -3,8 +3,20 @@
   "title": "ThematicSchema",
   "type": "object",
   "properties": {
+    "probe": {
+      "$ref": "#/$defs/SizeProbe"
+    },
+    "effective_sizes": {
+      "$ref": "#/$defs/EffectiveSizes"
+    },
     "inspection": {
       "$ref": "#/$defs/Inspection"
+    },
+    "library": {
+      "$ref": "#/$defs/Catalog"
+    },
+    "rebind": {
+      "$ref": "#/$defs/Rebind"
     },
     "spec": {
       "$ref": "#/$defs/ThematicSpec"
@@ -20,13 +32,95 @@
     }
   },
   "required": [
+    "probe",
+    "effective_sizes",
     "inspection",
+    "library",
+    "rebind",
     "spec",
     "binding",
     "preview",
     "review"
   ],
   "$defs": {
+    "SizeProbe": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "description": "Normalized values in the saved classification units. Null probes\nthe missing-value policy.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "values"
+      ]
+    },
+    "EffectiveSizes": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SizeExample"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ]
+    },
+    "SizeExample": {
+      "type": "object",
+      "properties": {
+        "class_id": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "diameter_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "status": {
+          "$ref": "#/$defs/SizeStatus"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "class_id",
+        "diameter_pt",
+        "status",
+        "label"
+      ]
+    },
+    "SizeStatus": {
+      "type": "string",
+      "enum": [
+        "mapped",
+        "omitted",
+        "minimum",
+        "capped"
+      ]
+    },
     "Inspection": {
       "type": "object",
       "properties": {
@@ -89,6 +183,16 @@
         },
         "summary": {
           "$ref": "#/$defs/Summary"
+        },
+        "sizes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "template": {
           "description": "The original symbol, including labels and the scale range, is\nretained for recalculation without ever touching the table.",
@@ -169,6 +273,39 @@
         },
         "invalid_color": {
           "$ref": "#/$defs/Color"
+        },
+        "size": {
+          "description": "Magnitude circle sizes, in addition to class colours.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "palette": {
+          "description": "The actual ramp travels with the recipe; later library revisions never recolour old maps.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorRamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixed_domain": {
+          "description": "Present only when deliberately reusing an existing domain.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixedDomain"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -198,6 +335,193 @@
       "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "SizeSpec": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "description": "Area scales the diameter by sqrt(value/reference_value). Linear\nscales the diameter itself. Graduated uses one length per class.",
+          "$ref": "#/$defs/Mapping",
+          "default": "area"
+        },
+        "measure": {
+          "$ref": "#/$defs/Measure",
+          "default": "radius"
+        },
+        "reference_value": {
+          "type": "number",
+          "format": "double"
+        },
+        "reference_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "minimum_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "maximum_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "outside": {
+          "$ref": "#/$defs/Outside",
+          "default": "clamp"
+        },
+        "zero": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "negative": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "missing": {
+          "$ref": "#/$defs/Special",
+          "default": "omit"
+        },
+        "samples": {
+          "description": "One optional override per resulting class. Omit for automatic samples.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 24
+        },
+        "graduated_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 24
+        },
+        "decimals": {
+          "description": "Decimal places in the legend. Units come from the classification.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 8
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "reference_value",
+        "reference_pt",
+        "minimum_pt",
+        "maximum_pt",
+        "decimals"
+      ]
+    },
+    "Mapping": {
+      "type": "string",
+      "enum": [
+        "area",
+        "linear",
+        "graduated"
+      ]
+    },
+    "Measure": {
+      "type": "string",
+      "enum": [
+        "radius",
+        "diameter"
+      ]
+    },
+    "Outside": {
+      "type": "string",
+      "enum": [
+        "clamp",
+        "omit"
+      ]
+    },
+    "Special": {
+      "type": "string",
+      "enum": [
+        "omit",
+        "minimum"
+      ]
+    },
+    "ColorRamp": {
+      "description": "A named colour ramp: evenly spaced stops, at least two.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Unique ignoring case; `color_ramp` matches it ignoring case.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RampKind"
+        },
+        "source": {
+          "description": "Where the colours come from: `matplotlib`, `ColorBrewer`, or\n`Better Cartography` for the hypsometric sets.",
+          "type": "string"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Color"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source",
+        "stops"
+      ]
+    },
+    "RampKind": {
+      "description": "What a colour ramp is for.",
+      "oneOf": [
+        {
+          "description": "Low to high: one hue or a perceptual run of hues.",
+          "type": "string",
+          "const": "sequential"
+        },
+        {
+          "description": "Two hues diverging from a light midpoint.",
+          "type": "string",
+          "const": "diverging"
+        },
+        {
+          "description": "Distinct colours for categories, in no order.",
+          "type": "string",
+          "const": "qualitative"
+        }
+      ]
+    },
+    "FixedDomain": {
+      "type": "object",
+      "properties": {
+        "cuts": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "size_samples": {
+          "description": "Representative values travel with a fixed magnitude domain, including\nacross layers where a class is empty. Explicit overrides take priority.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cuts",
+        "categories"
+      ]
     },
     "Density": {
       "type": "object",
@@ -409,6 +733,53 @@
         "excluded",
         "histogram",
         "counts"
+      ]
+    },
+    "SizeReport": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "description": "Class order followed by missing and invalid.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SizeExample"
+          }
+        },
+        "omitted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "minimum": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "capped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "zero": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "omitted",
+        "minimum",
+        "capped",
+        "zero",
+        "warnings"
       ]
     },
     "Rule": {
@@ -1099,6 +1470,15 @@
         "size"
       ]
     },
+    "LabelShield": {
+      "description": "Original, fitted vector backplates for straight labels. The label owns\nthe text, halo, position and collision box, including all the artwork.",
+      "type": "string",
+      "enum": [
+        "road",
+        "trail",
+        "callout"
+      ]
+    },
     "Expr_of_string": {
       "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
       "anyOf": [
@@ -1256,6 +1636,21 @@
       "description": "Text for each feature (PLAN §3.3). Labels are not drawn with the rest\nof the symbol: every label of every layer goes through one placement\npass after the layers are drawn, which keeps them from overlapping each\nother and the map's markers, and drops those that do not fit. Sizes and\ndistances are in points.",
       "type": "object",
       "properties": {
+        "shield": {
+          "description": "A fitted vector shield. Absent for ordinary labels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LabelShield"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suppress_duplicates": {
+          "description": "Keep the lowest visible feature ID per exact name in this label class.\nHand edits take precedence and are never suppressed.",
+          "type": "boolean"
+        },
         "text": {
           "description": "The text: a constant, or SQL such as `NAME` or\n`NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text\nis `NULL` or blank gets no label.",
           "$ref": "#/$defs/Expr_of_string"
@@ -1303,6 +1698,113 @@
         "text"
       ]
     },
+    "Catalog": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        },
+        "starters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Starter"
+          }
+        },
+        "palettes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ColorRamp"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fields",
+        "starters",
+        "palettes"
+      ]
+    },
+    "Field": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        },
+        "sql": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type",
+        "sql"
+      ]
+    },
+    "Starter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "geometry": {
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/ThematicSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "geometry",
+        "spec"
+      ]
+    },
+    "Rebind": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Exact field names, never interpreted as expressions.",
+          "type": "string"
+        },
+        "denominator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/ReusePolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "policy"
+      ]
+    },
+    "ReusePolicy": {
+      "type": "string",
+      "enum": [
+        "fixed",
+        "recalculate"
+      ]
+    },
     "Preview": {
       "type": "object",
       "properties": {
@@ -1317,6 +1819,16 @@
         },
         "summary": {
           "$ref": "#/$defs/Summary"
+        },
+        "sizes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "previous": {
           "anyOf": [

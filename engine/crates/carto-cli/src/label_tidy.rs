@@ -15,18 +15,24 @@ enum Decision {
     Discard,
 }
 #[derive(Debug, PartialEq, Args)]
-pub struct LabelTidyArgs {
+pub struct InspectArgs {
     package: PathBuf,
-    #[arg(long)]
-    operation_id: String,
-    #[arg(long, value_delimiter = ',', required = true)]
-    layers: Vec<String>,
     #[arg(long,default_value_t=640,value_parser=clap::value_parser!(u32).range(1..=1024))]
     width: u32,
     #[arg(long,default_value_t=480,value_parser=clap::value_parser!(u32).range(1..=1024))]
     height: u32,
     #[arg(long, num_args = 4, allow_hyphen_values = true)]
     extent: Option<Vec<f64>>,
+}
+
+#[derive(Debug, PartialEq, Args)]
+pub struct LabelTidyArgs {
+    #[command(flatten)]
+    view: InspectArgs,
+    #[arg(long)]
+    operation_id: String,
+    #[arg(long, value_delimiter = ',', required = true)]
+    layers: Vec<String>,
     #[arg(long,default_value_t=3,value_parser=clap::value_parser!(u8).range(1..=3))]
     max_iterations: u8,
     #[arg(long)]
@@ -63,10 +69,15 @@ fn invoke(session: &mut Session, request: InvokeRequest) -> Result<InvokeTranspo
         _ => bail!("Unexpected worker for label tidy"),
     })
 }
-pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
+pub fn inspect(args: InspectArgs) -> Result<()> {
     let mut session = crate::open_cli_session(&args.package)?;
-    session.check_revision(args.expected_revision)?;
-    let extent = match args.extent {
+    let report = measure(&mut session, &args)?;
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(())
+}
+
+fn measure(session: &mut Session, args: &InspectArgs) -> Result<LabelPlacementDiagnostics> {
+    let extent = match &args.extent {
         Some(v) if v.len() == 4 => Some(carto_session::Bbox::new(v[0], v[1], v[2], v[3])),
         Some(_) => bail!("Extent requires four finite bounds"),
         None => None,
@@ -76,7 +87,7 @@ pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
         serde_json::json!({"width":args.width,"height":args.height,"extent":extent}),
     );
     request.expected_revision = Some(session.revision());
-    let preview = invoke(&mut session, request)?;
+    let preview = invoke(session, request)?;
     let record: LabelPreviewRecord = match preview.outcome() {
         Outcome::Success { result, .. } => serde_json::from_value(result["preview"].clone())?,
         other => {
@@ -87,7 +98,7 @@ pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
     // Read the actual revision-bound diagnostics through the same public
     // inspection used by the Assistant; do not infer them from PNG pixels.
     let diagnostics = invoke(
-        &mut session,
+        session,
         InvokeRequest::new(
             "label.placed.list",
             serde_json::json!({"preview_id":record.preview_id}),
@@ -101,12 +112,19 @@ pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
             {
                 bail!("Label diagnostics do not match the actual preview");
             }
+            Ok(actual)
         }
         other => {
             println!("{}", other.to_json());
             bail!("Label diagnostics refused")
         }
     }
+}
+
+pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
+    let mut session = crate::open_cli_session(&args.view.package)?;
+    session.check_revision(args.expected_revision)?;
+    let record = measure(&mut session, &args.view)?.preview;
     let report = invoke(
         &mut session,
         InvokeRequest::new(
@@ -126,8 +144,8 @@ pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
         let comparison = session.preview_proposal(
             &args.operation_id,
             ProposalPreviewOptions {
-                width: args.width,
-                height: args.height,
+                width: args.view.width,
+                height: args.view.height,
                 extent: Some(record.extent),
             },
         )?;
@@ -154,7 +172,7 @@ pub fn run(args: LabelTidyArgs, events: bool) -> Result<()> {
                     bail!("Explicit Apply refused");
                 }
                 if session.revision() != revision {
-                    crate::save_cli_session(&mut session, &args.package, events)?;
+                    crate::save_cli_session(&mut session, &args.view.package, events)?;
                 }
             }
         }

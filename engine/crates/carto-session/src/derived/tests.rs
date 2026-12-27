@@ -22,6 +22,8 @@ fn fixture() -> (Session, DerivedRequest, tempfile::TempDir) {
         key_column: "code".into(),
         keys: None,
         replace: None,
+        repair: false,
+        process: None,
     };
     (s, request, directory)
 }
@@ -272,4 +274,225 @@ fn changed_schema_and_abandoned_rerun_leave_saved_generation_usable() {
     assert_eq!(generations(&prior), 1);
     assert_eq!(prior.derived_list().unwrap()[0].layer, published.layer);
     assert!(!prior.derived_list().unwrap()[0].stale);
+}
+
+fn geometry_fixture(name: &str) -> (Session, GeometryCheckRequest) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/m5.5")
+        .join(format!("geometry-{name}.geojson"));
+    let mut session = Session::new("Geometry diagnostics");
+    let layer = session.import_vector(&path, None).unwrap();
+    (
+        session,
+        GeometryCheckRequest {
+            source: layer.id.parse().unwrap(),
+            key_column: "code".into(),
+            coverage_tolerance: None,
+        },
+    )
+}
+
+fn repair(check: &GeometryCheckRequest) -> DerivedRequest {
+    DerivedRequest {
+        source: check.source,
+        key_column: check.key_column.clone(),
+        keys: None,
+        name: "Repaired features".into(),
+        replace: None,
+        repair: true,
+        process: None,
+    }
+}
+
+#[test]
+fn inspection_distinguishes_invalid_empty_collapsed_and_duplicate_features() {
+    use carto_data::derived_vector::extract::geometry::GeometryProblem::*;
+    let (s, mut request) = geometry_fixture("defects");
+    let source = table(&s, request.source);
+    s.database().unwrap().execute_batch(&format!(
+        "INSERT INTO {source} (code,label,geom) VALUES ('empty','No coordinates',ST_GeomFromText('POLYGON EMPTY')::GEOMETRY('EPSG:4326'))"
+    )).unwrap();
+    request.coverage_tolerance = Some(0.);
+    let initial = s.revision();
+    let check = s.geometry_check(request.clone()).unwrap();
+    assert_eq!(check, s.geometry_check(request.clone()).unwrap());
+    assert_eq!(check.revision, initial);
+    assert_eq!(s.revision(), initial);
+    let report = check.findings;
+    assert_eq!(
+        (report.rows, report.invalid, report.empty_or_missing),
+        (9, 4, 2)
+    );
+    assert!(!report.coverage_checked);
+    assert_eq!(report.problem_count, 9);
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .map(|d| (d.key.as_str(), d.reason))
+            .collect::<Vec<_>>(),
+        vec![
+            ("bow", SelfIntersection),
+            ("collapse", Collapsed),
+            ("empty", Empty),
+            ("hole", InvalidHoles),
+            ("line", Collapsed),
+            ("missing", Missing),
+            ("repeat", DuplicateVertices),
+            ("same1", DuplicateGeometry),
+            ("same2", DuplicateGeometry)
+        ]
+    );
+    assert_eq!(report.diagnostics[0].bounds, Some([0., 0., 2., 2.]));
+    assert_eq!(report.diagnostics[2].bounds, None);
+    let review = s.derived_prepare(repair(&request)).unwrap();
+    let details = review.repair.unwrap();
+    assert_eq!(details.empty_or_missing, 2);
+    assert!(details.changes.iter().any(|change| change.key == "empty"
+        && change.before == change.after
+        && change.empty_or_missing));
+    assert_eq!(generations(&s), 0);
+}
+
+#[test]
+fn coverage_distinguishes_gaps_overlaps_and_contacts() {
+    use carto_data::derived_vector::extract::geometry::GeometryProblem::*;
+    let (s, mut request) = geometry_fixture("coverage");
+    let individual = s.geometry_check(request.clone()).unwrap().findings;
+    assert!(!individual.coverage_checked);
+    assert_eq!((individual.problem_count, individual.invalid), (0, 0));
+    request.coverage_tolerance = Some(0.);
+    let edges = s.geometry_check(request.clone()).unwrap().findings;
+    assert!(edges.coverage_checked);
+    assert_eq!(edges.diagnostics.len(), 1);
+    assert_eq!(edges.diagnostics[0].reason, Overlap);
+    request.coverage_tolerance = Some(0.1);
+    let gaps = s.geometry_check(request.clone()).unwrap().findings;
+    assert_eq!(
+        gaps.diagnostics
+            .iter()
+            .map(|d| (d.key.as_str(), d.neighbor.as_deref(), d.reason))
+            .collect::<Vec<_>>(),
+        vec![("a", Some("b"), Overlap), ("b", Some("c"), NarrowGap)]
+    );
+    assert_eq!(gaps.diagnostics[1].bounds, Some([2., 0., 2.03, 1.]));
+    request.coverage_tolerance = Some(-1.);
+    assert!(s.geometry_check(request.clone()).is_err());
+    // Coverage conflicts do not authorize a rewrite of valid polygons.
+    let review = s.derived_prepare(repair(&request)).unwrap();
+    assert!(!review.conflicts.is_empty());
+}
+
+#[test]
+fn repair_preview_preserves_attributes_and_originals() {
+    let (mut s, check) = geometry_fixture("defects");
+    let initial = s.geometry_check(check.clone()).unwrap();
+    let request = repair(&check);
+    let report = s.derived_prepare(request.clone()).unwrap();
+    assert!(report.conflicts.is_empty());
+    let details = report.repair.as_ref().unwrap();
+    assert_eq!(
+        (
+            report.rows,
+            details.changed,
+            details.collapsed,
+            details.empty_or_missing
+        ),
+        (8, 4, 2, 1)
+    );
+    let bow = details
+        .changes
+        .iter()
+        .find(|change| change.key == "bow")
+        .unwrap();
+    assert_eq!(bow.before.as_ref().unwrap().area, 0.);
+    let repaired = bow.after.as_ref().unwrap();
+    assert_eq!(
+        (
+            repaired.geometry_type.as_str(),
+            repaired.pieces,
+            repaired.area
+        ),
+        ("MULTIPOLYGON", 2, 2.)
+    );
+    let mut forged = report.clone();
+    forged.repair.as_mut().unwrap().changes.clear();
+    assert!(s.derived_apply(&forged).is_err());
+    let result = s.derived_apply(&report).unwrap();
+    let id = result.layer;
+    let status = s.derived_list().unwrap().remove(0);
+    assert!(status.request.repair && !status.stale);
+    assert_eq!(status.snapshot, initial.snapshot);
+    assert_eq!(
+        s.geometry_check(check.clone()).unwrap().findings,
+        initial.findings
+    );
+    let target = table(&s, id);
+    let retained:u64=s.database().unwrap().conn().query_row(&format!(
+        "SELECT count(*) FROM {target} a JOIN {} b ON a.code=b.code AND a.label=b.label WHERE a.geom IS NULL OR ST_IsValid(a.geom)",
+        table(&s,check.source)),[],|r| r.get(0)).unwrap();
+    assert_eq!(retained, 8);
+    s.undo().unwrap();
+    assert!(s.project().layer(id).is_none());
+    s.redo().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("repaired.bcarto");
+    s.save_package(&path).unwrap();
+    drop(s);
+    let mut reopened = Session::open_package(&path).unwrap();
+    assert_eq!(reopened.derived_list().unwrap()[0], status);
+    let mut wrong_mode = status.request.clone();
+    wrong_mode.repair = false;
+    assert!(reopened.derived_prepare(wrong_mode).is_err());
+    let prior = reopened.derived_prepare(status.request.clone()).unwrap();
+    let source = table(&reopened, check.source);
+    reopened
+        .database()
+        .unwrap()
+        .execute_batch(&format!(
+            "UPDATE {source} SET label='Updated' WHERE code='bow'"
+        ))
+        .unwrap();
+    assert!(reopened.derived_list().unwrap()[0].stale);
+    assert!(reopened.derived_apply(&prior).is_err());
+    let changed = reopened.derived_prepare(status.request).unwrap();
+    assert_eq!(changed.changed, 1);
+    assert_eq!(reopened.derived_apply(&changed).unwrap().layer, id);
+}
+
+#[test]
+fn repair_checks_cancellation_locks_revisions_and_unsupported_inputs() {
+    let (mut s, check) = geometry_fixture("defects");
+    let mut request = repair(&check);
+    request.keys = Some(vec!["bow".into()]);
+    let stop = Arc::new(AtomicBool::new(false));
+    let capture = s.capture_geometry(check.clone(), stop.clone()).unwrap();
+    stop.store(true, Ordering::Release);
+    assert!(matches!(capture.run(), Err(SessionError::Cancelled)));
+    assert!(matches!(
+        s.derived_prepare_with_cancel(request.clone(), stop),
+        Err(SessionError::Cancelled)
+    ));
+    let prepared = s
+        .capture_derived(request.clone())
+        .unwrap()
+        .prepare(Arc::default())
+        .unwrap();
+    assert_eq!(prepared.report().rows, 1);
+    s.set_layer_locked(&check.source.to_string(), true).unwrap();
+    assert!(s.insert_derived(prepared).is_err());
+    assert!(s.geometry_check(check.clone()).is_err());
+    assert!(s.derived_prepare(request.clone()).is_err());
+    s.set_layer_locked(&check.source.to_string(), false)
+        .unwrap();
+    let source = table(&s, check.source);
+    s.database().unwrap().execute_batch(&format!(
+        "UPDATE {source} SET geom=ST_GeomFromText('POLYGON Z ((0 0 1,2 2 1,2 0 1,0 2 1,0 0 1))')::GEOMETRY('EPSG:4326') WHERE code='bow'")).unwrap();
+    assert!(
+        s.derived_prepare(request)
+            .unwrap_err()
+            .to_string()
+            .contains("2D")
+    );
+    assert_eq!(generations(&s), 0);
 }

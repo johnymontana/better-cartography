@@ -174,6 +174,17 @@ impl Drop for RemoteDirectoryPolicy {
 /// the error rather than printed: a file that is missing, unreadable or
 /// not a raster GDAL knows.
 pub(crate) fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
+    // A linked local TIFF can be replaced after intake. Never let a VRT
+    // masquerade as that TIFF on a later read. Keep world files visible.
+    if path.is_absolute()
+        && path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("tif") || s.eq_ignore_ascii_case("tiff"))
+    {
+        let _pam = ThreadConfig::set("GDAL_PAM_ENABLED", "NO");
+        return open_raster_with(path, Some(&["GTiff"]));
+    }
     open_raster_with(path, None)
 }
 

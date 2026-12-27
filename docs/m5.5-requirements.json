@@ -88,14 +88,17 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/derived_terrain/publication.rs",
-          "engine/crates/carto-session/src/acquisition/refresh.rs"
+          "engine/crates/carto-core/src/derived.rs",
+          "engine/crates/carto-session/src/derived/publication.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Tests/DerivedVectorRecipeTests.swift",
+          "docs/mac-ui-smoke.md"
         ],
-        "outstanding": "General derived data with ambiguous identity review, atomic rerun and retained manual edits."
+        "outstanding": "Record native cancellation and lifecycle evidence on target hardware. Verify interruption during publication against saved documents."
       }
     },
     {
@@ -121,14 +124,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/vector_import.rs",
-          "engine/crates/carto-data/src/import_diagnostics.rs"
+          "engine/crates/carto-session/src/vector_import/local.rs",
+          "engine/crates/carto-data/src/local.rs",
+          "app/Sources/Document/LocalIntake.swift",
+          "docs/local-intake.md",
+          "testdata/intake/README.md"
         ],
-        "outstanding": "Native inspection of each required format in the variant table with saved source mapping and independent decode."
+        "outstanding": "Repeat the compatibility matrix on an independent packaged installation. Specialist formats and refresh have separate owners."
       }
     },
     {
@@ -321,12 +327,16 @@
         "editorial",
         "multiscale"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-core/src/art/legend.rs",
-          "engine/crates/carto-session/src/art/legend.rs"
+          "engine/crates/carto-core/src/thematic/magnitude.rs",
+          "engine/crates/carto-data/src/thematic.rs",
+          "engine/crates/carto-render/src/page/legend/tests.rs",
+          "engine/crates/carto-session/src/art/legend/tests.rs",
+          "app/Sources/Document/MagnitudeControls.swift",
+          "docs/thematic-classification.md"
         ],
         "outstanding": "Independent geometry checks on shared map and legend samples across DPI and exports."
       }
@@ -351,12 +361,19 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
+          "app/Sources/Document/ThematicAssistant.swift",
+          "app/Sources/Document/ThematicInspector.swift",
+          "app/Tests/ThematicInspectorTests.swift",
           "engine/crates/carto-core/src/library.rs",
-          "engine/crates/carto-session/src/art/legend.rs"
+          "engine/crates/carto-core/src/thematic/reuse.rs",
+          "engine/crates/carto-session/src/thematic.rs",
+          "engine/crates/carto-session/src/policy.rs",
+          "skills/style-labels.md",
+          "docs/thematic-classification.md"
         ],
         "outstanding": "Run joined spreadsheet through native, keyboard and local-agent styling to production legend."
       }
@@ -379,13 +396,17 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/derived_vector.rs"
+          "engine/crates/carto-data/src/derived_vector/extract/geometry.rs",
+          "engine/crates/carto-session/src/derived/geometry.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Processing/GeometryInspection.swift",
+          "docs/geometry-check.md"
         ],
-        "outstanding": "Bow ties, degenerate parts and coverage defects require validated independent counts and area deltas."
+        "outstanding": "Replay selection, zoom and repair on target hardware. Compare defect locations, areas and edge cases with an independent geometry reader."
       }
     },
     {
@@ -407,13 +428,17 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/derived_terrain/lineage.rs"
+          "engine/crates/carto-core/src/derived/process.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests.rs",
+          "app/Sources/Processing/SpatialProcess.swift",
+          "docs/vector-processing.md"
         ],
-        "outstanding": "Numeric overlay oracle and retained source/attribute lineage for staged or canceled output."
+        "outstanding": "Run the native and agent workflows on the same study areas, archive parity artifacts and measure peak resource use on target hardware."
       }
     },
     {
@@ -596,14 +621,18 @@
         "editorial",
         "multiscale"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-labels/src/lib.rs",
-          "engine/crates/carto-session/src/label_visual.rs"
+          "engine/crates/carto-render/src/labels/diagnostics.rs",
+          "engine/crates/carto-render/src/labels/shield.rs",
+          "engine/crates/carto-session/src/label_visual.rs",
+          "engine/crates/carto-session/src/preflight.rs",
+          "app/Sources/Inspectors/LabelDiagnosticsView.swift",
+          "docs/label-placement.md"
         ],
-        "outstanding": "Crowded multilingual real layout, every rejected placement explained, shared geometry across writers."
+        "outstanding": "Independent readback of crowded multilingual visitor layouts across export writers, native keyboard and accessibility review, and local-model qualification remain open."
       }
     },
     {

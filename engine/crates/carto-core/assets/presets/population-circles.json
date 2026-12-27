@@ -1,0 +1,55 @@
+{
+  "id": "population-circles",
+  "name": "Proportional population",
+  "description": "Area-scaled circles with explicit limits. Set the reference to match the selected field.",
+  "geometry": "point",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "marker",
+              "shape": "circle",
+              "size": 6.0,
+              "fill": "#235c87",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 0.6
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "thematic": {
+    "value_sql": "\"value\"",
+    "method": "quantile",
+    "classes": 5,
+    "breaks": [],
+    "denominator_sql": null,
+    "per_square_km": false,
+    "units": "",
+    "low": "#235c87",
+    "high": "#235c87",
+    "reverse": false,
+    "null_color": "#dddddd",
+    "invalid_color": "#913c61",
+    "size": {
+      "mapping": "area",
+      "measure": "radius",
+      "reference_value": 4.0,
+      "reference_pt": 6.0,
+      "minimum_pt": 1.0,
+      "maximum_pt": 18.0,
+      "outside": "clamp",
+      "zero": "omit",
+      "negative": "omit",
+      "missing": "omit",
+      "decimals": 2
+    }
+  }
+}
