@@ -89,6 +89,9 @@ fn numeric(
             summary.histogram[((t * 10.) as usize).min(9)] += 1;
         }
     }
+    if let Some(domain) = &spec.fixed_domain {
+        return Ok(domain.cuts.clone());
+    }
     if spec.method == Method::Manual {
         return Ok(spec.breaks.clone());
     }
@@ -136,7 +139,11 @@ pub fn estimate(
         ..Summary::default()
     };
     let mut numbers = Vec::new();
-    let mut categories = BTreeSet::new();
+    let mut categories: BTreeSet<_> = spec
+        .fixed_domain
+        .iter()
+        .flat_map(|d| d.categories.iter().cloned())
+        .collect();
     for row in rows {
         check(cancel)?;
         match row {
@@ -147,6 +154,10 @@ pub fn estimate(
             Observation::Category(value) if spec.method == Method::Categorical => {
                 if value.len() > MAX_CATEGORY_BYTES || value.contains('\0') {
                     return Err("A category exceeds 128 bytes or contains NUL.".into());
+                }
+                if spec.fixed_domain.is_some() && !categories.contains(value) {
+                    summary.invalid += 1;
+                    continue;
                 }
                 categories.insert(value.clone());
                 if categories.len() > usize::from(spec.classes) {
@@ -165,13 +176,15 @@ pub fn estimate(
     let mut cuts = Vec::new();
     let categories: Vec<_> = categories.into_iter().collect();
     if spec.method == Method::Categorical {
-        if categories.is_empty() {
+        if categories.is_empty() || summary.rows == summary.excluded {
             return Err("No categories to classify.".into());
         }
         summary.counts = vec![0; categories.len()];
         for row in rows {
-            if let Observation::Category(value) = row {
-                summary.counts[categories.binary_search(value).expect("observed category")] += 1;
+            if let Observation::Category(value) = row
+                && let Ok(index) = categories.binary_search(value)
+            {
+                summary.counts[index] += 1;
             }
         }
     } else {
@@ -192,6 +205,8 @@ mod tests {
         ThematicSpec {
             value_sql: "people".into(),
             size: None,
+            fixed_domain: None,
+            palette: None,
             method,
             classes: 3,
             breaks: Vec::new(),
@@ -205,6 +220,73 @@ mod tests {
             invalid_color: Color::rgb(127, 127, 127),
         }
     }
+    #[test]
+    fn fixed_palettes_and_domains_preserve_category_identity_and_exact_cuts() {
+        use Observation::*;
+        let cancel = AtomicBool::default();
+        let mut original = spec(Method::Categorical);
+        let palette = crate::library::ramp("Trail Signs").unwrap();
+        original.palette = Some(palette.clone());
+        original.fixed_domain = Some(reuse::FixedDomain {
+            size_samples: vec![],
+            cuts: vec![],
+            categories: vec!["ferry".into(), "track".into()],
+        });
+        let rows = [Category("track".into()), Category("new".into()), Null];
+        let (classes, report) = estimate(&original, &rows, &cancel).unwrap();
+        assert_eq!(classes[0].color, palette.stops[0]);
+        assert_eq!(classes[1].color, palette.stops[1]);
+        assert_eq!(
+            (report.counts, report.excluded, report.invalid),
+            (vec![0, 1], 2, 1)
+        );
+        original.reverse = true;
+        assert_eq!(
+            estimate(&original, &rows, &cancel).unwrap().0[0].color,
+            palette.stops[1]
+        );
+        original.fixed_domain.as_mut().unwrap().categories.reverse();
+        assert!(original.validate().is_err());
+
+        let mut saved = spec(Method::Quantile);
+        saved.fixed_domain = Some(reuse::FixedDomain {
+            size_samples: vec![],
+            cuts: vec![1., 10.],
+            categories: vec![],
+        });
+        let diverging = crate::library::ramp("Ice and Rust").unwrap();
+        saved.palette = Some(diverging.clone());
+        let (classes, report) =
+            estimate(&saved, &[Number(1.), Number(10.), Number(99.)], &cancel).unwrap();
+        assert_eq!(report.counts, [0, 1, 2]);
+        assert_eq!(classes[1].color, diverging.stops[diverging.stops.len() / 2]);
+        let fields = [reuse::Field {
+            name: "first field".into(),
+            data_type: "BIGINT".into(),
+            sql: "\"first field\"".into(),
+        }];
+        let mut request = reuse::Rebind {
+            field: "first field".into(),
+            denominator: None,
+            policy: reuse::ReusePolicy::Recalculate,
+        };
+        assert!(
+            reuse::rebind(saved.clone(), request.clone(), &fields)
+                .unwrap()
+                .fixed_domain
+                .is_none()
+        );
+        saved.denominator_sql = Some("other".into());
+        assert!(reuse::rebind(saved.clone(), request.clone(), &fields).is_err());
+        request.denominator = Some("first field".into());
+        assert_eq!(
+            reuse::rebind(saved, request, &fields)
+                .unwrap()
+                .denominator_sql,
+            Some(fields[0].sql.clone())
+        );
+    }
+
     #[test]
     fn ties_outliers_and_missing_observations_are_not_split_or_replaced() {
         use Observation::*;

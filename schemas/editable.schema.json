@@ -1,0 +1,1344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EditSchema",
+  "type": "object",
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/EditRequest"
+    },
+    "inspection": {
+      "$ref": "#/$defs/EditInspection"
+    },
+    "preview": {
+      "$ref": "#/$defs/EditPreview"
+    },
+    "result": {
+      "$ref": "#/$defs/EditResult"
+    }
+  },
+  "required": [
+    "request",
+    "inspection",
+    "preview",
+    "result"
+  ],
+  "$defs": {
+    "EditRequest": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "edit": {
+          "$ref": "#/$defs/Edit"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "edit"
+      ]
+    },
+    "Edit": {
+      "oneOf": [
+        {
+          "description": "The only action whose target is an acquired layer.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key_column": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "fork"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "name",
+            "key_column"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/Adjustment"
+            },
+            "action": {
+              "type": "string",
+              "const": "adjust"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "change"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "choice": {
+              "$ref": "#/$defs/Resolution"
+            },
+            "action": {
+              "type": "string",
+              "const": "resolve"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "key",
+            "choice"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "geometry": {
+              "$ref": "#/$defs/Geometry"
+            },
+            "attributes": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "geometry",
+            "attributes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "set_attributes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "after": {
+              "$ref": "#/$defs/Vertex"
+            },
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "action": {
+              "type": "string",
+              "const": "add_vertex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "after",
+            "position"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "at": {
+              "$ref": "#/$defs/Vertex"
+            },
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "action": {
+              "type": "string",
+              "const": "move_vertex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "at",
+            "position"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "at": {
+              "$ref": "#/$defs/Vertex"
+            },
+            "action": {
+              "type": "string",
+              "const": "remove_vertex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "at"
+          ]
+        },
+        {
+          "description": "At an existing interior vertex of a single line. Both outputs inherit\nall attributes and receive fresh IDs with one common parent.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "vertex": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "action": {
+              "type": "string",
+              "const": "split"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "vertex"
+          ]
+        },
+        {
+          "description": "Two features of one family. Every differing column requires a value\n(including an explicit null). GEOS computes the topological union.",
+          "type": "object",
+          "properties": {
+            "left": {
+              "type": "string"
+            },
+            "right": {
+              "type": "string"
+            },
+            "resolve": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "merge"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "left",
+            "right",
+            "resolve"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "part": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "ring": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "add_ring"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "part",
+            "ring"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "part": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "ring": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "action": {
+              "type": "string",
+              "const": "remove_ring"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "part",
+            "ring"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "geometry": {
+              "$ref": "#/$defs/Geometry"
+            },
+            "action": {
+              "type": "string",
+              "const": "add_part"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "geometry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "part": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "action": {
+              "type": "string",
+              "const": "remove_part"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id",
+            "part"
+          ]
+        }
+      ]
+    },
+    "Adjustment": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/Origin"
+        },
+        "mode": {
+          "$ref": "#/$defs/MoveKind"
+        },
+        "snap": {
+          "$ref": "#/$defs/Snap"
+        },
+        "neighbor": {
+          "description": "Require an exact interior seam with this one adjacent polygon.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "mode",
+        "snap"
+      ]
+    },
+    "Origin": {
+      "oneOf": [
+        {
+          "description": "Logical points of the fitted surface returned by data.editable.get.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "start": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "kind": {
+              "type": "string",
+              "const": "screen"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "start",
+            "end"
+          ]
+        },
+        {
+          "description": "Move this vertex, the segment starting there, or the complete feature\nwith the selected vertex as the handle, to a source XY coordinate.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "at": {
+              "$ref": "#/$defs/Vertex"
+            },
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "kind": {
+              "type": "string",
+              "const": "coordinate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "at",
+            "position"
+          ]
+        }
+      ]
+    },
+    "Vertex": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ring": {
+          "description": "Zero for a line or the exterior. Interior rings start at one.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "index": {
+          "description": "A closing coordinate is an alias of index zero, never independently editable.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "ring",
+        "index"
+      ]
+    },
+    "MoveKind": {
+      "type": "string",
+      "enum": [
+        "vertex",
+        "segment",
+        "feature"
+      ]
+    },
+    "Snap": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/SnapMode"
+        },
+        "unit": {
+          "$ref": "#/$defs/SnapUnit"
+        },
+        "tolerance": {
+          "type": "number",
+          "format": "double"
+        },
+        "targets": {
+          "description": "Other feature UUIDs in this editable layer. Empty means all other\nfeatures. Neither the source nor a shared peer can be a snap target.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "unit",
+        "tolerance",
+        "targets"
+      ]
+    },
+    "SnapMode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "vertex",
+        "segment",
+        "both"
+      ]
+    },
+    "SnapUnit": {
+      "type": "string",
+      "enum": [
+        "screen_points",
+        "ground_metres"
+      ]
+    },
+    "Resolution": {
+      "type": "string",
+      "enum": [
+        "keep_local",
+        "use_incoming"
+      ]
+    },
+    "Geometry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Point"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "LineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Polygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPoint"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiLineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPolygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EditInspection": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedColumn"
+          }
+        },
+        "family": {
+          "type": "string"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Surface"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canvas_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "type": "string"
+        },
+        "metres_per_unit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "render_ids": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "base_snapshot": {
+          "type": "string"
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Feature"
+          }
+        },
+        "differences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Difference"
+          }
+        },
+        "incoming_error": {
+          "description": "An absent source or incompatible incoming snapshot never prevents\ninspection of the local generation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "layer_id",
+        "source",
+        "crs",
+        "key_column",
+        "columns",
+        "family",
+        "units",
+        "render_ids",
+        "base_snapshot",
+        "features",
+        "differences"
+      ]
+    },
+    "DerivedColumn": {
+      "description": "A named output column with the precise database type, including any CRS.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
+      ]
+    },
+    "Surface": {
+      "type": "object",
+      "properties": {
+        "width_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "height_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "bounds": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Path"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width_pt",
+        "height_pt",
+        "bounds",
+        "paths"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "Path": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "part": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ring": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "part",
+        "ring",
+        "points",
+        "closed"
+      ]
+    },
+    "Feature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Local UUID. Never a provider key, row number or drawing index.",
+          "type": "string"
+        },
+        "parents": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "attributes": {
+          "description": "Exact text representations of the original scalar column types.",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "parents",
+        "sources",
+        "geometry",
+        "attributes"
+      ]
+    },
+    "Difference": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/RefreshState"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Feature"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "local_ids": {
+          "description": "Look up these local descendants in the same inspection's features.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "incoming": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Incoming"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "state",
+        "local_ids"
+      ]
+    },
+    "RefreshState": {
+      "type": "string",
+      "enum": [
+        "incoming_added",
+        "incoming_removed",
+        "incoming_changed",
+        "conflict",
+        "same_change"
+      ]
+    },
+    "Incoming": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "geometry",
+        "attributes"
+      ]
+    },
+    "EditPreview": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "$ref": "#/$defs/EditReview"
+        },
+        "result_layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Feature"
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Feature"
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "adjustment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdjustmentResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Difference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "review",
+        "result_layer_id",
+        "crs",
+        "before",
+        "after",
+        "rows",
+        "warnings"
+      ]
+    },
+    "EditReview": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "request": {
+          "$ref": "#/$defs/EditRequest"
+        },
+        "nonce": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "layer_id",
+        "request",
+        "nonce",
+        "fingerprint"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "AdjustmentResult": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Hit"
+        },
+        "requested": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "snapped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "overlay": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Path"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "requested",
+        "position",
+        "affected",
+        "overlay"
+      ]
+    },
+    "Hit": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/Vertex"
+        },
+        "segment": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "segment",
+        "position"
+      ]
+    },
+    "EditResult": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "feature_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "revision",
+        "feature_ids"
+      ]
+    }
+  }
+}

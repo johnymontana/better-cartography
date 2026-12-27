@@ -11448,7 +11448,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the complete reviewed vector extract or geometry repair, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
+      "summary": "Recheck the reviewed result and any sampled raster, then add or replace one layer in a single Undo step. Refuse stale reports, conflicting manual edits and locked destinations.",
       "arguments": [
         {
           "name": "report",
@@ -11476,6 +11476,12 @@
       "tests": [
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
+        "measurement_tools_through_the_registry",
+        "spatial_join_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11501,7 +11507,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Estimate a vector extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
+      "summary": "Estimate point sampling, a vector operation, extract or geometry repair before running it. Report source rows, output limits, coordinate system and columns.",
       "arguments": [
         {
           "name": "request",
@@ -11509,7 +11515,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace."
+          "doc": "Source UUID, unique text or integer key column, selected keys (null for all), name and optional replacement UUID. Choose a point sample (raster UUID, one-based band, nearest or bilinear, raw or scaled values, prefix and reject or suffix collisions), repair, extract or typed projected process. Use a comparison, merge, clip, intersect, difference, dissolve or by_location with a named primary-to-secondary predicate and extract, one_to_many or summary output. Choose a second layer and key, field prefix or aggregates, and whether to keep unmatched rows. For fixed, field or arithmetic buffers, length/area, nearest distance or nearest_join set full precision and units. Nearest requires planar method, projected EPSG and optional inclusive maximum. Equal distances use the first text key for attributes and retain all tied keys."
         }
       ],
       "result": {
@@ -11529,6 +11535,12 @@
       "tests": [
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
+        "measurement_tools_through_the_registry",
+        "spatial_join_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11552,7 +11564,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "List saved vector extracts and geometry repairs with their result layer IDs, source snapshots, stale state, row counts and reusable rerun requests.",
+      "summary": "List saved vector processing results with their result layer IDs, vector and raster source checks, stale state, row counts and reusable rerun requests.",
       "arguments": [],
       "result": {
         "type": "array",
@@ -11574,6 +11586,12 @@
       "tests": [
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
+        "measurement_tools_through_the_registry",
+        "spatial_join_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11597,7 +11615,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Preview a keyed extract, geometry repair or rerun without changing the map. Review geometry changes, snapshot, counts, schema changes, affected overrides and conflicts. Discard the report to keep the current layer.",
+      "summary": "Preview raster values and missing reasons for up to 4096 points, a projected vector operation, keyed extract, geometry repair or rerun without changing the map. Review selected primary keys, match counts, excluded nulls, ties, geometry changes, snapshot, output fields, affected overrides and conflicts. Discard the report to keep the current layer.",
       "arguments": [
         {
           "name": "request",
@@ -11605,7 +11623,7 @@
           "schema": "derived.schema.json#/$defs/DerivedRequest",
           "unit": "none",
           "required": true,
-          "doc": "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework), and optional result UUID to replace."
+          "doc": "Source UUID, unique text or integer key column, selected keys (null for all), name and optional replacement UUID. Choose a point sample (raster UUID, one-based band, nearest or bilinear, raw or scaled values, prefix and reject or suffix collisions), repair, extract or typed projected process. Use a comparison, merge, clip, intersect, difference, dissolve or by_location with a named primary-to-secondary predicate and extract, one_to_many or summary output. Choose a second layer and key, field prefix or aggregates, and whether to keep unmatched rows. For fixed, field or arithmetic buffers, length/area, nearest distance or nearest_join set full precision and units. Nearest requires planar method, projected EPSG and optional inclusive maximum. Equal distances use the first text key for attributes and retain all tied keys."
         }
       ],
       "result": {
@@ -11625,6 +11643,12 @@
       "tests": [
         "derived_extract_round_trip_through_the_registry",
         "repair_preview_preserves_attributes_and_originals",
+        "vector_tools_through_the_registry",
+        "raster_samples_through_the_registry",
+        "sampled_attributes_preserve_keys_and_detect_stale_inputs",
+        "measurement_tools_through_the_registry",
+        "spatial_join_through_the_registry",
+        "projected_overlays_preserve_parent_keys_and_exact_attributes",
         "extraction_retries_reopens_and_undoes",
         "cancelled_or_stale_preparation_keeps_the_project"
       ],
@@ -11644,7 +11668,190 @@
         ],
         "native": [
           "DerivedVectorRecipeModel.run",
+          "DerivedVectorRecipeModel.selectMatches",
           "DerivedVectorRecipeModel.discard"
+        ]
+      }
+    },
+    {
+      "id": "data.editable.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Apply the unchanged geographic edit review as a single undo step on an editable local copy. No changes are written to the original provider.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "review",
+          "type": "json",
+          "schema": "editable.schema.json#/$defs/EditReview",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review from data.editable.preview for this layer, document and revision."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "editable.schema.json#/$defs/EditResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#446",
+      "tests": [
+        "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+        "geographic_edits_preserve_all_versions_and_validate_shapes",
+        "snapping_respects_targets_and_units",
+        "geographic_vertices_split_and_polygon_union_keep_lineage"
+      ],
+      "bindings": {
+        "session": [
+          "Session.editable_apply",
+          "Session.insert_editable"
+        ],
+        "ffi": [
+          "Engine.commit_editable_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditInspector",
+          "GeographicEditModel",
+          "GeographicEditCanvas"
+        ]
+      }
+    },
+    {
+      "id": "data.editable.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect local features in native XY, their stable identities, attribute schema, parent and source keys, CRS units, fitted canvas, base snapshot and pending differences from refreshed source data.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "editable.schema.json#/$defs/EditInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+        "geographic_edits_preserve_all_versions_and_validate_shapes",
+        "snapping_respects_targets_and_units",
+        "geographic_vertices_split_and_polygon_union_keep_lineage"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_editable",
+          "Session.editable_get"
+        ],
+        "ffi": [
+          "Engine.prepare_editable",
+          "EditableJob.run",
+          "EditableJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showGeographicFeatures",
+          "GeographicEditInspector",
+          "GeographicEditModel",
+          "GeographicEditCanvas"
+        ]
+      }
+    },
+    {
+      "id": "data.editable.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Review a local fork, create, delete, split, merge, attribute, vertex, ring, multipart, snapped move, shared node or source resolution. Review changed features before applying.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "editable.schema.json#/$defs/EditRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Expected document revision and one typed edit. Fork and resolve use source keys. Adjust uses feature UUIDs, source XY or fitted points, optional shared neighbor, explicit snap targets and tolerance in screen points or projected metres."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "editable.schema.json#/$defs/EditPreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#446",
+      "tests": [
+        "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+        "geographic_edits_preserve_all_versions_and_validate_shapes",
+        "snapping_respects_targets_and_units",
+        "geographic_vertices_split_and_polygon_union_keep_lineage"
+      ],
+      "bindings": {
+        "session": [
+          "Session.editable_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_editable",
+          "EditableJob.run",
+          "EditableJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GeographicEditInspector",
+          "GeographicEditModel",
+          "GeographicEditCanvas"
         ]
       }
     },
@@ -12136,6 +12343,269 @@
       }
     },
     {
+      "id": "data.projection.describe",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Suggest a local projected CRS for the complete source extent, including the sampled scale error. Review and set processing_epsg explicitly before processing.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "key_column",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Unique non-null text or integer key column on the source."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "derived.schema.json#/$defs/SpatialProjection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#444",
+      "tests": [
+        "measurement_tools_through_the_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.suggest_spatial_crs"
+        ],
+        "ffi": [
+          "Engine.suggest_spatial_crs"
+        ],
+        "cli": [
+          "derived projection"
+        ],
+        "native": [
+          "DerivedVectorRecipeModel.suggestProjection"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Verify the reviewed raster against the current source and add a new managed GeoTIFF layer as one Undo step.",
+      "arguments": [
+        {
+          "name": "report",
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterReport",
+          "unit": "none",
+          "required": true,
+          "doc": "Complete, unmodified receipt from data.raster.preview."
+        }
+      ],
+      "result": {
+        "type": "layer_id"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_apply",
+          "Session.insert_prepared_raster"
+        ],
+        "ffi": [
+          "Engine.commit_prepared_raster_native"
+        ],
+        "cli": [
+          "raster-prepare apply"
+        ],
+        "native": [
+          "RasterPreparationModel.apply"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.describe",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Check grid choices and estimate temporary storage, output size and working memory.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Local source layer UUID, name, ordered one-based bands, target EPSG, origin (top-left edge), positive resolutions, size (columns and rows), optional open polygon ring, categorical flag, resampling, output type, scale policy, nodata and mask."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "raster-preparation.schema.json#/$defs/RasterEstimate"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_estimate"
+        ],
+        "ffi": [
+          "Engine.estimate_raster_preparation"
+        ],
+        "cli": [
+          "raster-prepare estimate"
+        ],
+        "native": [
+          "RasterPreparationModel.estimate"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.export",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Write an exact copy of a prepared raster to a new GeoTIFF. Existing files are refused.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Raster layer UUID."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New absolute .tif or .tiff path outside the document."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.export_prepared_raster"
+        ],
+        "ffi": [
+          "Engine.export_prepared_raster"
+        ],
+        "cli": [
+          "raster-prepare export"
+        ],
+        "native": [
+          "RasterPreparationModel.export"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect a local GeoTIFF, its native grid, bands, masks, nodata and scaling.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Raster layer UUID."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "raster-preparation.schema.json#/$defs/RasterSourceFacts"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_input"
+        ],
+        "ffi": [
+          "Engine.raster_input_info"
+        ],
+        "cli": [
+          "raster-prepare info"
+        ],
+        "native": [
+          "RasterPreparationModel.inspect"
+        ]
+      }
+    },
+    {
       "id": "data.raster.import",
       "version": 1,
       "domain": "data",
@@ -12195,6 +12665,107 @@
           "add"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "data.raster.list",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Review saved preparation recipes and refresh stale source indicators.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterStatus"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.raster_review"
+        ],
+        "ffi": [
+          "Engine.prepared_rasters"
+        ],
+        "cli": [
+          "raster-prepare list"
+        ],
+        "native": [
+          "RasterPreparationModel.refresh"
+        ]
+      }
+    },
+    {
+      "id": "data.raster.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Crop, mask and reproject into private staging. Review valid counts, numeric ranges, precision loss and unsupported metadata before adding a layer.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "raster-preparation.schema.json#/$defs/RasterRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Local source layer UUID, name, ordered one-based bands, target EPSG, origin (top-left edge), positive resolutions, size (columns and rows), optional open polygon ring, categorical flag, resampling, output type, scale policy, nodata and mask."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "raster-preparation.schema.json#/$defs/RasterReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#450",
+      "tests": [
+        "raster_preparation_registry",
+        "raster_round_trip_and_atomic_delivery",
+        "raster_cancel_lock_and_stale_preserve_results"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_raster",
+          "Session.raster_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_raster",
+          "RasterPreparationJob.run",
+          "RasterPreparationJob.cancel",
+          "RasterPreparationJob.progress_percent"
+        ],
+        "cli": [
+          "raster-prepare preview"
+        ],
+        "native": [
+          "RasterPreparationModel.run",
+          "RasterPreparationModel.discard"
+        ]
       }
     },
     {
@@ -22177,6 +22748,104 @@
       }
     },
     {
+      "id": "style.thematic.get_preset",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Inspect an applied classification as a reusable style preset with a frozen domain and template, without writing a file.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "preset.schema.json"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_preset"
+        ],
+        "ffi": [
+          "Engine.thematic_preset"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.list",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "List exact field names and quoted SQL, bundled thematic starters and curated palettes with source and actual stops.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/Catalog"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_catalog"
+        ],
+        "ffi": [
+          "Engine.thematic_catalog"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
+        ]
+      }
+    },
+    {
       "id": "style.thematic.preview",
       "version": 1,
       "domain": "style",
@@ -22237,6 +22906,71 @@
         "native": [
           "ThematicInspector",
           "MapDocument.showThematicInspector"
+        ]
+      }
+    },
+    {
+      "id": "style.thematic.query_binding",
+      "version": 1,
+      "domain": "style",
+      "kind": "inspect",
+      "summary": "Bind a saved spec to selected fields with fixed thresholds or deliberate recalculation. Pass the result to style.thematic.preview.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "spec",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/ThematicSpec",
+          "unit": "none",
+          "required": true,
+          "doc": "The thematic property of the saved preset or a starter spec."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "thematic.schema.json#/$defs/Rebind",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit field, optional denominator field and fixed or recalculate policy."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "thematic.schema.json#/$defs/ThematicSpec"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#441",
+      "tests": [
+        "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+      ],
+      "bindings": {
+        "session": [
+          "Session.thematic_rebind"
+        ],
+        "ffi": [
+          "Engine.thematic_rebind"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "ThematicAssistant",
+          "ThematicInspector"
         ]
       }
     },
