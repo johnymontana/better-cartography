@@ -42,5 +42,15 @@ extension SkillCatalog {
             outputRoles: ["catalog-proposal"],
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "label-review", version: "1",
+                sha256: "1387ad3e5bf00d5f04b798324c787b4fdef99c747bfad99533544a0ea9239e03"),
+            purpose: "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
+            positiveRequests: ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
+            contrastingRequests: ["Make the town labels larger.", "Fix overlapping labels.", "Why is this layer missing?", "Give rivers more presence and leave the town names where I put them"],
+            inputRoles: ["vector-layer", "placed-label"],
+            outputRoles: ["label-diagnostics"],
+            inspectionTools: ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
+            scope: .full),
     ]
 }
