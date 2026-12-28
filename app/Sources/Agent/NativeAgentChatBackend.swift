@@ -202,7 +202,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
               document.engine.revision() == revision else { return false }
         let controller = document.windowForSheet?.windowController as? MapWindowController
         let selected = controller?.layoutWorkspace?.model.selectedPageID
-        return (selected == nil && current.layout.pageID == nil) || selected == id
+        return current.layout.stillTargets(id, selection: selected)
     }
 
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {

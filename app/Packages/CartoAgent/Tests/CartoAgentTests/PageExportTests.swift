@@ -11,6 +11,18 @@ struct PageExportTests {
     let skill = "page-export"
     let goal = "Export this whole page as a PDF"
 
+    @Test func pageSelectionMustStillMatchWhenThePickerReturns() {
+        let attached = LayoutTarget(pageID: "front")
+        #expect(attached.stillTargets("front", selection: "front"))
+        #expect(!attached.stillTargets("front", selection: "back"))
+        #expect(!attached.stillTargets("back", selection: "back"))
+        #expect(!attached.stillTargets("front", selection: nil))
+        let automatic = LayoutTarget()
+        #expect(automatic.stillTargets("front", selection: nil))
+        #expect(automatic.stillTargets("front", selection: "front"))
+        #expect(!automatic.stillTargets("front", selection: "back"))
+    }
+
     @Test func pageIsApprovedOnceAndTerminalOutputMatchesActualPDFAndPNG() async throws {
         let f = try PageSkillFixture()
         let page = try f.page()
