@@ -4,6 +4,7 @@
 pub mod editable;
 pub mod geometry;
 pub mod process;
+pub mod sampling;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -56,11 +57,13 @@ pub enum VectorTask<'a> {
     Extract,
     Repair,
     Process(process::ProcessSources<'a>),
+    Sample(sampling::SampleSources<'a>),
 }
 
 #[derive(Clone)]
 pub struct ExtractComparison {
     pub process: Option<process::ProcessComparison>,
+    pub sample: Option<sampling::SampleReview>,
     pub repair: Option<geometry::RepairReview>,
     pub input: ExtractSnapshot,
     pub previous: Option<ExtractSnapshot>,
@@ -353,6 +356,7 @@ impl ExtractInput {
         cancelled()?;
         let repair = matches!(task, VectorTask::Repair);
         let mut process = None;
+        let mut sample = None;
         let result = if let VectorTask::Process(sources) = task {
             process = Some(process::materialize(
                 process::Stage {
@@ -369,6 +373,14 @@ impl ExtractInput {
                 table: table.clone(),
                 geometry: carto_core::derived::process::RESULT_GEOMETRY.into(),
                 key: carto_core::derived::process::RESULT_KEY.into(),
+            }
+        } else if let VectorTask::Sample(sources) = task {
+            sample = Some(sampling::materialize(
+                &db, self, &table, &filter, sources, control,
+            )?);
+            Self {
+                table: table.clone(),
+                ..self.clone()
             }
         } else {
             let id = self.id_expr();
@@ -400,6 +412,7 @@ impl ExtractInput {
         drop(guard);
         let descriptor = ExtractComparison {
             process,
+            sample,
             repair,
             input,
             previous,

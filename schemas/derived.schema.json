@@ -287,6 +287,17 @@
               "type": "null"
             }
           ]
+        },
+        "sample": {
+          "description": "Attribute authoritative point geometries from a local GeoTIFF layer.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SampleOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -882,6 +893,64 @@
         "is_not_null"
       ]
     },
+    "SampleOptions": {
+      "type": "object",
+      "properties": {
+        "raster": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "band": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sampling": {
+          "$ref": "#/$defs/RasterSampling"
+        },
+        "scaling": {
+          "description": "Preserve returns raw band values. Apply uses raw × scale + offset.",
+          "$ref": "#/$defs/RasterScaling"
+        },
+        "prefix": {
+          "description": "Generate prefix_value, prefix_valid, prefix_reason.",
+          "type": "string"
+        },
+        "collision": {
+          "$ref": "#/$defs/FieldCollision"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "raster",
+        "band",
+        "sampling",
+        "scaling",
+        "prefix",
+        "collision"
+      ]
+    },
+    "RasterSampling": {
+      "type": "string",
+      "enum": [
+        "nearest",
+        "bilinear"
+      ]
+    },
+    "RasterScaling": {
+      "type": "string",
+      "enum": [
+        "preserve",
+        "apply"
+      ]
+    },
+    "FieldCollision": {
+      "type": "string",
+      "enum": [
+        "reject",
+        "suffix"
+      ]
+    },
     "DerivedEstimate": {
       "type": "object",
       "properties": {
@@ -1016,6 +1085,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SpatialReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample": {
+          "description": "One validity and reason record for every selected source key.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SampleReview"
             },
             {
               "type": "null"
@@ -1430,6 +1510,375 @@
         "excluded"
       ]
     },
+    "SampleReview": {
+      "type": "object",
+      "properties": {
+        "recipe": {
+          "$ref": "#/$defs/SampleRecipe"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SampleRow"
+          }
+        },
+        "valid": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "recipe",
+        "rows",
+        "valid"
+      ]
+    },
+    "SampleRecipe": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/SampleOptions"
+        },
+        "raster_sha256": {
+          "description": "Input bytes and selected-band georeferencing are independent of the\nsource vector snapshot in DerivedDescriptor.",
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/RasterSourceFacts"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolvedHorizontalOperation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "options",
+        "raster_sha256",
+        "input",
+        "fields"
+      ]
+    },
+    "RasterSourceFacts": {
+      "type": "object",
+      "properties": {
+        "epsg": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "affine": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RasterBandFacts"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "epsg",
+        "size",
+        "affine",
+        "bands"
+      ]
+    },
+    "RasterBandFacts": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "datatype": {
+          "type": "string"
+        },
+        "nodata": {
+          "description": "Includes NaN when declared by the source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "masked": {
+          "type": "boolean"
+        },
+        "alpha": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "band",
+        "datatype",
+        "scale",
+        "offset",
+        "unit",
+        "masked",
+        "alpha"
+      ]
+    },
+    "ResolvedHorizontalOperation": {
+      "description": "Direction is processing XY -> source horizontal XY, traditional GIS axis\norder, with no transformed Z and no PROJ network access. Operation text uses\nresource basenames resolved against the verified resource list, never an\nabsolute user path or a credential-bearing URL.",
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "processing_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "source_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processing_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_crs",
+        "processing_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proj"
+            }
+          },
+          "required": [
+            "kind",
+            "definition"
+          ]
+        }
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "TerrainProjectionResource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "SampleRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MissingSample"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "valid"
+      ]
+    },
+    "MissingSample": {
+      "type": "string",
+      "enum": [
+        "outside_coverage",
+        "nodata",
+        "missing_tile",
+        "transform_failure",
+        "missing_geometry",
+        "non_finite"
+      ]
+    },
     "DerivedResult": {
       "type": "object",
       "properties": {
@@ -1453,6 +1902,17 @@
         "layer": {
           "type": "string",
           "format": "uuid"
+        },
+        "sample": {
+          "description": "Immutable band facts and field names stay inspectable without the input file.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SampleRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "request": {
           "description": "Includes the current layer name and result id for a rerun.",

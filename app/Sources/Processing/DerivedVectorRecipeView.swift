@@ -9,13 +9,13 @@ struct DerivedVectorRecipeForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(model.processMode ? "Prepare a separate layer in a projected coordinate system. Use one geometry family per input. Review geometry repairs first." : model.repairMode
+            Text(model.sampleMode ? "Read a local raster at up to 4,096 stored point positions. Review values and gaps before adding the attributes to a new layer." : model.processMode ? "Prepare a separate layer in a projected coordinate system. Use one geometry family per input. Review geometry repairs first." : model.repairMode
                 ? "Inspect a local layer, then preview a separate repaired copy. MakeValid repairs invalid 2D lines and polygons. It leaves coverage gaps, overlaps and missing geometries for review."
                 : "Copy features from a local vector layer. Keep the source and its coordinate system unchanged.")
                 .foregroundStyle(.secondary)
             HStack {
                 Picker("Recipe", selection: $model.resultID) {
-                    Text(model.processMode ? "New operation" : model.repairMode ? "New repair" : "New extract").tag("")
+                    Text(model.sampleMode ? "New samples" : model.processMode ? "New operation" : model.repairMode ? "New repair" : "New extract").tag("")
                     if !model.resultID.isEmpty && model.selected == nil {
                         Text("Saved recipe").tag(model.resultID)
                     }
@@ -36,6 +36,7 @@ struct DerivedVectorRecipeForm: View {
                 lineage(status)
             } else if model.resultID.isEmpty {
                 newRecipe
+                if model.sampleMode { RasterSampleEditor(model: model) }
                 if model.processMode {
                     SpatialProcessForm(model: model, options: $model.spatial)
                 }
@@ -131,7 +132,7 @@ struct DerivedVectorRecipeForm: View {
     }
 
     private func lineage(_ status: DerivedVectorStatus) -> some View {
-        GroupBox(model.processMode ? "Saved operation" : model.repairMode ? "Saved geometry repair" : "Saved extract") {
+        GroupBox(model.sampleMode ? "Saved point samples" : model.processMode ? "Saved operation" : model.repairMode ? "Saved geometry repair" : "Saved extract") {
             VStack(alignment: .leading, spacing: 8) {
                 Label(status.stale ? "Out of date" : "Up to date",
                       systemImage: status.stale ? "exclamationmark.triangle" : "checkmark.circle")
@@ -146,6 +147,20 @@ struct DerivedVectorRecipeForm: View {
                 }
                 LabeledContent("Features", value: status.rows.formatted())
                 LabeledContent("Output CRS", value: status.crs)
+                if let sample = status.request.sample {
+                    LabeledContent("Raster", value: model.layerName(sample.raster))
+                    LabeledContent("Band", value: String(sample.band))
+                    LabeledContent("Sampling", value: sample.sampling)
+                    LabeledContent("Scaling", value: sample.scaling)
+                    LabeledContent("Prefix", value: sample.prefix)
+                    LabeledContent("Collisions", value: sample.collision)
+                    if let saved = status.sample {
+                        LabeledContent("Fields", value: saved.fields.joined(separator: ", "))
+                        DisclosureGroup("Saved raster snapshot") {
+                            Text(saved.rasterSha256).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                }
                 if let process = status.request.process {
                     LabeledContent("Operation", value: process.operation.kind.capitalized)
                     if let other = process.operation.other {
@@ -174,7 +189,8 @@ struct DerivedVectorRecipeResults: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if let report = model.preview {
-                Text(model.processMode ? "Staged result" : model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
+                Text(model.sampleMode ? "Point samples" : model.processMode ? "Staged result" : model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
+                if let sample = report.sample { RasterSampleReview(report: sample) }
                 if let details = report.process {
                     LabeledContent("Source revision", value: report.revision.formatted())
                     SpatialReview(details: details)
@@ -227,7 +243,7 @@ struct DerivedVectorRecipeResults: View {
                 LabeledContent("Output CRS", value: plan.crs)
                 Text("Run prepares a private result. Review the actual counts before publishing it.")
             } else {
-                Text(model.processMode ? "Choose the inputs, operation and projected EPSG code, then estimate the result." : model.repairMode
+                Text(model.sampleMode ? "Choose a point layer, stable key, raster band and sampling method, then estimate." : model.processMode ? "Choose the inputs, operation and projected EPSG code, then estimate the result." : model.repairMode
                      ? "Choose the source and a stable key, then check geometry or estimate a repair."
                      : "Choose the source and a stable key, then estimate the extract.")
                     .foregroundStyle(.secondary)

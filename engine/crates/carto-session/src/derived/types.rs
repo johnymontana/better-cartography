@@ -4,12 +4,14 @@ pub use carto_core::derived::process::{
     LocationOutput, Radius, Reduction, SecondaryLayer, SpatialOperation, SpatialPredicate,
     SpatialProcess,
 };
+pub use carto_core::raster_sampling::SampleOptions;
 use carto_core::{DocumentId, LayerId};
 pub use carto_data::derived_vector::extract::process::{
     SpatialReview,
     distance::{DistanceReview, DistanceSample, SpatialProjection},
     location::{LocationReview, NullSummary},
 };
+pub use carto_data::derived_vector::extract::sampling::SampleReview;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +31,9 @@ pub struct DerivedRequest {
     /// A finite projected operation. Mutually exclusive with repair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<SpatialProcess>,
+    /// Attribute authoritative point geometries from a local GeoTIFF layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<SampleOptions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -70,6 +75,9 @@ pub struct DerivedReport {
     pub repair: Option<RepairReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<SpatialReview>,
+    /// One validity and reason record for every selected source key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<SampleReview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -83,6 +91,9 @@ pub struct DerivedResult {
 #[serde(deny_unknown_fields)]
 pub struct DerivedStatus {
     pub layer: LayerId,
+    /// Immutable band facts and field names stay inspectable without the input file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<carto_core::raster_sampling::SampleRecipe>,
     /// Includes the current layer name and result id for a rerun.
     pub request: DerivedRequest,
     pub stale: bool,

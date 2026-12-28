@@ -176,7 +176,26 @@ pub(super) fn review(
         conflicts: vec![],
         repair: data.repair.clone(),
         process: data.process.as_ref().map(|p| p.review.clone()),
+        sample: data.sample.clone(),
     };
+    if let Some(review) = &report.sample {
+        let recipe = &review.recipe;
+        let b = &recipe.input.bands[recipe.options.band as usize - 1];
+        let units = if b.unit.is_empty() {
+            "unspecified"
+        } else {
+            b.unit.as_str()
+        };
+        report.warnings.push(format!("{} of {} points valid. Band units {units}, scale {}, offset {}. Vertical datum unknown. No vertical conversion or use of point Z.",review.valid,review.rows.len(),b.scale,b.offset));
+        if recipe.options.scaling == carto_core::raster_preparation::RasterScaling::Preserve {
+            report.warnings.push("Values are raw band numbers. Apply scale and offset before interpreting physical units.".into());
+        }
+        if review.valid == 0 {
+            report.conflicts.push(
+                "No valid measurements. Review the raster coverage and selected band.".into(),
+            );
+        }
+    }
     if let Some(review) = &report.process {
         report.warnings.extend(review.warnings.iter().cloned());
     }
@@ -289,7 +308,14 @@ pub(super) fn review(
     result.derived_result = Some(Box::new(DerivedDescriptor {
         version: 1,
         result_id: result.id,
-        recipe: if let Some(spec) = &report.request.process {
+        recipe: if let Some(sample) = &report.sample {
+            DerivedRecipe::RasterSampleV1 {
+                source: report.request.source,
+                key_column: report.request.key_column.clone(),
+                keys: report.request.keys.clone(),
+                sample: Box::new(sample.recipe.clone()),
+            }
+        } else if let Some(spec) = &report.request.process {
             DerivedRecipe::ProcessV1 {
                 source: report.request.source,
                 key_column: report.request.key_column.clone(),

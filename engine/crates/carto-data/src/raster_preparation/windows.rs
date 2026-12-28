@@ -13,7 +13,8 @@ struct Block {
 pub(super) struct Windows<'a> {
     ds: &'a Dataset,
     input: &'a RasterSourceFacts,
-    request: &'a RasterRequest,
+    bands: &'a [u32],
+    sampling: Option<RasterSampling>,
     cache: VecDeque<Block>,
 }
 impl<'a> Windows<'a> {
@@ -22,10 +23,19 @@ impl<'a> Windows<'a> {
         input: &'a RasterSourceFacts,
         request: &'a RasterRequest,
     ) -> Self {
+        Self::for_bands(ds, input, &request.bands, request.resampling)
+    }
+    pub(super) fn for_bands(
+        ds: &'a Dataset,
+        input: &'a RasterSourceFacts,
+        bands: &'a [u32],
+        sampling: Option<RasterSampling>,
+    ) -> Self {
         Self {
             ds,
             input,
-            request,
+            bands,
+            sampling,
             cache: VecDeque::new(),
         }
     }
@@ -37,7 +47,7 @@ impl<'a> Windows<'a> {
         let n = (width * height) as usize;
         let mut pixels = vec![[0.; MAX_BANDS]; n];
         let mut valid = vec![true; n];
-        for (i, &band) in self.request.bands.iter().enumerate() {
+        for (i, &band) in self.bands.iter().enumerate() {
             let b = self.ds.rasterband(band as usize)?;
             let values = b.read_as::<f64>(offset, shape, shape, None)?;
             let nodata = b.no_data_value();
@@ -71,7 +81,7 @@ impl<'a> Windows<'a> {
             valid,
         })
     }
-    fn pixel(&mut self, x: i64, y: i64) -> Result<Option<Samples>> {
+    pub(super) fn pixel(&mut self, x: i64, y: i64) -> Result<Option<Samples>> {
         if x < 0
             || y < 0
             || x >= i64::from(self.input.size[0])
@@ -100,7 +110,7 @@ impl<'a> Windows<'a> {
         {
             return Ok(None);
         }
-        if self.request.resampling != Some(RasterSampling::Bilinear) {
+        if self.sampling != Some(RasterSampling::Bilinear) {
             return self.pixel(x.floor() as i64, y.floor() as i64);
         }
         // Cell-centred interpolation. Omit invalid neighbours and normalise

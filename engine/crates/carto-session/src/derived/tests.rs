@@ -23,6 +23,7 @@ fn fixture() -> (Session, DerivedRequest, tempfile::TempDir) {
         keys: None,
         replace: None,
         repair: false,
+        sample: None,
         process: None,
     };
     (s, request, directory)
@@ -300,6 +301,7 @@ fn repair(check: &GeometryCheckRequest) -> DerivedRequest {
         name: "Repaired features".into(),
         replace: None,
         repair: true,
+        sample: None,
         process: None,
     }
 }
