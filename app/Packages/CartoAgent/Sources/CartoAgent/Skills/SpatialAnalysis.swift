@@ -5,12 +5,14 @@ import Foundation
 /// native workspace owns the preview transaction and any subsequent Add.
 enum SpatialAnalysis: String, Sendable, CaseIterable {
     case reading, measure, geometryCheck, repair
+    case clip, intersect, difference
 
     static var skills: Set<String> { Set(allCases.map(\.skill)) }
     var skill: String {
         switch self {
         case .reading, .measure: "measure-feature"
         case .geometryCheck, .repair: "geometry-check"
+        case .clip, .intersect, .difference: "study-area-overlay"
         }
     }
     var inspections: [String] {
@@ -28,6 +30,14 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         func has(_ values: Set<String>) -> Bool { !words.isDisjoint(with: values) }
         if has(["zoom", "hide", "rename", "export", "projection", "project", "scale", "palette"]) { return nil }
+        if !has(["whole", "entire", "touch", "touching", "labels", "frame", "raster", "image", "legend"]) {
+            let mask = has(["park", "parks", "masks", "mask", "reserve", "boundary", "polygons", "districts"])
+            let parts = has(["segments", "pieces", "portions", "parts", "clip", "cut"])
+            if (parts || text.hasPrefix("also keep ") || has(["intersect", "intersection"])) && mask &&
+                has(["name", "names", "fields", "attributes", "pair", "each", "intersect", "intersection"]) { return .intersect }
+            if mask && has(["subtract", "outside", "difference", "erase"]) { return .difference }
+            if (parts && mask) || text.hasPrefix("clip ") && text.contains("study area") { return .clip }
+        }
         if has(["geometry", "geometries", "polygons", "parcels", "rings", "boundaries", "vertices"]) &&
             has(["overlap", "overlapping", "gaps", "invalid", "valid", "duplicates", "crossing", "repair",
                  "makevalid", "check", "fix", "topology"]) {
@@ -67,8 +77,10 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
               let skill = summary.skillReads.last, skill.key.runID == run,
               skill.identity.id == task.skill, skill.observedByModel, skill.delivery.status == .complete,
               SkillCatalog.entries.contains(where: { $0.identity == skill.identity }) else { return nil }
-        func read(_ op: String) -> (input: JSONValue, result: JSONValue)? {
-            guard let call = summary.toolCompletions.last(where: { $0.operationID == op }),
+        func read(_ op: String, layer: String? = nil) -> (input: JSONValue, result: JSONValue)? {
+            guard let call = summary.toolCompletions.last(where: {
+                $0.operationID == op && (layer == nil || $0.arguments["layer_id"]?.stringValue == layer)
+            }),
                   call.key.runID == run, call.key.index > skill.key.index,
                   summary.presentationObservedKeys.contains(call.key),
                   summary.resultDeliveries[call.key]?.status == .complete,
@@ -133,12 +145,25 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
                       changed > 0, let collapsed = repair["collapsed"]?.doubleValue else { return nil }
                 detail = "\(changed.formatted()) repaired · \(collapsed.formatted()) with collapsed parts. Check feature changes before Add."
             } else {
-                guard spec["process"]?["operation"]?["kind"] == .string(task.rawValue) else { return nil }
-                detail = "Key \(key). Check inputs and run a fresh native preview before adding a separate layer."
+                guard let operation = spec["process"]?["operation"], operation["kind"] == .string(task.rawValue),
+                      let epsg = spec["process"]?["processing_epsg"]?.doubleValue,
+                      let fields = preview.result["process"]?["fields"]?.arrayValue else { return nil }
+                func hasKey(_ id: String, _ name: String) -> Bool {
+                    guard let schema = read("data.layer.describe", layer: id)?.result,
+                          schema["geometry_column"] != .string(name) else { return false }
+                    return schema["columns"]?.arrayValue?.contains { $0["name"] == .string(name) } == true
+                }
+                guard hasKey(layer, key) else { return nil }
+                if let other = operation["other"] {
+                    guard let second = other["layer"]?.stringValue, second != layer,
+                          let otherKey = other["key_column"]?.stringValue, hasKey(second, otherKey) else { return nil }
+                }
+                let names = fields.compactMap { $0["name"]?.stringValue }.prefix(8).joined(separator: ", ")
+                detail = "EPSG \(Int(epsg)) · Key \(key)\n\(names)\nPreview the current inputs in Geoprocessing before Add."
             }
             source = layer
             feature = nil
-            title = "Review \(task.rawValue) · \(count) rows"
+            title = "Review \(task.rawValue) · \(count) " + (count == 1 ? "row" : "rows")
             request = spec
         }
     }

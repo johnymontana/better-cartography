@@ -17,6 +17,8 @@ struct AgentSpatialReview: View {
         if let row = review.feature {
             return state.selectedFeatureLayerID == review.source && state.selectedFeatureIDs == [row]
         }
+        if let second = review.request?["process"]?["operation"]?["other"]?["layer"]?.stringValue,
+           !state.layers.contains(where: { $0.id == second }) || state.isProtectedFromAssistant(second) { return false }
         return !model.retainedConstraints && !document.isLocked && state.selectedLayerID == review.source
             && !state.isProtectedFromAssistant(review.source) && !state.isLocked(review.source)
     }
@@ -77,7 +79,15 @@ extension SpatialOptions {
         kind = op.kind
         epsg = String(process.processingEpsg)
         decimals = process.decimalPlaces.map(Int.init) ?? -1
+        if let second = op.other {
+            other = second.layer
+            otherKey = second.keyColumn
+        }
         switch kind {
+        case "clip", "difference": break
+        case "intersect":
+            guard let fieldPrefix = op.prefix else { return nil }
+            prefix = fieldPrefix
         case "measure":
             guard let unit = op.unit, let method = op.method else { return nil }
             distance.unit = unit

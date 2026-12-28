@@ -132,6 +132,7 @@ struct Journey {
         try await projectionSkill(sample, controller: controller, window: window)
         try await measureFeatures()
         try await checkFeatures()
+        try await overlayFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 

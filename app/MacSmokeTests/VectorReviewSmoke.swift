@@ -5,12 +5,13 @@ import XCTest
 @testable import BetterCartography
 
 extension Journey {
-    func vectorDocument(_ tag: String, _ inputs: [(name: String, features: String)]) throws -> MapDocument {
+    func vectorDocument(_ tag: String, _ inputs: [(name: String, features: String)], epsg: Int? = nil) throws -> MapDocument {
         let document = MapDocument()
         NSDocumentController.shared.addDocument(document)
         for input in inputs {
             let file = root.appending(path: "\(tag)-\(input.name).geojson")
-            let json = #"{"type":"FeatureCollection","features":[\#(input.features)]}"#
+            let crs = epsg.map { #""crs":{"type":"name","properties":{"name":"EPSG:\#($0)"}},"# } ?? ""
+            let json = #"{"type":"FeatureCollection",\#(crs)"features":[\#(input.features)]}"#
             try Data(json.utf8).write(to: file, options: .withoutOverwriting)
             _ = try document.engine.importVector(path: file.path, name: input.name)
         }
@@ -34,6 +35,23 @@ extension Journey {
             [analysisTurn("switch_phase", #"{"phase":"document_data","reason":"\#(name)"}"#),
              analysisTurn(name.replacingOccurrences(of: ".", with: "_"), #"{"request":\#(request)}"#)]
         }
+    }
+
+    func reviewProcess(_ document: MapDocument, goal: String, skill: String, source: String,
+                       key: String = "code", other: String? = nil, operation: String, keys: [String]? = nil,
+                       suggest: Bool = false, name: String, open: Bool = false) async throws -> SpatialReview {
+        document.state.selectedLayerIDs = [source]
+        var calls = vectorReads(source)
+        if let other {
+            calls.append(analysisTurn("data_layer_describe", #"{"layer_id":"\#(other)"}"#))
+        }
+        if suggest {
+            calls.append(analysisTurn("data_projection_describe", #"{"layer_id":"\#(source)","key_column":"\#(key)"}"#))
+        }
+        let selection = try keys.map { #""keys":\#(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)),"# } ?? ""
+        let request = #"{"source":"\#(source)","key_column":"\#(key)","name":"Derived",\#(selection)"process":{"processing_epsg":3857,"operation":\#(operation)}}"#
+        return try await inspectSpatial(document, goal: goal, skill: skill, calls: calls + vectorPreview(request),
+                                        captureName: name, open: open)
     }
 
     func nativePreview(_ document: MapDocument, name: String) async throws -> DerivedVectorRecipeModel {
@@ -84,5 +102,30 @@ extension Journey {
         document.undoManager?.undo()
         try await wait("Undo repaired copy") { engine.revision() == before + 2 }
         XCTAssertEqual(Set(engine.listLayers().map(\.id)), [source, defects])
+    }
+
+    func overlayFeatures() async throws {
+        let trail = #"{"type":"Feature","properties":{"code":"t"},"geometry":{"type":"LineString","coordinates":[[-1,5],[16,5]]}}"#
+        let parks = #"""
+        {"type":"Feature","properties":{"code":"a","name":"West"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+        {"type":"Feature","properties":{"code":"b","name":"East"},"geometry":{"type":"Polygon","coordinates":[[[5,0],[15,0],[15,10],[5,10],[5,0]]]}}
+        """#
+        let document = try vectorDocument("overlay", [("Trails", trail), ("Parks", parks)], epsg: 3857)
+        defer { document.close() }
+        let layers = document.engine.listLayers()
+        let source = try XCTUnwrap(layers.first { $0.name == "Trails" }).id
+        let mask = try XCTUnwrap(layers.first { $0.name == "Parks" }).id
+        let other = #"{"layer":"\#(mask)","key_column":"code"}"#
+        let clip = try await reviewProcess(document, goal: "Keep trail segments in parks", skill: "study-area-overlay",
+            source: source, other: mask, operation: #"{"kind":"clip","other":\#(other)}"#, name: "overlay-clip")
+        XCTAssertTrue(clip.title.contains("1 row"))
+        XCTAssertFalse(clip.detail.contains("park_name"))
+        _ = try await reviewProcess(document, goal: "Also keep each park’s name", skill: "study-area-overlay",
+            source: source, other: mask, operation: #"{"kind":"intersect","other":\#(other),"prefix":"park_"}"#,
+            name: "overlay-intersect", open: true)
+        let form = try await nativePreview(document, name: "overlay-preview")
+        XCTAssertEqual(form.preview?.rows, 2)
+        XCTAssertTrue(try XCTUnwrap(form.preview?.process).fields.contains { $0.name == "park_name" })
+        XCTAssertEqual(document.engine.listLayers().count, 2)
     }
 }
