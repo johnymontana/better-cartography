@@ -4,6 +4,19 @@ import Testing
 
 @MainActor
 struct SpatialHandoffTests {
+    @Test func preserveUnitsCapsAndDistanceSources() throws {
+        let options = #""unit":"feet","cap":"flat","join":"round","mitre_limit":5,"segments":16,"dissolve":true,"allow_erosion":false"#
+        let fixed = #"{"kind":"buffer","settings":{"radius":{"type":"fixed","value":500},\#(options)}}"#
+        let form = try #require(try review(fixed))
+        #expect(form.distance.unit == "feet")
+        #expect(form.distance.cap == "flat")
+        #expect(form.distance.dissolve)
+        #expect(Double(form.distance.radius) == 500)
+        let field = #"{"kind":"buffer","settings":{"radius":{"type":"field","field":"radius_ft"},\#(options)}}"#
+        #expect(try review(field)?.distance.field == "radius_ft")
+        #expect(try review(fixed.replacingOccurrences(of: "false", with: "true")) == nil)
+    }
+
     @Test func dissolvedFieldsAndSummariesSurviveTheHandoff() throws {
         let op = #"{"kind":"dissolve","group_by":["region"],"aggregates":[{"function":"sum","field":"pop","output":"residents"},{"function":"count","output":"members"}]}"#
         let form = try #require(try review(op))

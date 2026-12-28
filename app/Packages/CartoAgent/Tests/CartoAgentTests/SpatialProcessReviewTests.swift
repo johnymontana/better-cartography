@@ -4,9 +4,22 @@ import Testing
 @testable import CartoAgent
 
 struct SpatialProcessReviewTests {
+    @Test func buffersNeedObservedStableKeysForTheSelectedFeatures() throws {
+        #expect(SpatialAnalysis.match("show the land within 500 metres of this trail") == .buffer)
+        #expect(SpatialAnalysis.match("find data within 500 metres of this trail") != .buffer)
+        let page = try JSONValue.parse(#"{"columns":[{"name":"id"}],"rows":[{"feature_id":2,"cells":[7]},{"feature_id":8,"cells":["A"]}]}"#)
+        let keys = try JSONValue.parse(#"["A","7"]"#)
+        #expect(SpatialReview.matchesSelection([2, 8], key: "id", keys: keys, page: page))
+        #expect(!SpatialReview.matchesSelection([2, 9], key: "id", keys: keys, page: page))
+        #expect(!SpatialReview.matchesSelection([2, 8], key: "id", keys: nil, page: page))
+        #expect(!SpatialReview.matchesSelection([2, 8], key: "id", keys: keys, page: nil))
+    }
+
     @Test func groupChoiceAndRatesRequireAnExplicitDecision() throws {
         #expect(SpatialAnalysis.match("combine counties into regions") == .dissolve)
         #expect(SpatialAnalysis.match("append the county layers") == .merge)
+        #expect(SpatialAnalysis.match("merge two district layers") == .merge)
+        #expect(SpatialAnalysis.match("merge counties by district") == .dissolve)
         #expect(SpatialAnalysis.match("join the population table to counties") == nil)
         let whole = try JSONValue.parse(#"{"group_by":[],"aggregates":[]}"#)
         #expect(SpatialAnalysis.canDissolve(whole, goal: "dissolve all counties as one"))

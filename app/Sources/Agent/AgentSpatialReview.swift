@@ -17,6 +17,8 @@ struct AgentSpatialReview: View {
         if let row = review.feature {
             return state.selectedFeatureLayerID == review.source && state.selectedFeatureIDs == [row]
         }
+        if let rows = review.selectedRows,
+           rows != state.selectedFeatureIDs || (!rows.isEmpty && state.selectedFeatureLayerID != review.source) { return false }
         if let second = review.request?["process"]?["operation"]?["other"]?["layer"]?.stringValue,
            !state.layers.contains(where: { $0.id == second }) || state.isProtectedFromAssistant(second) { return false }
         return !model.retainedConstraints && !document.isLocked && state.selectedLayerID == review.source
@@ -92,6 +94,19 @@ extension SpatialOptions {
         case "intersect":
             guard let fieldPrefix = op.prefix else { return nil }
             prefix = fieldPrefix
+        case "buffer":
+            guard let settings = op.settings, !settings.allowErosion,
+                  let limit = Int(exactly: settings.mitreLimit) else { return nil }
+            distance.mode = settings.radius.type
+            distance.radius = settings.radius.value.map { String($0) } ?? ""
+            distance.field = settings.radius.field ?? ""
+            distance.expression = settings.radius.expression ?? ""
+            distance.unit = settings.unit
+            distance.cap = settings.cap
+            distance.join = settings.join
+            distance.limit = limit
+            distance.segments = Int(settings.segments)
+            distance.dissolve = settings.dissolve
         case "measure":
             guard let unit = op.unit, let method = op.method else { return nil }
             distance.unit = unit

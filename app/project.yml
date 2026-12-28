@@ -67,6 +67,7 @@ targets:
           - $(SRCROOT)/../skills/geometry-check.md
           - $(SRCROOT)/../skills/study-area-overlay.md
           - $(SRCROOT)/../skills/aggregate-regions.md
+          - $(SRCROOT)/../skills/distance-buffer.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -76,6 +77,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/geometry-check.md
           - $(TARGET_BUILD_DIR)/skills/study-area-overlay.md
           - $(TARGET_BUILD_DIR)/skills/aggregate-regions.md
+          - $(TARGET_BUILD_DIR)/skills/distance-buffer.md
         # End generated skills
     dependencies:
       - package: CartoEngine

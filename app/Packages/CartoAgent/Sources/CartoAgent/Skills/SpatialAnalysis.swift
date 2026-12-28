@@ -7,6 +7,7 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
     case reading, measure, geometryCheck, repair
     case clip, intersect, difference
     case merge, dissolve
+    case buffer
 
     static var skills: Set<String> { Set(allCases.map(\.skill)) }
     var skill: String {
@@ -15,6 +16,7 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         case .geometryCheck, .repair: "geometry-check"
         case .clip, .intersect, .difference: "study-area-overlay"
         case .merge, .dissolve: "aggregate-regions"
+        case .buffer: "distance-buffer"
         }
     }
     var inspections: [String] {
@@ -25,16 +27,23 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
             let inspection = ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.geometry.check"]
             return self == .repair ? inspection + ["data.derived.describe", "data.derived.preview"] : inspection
         }
-        return ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe",
-                "data.derived.describe", "data.derived.preview"]
+        let review = ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe",
+                      "data.derived.describe", "data.derived.preview"]
+        return self == .buffer ? review + ["table.page.query"] : review
     }
     static func match(_ text: String) -> Self? {
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         func has(_ values: Set<String>) -> Bool { !words.isDisjoint(with: values) }
         if has(["zoom", "hide", "rename", "export", "projection", "project", "scale", "palette"]) { return nil }
+        if !has(["find", "search", "download", "catalog", "data", "labels", "style", "legend", "widths", "nearest"]) {
+            let distance = has(["m", "metres", "metre", "meters", "meter", "km", "kilometres", "kilometers", "ft", "feet", "miles"])
+            let area = has(["land", "area", "corridor", "strip", "zone", "radius"])
+            if text.hasPrefix("buffer ") || (has(["create", "make", "draw", "build", "show", "dissolve"]) &&
+                has(["buffer", "buffers", "corridor"])) || (distance && has(["within"]) && area) { return .buffer }
+        }
         if !has(["attributes", "join", "table", "tables", "buffer", "buffers", "raster", "images", "styles", "labels", "legend"]) {
-            if has(["dissolve"]) || (has(["combine", "merge", "group"]) &&
-                has(["region", "regions", "district", "districts", "boundaries"])) ||
+            let grouping = has(["by", "into", "per"]) && has(["region", "regions", "district", "districts"])
+            if has(["dissolve"]) || (has(["combine", "merge", "group"]) && grouping) ||
                 text.contains("remove internal boundaries") { return .dissolve }
             if has(["append", "stack", "merge", "combine"]) && has(["layers", "features", "vectors"]) { return .merge }
         }
@@ -92,6 +101,7 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
     public let revision: UInt64
     public let source: String
     public let feature: Int64?
+    public let selectedRows: Set<Int64>?
     public let title: String
     public let detail: String
     public let request: JSONValue?
@@ -118,6 +128,10 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
         revision = summary.finalRevision
         guard let selection = read("host.selection.get")?.result,
               let pairs = selection["selected_feature_ids"]?.arrayValue else { return nil }
+        selectedRows = task == .buffer ? Set(pairs.compactMap { pair -> Int64? in
+            guard let values = pair.arrayValue, values.count == 2, case let .integer(row) = values[1] else { return nil }
+            return row
+        }) : nil
         let geometry = read("data.geometry.check")?.result
         geometryCheck = geometry?["request"]
         if task == .geometryCheck || task == .repair {
@@ -188,6 +202,24 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
                 }
                 let names = fields.compactMap { $0["name"]?.stringValue }.prefix(8).joined(separator: ", ")
                 var lines = ["EPSG \(Int(epsg)) · Key \(key)"]
+                if task == .buffer {
+                    guard let rows = selectedRows, rows.count == pairs.count,
+                          pairs.allSatisfy({ $0.arrayValue?.first == .string(layer) }),
+                          Self.matchesSelection(rows, key: key, keys: spec["keys"],
+                              page: read("table.page.query", layer: layer)?.result),
+                          let suggestion = read("data.projection.describe", layer: layer),
+                          suggestion.input["key_column"] == .string(key),
+                          suggestion.result["suggested"] == .bool(true),
+                          let distance = preview.result["process"]?["distance"],
+                          distance["projection"]?["target_crs"] == .string("EPSG:\(Int(epsg))"),
+                          let scale = distance["projection"]?["max_sampled_scale_error"]?.doubleValue, scale <= 0.01,
+                          let unit = distance["unit"]?.stringValue, let error = distance["max_chord_error"]?.doubleValue,
+                          let collapsed = distance["collapsed_keys"]?.arrayValue else { return nil }
+                    lines.append("Maximum chord error \(error.formatted()) \(unit) · \(collapsed.count) collapsed")
+                    if let radius = operation["settings"]?["radius"]?["value"]?.doubleValue {
+                        lines.append("Radius \(radius.formatted()) \(unit)")
+                    }
+                }
                 if let groups = operation["group_by"]?.arrayValue {
                     lines.append(groups.isEmpty ? "One combined region" : "Grouped by " + groups.compactMap(\.stringValue).joined(separator: ", "))
                 }
@@ -199,6 +231,30 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
             title = "Review \(task.rawValue) · \(count) " + (count == 1 ? "row" : "rows")
             request = spec
         }
+    }
+
+    /// Row IDs only identify the current selection. Require an observed
+    /// mapping to durable keys before filling a selected-feature recipe.
+    static func matchesSelection(_ rows: Set<Int64>, key: String, keys: JSONValue?, page: JSONValue?) -> Bool {
+        guard !rows.isEmpty else { return true }
+        guard let values = keys?.arrayValue, values.count == rows.count,
+              let column = page?["columns"]?.arrayValue?.firstIndex(where: { $0["name"] == .string(key) }),
+              let records = page?["rows"]?.arrayValue else { return false }
+        var found: Set<Int64> = [], actual: Set<Data> = []
+        for record in records {
+            guard case let .integer(id) = record["feature_id"], rows.contains(id),
+                  let cells = record["cells"]?.arrayValue, cells.indices.contains(column) else { continue }
+            let name: String
+            switch cells[column] {
+            case .string(let value): name = value
+            case .integer(let value): name = String(value)
+            default: return false
+            }
+            found.insert(id)
+            actual.insert(Data(name.utf8))
+        }
+        return found == rows && actual.count == rows.count &&
+            actual == Set(values.compactMap { $0.stringValue.map { Data($0.utf8) } })
     }
 
     static func format(_ text: String, length: Double, area: Double) -> String? {

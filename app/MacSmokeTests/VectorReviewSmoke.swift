@@ -48,6 +48,10 @@ extension Journey {
         if suggest {
             calls.append(analysisTurn("data_projection_describe", #"{"layer_id":"\#(source)","key_column":"\#(key)"}"#))
         }
+        if keys != nil {
+            calls.append(analysisTurn("switch_phase", #"{"phase":"document_data","reason":"table.page.query"}"#))
+            calls.append(analysisTurn("table_page_query", #"{"layer_id":"\#(source)","limit":2}"#))
+        }
         let selection = try keys.map { #""keys":\#(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)),"# } ?? ""
         let request = #"{"source":"\#(source)","key_column":"\#(key)","name":"Derived",\#(selection)"process":{"processing_epsg":3857,"operation":\#(operation)}}"#
         return try await inspectSpatial(document, goal: goal, skill: skill, calls: calls + vectorPreview(request),
@@ -170,5 +174,36 @@ extension Journey {
         XCTAssertTrue(fields.contains("members"))
         XCTAssertFalse(fields.contains("code"))
         try await checkAddedArea(document, form: form, squareMetres: 150)
+    }
+
+    func bufferFeatures() async throws {
+        let trails = #"""
+        {"type":"Feature","properties":{"code":"A","radius_ft":1000},"geometry":{"type":"LineString","coordinates":[[50000,100000],[51000,100000]]}},
+        {"type":"Feature","properties":{"code":"B","radius_ft":1000},"geometry":{"type":"LineString","coordinates":[[50000,100250],[51000,100250]]}}
+        """#
+        for dissolve in [false, true] {
+            let name = dissolve ? "buffer-feet" : "buffer-trail"
+            let document = try vectorDocument(name, [("Trails", trails)], epsg: 3857)
+            defer { document.close() }
+            let source = try XCTUnwrap(document.engine.listLayers().first).id
+            if !dissolve {
+                document.state.selectedFeatureLayerID = source
+                document.state.selectedFeatureIDs = [0]
+            }
+            let radius = dissolve ? #"{"type":"field","field":"radius_ft"}"# : #"{"type":"fixed","value":500}"#
+            let unit = dissolve ? "feet" : "metres"
+            let op = #"{"kind":"buffer","settings":{"radius":\#(radius),"unit":"\#(unit)","cap":"flat","join":"round","mitre_limit":5,"segments":16,"dissolve":\#(dissolve),"allow_erosion":false}}"#
+            let goal = dissolve ? "Dissolve the trail buffers using the radius field in international feet" :
+                "Show the land within 500 metres of this trail"
+            let offer = try await reviewProcess(document, goal: goal, skill: "distance-buffer", source: source,
+                operation: op, keys: dissolve ? nil : ["A"], suggest: true, name: name, open: true)
+            if !dissolve { XCTAssertEqual(offer.selectedRows, [0]) }
+            let form = try await nativePreview(document, name: name + "-preview")
+            XCTAssertEqual(form.preview?.rows, 1)
+            XCTAssertEqual(form.preview?.process?.distance?.collapsedKeys, [])
+            // Flat ends keep the 1,000 m length. The two axes are 250 m apart.
+            let width = dissolve ? (2 * 1000 * 0.3048 + 250) : 1000.0
+            try await checkAddedArea(document, form: form, squareMetres: 1000 * width)
+        }
     }
 }

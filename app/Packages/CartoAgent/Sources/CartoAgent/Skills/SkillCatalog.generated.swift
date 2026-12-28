@@ -82,5 +82,15 @@ extension SkillCatalog {
             outputRoles: ["merged-layer", "dissolved-regions"],
             inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "distance-buffer", version: "1",
+                sha256: "8c4b7bb7582feb0ff88b62ae963f5c9c2ea66b131fc7d5c3512996766c2952cb"),
+            purpose: "Review a buffer polygon within a ground distance of selected features or a dissolved corridor along trails.",
+            positiveRequests: ["Show the land within 500 metres of this trail", "Buffer each route by the radius field", "Draw a corridor along the road"],
+            contrastingRequests: ["Find data within 500 metres of this trail", "How long is this trail?", "Which site is closest to this road?"],
+            inputRoles: ["vector-layer", "selected-feature"],
+            outputRoles: ["buffer-review"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.page.query", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
     ]
 }
