@@ -7,6 +7,7 @@ umask 077
 root=$(mktemp -d /private/tmp/better-cartography-smoke.XXXXXXXX)
 evidence="$root/evidence"
 mkdir "$evidence"
+cp ../testdata/m5.5/editorial.csv "$root/editorial.csv"
 echo "Mac smoke evidence: $evidence" | tee "$evidence/smoke.log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"

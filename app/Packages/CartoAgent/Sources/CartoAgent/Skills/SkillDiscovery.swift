@@ -93,11 +93,12 @@ enum SkillDiscovery {
            !words.isDisjoint(with: ["png", "svg", "jpeg", "jpg", "tiff", "image", "drawing"]) {
             words.insert("export")
         }
+        if AttributeJoin.requestedKey(goal) != nil { return .playbook("join-attributes") }
         if words == ["population"] || words == ["rate"] { return .clarify }
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" {
+        for item in index where item.entry.id != "catalog-plans" && item.entry.id != "join-attributes" {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)
