@@ -54,6 +54,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogPlanRequired = false
         var guidedImport = false
+        var inspectionOnly = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
     }
@@ -102,10 +103,17 @@ public final class TurnContext: Sendable {
         }
     }
 
+    func requireInspectionOnly() { state.withLock { $0.inspectionOnly = true } }
+    var inspectionOnly: Bool { state.withLock { $0.inspectionOnly } }
+
     func requireImportReview() { state.withLock { $0.guidedImport = true } }
     var requiresImportReview: Bool { state.withLock { $0.guidedImport } }
 
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if inspectionOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                           diagnostic: "This request permits advice only. Leave any change to explicit user review.")
+        }
         if requiresImportReview, row.id != "layer.tree.list" {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")

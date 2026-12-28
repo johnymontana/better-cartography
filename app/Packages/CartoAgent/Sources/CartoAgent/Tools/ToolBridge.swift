@@ -53,6 +53,9 @@ public struct ToolBridge: Sendable {
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
         case .playbook(let id):
             skillState.request(id)
+            if skillState.pendingID == id, id == "projection-selection", ProjectionAdvice.isAdvice(trustedGoal) {
+                turn.requireInspectionOnly()
+            }
             if skillState.pendingID == id, GuidedImport.Kind(rawValue: id) != nil { turn.requireImportReview() }
         case .clarify: skillState.clarify()
         case .none, .direct: break
@@ -87,6 +90,10 @@ public struct ToolBridge: Sendable {
 
     private func routedTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
+        if turn.inspectionOnly {
+            let tools = router.ranking.domainTools(for: phase, request: request)
+            return router.controlTools + tools.filter { $0.row.kind == "inspect" }.map { $0 as any Tool }
+        }
         if turn.requiresImportReview {
             guard let list = catalog.tool(named: "layer_tree_list") else { return router.controlTools }
             return router.controlTools + [list as any Tool]
