@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "proportional-symbols"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "data.layer.describe"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "data_layer_describe",
+        "arguments": {
+          "layer_id": "$layer:Sites"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Confirm visitor units, area scaling and the minimum and maximum diameters in Review Classification.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

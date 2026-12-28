@@ -47,6 +47,7 @@ struct SkillDiscoveryTests {
         "Reproject the document to EPSG:4326.", "Set opacity on 'Label' to 80%",
         "Remove the layer named \"A \\\"label\\\" export\"",
         "The population table is in /tmp/export/data.csv",
+        "Set Title in a 300 by 90 pt area with a 4 pt inset and vertical centering. Keep all words.",
         "Add a projected grid to this page", "How many trails are on this map?",
         "Do not export this, just hide Lakes."
     ])
@@ -87,5 +88,31 @@ struct SkillDiscoveryTests {
             #expect(bridge.nextTurnTools(phase: .documentData, request: .init(text: "Which projection?")).map(\.name)
                     == promised.toolNames)
         }
+    }
+}
+
+extension SkillDiscoveryTests {
+    @Test func metadataInspectionRetainsTheSourceRead() {
+        let inspect = "Inspect the local DEM at /maps/heights.tif. Report its driver and pixel dimensions without changing this map."
+        #expect(SkillDiscovery.choose(inspect) == .none)
+        #expect(SkillDiscovery.choose("Inspect the DEM metadata before import") == .playbook("terrain-intake"))
+    }
+
+    @Test func aGuidedImportCannotDispatchAPathOrAWrite() throws {
+        let request = RoutingRequest(text: "Import a local GeoPackage")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: request.text)
+        #expect(bridge.skillState?.pendingID == "local-intake")
+        bridge.skillState?.completeBoundary()
+        for phase in [ToolPhase.documentData, .terrain, .control] {
+            let tools = bridge.nextTurnTools(phase: phase, request: request).map(\.name)
+            #expect(tools == ControlToolName.all + ["layer_tree_list"])
+        }
+        for operation in ["data.local.import", "data.local.describe", "data.file.import", "capability.registry.run"] {
+            let row = try #require(bridge.catalog.manifest.row(id: operation))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        #expect(SkillDiscovery.choose("Rename “Import a local GeoPackage” to Places") == .direct)
+        #expect(SkillDiscovery.choose("Load the CSV at https://example.test/data.csv") == .playbook("local-intake"))
     }
 }

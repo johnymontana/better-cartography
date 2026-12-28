@@ -24,6 +24,10 @@ class SkillEvals(unittest.TestCase):
             task = READ(SOURCE / (name + ".yaml"))
             mock = READ(SOURCE / "mocks" / (name + ".mock.json"))
             self.assertEqual(name, task["id"])
+            # Task references resolve from fixture imports before any manual
+            # turns. Runtime mocks can separately bind layers created later.
+            if task["fixture"] == "empty":
+                self.assertNotIn('"$layer:', json.dumps(task), name)
             self.assertEqual(mock["provider"], "mock")
             self.assertNotIn("mock_skill_library_directory", mock)
             expected = task["expected"]

@@ -90,7 +90,15 @@ final class CatalogPlanProposal {
     private weak var document: MapDocument?
     private(set) var proposal: CatalogProposalValue?
     private(set) var revision: UInt64?
+    private(set) var runID: UUID?
     var isCardVisible = false
+    private(set) var descriptions: [String: String] = [:]
+
+    var data: WorkflowData? {
+        guard let review = document?.activeChat?.workflow, review.runID == runID,
+              review.catalogProposalID == proposal?.proposalId else { return nil }
+        return review.data
+    }
     /// Why Open in Catalog did nothing (an unfinished field), shown on the card.
     private(set) var message: String?
     @ObservationIgnored private var incarnation: String?
@@ -111,8 +119,30 @@ final class CatalogPlanProposal {
         guard let document, let next = Self.decode(completion) else { return }
         let lifecycle = document.engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.incarnationId() == expectedIncarnation else { return }
-        proposal = next.proposal; revision = next.revision; incarnation = expectedIncarnation
+        proposal = next.proposal; revision = next.revision; runID = completion.key.runID; incarnation = expectedIncarnation
         message = nil; isCardVisible = true
+        descriptions = [:]
+        let engine = document.engine
+        let run = completion.key.runID
+        let proposal = next.proposal
+        Task { [weak self] in
+            let lines = await Task.detached {
+                var lines: [String: String] = [:]
+                for candidate in proposal.candidates.prefix(3) {
+                    // catalogDescribe reads bundled descriptors only. Never
+                    // describe a remote service from a proposal.
+                    let id = candidate.datasetId
+                    guard let json = try? engine.catalogDescribe(datasetId: id),
+                          let dataset = try? CatalogJSON.decode(CatalogDatasetDescriptor.self, from: json),
+                          dataset.id == id, dataset.release.id == candidate.releaseId else { continue }
+                    lines[id] = CatalogText.comparison(dataset, area: proposal.area.bounds)
+                }
+                return lines
+            }.value
+            guard let self, self.runID == run, self.incarnation == expectedIncarnation,
+                  self.proposal == proposal else { return }
+            self.descriptions = lines
+        }
     }
 
     static func decode(_ completion: AgentToolCompletion) -> (proposal: CatalogProposalValue, revision: UInt64)? {
@@ -126,7 +156,10 @@ final class CatalogPlanProposal {
 
     func showCard() { if hasCard { isCardVisible = true } }
     func hideCard() { isCardVisible = false }
-    func dismiss() { proposal = nil; revision = nil; message = nil; isCardVisible = false }
+    func dismiss() {
+        if let proposal, let runID { document?.activeChat?.workflowDeclined(proposal.proposalId, run: runID) }
+        proposal = nil; runID = nil; revision = nil; message = nil; isCardVisible = false
+    }
 
     /// The document closed or was replaced: an old proposal never opens.
     func invalidate() { dismiss(); incarnation = nil }
@@ -144,6 +177,15 @@ final class CatalogPlanProposal {
             return false
         }
         Self.apply(proposal, to: catalog)
+        catalog.workflowSource = nil
+        if let review = document.activeChat?.workflow, review.runID == runID,
+           review.catalogProposalID == proposal.proposalId, review.phase == .suggested {
+            catalog.workflowSource = (review.id, proposal.proposalId)
+            if let data = review.data,
+               let next = review.candidates.first(where: { data.needs($0.datasetID) }) {
+                catalog.select(next.datasetID)
+            }
+        }
         message = nil; isCardVisible = false
         return true
     }
