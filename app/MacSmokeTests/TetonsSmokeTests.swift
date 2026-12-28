@@ -127,6 +127,7 @@ struct Journey {
         try await rendered(sample, "sample", terrainIDs: [relief.id])
         try await projectionSkill(sample, controller: controller, window: window)
         try await colorKeys()
+        try await colorProof()
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]

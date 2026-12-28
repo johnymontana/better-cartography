@@ -13,12 +13,16 @@ extension Journey {
 
     /// Run the same scripted SDK calls as the CLI, with a fresh native
     /// Assistant conversation. Only the fixture layer ID differs between hosts.
-    func colorConversation(_ task: String, document: MapDocument, aliases: [String: String]) async throws -> [AgentChatRow] {
+    func colorConversation(_ task: String, document: MapDocument, aliases: [String: String],
+                           artwork: [String: String] = [:]) async throws -> [AgentChatRow] {
         let input = try JSONValue.parse(String(contentsOf: skillTasks.appending(path: task + ".yaml"), encoding: .utf8))
         let prompt = try XCTUnwrap(input["turns"]?.arrayValue?.last?["text"]?.stringValue)
         var config = try String(contentsOf: skillTasks.appending(path: "mocks/\(task).mock.json"), encoding: .utf8)
         for (alias, id) in aliases {
             config = config.replacingOccurrences(of: "\"$layer:\(alias)\"", with: JSONValue.string(id).jsonText)
+        }
+        for (alias, id) in artwork {
+            config = config.replacingOccurrences(of: "\"$art:\(alias)\"", with: JSONValue.string(id).jsonText)
         }
         let configuration = try HeadlessConfiguration.decode(Data(config.utf8))
         guard case .mock(let script) = configuration.provider else { throw CocoaError(.fileReadCorruptFile) }
