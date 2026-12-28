@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "page-preflight"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "page-preflight"
+        }
+      }
+    ]
+  ]
+}

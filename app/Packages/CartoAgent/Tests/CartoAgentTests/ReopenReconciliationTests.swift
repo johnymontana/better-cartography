@@ -5,6 +5,36 @@ import Testing
 
 @Suite(ConversationFixtureLifetime())
 struct ReopenReconciliationTests {
+    @Test func checkpointsRespectTheirPromptDeletionAndFreshRequests() throws {
+        let directory = try TemporaryDirectory()
+        let id = ConversationFixtures.documentID()
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), id)
+        let seeded = try ConversationFixtures.seed(store)
+        let checkpoint = ConversationEvent(conversationID: seeded.conversation, kind: .workflowCheckpoint,
+                                           payload: .bounded(#"{"version":1}"#, limit: 128))
+        #expect(throws: ConversationStoreError.self) {
+            try store.recordCheckpoint(checkpoint, originalEventID: seeded.prompt + 1)
+        }
+        try store.recordCheckpoint(checkpoint, originalEventID: seeded.prompt)
+        for _ in 0..<210 {
+            try store.record(.init(conversationID: seeded.conversation, kind: .agentResponse, text: "history"))
+        }
+        #expect(store.workflowCheckpoint(conversationID: seeded.conversation)?.payload == checkpoint.payload)
+        try store.record(.init(conversationID: seeded.conversation, runID: seeded.run, kind: .workflowStep))
+        #expect(store.isWorkflowStep(seeded.run))
+        let next = try store.record(.init(conversationID: seeded.conversation, kind: .userPrompt, text: "New request"))
+        #expect(store.workflowCheckpoint(conversationID: seeded.conversation) == nil)
+        #expect(throws: ConversationStoreError.self) {
+            try store.recordCheckpoint(checkpoint, originalEventID: seeded.prompt)
+        }
+        try store.recordCheckpoint(checkpoint, originalEventID: next)
+        try store.removeConversation(seeded.conversation)
+        #expect(store.workflowCheckpoint(conversationID: seeded.conversation) == nil)
+        #expect(throws: ConversationStoreError.self) {
+            try store.recordCheckpoint(checkpoint, originalEventID: next)
+        }
+    }
+
     @Test func reopeningInterruptsRunsAndExpiresApprovalsWithoutResumingThem() throws {
         let directory = try TemporaryDirectory()
         let id = ConversationFixtures.documentID()
