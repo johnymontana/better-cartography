@@ -67,6 +67,7 @@ targets:
           - $(SRCROOT)/../skills/map-furniture.md
           - $(SRCROOT)/../skills/source-credits.md
           - $(SRCROOT)/../skills/label-review.md
+          - $(SRCROOT)/../skills/page-preflight.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -76,6 +77,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/map-furniture.md
           - $(TARGET_BUILD_DIR)/skills/source-credits.md
           - $(TARGET_BUILD_DIR)/skills/label-review.md
+          - $(TARGET_BUILD_DIR)/skills/page-preflight.md
         # End generated skills
     dependencies:
       - package: CartoEngine

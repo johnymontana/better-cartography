@@ -82,5 +82,15 @@ extension SkillCatalog {
             outputRoles: ["label-diagnostics"],
             inspectionTools: ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "page-preflight", version: "1",
+                sha256: "dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"),
+            purpose: "Check a page at its current revision for print blockers, warnings and visual checks before delivery.",
+            positiveRequests: ["Can I send this to print?", "Is this page print-ready?", "Check this page proof", "Preflight the selected page for PDF/X-4"],
+            contrastingRequests: ["Export this whole page as a PDF", "Which sources should I credit?", "Why are these labels clipped?"],
+            inputRoles: ["page", "map-frame", "page-artwork"],
+            outputRoles: ["preflight-report"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "projection.crs.get", "terrain.layer.check", "page.legend.get", "page.preflight.run"],
+            scope: .full),
     ]
 }

@@ -11,17 +11,20 @@ struct PageComposition: Sendable {
         case fit = "compose-page"
         case furniture = "map-furniture"
         case credits = "source-credits"
+        case preflight = "page-preflight"
 
         var edits: Set<String> {
             switch self {
             case .fit: ["page.tree.add", "art.frame.add"]
             case .credits: ["page.attribution.add", "art.text.add"]
+            case .preflight: []
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
             }
         }
     }
     let workflow: Workflow
     let landscape: Bool
+    var proof = false
     var pageName: String { landscape ? "A4 landscape" : "A4 portrait" }
     var trim: String { landscape ? "297 × 210 mm" : "210 × 297 mm" }
     private static let pointsPerMM = 72.0 / 25.4
@@ -30,6 +33,9 @@ struct PageComposition: Sendable {
     /// quoted names or trailing qualifications to turn another goal into this one.
     static func request(_ goal: String) -> Self? {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if PagePreflight.matches(text) {
+            return Self(workflow: .preflight, landscape: false, proof: text.contains("proof"))
+        }
         if SourceCredits.matches(text) { return Self(workflow: .credits, landscape: false) }
         if MapFurniture.matches(text) { return Self(workflow: .furniture, landscape: false) }
         let paper = #"(?:an? |the )?(?:(?:portrait|landscape) a4|a4(?: portrait| landscape)?)"#
@@ -143,8 +149,9 @@ struct PageComposition: Sendable {
         }
     }
 
-    func inspect(bridge: ToolBridge, monitor: AgentRunMonitor, notices: [String: SourceNotice] = [:]) async -> Status {
-        await run(bridge: bridge, monitor: monitor, confirmed: nil, notices: notices)
+    func inspect(bridge: ToolBridge, monitor: AgentRunMonitor, notices: [String: SourceNotice] = [:],
+                 layout: LayoutTarget = .init()) async -> Status {
+        await run(bridge: bridge, monitor: monitor, confirmed: nil, notices: notices, layout: layout)
     }
 
     func answer(_ text: String, review: Review, bridge: ToolBridge, monitor: AgentRunMonitor) async -> Status {
@@ -156,7 +163,7 @@ struct PageComposition: Sendable {
     }
 
     private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?, reply: String = "",
-                     notices: [String: SourceNotice] = [:]) async -> Status {
+                     notices: [String: SourceNotice] = [:], layout: LayoutTarget = .init()) async -> Status {
         await bridge.turn.withActionSlot { revision in
             var session = Dispatch(bridge: bridge, monitor: monitor, revision: revision)
             do {
@@ -167,6 +174,9 @@ struct PageComposition: Sendable {
                     }
                 }
                 switch workflow {
+                case .preflight:
+                    let result = try PagePreflight.inspect(layout, proof: proof, session: &session)
+                    return .done(result.message)
                 case .fit:
                     guard let confirmed else { return try inspect(session: &session) }
                     guard reply == Self.confirm else { return .cancelled }
