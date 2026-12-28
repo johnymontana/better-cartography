@@ -9,6 +9,8 @@ python3 testdata/m5.5/check.py
 python3 testdata/m5.5/check.py --gdal
 ```
 
+The GDAL check uses `gdal_translate` to read one raw cell per TIFF, including the stored nodata value. It checks each pixel center against the recorded coordinates within 1e-9 source units for decimal rounding, compares the nodata cell to the band metadata from `gdalinfo`, and verifies the foot-to-metre conversion.
+
 ## Using the cases
 
 | Case | Inputs and checks |
