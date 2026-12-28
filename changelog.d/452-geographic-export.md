@@ -1,0 +1,1 @@
+Export selected table layers, features and mapped fields to GeoPackage, GeoJSON or CSV. Review the coordinate operation, omissions and nulls before writing. Stored geographic positions stay independent of map symbol placement.

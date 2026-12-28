@@ -409,6 +409,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "visibility.schema.json" => {
             return serde_json::from_str(&crate::visibility::schema_file_contents()).ok();
         }
+        "delivery.schema.json" => {
+            return serde_json::from_str(&carto_data::delivery::schema_file_contents()).ok();
+        }
         "gpx.schema.json" => {
             return serde_json::from_str(&carto_data::local::gpx::schema_file_contents()).ok();
         }

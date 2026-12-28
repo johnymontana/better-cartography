@@ -79,6 +79,8 @@ JSON
 
 The example selects one code column from the GeoJSON fixture. Set `digest` to the inspection result after reviewing the report. A repeated action with the same job key reuses its recorded outcome. [Typed inputs and results](../schemas/intake.schema.json)
 
+To deliver the imported features or tables, see [Export geographic data](geographic-data-export.md).
+
 ## Spreadsheets and key joins
 
 Open **File → Inspect and Import Local Data**. Choose an XLSX worksheet or enter its name. For delimited files choose UTF-8, Latin-1 or a UTF-16 byte order, with comma, tab, semicolon or pipe. The default separator is tab for TSV and comma for CSV. Select an optional inclusive rectangle such as B2:F90 and an absolute, one-based header row. Choose **Inspect Again** after changing a setting. A failed inspection leaves the controls available for corrections.

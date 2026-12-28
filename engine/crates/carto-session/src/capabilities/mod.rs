@@ -76,6 +76,7 @@ mod color;
 pub(crate) mod conformance;
 mod context;
 mod data;
+mod delivery;
 mod derived;
 mod document;
 mod elevation;
@@ -583,6 +584,7 @@ pub fn manifest() -> &'static [Capability] {
             proposal::ROWS,
             context::ROWS,
             data::ROWS,
+            delivery::ROWS,
             derived::ROWS,
             raster_prepare::ROWS,
             intake::ROWS,
@@ -1051,9 +1053,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 22] {
+pub fn files() -> [(&'static str, String); 23] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "delivery.schema.json",
+            carto_data::delivery::schema_file_contents(),
+        ),
         (
             "gpx.schema.json",
             carto_data::local::gpx::schema_file_contents(),

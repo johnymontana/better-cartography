@@ -3680,6 +3680,7 @@ mod art_svg;
 mod art_freeze;
 pub use art_freeze::FreezeOperation;
 mod coverage;
+mod delivery;
 mod derived;
 mod editable;
 mod gpx;
