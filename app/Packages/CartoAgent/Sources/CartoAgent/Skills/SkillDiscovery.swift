@@ -99,7 +99,10 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && GuidedImport.Kind(rawValue: item.entry.id) == nil {
+        // Guided tools require their own intent check before the native
+        // handoff. A map frame's scale alone never requests new geometry.
+        for item in index where item.entry.id != "catalog-plans" && GuidedImport.Kind(rawValue: item.entry.id) == nil
+            && GuidedMapTool.Kind(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)
