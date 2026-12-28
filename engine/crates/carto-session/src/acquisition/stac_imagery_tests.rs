@@ -1336,6 +1336,14 @@ const SUBJECT_BANDS: [&str; 3] = [
 ];
 
 impl ConformanceSubject for Subject {
+    // An approved band host may redirect within its own origin. A new
+    // origin needs fresh review, even if the server presents it as a CDN.
+    // The suite verifies the first hop, zero requests to the second
+    // origin, and no publication after refusal.
+    fn same_origin_redirects_only(&self) -> bool {
+        true
+    }
+
     fn stage_names(&self) -> Vec<String> {
         [
             "resolve_release",
