@@ -1208,6 +1208,14 @@ extension MapShellTests {
         undo.redo()
         try await settle(shell.view)
         #expect(field.string == "CASE WHEN (" && window.firstResponder === field && doc.engine.revision() == revision)
+        undo.undo()
+        try await settle(shell.view)
+        let coordinator = try #require(field.delegate as? SQLTextView.Coordinator)
+        #expect(coordinator.textView(field, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(window.firstResponder === host.canvas?.view && host.overlay == .inspector)
+        let canvas = try #require(host.canvas?.view as? MapCanvasView)
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(host.overlay == nil && doc.engine.revision() == revision)
     }
 
     @Test func studioCompactTableKeepsAskReachableAndRetainsTyping() async throws {

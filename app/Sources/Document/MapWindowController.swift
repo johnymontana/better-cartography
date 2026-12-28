@@ -112,7 +112,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         catalogWorkspace.sidebar = layers
         shell.addChild(layers); self.layersHost = layers
-        layersContext.dismissFocus = { [weak window] in if let window { window.makeFirstResponder(window) } }
+        layersContext.dismissFocus = { [weak self] in self?.dismissPanelField() }
         let layersDock = NSViewController(); layersDock.view = NSView(); self.layersDock = layersDock
         let sidebar = NSSplitViewItem(sidebarWithViewController: layersDock)
         sidebar.minimumThickness = 220; sidebar.maximumThickness = 380; sidebar.canCollapse = true
@@ -228,6 +228,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         guard composingField == nil else { refuse("text"); return false }
         return true
     }
+    /// Escape in a panel field ends editing. Leave the next Escape with
+    /// the canvas, which routes it to the compact overlay before any card.
+    func dismissPanelField() {
+        guard let window else { return }
+        if overlay != nil, let canvas = canvas?.view, canvas.window === window,
+           !canvas.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(canvas) { return }
+        window.makeFirstResponder(window)
+    }
+
     func preparePanelFocusMove() {
         // Either panel may hold the focused unaccepted field; resigning it
         // under both guards keeps its draft pending instead of committing it.

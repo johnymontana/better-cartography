@@ -79,7 +79,9 @@ final class MapInspectorController: NSViewController {
         let context = InspectorPresentationContext(document: document)
         context.isPresented = tab == selectedTab
         context.dismissFocus = { [weak self] in
-            guard let window = self?.view.window else { return }; window.makeFirstResponder(window)
+            guard let window = self?.view.window else { return }
+            if let owner = window.windowController as? MapWindowController { owner.dismissPanelField() }
+            else { window.makeFirstResponder(window) }
         }
         contexts[tab] = context
         let host = NSHostingController(rootView: root.environment(\.inspectorPresentationContext, context))
