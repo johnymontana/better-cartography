@@ -36,7 +36,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -126,6 +126,7 @@ private struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
         try await projectionSkill(sample, controller: controller, window: window)
+        try await colorKeys()
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]

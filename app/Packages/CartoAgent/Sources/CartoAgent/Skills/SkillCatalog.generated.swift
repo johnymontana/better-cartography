@@ -42,5 +42,15 @@ extension SkillCatalog {
             outputRoles: ["catalog-proposal"],
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-color", version: "1",
+                sha256: "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"),
+            purpose: "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
+            positiveRequests: ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero."],
+            contrastingRequests: ["Which choropleth presets fit Lakes?", "Make the lakes stand out.", "Will this still work in black and white?", "Set the lake fill to blue."],
+            inputRoles: ["vector-layer", "thematic-binding"],
+            outputRoles: ["thematic-key", "classification-preview"],
+            inspectionTools: ["layer.tree.list", "style.thematic.get", "style.thematic.list", "style.thematic.preview"],
+            scope: .full),
     ]
 }
