@@ -74,6 +74,25 @@ private struct Journey {
         return nil
     }
 
+    /// A successful registry query alone doesn't prove the view loaded.
+    /// Check the mounted SwiftUI button in this window without using global AX.
+    func hasHealthButton(in host: NSView, window: NSWindow) -> Bool {
+        var visited = Set<ObjectIdentifier>()
+        func visible(_ item: Any, depth: Int) -> Bool {
+            guard depth < 40, let object = item as? NSObject,
+                  visited.insert(ObjectIdentifier(object)).inserted else { return false }
+            let element = object as? any NSAccessibilityProtocol
+            if let element, element.accessibilityRole() == .button,
+               element.accessibilityLabel() == "Check for Updates…" || element.accessibilityTitle() == "Check for Updates…",
+               element.accessibilityFrame().intersects(window.frame) {
+                return true
+            }
+            let native: [Any] = (object as? NSView)?.subviews ?? []
+            return ((element?.accessibilityChildren() ?? []) + native).contains { visible($0, depth: depth + 1) }
+        }
+        return visible(host, depth: 0)
+    }
+
     /// Capture only the test's window content. Metal is read separately below.
     func capture(_ window: NSWindow, _ name: String) throws {
         guard window.isVisible else { throw Failure("Invisible window: \(name)") }
@@ -166,7 +185,11 @@ private struct Journey {
         let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
         XCTAssertEqual(health.active.identity.product, product)
         XCTAssertEqual(sample.engine.revision(), beforeRegistry)
-        try await Task.sleep(for: .milliseconds(500))
+        let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
+        try await wait("Source Health did not expose Check for Updates", timeout: .seconds(30)) {
+            details.layoutSubtreeIfNeeded()
+            return hasHealthButton(in: details, window: window)
+        }
         try capture(window, "catalog-health")
 
         // Catalog reads bundled metadata only. Review an old Buildings request
