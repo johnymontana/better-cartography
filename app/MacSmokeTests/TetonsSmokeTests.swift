@@ -120,6 +120,20 @@ private struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
 
+        // Inspect a real bundled product with no live provider contact.
+        let beforeRegistry = sample.engine.revision()
+        controller.showCatalog()
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        let product = "overture.buildings"
+        catalog.select(product)
+        try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+        let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
+        XCTAssertEqual(health.active.identity.product, product)
+        XCTAssertEqual(sample.engine.revision(), beforeRegistry)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-health")
+        controller.showMap()
+
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
         try menu("View", "Geoprocessing")
