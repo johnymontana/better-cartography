@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teton Range · 3D scene design study</title>
+<style>
+  body {font: 1rem/1.5 system-ui; background: #f9f7f0; color: #143636; max-width: 68rem; margin: auto; padding: 2vw}
+  h1 {font: 2rem Georgia}
+  select {font: inherit; max-width: 100%; padding: .4rem}
+  img {width:100%; display:block; margin: 1rem auto}
+  output {display:block; font-weight:600}
+</style>
+<main>
+  <h1>Teton Range, Wyoming</h1>
+  <label>Compare terrain views
+    <select id="view">
+      <option value="two">From east · 25° · 2× height</option>
+      <option value="wtwo">From west · 25° · 2× height</option>
+      <option value="one">From east · 25° · 1× height</option>
+      <option value="wone">From west · 25° · 1× height</option>
+      <option value="plan">Overhead · shaded relief</option>
+      <option value="shear">Plan oblique · 1:1 shear</option>
+    </select>
+  </label>
+  <img id="terrain" src="views/two.webp" alt="Teton Range viewed from the east. Lakes in blue.">
+  <output for="view" id="summary"></output>
+  <p>These six precomputed projections compare the share of ground and lake cells hidden by ridges.
+  The study uses a local parallel projection and a fixed crop. An observer viewshed needs a different calculation.</p>
+  <small>U.S. Geological Survey 3DEP and National Hydrography Dataset · Tetons fixture · 2026 snapshot</small>
+</main>
+<script>
+  const results = {
+    two: [29.69, 0.60], wtwo: [39.66, 23.05],
+    one: [11.61, 0.03], wone: [16.63, 0.40],
+    plan: [0, 0], shear: [1.27, 0]
+  };
+  const picker = document.getElementById('view');
+  function show() {
+    const key = picker.value;
+    const [ground, lakes] = results[key];
+    const image = document.getElementById('terrain');
+    image.src = 'views/' + key + '.webp';
+    image.alt = 'Teton Range. ' + picker.selectedOptions[0].text + '. Lakes in blue.';
+    const north = key.startsWith('w') ? 'left' : 'right';
+    document.getElementById('summary').value =
+      ground.toFixed(2) + '% of all cells hidden · ' + lakes.toFixed(2) +
+      '% of lake cells hidden · Grid north to the ' + north;
+  }
+  picker.addEventListener('change', show);
+  show();
+</script>
+</html>

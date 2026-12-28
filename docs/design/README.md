@@ -18,6 +18,10 @@ On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v
 
 The concept is a design artifact with fictional data, not production code or evidence of shipped capability.
 
+## 3D scenes and publishing proposal
+
+[Milestone 21 design and engineering package](3d-scenes/README.md) includes the scene, flight, layout and delivery workflows. The proposal is unscheduled.
+
 ## Packages and implementation mapping
 
 | Package | Design owner | Draft | Existing implementation ownership |
