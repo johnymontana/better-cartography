@@ -42,5 +42,15 @@ extension SkillCatalog {
             outputRoles: ["catalog-proposal"],
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "compose-page", version: "1",
+                sha256: "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"),
+            purpose: "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
+            positiveRequests: ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
+            contrastingRequests: ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
+            inputRoles: ["map", "map-view", "page-artwork"],
+            outputRoles: ["page", "map-frame"],
+            inspectionTools: ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
+            scope: .full),
     ]
 }

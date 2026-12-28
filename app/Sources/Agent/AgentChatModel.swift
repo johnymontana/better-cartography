@@ -76,6 +76,7 @@ final class AgentChatModel {
     static let rowLimit = 200
     static let textLimit = 16_384
     private(set) var rows: [AgentChatRow] = []
+    private(set) var pageResult: AgentPageResult?
     private(set) var stage: AgentRunStage = .idle
     private(set) var activity = "Ready"
     private(set) var modelName = "Selected local profile"
@@ -467,6 +468,7 @@ final class AgentChatModel {
             // A cached runner from an older turn cannot revise backend preflight.
             if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
             endedRunIDs.append(event.runID)
             if endedRunIDs.count > Self.rowLimit { endedRunIDs.removeFirst() }
             if summary.stage == .completed, !stopping, let text = summary.finishSummary,
