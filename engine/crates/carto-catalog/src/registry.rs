@@ -2,7 +2,7 @@
 //! knows how to read. A publisher can withdraw a product or report a newer
 //! edition. It cannot supply a new endpoint, code, rights grant or adapter.
 //! Each envelope targets one product, so accepting it cannot change another.
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -48,8 +48,17 @@ impl Identity {
             product: d.id.clone(),
             edition: d.release.id.clone(),
             distribution: digest(
-                &serde_json::to_vec(&(&d.source_location, &d.network, &d.credential))
-                    .expect("distribution"),
+                &serde_json::to_vec(&(
+                    &d.source_location,
+                    &d.network,
+                    &d.credential,
+                    &d.xyz,
+                    &d.service,
+                    &d.columns,
+                    &d.geometry,
+                    d.release.pinned,
+                ))
+                .expect("distribution"),
             ),
             assets_sha256: format!("{:x}", assets.finalize()),
             terms_sha256: digest(
@@ -127,6 +136,27 @@ impl Record {
         Ok(())
     }
 
+    // An export observation cannot erase the last known asset failure.
+    // A temporary outage is not evidence that a withdrawal has been lifted.
+    fn supersedes(&self, previous: &Self) -> bool {
+        [
+            (&previous.checks.metadata, &self.checks.metadata),
+            (&previous.checks.sample_asset, &self.checks.sample_asset),
+            (&previous.checks.export, &self.checks.export),
+        ]
+        .into_iter()
+        .all(|(old, new)| match (old, new) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(a), Some(b)) => {
+                (b.checked_at > a.checked_at
+                    || (b.checked_at == a.checked_at && a.state == b.state))
+                    && (b.state != State::Unreachable
+                        || matches!(a.state, State::Verified | State::Unreachable))
+            }
+        })
+    }
+
     pub fn blocker(&self) -> Option<&'static str> {
         use State::*;
         let states = [&self.checks.metadata, &self.checks.sample_asset]
@@ -188,6 +218,9 @@ pub struct Review {
 }
 
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(STORAGE);
+    }
     let file = File::open(path).map_err(|_| STORAGE)?;
     let mut data = Vec::new();
     if !file.metadata().map_err(|_| STORAGE)?.is_file() {
@@ -275,15 +308,25 @@ impl Registry {
         {
             return Err("This registry version has already been reviewed or superseded.");
         }
+        if let Some(c) = &candidate
+            && !c.supersedes(&active)
+        {
+            return Err(
+                "Update omits or regresses a previous observation. Keep the current record.",
+            );
+        }
         let review_id = digest(
             &serde_json::to_vec(&(h, &candidate, &self.identity, &self.key))
                 .map_err(|_| INVALID)?,
         );
         let remedy = active.blocker().or_else(|| {
-            if fallback {Some("Cached update failed validation. Using the last verified or bundled record.")}
-            else if [&active.checks.metadata,&active.checks.sample_asset].into_iter().flatten().any(|c|c.state==State::Unreachable) {
+            let checks = &active.checks;
+            if fallback {
+                Some("Cached update failed validation. Using the last verified or bundled record.")
+            }
+            else if [&checks.metadata, &checks.sample_asset].into_iter().flatten().any(|c|c.state==State::Unreachable) {
                 Some("Service temporarily unavailable. Retry later or use a local copy.")
-            } else if active.checks.export.as_ref().is_some_and(|c|c.state!=State::Verified) {
+            } else if checks.export.as_ref().is_some_and(|c|c.state!=State::Verified) {
                 Some("Review export requirements before publication.")
             } else {None}
         }).map(str::to_owned);
@@ -311,7 +354,10 @@ impl Registry {
                 Err(_) => {
                     let mut r = self.preview(&History::default(), None)?;
                     r.fallback = true;
-                    r.remedy=Some("Cached registry unreadable. Using bundled data. Restore the registry from a trusted backup.".into());
+                    r.remedy = Some(
+                        "Cached registry unreadable. Using bundled data. Restore a trusted backup."
+                            .into(),
+                    );
                     Ok(r)
                 }
             };
@@ -362,6 +408,7 @@ impl Registry {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::fs;
 
     fn signed(record: &Record, key: &Ed25519KeyPair) -> Vec<u8> {
         let payload = serde_json::to_string(record).unwrap();
@@ -427,7 +474,34 @@ mod tests {
         fs::write(&path, signed(&r, &key)).unwrap();
         let review = open().review(Some(&path), None).unwrap();
         assert_eq!(review.active.version, 1);
-        r.checks.sample_asset.as_mut().unwrap().state = State::Retired;
+        for observation in [
+            None,
+            Some(Check {
+                checked_at: 109,
+                state: State::Verified,
+            }),
+            Some(Check {
+                checked_at: 110,
+                state: State::Verified,
+            }),
+            Some(Check {
+                checked_at: 111,
+                state: State::Unreachable,
+            }),
+        ] {
+            bad.clone_from(&r);
+            bad.checks.sample_asset = observation;
+            bad.checks.export = Some(Check {
+                checked_at: 111,
+                state: State::Verified,
+            });
+            fs::write(&path, signed(&bad, &key)).unwrap();
+            assert!(open().review(Some(&path), None).is_err());
+        }
+        r.checks.sample_asset = Some(Check {
+            checked_at: 111,
+            state: State::Retired,
+        });
         fs::write(&path, signed(&r, &key)).unwrap();
         assert!(open().review(Some(&path), Some(&review.review_id)).is_err());
         let two = install(&r);
