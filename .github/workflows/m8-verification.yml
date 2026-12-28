@@ -1,0 +1,32 @@
+name: Verify M8 catalog changes
+on:
+  push:
+    branches: ['codex/m8-validation-*']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/linux-rust
+      - name: Check syntax of Swift changes
+        run: |
+          base64 -d < changes.patch.b64 | gzip -d | git apply
+          git ls-files -m -o --exclude-standard | grep '\.swift$' | xargs -n 25 swiftc -frontend -parse
+      - name: Rust type check without native link or Metal 
+        if: always()
+        working-directory: engine
+        env:
+          GDAL_VERSION: "3.13.0"
+          DUCKDB_LIB_DIR: /tmp
+        run: |
+          rustup component add clippy
+          python3 ../check.py
+          cargo clippy -p carto-session -p carto-ffi -p carto-cli --tests --keep-going --no-deps --message-format short
