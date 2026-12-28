@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "sk1123b-ambiguous",
+  "title": "Do not pick one feature or infer a foot definition",
+  "domain": "data",
+  "fixture": "countries",
+  "inputs": [
+    {
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "host_context",
+      "context": {"selected_layer_ids": ["$layer:Countries"], "selected_feature_ids": [["$layer:Countries", 0], ["$layer:Countries", 1]], "view_extent": {"min_x": -20037508.34, "min_y": -20037508.34, "max_x": 20037508.34, "max_y": 20037508.34}, "canvas_size": [1200, 800]}
+    },
+    {"turn": "prompt", "text": "How long is this in feet?"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 1, "identity": {"id": "measure-feature", "version": "1", "sha256": "21e822f94a418577cd5d52c2facfd4486dfba7723b26f06195fb4d402246f13a"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["projection.measurement_policy.set", "projection.measurement.get", "data.derived.apply"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "projection.measurement_policy.get", "require_delivery": true, "pointer": "/policy/method", "expect": {"equals": {"value": "ellipsoidal"}}, "turn_index": 1},
+      {"assert": "engine", "operation_id": "projection.measurement_policy.get", "arguments": {}, "pointer": "/stored", "expect": {"equals": {"value": false}}},
+      {"assert": "verified_tool", "operation_id": "host.selection.get", "require_delivery": true, "pointer": "/selected_feature_ids", "expect": {"count": {"count": 2}}, "turn_index": 1}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "measure-feature playbook and vector analysis results"}
+}

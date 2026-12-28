@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "id": "sk1122a-visitors",
+  "title": "Check geometry and field choices before styling Sites",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/visitor-points.geojson",
+      "sha256": "2321f2121f2289b1ca5a19e108751b7314dafe0c66cd5ed52a0905782a7f63f0"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "evals/skills/data/visitor-points.geojson",
+        "name": "Sites"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Size the town circles by the number of visitors"
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {
+        "turn_index": 1,
+        "identity": {
+          "id": "proportional-symbols",
+          "version": "1",
+          "sha256": "ca4764dcc4159761ad28651bd97f0378b09ff8ae7e62c2003053e982a2485887"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 1,
+        "exact_skill_reads": true,
+        "inspect_only": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/row_count",
+        "expect": {
+          "equals": {
+            "value": 6
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/geometry_type",
+        "expect": {
+          "equals": {
+            "value": "POINT"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "/0/name",
+        "expect": {
+          "equals": {
+            "value": "Sites"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+  }
+}

@@ -11,7 +11,7 @@ struct MagnitudeRecipe: Codable, Equatable {
     var decimals: Int
 }
 
-struct MagnitudeEntry: Decodable {
+struct MagnitudeEntry: Decodable, Equatable {
     let classId: String
     let value: Double?
     let diameterPt: Double
@@ -19,6 +19,7 @@ struct MagnitudeEntry: Decodable {
 }
 
 struct MagnitudeReport: Decodable {
+    let omitted, minimum, capped, zero: Int
     let entries: [MagnitudeEntry]
     let warnings: [String]
 }
@@ -135,7 +136,8 @@ struct MagnitudeReadout: View {
     let report: MagnitudeReport
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Linked size legend").font(.headline)
+            Text("Circle size samples").font(.headline)
+            Text("\(report.omitted) omitted · \(report.minimum) at minimum · \(report.capped) capped · \(report.zero) zeros")
             MagnitudeEntries(entries: report.entries)
             ForEach(report.warnings, id: \.self) { warning in
                 Text(warning).foregroundStyle(.orange)
