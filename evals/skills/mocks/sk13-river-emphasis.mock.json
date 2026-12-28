@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "style-labels"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "layer_style_get",
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "label_override_list",
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "agent_proposal_begin",
+        "arguments": {
+          "title": "Stronger rivers",
+          "rationale": "Raise weight from 0.8 to 1.1 pt. Keep labels.",
+          "base_revision": 2,
+          "steps": [
+            {
+              "operation": "style.simple.set",
+              "arguments": {
+                "layer_id": "$layer:Rivers",
+                "width": 1.1
+              }
+            }
+          ]
+        }
+      }
+    ]
+  ]
+}

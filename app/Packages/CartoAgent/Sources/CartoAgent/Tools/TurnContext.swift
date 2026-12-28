@@ -27,6 +27,8 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var adviceOnly = false
+        var paintOnly = false
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -65,13 +67,28 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        let style = StyleRequest(request.text)
+        state.withLock {
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly
+            $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if requiresAdviceOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "style.advice_only", scope: row.id,
+                diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
+        }
+        if state.withLock({ $0.paintOnly }), row.kind != "inspect",
+           row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
+            return .denied(reasonCode: "style.preserve_labels", scope: row.id,
+                diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.

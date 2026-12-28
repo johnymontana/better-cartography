@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "style-labels"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "label.simple.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "label_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "layer.style.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_style_get",
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "outcome": "done",
+          "summary": "There is no label rule. Choose a name field and confirm before adding one."
+        }
+      }
+    ]
+  ]
+}

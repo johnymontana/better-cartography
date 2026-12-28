@@ -49,6 +49,12 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {
+        guard let state = document?.state else { return nil }
+        let request = StyleRequest(goal)
+        return request.targets(layers: state.layers.filter { $0.kind == "vector" }.map { ($0.id, $0.name) },
+                               selection: attachSelection ? Set(state.selectedLayerIDs) : nil)
+    }
     var skillFocus: Set<SkillFocus> {
         guard let state = document?.state else { return [] }
         var focus: Set<SkillFocus> = []

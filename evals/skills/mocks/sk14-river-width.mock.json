@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "style_simple_set",
+        "arguments": {
+          "layer_id": "$layer:Rivers",
+          "width": 2.0
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "style.simple.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "outcome": "done",
+          "summary": "Rivers has a 2 pt stroke."
+        }
+      }
+    ]
+  ]
+}

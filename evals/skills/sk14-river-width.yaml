@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "id": "sk14-river-width",
+  "title": "Set the requested width directly and preserve the stroke",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "testdata/tetons/rivers.geojson",
+      "sha256": "f2351e8c608cd7de12bbd1eae7e675c2b4b8009c77d21c4b9641c40011940ab0"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "name": "Rivers",
+        "path": "testdata/tetons/rivers.geojson"
+      }
+    },
+    {
+      "turn": "manual",
+      "operation_id": "style.simple.set",
+      "arguments": {
+        "layer_id": "$layer:Rivers",
+        "width": 0.8,
+        "stroke": "#3f7fbf"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Set Rivers stroke width to 2 points."
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": false,
+    "require_finish": true,
+    "prompt_checks": [
+      {
+        "turn_index": 2,
+        "exact_skill_reads": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 3
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "style.simple.get",
+        "pointer": "/width",
+        "expect": {
+          "equals": {
+            "value": 2.0
+          }
+        },
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "style.simple.get",
+        "pointer": "/stroke",
+        "expect": {
+          "equals": {
+            "value": "#3f7fbf"
+          }
+        },
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "label.override.list",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": []
+          }
+        },
+        "arguments": {
+          "layer_id": "$layer:Rivers"
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "style.simple.set",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": true
+          }
+        },
+        "turn_index": 2,
+        "require_delivery": true,
+        "arguments_subset": {
+          "layer_id": "$layer:Rivers",
+          "width": 2.0
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "style.simple.get",
+        "pointer": "/width",
+        "expect": {
+          "equals": {
+            "value": 2.0
+          }
+        },
+        "turn_index": 2,
+        "require_delivery": true,
+        "arguments_subset": {
+          "layer_id": "$layer:Rivers"
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "style_simple_set_matches_session_and_undoes"
+  }
+}
