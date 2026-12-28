@@ -62,7 +62,7 @@ struct AgentChatPanel: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if let brief = model.mapBrief {
-                            AgentMapBriefView(model: model, brief: brief, revision: document.state.revision)
+                            AgentMapBriefView(model: model, brief: brief, revision: document.state.revision, document: document)
                                 .id(brief.originalEventID)
                             Divider()
                         }
@@ -89,6 +89,9 @@ struct AgentChatPanel: View {
                     .onChange(of: model.rows) { _, rows in
                         if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
+            }
+            if let review = model.workflow, !model.busy {
+                MapWorkflowReviewView(review: review, model: model, document: document)
             }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
