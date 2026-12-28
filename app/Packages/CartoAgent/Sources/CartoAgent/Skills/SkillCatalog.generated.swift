@@ -13,11 +13,11 @@ extension SkillCatalog {
             inspectionTools: ["projection.crs.get", "view.data_extent.get", "projection.suggestion.list", "projection.crs.query"],
             scope: .full),
         Entry(
-            identity: SkillIdentity(id: "style-labels", version: "3",
-                sha256: "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"),
+            identity: SkillIdentity(id: "style-labels", version: "4",
+                sha256: "856e52a7e138af1b143d31c462be0a4592958ce297299e9c3ec04f8009b6ca7c"),
             purpose: "Style map features, label them, or map values with color classes and proportional symbols.",
-            positiveRequests: ["Make the lakes stand out.", "Increase the town label size.", "Classify the districts by population density."],
-            contrastingRequests: ["Hide the Lakes layer.", "Change the page title."],
+            positiveRequests: ["Make the lakes stand out.", "Give rivers more presence and leave the town names where I put them", "How could I make the rivers more prominent?", "Increase the town label size.", "Classify the districts by population density."],
+            contrastingRequests: ["Hide the Lakes layer.", "Set Rivers to 2pt wide.", "Change the page title."],
             inputRoles: ["vector-layer"],
             outputRoles: ["styled-layer", "labelled-layer", "thematic-layer"],
             inspectionTools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.thematic.list"],
@@ -71,6 +71,16 @@ extension SkillCatalog {
             inputRoles: ["map-frame", "page-artwork", "source-notice"],
             outputRoles: ["credit-review", "attribution-block"],
             inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
+            scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "label-review", version: "1",
+                sha256: "1387ad3e5bf00d5f04b798324c787b4fdef99c747bfad99533544a0ea9239e03"),
+            purpose: "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
+            positiveRequests: ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
+            contrastingRequests: ["Make the town labels larger.", "Fix overlapping labels.", "Why is this layer missing?", "Give rivers more presence and leave the town names where I put them"],
+            inputRoles: ["vector-layer", "placed-label"],
+            outputRoles: ["label-diagnostics"],
+            inspectionTools: ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
             scope: .full),
     ]
 }
