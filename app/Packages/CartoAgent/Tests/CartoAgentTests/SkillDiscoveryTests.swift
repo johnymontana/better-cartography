@@ -29,7 +29,8 @@ struct SkillDiscoveryTests {
     @Test(arguments: [
         "Which coordinate system would minimize distortion in Iceland?",
         "How do I keep the relative sizes of countries true to scale?",
-        "Which projection fits this map?"
+        "Which projection fits this map?",
+        "Reproject the document."
     ])
     func plainLanguageProjectionStartsWithAnAvailableRead(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
