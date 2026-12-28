@@ -5,7 +5,7 @@ extension SkillCatalog {
         Entry(
             identity: SkillIdentity(id: "projection-selection", version: "2",
                 sha256: "29442e7aca27f3aacc7386acc15968784c34eb496d8d98c9d406ad8b625c35f4"),
-            purpose: "Choose a display projection for the area and purpose. Check processing CRS separately for analysis.",
+            purpose: "Choose a display projection for the geographic extent and purpose. Check processing CRS separately for analysis.",
             positiveRequests: ["Which projection fits this map?", "What would preserve area across these countries?", "Change the map CRS to Equal Earth."],
             contrastingRequests: ["Zoom to Iceland.", "What is the length of this trail?"],
             inputRoles: ["map", "data-extent"],

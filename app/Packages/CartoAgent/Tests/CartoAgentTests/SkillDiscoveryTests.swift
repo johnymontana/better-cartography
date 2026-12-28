@@ -47,6 +47,7 @@ struct SkillDiscoveryTests {
         "Reproject the document to EPSG:4326.", "Set opacity on 'Label' to 80%",
         "Remove the layer named \"A \\\"label\\\" export\"",
         "The population table is in /tmp/export/data.csv",
+        "Set Title in a 300 by 90 pt area with a 4 pt inset and vertical centering. Keep all words.",
         "Add a projected grid to this page", "What is the length of this trail?",
         "Do not export this, just hide Lakes."
     ])
