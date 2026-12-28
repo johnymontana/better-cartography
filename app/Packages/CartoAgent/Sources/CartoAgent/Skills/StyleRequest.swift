@@ -7,6 +7,7 @@ public struct StyleRequest: Sendable {
     let adviceOnly: Bool
     let preserveLabels: Bool
     let emphasis: Bool
+    let typography: Bool
     private let subject: String
     private let selected: Bool
 
@@ -15,7 +16,8 @@ public struct StyleRequest: Sendable {
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         let emphasisPhrases = ["more presence", "more prominent", "stand out", "more emphasis"]
         emphasis = emphasisPhrases.contains(where: text.contains)
-        let appearance = emphasis || !words.isDisjoint(with: [
+        typography = MapTypography.matches(text)
+        let appearance = emphasis || typography || !words.isDisjoint(with: [
             "style", "styles", "restyle", "stroke", "fill", "color", "colour", "colors", "colours",
             "label", "labels", "halo", "font", "contrast", "legibility", "palette", "symbology"
         ])
@@ -38,7 +40,7 @@ public struct StyleRequest: Sendable {
     /// empty submitted selection cannot be replaced by a later one. For named
     /// emphasis requests, bind only complete, unique layer names.
     public func targets(layers: [(id: String, name: String)], selection: Set<String>?) -> [String]? {
-        guard emphasis || preserveLabels else { return nil }
+        guard emphasis || preserveLabels || typography else { return nil }
         if selected { return selection?.sorted() ?? [] }
         let matches = layers.filter { layer in
             let name = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

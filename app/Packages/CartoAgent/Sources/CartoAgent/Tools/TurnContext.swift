@@ -29,6 +29,7 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var adviceOnly = false
         var paintOnly = false
+        var typography: MapTypography?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -71,15 +72,27 @@ public final class TurnContext: Sendable {
         state.withLock {
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if style.typography && $0.typography == nil { $0.typography = MapTypography() }
+            $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    func noteTypographyRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard ["layer.style.get", "label.override.list", "data.layer.describe"].contains(id),
+              case let .success(revision, result, _) = outcome else { return }
+        state.withLock { $0.typography?.note(id, arguments: arguments, result: result, at: revision) }
+    }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if row.kind != "inspect", let typography = state.withLock({ $0.typography }),
+           row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.typography", scope: row.id,
+                diagnostic: "Read current label styles and overrides. Propose one supported type patch per layer. Preserve the family, guide, names and pins.")
+        }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
                 diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")

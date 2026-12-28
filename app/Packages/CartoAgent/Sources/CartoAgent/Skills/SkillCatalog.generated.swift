@@ -42,5 +42,15 @@ extension SkillCatalog {
             outputRoles: ["catalog-proposal"],
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-typography", version: "1",
+                sha256: "d0f9ef63d2e446cc43ed2d3d0647c304276d728313448f6f0052dfe751de5c54"),
+            purpose: "Preview a consistent type system for place names, hydrography and regions at final scale.",
+            positiveRequests: ["Give the towns, rivers and lakes a consistent type system.", "Plan a type hierarchy for place names.", "Which map typography fits this house guide?"],
+            contrastingRequests: ["Increase the town label size.", "Hide only the selected country label.", "Make the lakes stand out."],
+            inputRoles: ["vector-layer", "placed-label"],
+            outputRoles: ["typography-proposal"],
+            inspectionTools: ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
+            scope: .full),
     ]
 }
