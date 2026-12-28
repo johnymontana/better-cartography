@@ -663,7 +663,10 @@ pub(super) const ROWS: &[Capability] = &[
             "catalog_libraries_reopen_independently_offline",
         ],
         bindings: Bindings {
-            session: &["Session.catalog_library_edit"],
+            session: &[
+                "Session.catalog_library_edit",
+                "Session.catalog_folder_bookmark",
+            ],
             ffi: &[
                 "Engine.catalog_library_edit",
                 "Engine.catalog_folder_bookmark",

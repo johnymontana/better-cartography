@@ -9896,7 +9896,8 @@
       ],
       "bindings": {
         "session": [
-          "Session.catalog_library_edit"
+          "Session.catalog_library_edit",
+          "Session.catalog_folder_bookmark"
         ],
         "ffi": [
           "Engine.catalog_library_edit",
