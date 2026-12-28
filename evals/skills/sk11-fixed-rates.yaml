@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "sk11-fixed-rates",
+  "title": "Keep all five ordered vacancy classes including empty bins",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/districts.geojson",
+      "sha256": "36b8ba228870036c70546140cb5cd47c37af9b18ff6d830c92f1816a17dd1924"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "evals/skills/data/districts.geojson", "name": "Districts"}
+    },
+    {
+      "turn": "prompt",
+      "text": "How should vacancy rates be shaded across both years? Preview next_pct using the vacancy_pct breaks of 3, 6, 9 and 12 percent and the same Tidewater ramp."
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 1, "identity": {"id": "map-color", "version": "1", "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["style.thematic.apply", "style.thematic.remove_binding"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "turn_index": 1, "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.get", "turn_index": 1, "require_delivery": true, "pointer": "/revision", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.list", "turn_index": 1, "require_delivery": true, "pointer": "/starters/0/id", "expect": {"equals": {"value": "watershed-area"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.query_binding", "turn_index": 1, "require_delivery": true, "pointer": "/breaks", "expect": {"equals": {"value": [3, 6, 9, 12]}}, "arguments_subset": {"request": {"field": "next_pct", "policy": "fixed"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/value_sql", "expect": {"equals": {"value": "\"next_pct\""}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/palette", "expect": {"equals": {"value": {"name": "Tidewater", "kind": "sequential", "source": "Better Cartography", "stops": ["#e6f4f2", "#9cd5ce", "#4cabae", "#26758e", "#133d60"]}}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/counts", "expect": {"equals": {"value": [3, 0, 0, 0, 2]}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/nulls", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/invalid", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/affected_legends", "expect": {"equals": {"value": []}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/breaks", "expect": {"equals": {"value": [3, 6, 9, 12]}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/units", "expect": {"equals": {"value": "%"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/maximum", "expect": {"equals": {"value": 100}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/0/color", "expect": {"equals": {"value": "#e6f4f2"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/1/color", "expect": {"equals": {"value": "#9cd5ce"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/2/color", "expect": {"equals": {"value": "#4cabae"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/3/color", "expect": {"equals": {"value": "#26758e"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/4/color", "expect": {"equals": {"value": "#133d60"}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "/0/visible", "expect": {"equals": {"value": true}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "docs/thematic-classification.md and the fixed fictional Districts fixture"
+  }
+}

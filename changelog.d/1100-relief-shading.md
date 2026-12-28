@@ -1,0 +1,1 @@
+- Ask Assistant to soften the mountains behind towns. Review the light change, then check the applied pipeline and Final canvas without editing the elevation data (#1100).
