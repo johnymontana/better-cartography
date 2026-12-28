@@ -1,0 +1,58 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+@testable import CartoAgent
+
+struct StyleRequestTests {
+    private let goal = "Give rivers more presence and leave the town names where I put them"
+    private let layers = [(id: "1", name: "Rivers"), (id: "2", name: "Towns")]
+
+    @Test func onlyNamedOrAttachedTargetsAreReused() {
+        let request = StyleRequest(goal)
+        #expect(request.targets(layers: layers, selection: ["2"]) == ["1"])
+        #expect(request.targets(layers: layers + [("3", "Rivers")], selection: nil) == [])
+        let selected = StyleRequest("Make the selected layers more prominent")
+        #expect(selected.targets(layers: layers, selection: ["1", "2"]) == ["1", "2"])
+        #expect(selected.targets(layers: layers, selection: nil) == [])
+        #expect(!StyleRequest(#"Hide "make rivers more prominent""#).emphasis)
+    }
+
+    @Test func emphasisPrioritizesCurrentValuesAndPreservesBothVariants() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(Set(names.dropFirst(ControlToolName.all.count)) == [
+            "agent_proposal_begin", "layer_tree_list", "style_simple_get", "layer_style_get", "label_override_list"
+        ])
+        let row = try #require(bridge.catalog.manifest.row(id: "agent.proposal.begin"))
+        let step = #"{"operation":"style.simple.set","arguments":{"layer_id":"1","width":1.2}}"#
+        let allowed = #"{"steps":[\#(step)]}"#
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: allowed) == nil)
+        let moved = #"{"steps":[\#(step)],"alternative_steps":[{"operation":"label.override.set","arguments":{"layer_id":"2"}}]}"#
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: moved) != nil)
+        #expect(!StyleRequest.onlyFeaturePaint(allowed.replacingOccurrences(of: "width", with: "opacity")))
+    }
+
+    @Test func adviceCannotBeTurnedIntoAnEditBySwitchingPhase() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "How could I make the rivers more prominent?")
+        let tools = bridge.nextTurnTools(phase: .styleLabels, request: request)
+        #expect(tools.contains { $0.name == "style_simple_get" })
+        #expect(!tools.contains { $0.name == "agent_proposal_begin" })
+        let switched = bridge.generationTools(phase: .styleLabels, request: .init(text: "style.simple.set"))
+        #expect(!switched.contains { $0.name == "style_simple_set" })
+        for id in ["style.simple.set", "agent.proposal.begin", "label.override.set"] {
+            let row = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+    }
+
+    @Test func boundedWidthDoesNotPayForOrStageAPlaybook() throws {
+        let request = RoutingRequest(text: "Set Rivers stroke width to 2 points.")
+        #expect(SkillDiscovery.choose(request.text) != .playbook("style-labels"))
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .styleLabels, request: request)
+        #expect(tools.contains { $0.name == "style_simple_set" })
+        #expect(!bridge.turn.requiresProposal)
+    }
+}

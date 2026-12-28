@@ -3,6 +3,27 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// A host-only restriction on one ordinary run. This grants no permissions.
+/// Approval still happens via the original keyed request and engine policy.
+public enum WorkflowRunStep: Sendable, Equatable {
+    case design(revision: UInt64)
+    case png(revision: UInt64, path: String)
+
+    func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+        switch self {
+        case .design(let expected):
+            return expected == revision && operation == "agent.proposal.begin"
+        case .png(let expected, let path):
+            guard expected == revision, operation == "export.raster.run",
+                  let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
+                  file.utf8.elementsEqual(path.utf8) else { return false }
+            return args["format"] == .string("png")
+                && args["world_file"]?.boolValue != true && args["terrain_layer"] == nil
+                && args["extent"] == nil && (args["extent_mode"] ?? .string("current_view")) == .string("current_view")
+        }
+    }
+}
+
 /// The per-run state every tool call of the bridge shares (#502, #564): the revision the
 /// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
 /// per agent run and calls `ToolBridge.beginTurn()` before each turn.
@@ -27,6 +48,11 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
+        var adviceOnly = false
+        var paintOnly = false
+        var pageSetupRequired = false
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -37,7 +63,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageSetupRequired }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -65,13 +91,63 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        let style = StyleRequest(request.text)
+        state.withLock {
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly
+            $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+        }
+        // Only a complete, bounded human setup can select this route. It
+        // cannot relax an existing proposal or catalog restriction.
+        if PageComposition.request(request.text) != nil {
+            state.withLock {
+                if !$0.proposalRequired && !$0.catalogPlanRequired { $0.pageSetupRequired = true }
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    var requiresPageSetup: Bool { state.withLock { $0.pageSetupRequired } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
-    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+    func requireWorkflowStep(_ step: WorkflowRunStep) {
+        state.withLock {
+            $0.workflowStep = step
+            if case .design = step { $0.proposalRequired = true }
+        }
+    }
+
+    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
+                              pageEdit: PageComposition.Edit? = nil) -> Outcome? {
+        if requiresPageSetup && row.kind != "inspect" {
+            guard let pageEdit, pageEdit.operation == row.id,
+                  ["page.tree.add", "art.frame.add"].contains(row.id),
+                  pageEdit.revision == lastKnownRevision,
+                  pageEdit.arguments == (try? JSONValue.parse(argumentsJSON)) else {
+                return .denied(reasonCode: "page.setup_review_required", scope: row.id)
+            }
+        }
+        if requiresAdviceOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "style.advice_only", scope: row.id,
+                diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
+        }
+        if state.withLock({ $0.paintOnly }), row.kind != "inspect",
+           row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
+            return .denied(reasonCode: "style.preserve_labels", scope: row.id,
+                diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
+        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
+            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+                  state.withLock({ state in
+                      if state.issuedWorkflowAction { return false }
+                      state.issuedWorkflowAction = true
+                      return true
+                  }) else {
+                return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                    diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
+        }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
