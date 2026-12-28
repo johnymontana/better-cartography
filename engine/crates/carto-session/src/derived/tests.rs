@@ -621,6 +621,49 @@ fn geographic_edit_review_uses_stable_ids_across_history_and_refresh() {
         s.editable_apply(id, preview.review, Arc::default())
             .unwrap()
     };
+    apply(
+        &mut reopened,
+        Edit::Resolve {
+            key: "a".into(),
+            choice: Resolution::KeepLocal,
+        },
+    );
+    let pending = read(&reopened);
+    assert_eq!(pending.features, comparison.features);
+    assert_eq!(pending.differences, comparison.differences[1..]);
+    apply(
+        &mut reopened,
+        Edit::Resolve {
+            key: "b".into(),
+            choice: Resolution::UseIncoming,
+        },
+    );
+    let resolved = read(&reopened);
+    assert!(resolved.differences.is_empty());
+    assert_eq!(resolved.render_ids, original.render_ids);
+    assert_eq!(
+        resolved
+            .features
+            .iter()
+            .find(|f| f.sources.contains("b"))
+            .unwrap()
+            .attributes["population"]
+            .as_deref(),
+        Some("3")
+    );
+    reopened.undo().unwrap();
+    assert_eq!(read(&reopened).differences, pending.differences);
+    reopened.redo().unwrap();
+    let path = dir.path().join("reviewed.bcarto");
+    reopened.save_package(&path).unwrap();
+    drop(reopened);
+    let mut reopened = Session::open_package(&path).unwrap();
+    assert!(read(&reopened).differences.is_empty());
+    // Even changing back to the original source values merits a new review.
+    reopened
+        .set_column(&source, "population", "population - 1")
+        .unwrap();
+    assert_eq!(read(&reopened).differences.len(), 2);
     let first = apply(&mut reopened, create.clone()).feature_ids.remove(0);
     let changed = apply(
         &mut reopened,
@@ -692,6 +735,113 @@ fn geographic_vertices_split_and_polygon_union_keep_lineage() {
         .layer_id
         .to_string()
     };
+    // Frozen testdata/m5.5/shared-seam.csv, as native XY geometry.
+    let coverage = fork(
+        &mut session,
+        "coverage",
+        vec![
+            Geometry::Polygon(vec![vec![
+                [0., 0.],
+                [10., 0.],
+                [11., 2.],
+                [9., 4.],
+                [11., 6.],
+                [9., 8.],
+                [10., 10.],
+                [0., 10.],
+                [0., 0.],
+            ]]),
+            Geometry::Polygon(vec![vec![
+                [10., 0.],
+                [20., 0.],
+                [20., 10.],
+                [10., 10.],
+                [9., 8.],
+                [11., 6.],
+                [9., 4.],
+                [11., 2.],
+                [10., 0.],
+            ]]),
+        ],
+    );
+    let inspect = |s: &Session| s.editable_get(&coverage, Arc::default()).unwrap();
+    let base = inspect(&session);
+    assert!(base.surface.is_some());
+    let feature_id = |key: &str| {
+        base.features
+            .iter()
+            .find(|f| f.sources.contains(key))
+            .unwrap()
+            .id
+            .clone()
+    };
+    let edit = Edit::Adjust {
+        change: Adjustment {
+            origin: Origin::Coordinate {
+                id: feature_id("item0"),
+                at: Vertex {
+                    part: 0,
+                    ring: 0,
+                    index: 3,
+                },
+                position: [10., 4.],
+            },
+            mode: MoveKind::Vertex,
+            snap: Snap {
+                mode: SnapMode::Off,
+                unit: SnapUnit::ScreenPoints,
+                tolerance: 4.,
+                targets: Default::default(),
+            },
+            neighbor: Some(feature_id("item1")),
+        },
+    };
+    let request = |s: &Session| EditRequest {
+        expected_revision: s.revision(),
+        edit: edit.clone(),
+    };
+    let review = session
+        .editable_preview(&coverage, request(&session), Arc::default())
+        .unwrap();
+    assert_eq!(review.adjustment.unwrap().affected.len(), 2);
+    assert_eq!(review.before.len(), 2);
+    assert_eq!(review.after.len(), 2);
+    session.set_layer_locked(&coverage, true).unwrap();
+    assert!(
+        session
+            .editable_apply(&coverage, review.review, Arc::default())
+            .is_err()
+    );
+    assert!(
+        session
+            .editable_preview(&coverage, request(&session), Arc::default())
+            .is_err()
+    );
+    session.set_layer_locked(&coverage, false).unwrap();
+    assert!(
+        session
+            .editable_preview(
+                &coverage,
+                request(&session),
+                Arc::new(AtomicBool::new(true))
+            )
+            .is_err()
+    );
+    assert_eq!(inspect(&session).features, base.features);
+    apply(&mut session, &coverage, edit);
+    let moved = inspect(&session);
+    for f in &moved.features {
+        let Geometry::Polygon(rings) = &f.geometry else {
+            panic!("expected polygon")
+        };
+        assert!(rings[0].contains(&[10., 4.]));
+        assert!(!rings[0].contains(&[9., 4.]));
+    }
+    session.undo().unwrap();
+    assert_eq!(inspect(&session).features, base.features);
+    session.redo().unwrap();
+    assert_eq!(inspect(&session).features, moved.features);
+
     let lines = fork(
         &mut session,
         "routes",

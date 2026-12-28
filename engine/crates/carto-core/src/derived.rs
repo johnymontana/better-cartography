@@ -34,6 +34,9 @@ pub enum DerivedRecipe {
         base_table: String,
         base_digest: String,
         family: String,
+        /// Per-source-key digest of the last incoming value explicitly reviewed.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        decisions: std::collections::BTreeMap<String, String>,
     },
     ExtractV1 {
         source: LayerId,
@@ -258,12 +261,17 @@ impl DerivedDescriptor {
                     base_table,
                     base_digest,
                     family,
+                    decisions,
                     ..
                 },
                 DerivedLineage::Editable,
             ) => {
                 validate_key(source_key, false)?;
-                matches!(family.as_str(), "point" | "line" | "polygon")
+                decisions.len() <= MAX_SELECTED_KEYS
+                    && decisions.iter().all(|(key, digest)| {
+                        validate_key(key, false).is_ok() && valid_digest(digest)
+                    })
+                    && matches!(family.as_str(), "point" | "line" | "polygon")
                     && valid_digest(base_digest)
                     && base_table
                         .strip_prefix(GENERATION_PREFIX)

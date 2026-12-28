@@ -575,14 +575,22 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/page_canvas.rs",
-          "engine/crates/carto-session/src/feature_override.rs"
+          "engine/crates/carto-core/src/editable/movement.rs",
+          "engine/crates/carto-core/src/editable/mod.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/editable.rs",
+          "engine/crates/carto-session/src/derived/editable.rs",
+          "engine/crates/carto-session/src/derived/tests.rs",
+          "app/Sources/Document/GeographicEditCanvas.swift",
+          "app/Sources/Document/GeographicEditInspector.swift",
+          "app/Tests/GeographicEditInspectorTests.swift",
+          "schemas/editable.schema.json",
+          "docs/geographic-editing.md"
         ],
-        "outstanding": "Real native editing of adjacent features and atomic failure when one neighbor is protected."
+        "outstanding": "Verify native shared moves, lock and cancellation paths, VoiceOver and source resolutions after package reopen on a supported Mac."
       }
     },
     {

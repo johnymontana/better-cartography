@@ -14,7 +14,10 @@ use carto_data::{
     Database,
     derived_vector::{
         PreparedDerivedVector,
-        extract::{ExtractInput, editable::LocalGeneration},
+        extract::{
+            ExtractInput,
+            editable::{LocalContext, LocalGeneration, units},
+        },
     },
 };
 use carto_terrain::TerrainReadControl;
@@ -26,6 +29,13 @@ use std::sync::{
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, SessionError>;
+
+fn decision(diff: &Difference) -> Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&diff.key, &diff.incoming))?)
+    ))
+}
 
 pub struct EditCapture {
     project: Project,
@@ -72,7 +82,7 @@ fn visible(project: &Project, id: LayerId) -> bool {
 }
 
 impl EditCapture {
-    pub fn inspect(self, cancel: Arc<AtomicBool>) -> Result<EditInspection> {
+    pub fn inspect(&self, cancel: Arc<AtomicBool>) -> Result<EditInspection> {
         check_cancel(&cancel)?;
         let layer = self
             .project
@@ -84,6 +94,7 @@ impl EditCapture {
             source_key,
             base_table,
             base_digest,
+            decisions,
             family,
         } = &descriptor.recipe
         else {
@@ -120,11 +131,28 @@ impl EditCapture {
             )?)
         };
         let (differences, incoming_error) = match incoming() {
-            Ok(rows) => (compare(base.features, &local.features, rows), None),
+            Ok(rows) => {
+                let mut pending = vec![];
+                for diff in compare_after_review(base.features, &local.features, rows, decisions) {
+                    if decisions.get(&diff.key) != Some(&decision(&diff)?) {
+                        pending.push(diff);
+                    }
+                }
+                (pending, None)
+            }
             Err(e) => (vec![], Some(e.to_string())),
         };
         check_cancel(&cancel)?;
+        let (surface, canvas_error) = match Surface::for_features(&local.features) {
+            Ok(value) => (Some(value), None),
+            Err(error) => (None, Some(error)),
+        };
+        let (units, metres_per_unit) = units(&descriptor.crs);
         Ok(EditInspection {
+            surface,
+            canvas_error,
+            units,
+            metres_per_unit,
             revision: self.project.revision,
             layer_id: self.id,
             source: *source,
@@ -156,6 +184,19 @@ impl EditCapture {
         cancel: Arc<AtomicBool>,
     ) -> Result<PreparedEdit> {
         check_cancel(&cancel)?;
+        let resolution = if let Edit::Resolve { key, .. } = &request.edit {
+            Some(
+                self.inspect(Arc::clone(&cancel))?
+                    .differences
+                    .into_iter()
+                    .find(|d| d.key == *key)
+                    .ok_or_else(|| {
+                        invalid("The source difference is no longer available. Inspect again.")
+                    })?,
+            )
+        } else {
+            None
+        };
         let Self {
             mut project,
             id,
@@ -201,7 +242,11 @@ impl EditCapture {
             db,
             table.clone(),
             &request.edit,
-            &seed,
+            LocalContext {
+                seed: &seed,
+                metres_per_unit: units(&crs).1,
+                resolution: resolution.as_ref(),
+            },
             &control,
         )?;
         check_cancel(&cancel)?;
@@ -216,10 +261,11 @@ impl EditCapture {
                 nonce,
                 id,
                 &data.input_digest,
+                &resolution,
                 &data.output.fingerprint
             ))?)
         );
-        let (mut result, recipe, source_snapshot, catalog_snapshot) = if let Edit::Fork {
+        let (mut result, mut recipe, source_snapshot, catalog_snapshot) = if let Edit::Fork {
             name,
             key_column,
         } = &request.edit
@@ -235,6 +281,7 @@ impl EditCapture {
                 base_table: table.clone(),
                 base_digest: data.output.fingerprint.clone(),
                 family: data.family.clone(),
+                decisions: Default::default(),
             };
             let catalog = match &old.source {
                 Some(LayerSource::Catalog { snapshot }) => Some(snapshot.clone()),
@@ -267,7 +314,11 @@ impl EditCapture {
                     "Review manual labels and representation overrides on these features first. Nothing was changed.",
                 ));
             }
-            warnings.push("Topology is checked per feature. This edit is independent of neighboring boundaries.".into());
+            match &request.edit {
+                Edit::Adjust{change} if change.neighbor.is_some()=>warnings.push("Both polygons move together. The complete coverage was checked for overlaps, matching edges and unchanged union.".into()),
+                Edit::Resolve{choice:Resolution::KeepLocal,..}=>warnings.push("Keeps the local data and acknowledges just this incoming value. Future changes will be shown again.".into()),
+                _=>warnings.push("Topology is checked per feature. This edit is independent of neighboring boundaries.".into())
+            }
             (
                 old.clone(),
                 prior.recipe.clone(),
@@ -284,6 +335,11 @@ impl EditCapture {
         else {
             return Err(invalid("Choose a vector table."));
         };
+        if let Some(diff) = &resolution
+            && let DerivedRecipe::EditableV1 { decisions, .. } = &mut recipe
+        {
+            decisions.insert(diff.key.clone(), decision(diff)?);
+        }
         *destination = table;
         let rows = data.output.features.len();
         result.derived_result = Some(Box::new(DerivedDescriptor {
@@ -319,6 +375,8 @@ impl EditCapture {
             },
             result_layer_id: result.id,
             crs,
+            adjustment: data.adjustment.clone(),
+            resolution,
             before: data.before.clone(),
             after: data.after.clone(),
             rows,

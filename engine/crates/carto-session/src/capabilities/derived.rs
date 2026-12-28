@@ -29,7 +29,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Inspect local features in native XY, their stable identities, attribute schema, parent and source keys, base snapshot and differences from refreshed source data.",
+        summary: "Inspect local features in native XY, their stable identities, attribute schema, parent and source keys, CRS units, fitted canvas, base snapshot and pending differences from refreshed source data.",
         arguments: &[LAYER],
         result: ValueType::Json {
             schema: "editable.schema.json#/$defs/EditInspection",
@@ -43,6 +43,8 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
             "geographic_edits_preserve_all_versions_and_validate_shapes",
+            "snapping_respects_targets_and_units",
+            "geographic_vertices_split_and_polygon_union_keep_lineage",
         ],
         bindings: Bindings {
             session: &["Session.capture_editable", "Session.editable_get"],
@@ -56,6 +58,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "MapDocument.showGeographicFeatures",
                 "GeographicEditInspector",
                 "GeographicEditModel",
+                "GeographicEditCanvas",
             ],
         },
     },
@@ -64,7 +67,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Review a local fork, create, delete, split, merge, attribute, vertex, ring or multipart edit on one layer. Geometry uses native XY only. Review the changed features before Apply.",
+        summary: "Review a local fork, create, delete, split, merge, attribute, vertex, ring, multipart, snapped move, shared node or source resolution. Review changed features before applying.",
         arguments: &[
             LAYER,
             arg(
@@ -73,7 +76,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "editable.schema.json#/$defs/EditRequest",
                 },
                 Unit::None,
-                "Expected document revision and one typed edit. Fork uses a stable source key. All other edits use the local feature UUID.",
+                "Expected document revision and one typed edit. Fork and resolve use source keys. Adjust uses feature UUIDs, source XY or fitted points, optional shared neighbor, explicit snap targets and tolerance in screen points or projected metres.",
             ),
         ],
         result: ValueType::Json {
@@ -88,6 +91,8 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
             "geographic_edits_preserve_all_versions_and_validate_shapes",
+            "snapping_respects_targets_and_units",
+            "geographic_vertices_split_and_polygon_union_keep_lineage",
         ],
         bindings: Bindings {
             session: &["Session.editable_preview"],
@@ -97,7 +102,11 @@ pub(super) const ROWS: &[Capability] = &[
                 "EditableJob.cancel",
             ],
             cli: &["capability invoke"],
-            native: &["GeographicEditInspector", "GeographicEditModel"],
+            native: &[
+                "GeographicEditInspector",
+                "GeographicEditModel",
+                "GeographicEditCanvas",
+            ],
         },
     },
     Capability {
@@ -129,12 +138,18 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
             "geographic_edits_preserve_all_versions_and_validate_shapes",
+            "snapping_respects_targets_and_units",
+            "geographic_vertices_split_and_polygon_union_keep_lineage",
         ],
         bindings: Bindings {
             session: &["Session.editable_apply", "Session.insert_editable"],
             ffi: &["Engine.commit_editable_native"],
             cli: &["capability invoke"],
-            native: &["GeographicEditInspector", "GeographicEditModel"],
+            native: &[
+                "GeographicEditInspector",
+                "GeographicEditModel",
+                "GeographicEditCanvas",
+            ],
         },
     },
     Capability {

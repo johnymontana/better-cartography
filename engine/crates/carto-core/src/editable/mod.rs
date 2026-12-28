@@ -2,7 +2,9 @@
 //! at an immutable local generation. No action addresses a provider or uses
 //! a view transform, drawing displacement or a physical row position.
 mod geometry;
+mod movement;
 pub use geometry::{Geometry, Position, Vertex};
+pub use movement::*;
 
 use crate::{DocumentId, LayerId, derived::DerivedColumn};
 use schemars::JsonSchema;
@@ -35,6 +37,13 @@ pub enum Edit {
     Fork {
         name: String,
         key_column: String,
+    },
+    Adjust {
+        change: Adjustment,
+    },
+    Resolve {
+        key: String,
+        choice: Resolution,
     },
     Create {
         geometry: Geometry,
@@ -120,7 +129,16 @@ pub struct EditPreview {
     pub before: Vec<Feature>,
     pub after: Vec<Feature>,
     pub rows: usize,
+    pub adjustment: Option<AdjustmentResult>,
+    pub resolution: Option<Difference>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolution {
+    KeepLocal,
+    UseIncoming,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -162,6 +180,10 @@ pub struct EditInspection {
     pub key_column: String,
     pub columns: Vec<DerivedColumn>,
     pub family: String,
+    pub surface: Option<Surface>,
+    pub canvas_error: Option<String>,
+    pub units: String,
+    pub metres_per_unit: Option<f64>,
     pub render_ids: BTreeMap<String, i64>,
     pub base_snapshot: String,
     pub features: Vec<Feature>,
@@ -190,6 +212,19 @@ pub struct EditSchema {
 /// Only differing incoming rows need discussion. A local deletion, split,
 /// merge, or adjustment to any field is a change, including geometry alone.
 pub fn compare(base: Vec<Feature>, local: &[Feature], incoming: Vec<Incoming>) -> Vec<Difference> {
+    compare_after_review(base, local, incoming, &BTreeMap::new())
+}
+
+/// Also inspect previously reviewed source keys, even when an addition was
+/// subsequently removed or a value was restored to its original state. The
+/// session filters only the matching incoming digest.
+pub fn compare_after_review(
+    base: Vec<Feature>,
+    local: &[Feature],
+    incoming: Vec<Incoming>,
+    decisions: &BTreeMap<String, String>,
+) -> Vec<Difference> {
+    let mut pending: BTreeSet<_> = decisions.keys().cloned().collect();
     let mut current: BTreeMap<_, _> = incoming.into_iter().map(|v| (v.key.clone(), v)).collect();
     let mut report = vec![];
     for original in base {
@@ -202,7 +237,7 @@ pub fn compare(base: Vec<Feature>, local: &[Feature], incoming: Vec<Incoming>) -
                 n.geometry == feature.geometry && n.attributes == feature.attributes
             })
         };
-        if same(&original) {
+        if !pending.remove(&key) && same(&original) {
             continue;
         }
         let descendants: Vec<_> = local.iter().filter(|f| f.sources.contains(&key)).collect();
@@ -226,13 +261,27 @@ pub fn compare(base: Vec<Feature>, local: &[Feature], incoming: Vec<Incoming>) -
             incoming: new,
         });
     }
-    report.extend(current.into_iter().map(|(key, feature)| Difference {
-        key,
-        state: RefreshState::IncomingAdded,
-        base: None,
-        local_ids: vec![],
-        incoming: Some(feature),
-    }));
+    pending.extend(current.keys().cloned());
+    for key in pending {
+        let incoming = current.remove(&key);
+        let local_ids: Vec<_> = local
+            .iter()
+            .filter(|f| f.sources.contains(&key))
+            .map(|f| f.id.clone())
+            .collect();
+        let state = if decisions.contains_key(&key) {
+            RefreshState::Conflict
+        } else {
+            RefreshState::IncomingAdded
+        };
+        report.push(Difference {
+            key,
+            state,
+            base: None,
+            local_ids,
+            incoming,
+        });
+    }
     report.sort_by(|a, b| a.key.cmp(&b.key));
     report
 }
@@ -240,6 +289,48 @@ pub fn compare(base: Vec<Feature>, local: &[Feature], incoming: Vec<Incoming>) -
 pub struct Delta {
     pub before: Vec<Feature>,
     pub after: Vec<Feature>,
+}
+
+impl Difference {
+    /// Only one-to-one edits can accept a source value without discarding a
+    /// descendant or a second source lineage. Other cases can be kept locally.
+    pub fn resolve(
+        &self,
+        choice: &Resolution,
+        features: &[Feature],
+        fresh: String,
+    ) -> Result<Delta, String> {
+        if *choice == Resolution::KeepLocal {
+            return Ok(Delta {
+                before: vec![],
+                after: vec![],
+            });
+        }
+        let before: Vec<_> = features
+            .iter()
+            .filter(|f| f.sources.contains(&self.key))
+            .cloned()
+            .collect();
+        if before.len() > 1
+            || before
+                .iter()
+                .any(|f| f.sources.len() != 1 || !f.parents.is_empty())
+        {
+            return Err("A split or merged feature cannot be replaced automatically. Review its descendants and keep the local result.".into());
+        }
+        let mut after = vec![];
+        if let Some(value) = &self.incoming {
+            value.geometry.validate()?;
+            after.push(Feature {
+                id: before.first().map(|f| f.id.clone()).unwrap_or(fresh),
+                geometry: value.geometry.clone(),
+                attributes: value.attributes.clone(),
+                parents: BTreeSet::new(),
+                sources: [self.key.clone()].into(),
+            });
+        }
+        Ok(Delta { before, after })
+    }
 }
 
 impl Edit {
@@ -259,6 +350,9 @@ impl Edit {
         let mut before = vec![];
         let mut after = vec![];
         match self {
+            Self::Adjust { .. } | Self::Resolve { .. } => {
+                return Err("This action requires current session context.".into());
+            }
             Self::Fork { .. } => return Err("Fork an imported source before editing.".into()),
             Self::Create {
                 geometry,
