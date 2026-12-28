@@ -389,22 +389,32 @@ final class CatalogSearchModel {
         searchSequence &+= 1
         let sequence = searchSequence
         let request = searchRequest
-        let revision = UInt64(clamping: document.state.revision)
-        let client = client
+        let submittedRevision = UInt64(clamping: document.state.revision)
+        let client = client, engine = document.engine
         isSearching = true
         track { [weak self] in
-            let reply: Result<CatalogSearchPage, Error>
-            do {
-                reply = .success(try await Task.detached {
+            // Multiple chip edits in one turn only need the final request.
+            guard self?.searchSequence == sequence else { return }
+            let (revision, reply) = await Task.detached {
+                // Native history refreshes the observable state asynchronously.
+                // Read the engine revision on the worker just before searching.
+                let revision = engine.revision()
+                let reply = Result<CatalogSearchPage, Error> {
                     var next = request
                     next.cursor = cursor
                     let text = try client.catalogSearch(requestJson: CatalogJSON.encodeText(next))
                     return try CatalogJSON.decode(CatalogSearchPage.self, from: text)
-                }.value)
-            } catch { reply = .failure(error) }
+                }
+                return (revision, reply)
+            }.value
             guard let self, sequence == self.searchSequence else { return }
             self.isSearching = false
-            guard request == self.searchRequest, revision == UInt64(clamping: self.document.state.revision) else { return }
+            let current = UInt64(clamping: self.document.state.revision)
+            // The mirror can still be catching up to an edit made before
+            // this search. A cursor always needs the original page's revision.
+            guard request == self.searchRequest,
+                  current == revision || (current == submittedRevision && current < revision),
+                  cursor == nil || self.loadedRevision == revision else { return }
             switch reply {
             case .success(var page):
                 if let cursor {
