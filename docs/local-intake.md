@@ -6,7 +6,7 @@ On an attribute table you can leave both coordinate fields blank, or choose two 
 
 Acknowledge each selected layer's warnings, then choose **Import**. All the new vector tables share a single private database and one Undo step. A multi-table result appears as a group. Invalid geometry, missing fields, source changes between inspection and preparation, a document edit during staging or a conversion failure discard the entire candidate. **Cancel** can stop publication while a native reader finishes its current call. Undo removes the layer or group. Redo restores it. The document records the original file name, sublayer, driver, input digest and field choices. A linked TIFF still needs its original path and sidecars.
 
-## Compatibility matrix 3
+## Compatibility matrix 4
 
 The actual driver must open the isolated snapshot. A filename extension alone is insufficient. The fixture paths below are relative to [the CC0 intake set](../testdata/intake/README.md), except for the linked terrain fixture. These are development checks for #72 and #405. A release package must repeat the checks using its own bundled build.
 
@@ -19,7 +19,7 @@ The actual driver must open the isolated snapshot. A filename extension alone is
 | Delimited text | CSV or TSV, explicit encoding, separator, header and range. Empty cells are null. Fields start as text. Select X and Y to create points. | [names.csv](../testdata/intake/names.csv), [sites.tsv](../testdata/intake/sites.tsv) |
 | XLSX | Plain worksheet cells, cached results and explicit type choices. No file links, recalculation or legacy XLS support. | [counts.xlsx](../testdata/intake/counts.xlsx) |
 | FileGDB, GDAL OpenFileGDB | A closed .gdb directory or .gdb.zip with a single top-level .gdb. Choose individual vector classes and attribute tables. Review domain codes, aliases and IDs. Curves are blocked. | [survey.gdb.zip](../testdata/intake/survey.gdb.zip) |
-| Parquet, DuckDB | One local file. Attributes, or one GeoParquet 1.0.0 or 1.1.0 WKB geometry. Review the declared CRS. Omit unsupported nested fields. Multiple geometry selection, filtering and refresh belong to #438. | [sites.parquet](../testdata/intake/sites.parquet) |
+| Parquet, DuckDB | One file, attribute tables or up to eight GeoParquet 1.0.0 or 1.1.0 planar WKB columns. Select geometry, fields, CRS policy, stable key and optional filter. Omit unsupported nested values. | [sites.parquet](../testdata/intake/sites.parquet), [two geometries](../testdata/intake/two-geometries.parquet), [ordinary](../testdata/intake/ordinary.parquet) |
 | GPX 1.0 or 1.1, bounded XML | Choose waypoints, routes, segmented tracks and optional point layers. The project archives the original file including unselected locations. [Review output mappings and limits](gpx.md). | [walk.gpx](../testdata/intake/walk.gpx) |
 | TIFF or COG, GDAL GTiff | Link a georeferenced local dataset with all original bands. A world file supplies a transform only. Missing CRS or transform is inspectable and blocks linking. Place ungeoreferenced artwork on a page. | [Elevation in feet](../testdata/catalog-fixtures/raster/dem-3857-ft.tif) |
 
@@ -145,3 +145,19 @@ Use at most 128 regular components, 512 MiB expanded and 128 MiB compressed. The
 1. Use [the original fixture](../testdata/intake/survey.gdb.zip). Import Survey / Sites, Survey / Paths and Notes. Verify two EPSG:3857 XYZM points, one two-part path and two unlocated rows. Expect object IDs 1 and 2, codes 001 and 002, one null status, alias Site code and domain Quality. Check the curve refusal on Arcs.
 2. Cancel once. Repeat the selection and compare with data.local.describe and data.local.import using the same options. Undo and redo the group, save, close and reopen. Unpack the fixture and repeat on its folder. Compare regular file hashes before and after. Remove a .gdbtablx from a disposable copy and verify the missing component diagnostic.
 3. For #72, the bundled GDAL 3.13.1 build enables OGR_ENABLE_DRIVER_OPENFILEGDB. The relocated native probe requires the registered driver. Test on a clean Mac with no developer libraries. Compare Sites and Paths with another GIS reader, including the M ordinates and number of line parts. Driver registration alone does not qualify a deployment or every geodatabase variant.
+
+## Parquet tables and GeoParquet
+
+Use **File → Import Data…** or **File → Inspect and Import Local Data…** for a single local Parquet file. The DuckDB 1.5.6 Parquet and spatial extensions read the footer and decode the selected WKB column. GDAL/PROJ must recognize the supplied CRS. The packaged check for #72 must repeat these cases offline with those extensions and the bundled CRS database. No Overture credentials are needed.
+
+- Without a geo entry, choose coordinates or import an attribute table. For GeoParquet 1.0.0 or 1.1.0 select the geometry column explicitly when more than one is declared. Each becomes a separate layer. We accept up to eight planar WKB columns. Review the primary column, declared type and extent, units and CRS. Supply a CRS for an absent or null definition. Unknown versions, missing encodings, spherical edges and dynamic coordinate epochs are refused.
+- The maximum file size and total uncompressed column chunks are each 512 MiB. The limit of 5,000,000 rows applies before filtering. The estimate excludes staging, indexes and project storage. The geo entry may be at most 1 MiB. Select one physical file. Directory datasets and globs are unsupported. No siblings or Hive partitions are combined.
+- Select scalar fields. Unsigned 64-bit keys default to text, preserving all digits. Signed integers, shorter unsigned integers, booleans, strings and floats have scalar policies. Omit unsupported values such as nested arrays or records. No flattening or extrapolation from the first row occurs. Null attributes and WKB Z and M values survive storage. Map display is horizontal.
+- Choose a unique, non-null text or integer stable key to compare revisions. An optional filter compares the DuckDB text representation of one supported field with a literal value, up to 4,096 bytes. Nulls do not match. The stored selection includes the column metadata, key and filter. The existing table inspector still handles Parquet key joins.
+
+### Check geometry and revisions
+
+1. Open [ordinary.parquet](../testdata/intake/ordinary.parquet). Confirm code 007 stays text. Open [two-geometries.parquet](../testdata/intake/two-geometries.parquet) and check that neither column is preselected. The anchor_pt column requires an explicit CRS. Use EPSG:4326 for this fixture.
+2. Choose survey with code as key, omit details, acknowledge warnings and filter code to 18446744073709551615. Expect one row with a null note and POINT ZM (1 2 3 400). Cancel before adding, then import the two unfiltered rows. Save and reopen.
+3. Select that layer and open [revised.parquet](../testdata/intake/revised.parquet). Choose **Review Revision of Selected Layer…**. Expect one retained key, one addition and one removal. **Add Revision** preserves the old layer, styling and references. Undo and redo. A missing column or changed declared CRS requires a separate import.
+4. For typed tools, inspect with data.local.describe. On the selected entry of selection.layers for data.local.import, set parquet to {"stable_key":"code","filter_field":"code","filter_equals":"18446744073709551615"} or supply the key alone. Use data.parquet.preview on a later file with layer_id and path and review its counts before passing the returned selection and new path to data.local.import.

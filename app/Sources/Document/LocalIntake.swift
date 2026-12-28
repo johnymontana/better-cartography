@@ -31,6 +31,7 @@ struct LocalInspection: Decodable {
 /// A retained control always edits its original draft and matching fields.
 @Observable final class LocalSelectionDraft: Identifiable {
     let layer: LocalInspection.Layer
+    var parquet = ParquetDraft()
     var include: Bool
     var policies: [String]
     var crs = ""
@@ -49,6 +50,7 @@ struct LocalInspection: Decodable {
     }
 
     struct Choice: Encodable {
+        let parquet: ParquetDraft.Read?
         let sheet: TableOptions?
         let index: Int
         let fields: [Field]
@@ -62,7 +64,7 @@ struct LocalInspection: Decodable {
             type.isEmpty ? nil : Field(name: field.name, policy: type)
         }
         let definition = crs.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Choice(sheet: sheet, index: layer.index, fields: fields,
+        return Choice(parquet: parquet.read, sheet: sheet, index: layer.index, fields: fields,
                       missingCrs: definition.isEmpty ? nil : definition,
                       x: x.isEmpty ? nil : x, y: y.isEmpty ? nil : y, acceptWarnings: accepted)
     }
@@ -76,6 +78,8 @@ final class LocalIntakeModel {
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
     var message: String?
+    var revisionPreview: ParquetReview?
+    var isParquet: Bool { ["parquet", "geoparquet"].contains(path.pathExtension.lowercased()) }
     private(set) var report: LocalInspection?
     private(set) var imports: [KMLImport] = []
     var refreshGroup = ""
@@ -102,6 +106,7 @@ final class LocalIntakeModel {
         message = nil
         joinResult = nil
         report = nil
+        revisionPreview = nil
         drafts = []
         imports = []
         refreshGroup = ""
@@ -129,6 +134,9 @@ final class LocalIntakeModel {
                 inspectedForm = table
             }
             drafts = read.layers.map(LocalSelectionDraft.init(layer:))
+            if isParquet, drafts.count > 1 {
+                for index in drafts.indices { drafts[index].include = false }
+            }
             report = read
         }, failure: { [self] error in message = tableErrorMessage(error) })
     }
@@ -147,7 +155,8 @@ final class LocalIntakeModel {
         guard let report, !request.isLoading, table == inspectedForm else { return nil }
         do {
             message = nil
-            let job = try document.engine.localImport(path: path.path, selectionJson: selection(report))
+            let input = try revisionPreview?.selection ?? selection(report)
+            let job = try document.engine.localImport(path: path.path, selectionJson: input)
             return request.start(cancelPreparation: { job.cancel() }, prepare: {
                 try job.prepare()
             }, apply: { [self] _ in
@@ -189,6 +198,9 @@ private struct IntakeLayerView: View {
                 if let mapping { KMLDetails(mapping: mapping) }
                 ForEach(layer.bands.indices, id: \.self) { i in Text(layer.bands[i]) }
                 if layer.geometry == nil { coordinates }
+                if layer.driver == "DuckDB Parquet" {
+                    ParquetControls(layer: layer, draft: $draft.parquet)
+                }
                 if layer.crs == nil, layer.geometry != nil || !draft.x.isEmpty {
                     TextField("Source CRS", text: $draft.crs, prompt: Text("Enter an authority code or WKT"))
                 }
@@ -259,12 +271,24 @@ private struct LocalIntakeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import Local Data").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(model.path.lastPathComponent).font(.headline)
+            if model.isParquet, model.destination != nil, model.report != nil {
+                HStack {
+                    if model.revisionPreview == nil {
+                        Button("Review Revision of Selected Layer…") { model.reviewParquet() }
+                    } else {
+                        Button("Back to Import") { model.revisionPreview = nil }
+                    }
+                }.disabled(model.request.isLoading)
+            }
             if model.isTable {
                 TableReadControls(model: model).disabled(model.request.isLoading || model.joinResult != nil)
             }
             if let report = model.report {
                 Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
                 ScrollView {
+                    if let revised = model.revisionPreview {
+                        ParquetSummary(review: revised)
+                    } else {
                     LazyVStack(alignment: .leading) {
                         if report.kml != nil { KMLRefreshPicker(model: model, report: report) }
                         if let preview = report.sheet {
@@ -277,6 +301,7 @@ private struct LocalIntakeView: View {
                         }
                     }.disabled(model.request.isLoading || model.table != model.inspectedForm || model.joinResult != nil)
                         .padding(.horizontal, 4)
+                    }
                 }
             } else {
                 Spacer()
@@ -299,7 +324,9 @@ private struct LocalIntakeView: View {
                     model.request.cancel()
                     model.host?.dismiss(nil)
                 }.keyboardShortcut(.cancelAction)
-                if let result = model.joinResult {
+                if model.revisionPreview != nil {
+                    Button("Add Revision") { model.add() }.disabled(model.request.isLoading)
+                } else if let result = model.joinResult {
                     Button("Apply Join") { model.applyJoin() }
                         .disabled(!result.review.diagnostics.allowed || model.request.isLoading)
                 } else {

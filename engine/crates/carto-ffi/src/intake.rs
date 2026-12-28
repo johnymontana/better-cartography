@@ -53,6 +53,15 @@ pub struct SheetJoinJob {
 
 #[uniffi::export]
 impl Engine {
+    pub fn parquet_revision(
+        &self,
+        layer_id: String,
+        job: Arc<LocalIntakeJob>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| s.parquet_revision(&layer_id, &job.path, &job.stop))?;
+        serde_json::to_string(&report).map_err(failed)
+    }
+
     pub fn kml_imports(&self) -> Result<String, EngineError> {
         let batches = self.with(|s| Ok(s.kml_imports()))?;
         serde_json::to_string(&batches).map_err(failed)

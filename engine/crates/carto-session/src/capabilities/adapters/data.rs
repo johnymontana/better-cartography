@@ -133,6 +133,19 @@ fn objection(found: Option<String>) -> Value {
     found.map_or(Value::Null, Value::from)
 }
 
+fn parquet_preview(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let path = args.local_path("path")?;
+    let report = s.parquet_revision(&id, Path::new(&path), &Default::default())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "{} keys retained, {} added and {} removed",
+            report.retained, report.added, report.removed
+        ),
+    ))
+}
+
 fn kml_imports(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     let batches = s.kml_imports();
     Ok(Reply::value(
@@ -522,6 +535,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.file.import", file_import),
     ("data.kml.list", kml_imports),
     ("data.local.describe", inspect_local),
+    ("data.parquet.preview", parquet_preview),
     ("data.local.import", import_local),
     ("data.sheet.preview", sheet_review),
     ("data.sheet.apply", sheet_apply),
@@ -750,6 +764,33 @@ pub(super) mod tests {
             "data.vector.import",
             json!({"path": file, "name": "Again"}),
         );
+    }
+
+    #[test]
+    fn parquet_preview_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/ordinary.parquet");
+        let mut s = Session::new("Parquet");
+        let initial = s.inspect_local(&path).unwrap();
+        assert!(initial.layers[0].geometry.is_none());
+        let selection =
+            serde_json::from_value(json!({"version":1,"digest":initial.digest,"layers":[{
+              "index":0,"fields":[{"name":"code","policy":"text"}],"accept_warnings":true,
+              "parquet":{"stable_key":"code"}
+            }]}))
+            .unwrap();
+        let staged = s
+            .capture_local(&path, selection)
+            .unwrap()
+            .prepare(Default::default())
+            .unwrap();
+        let id = s.publish_local(staged).unwrap().id;
+        assert_eq!(s.take_change_events().len(), 1, "one fixture import");
+        let report = s.parquet_revision(&id, &path, &Default::default()).unwrap();
+        assert_eq!(report.retained, 1);
+        let args = json!({"layer_id":id,"path":path});
+        assert_inspect_matches(&mut s, "data.parquet.preview", args.clone(), json!(report));
+        assert_reads_every_argument(&mut s, "data.parquet.preview", args);
     }
 
     #[test]

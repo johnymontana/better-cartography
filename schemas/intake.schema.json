@@ -9,6 +9,9 @@
         "$ref": "#/$defs/KmlBatch"
       }
     },
+    "parquet": {
+      "$ref": "#/$defs/ParquetReview"
+    },
     "join": {
       "$ref": "#/$defs/SheetReview"
     },
@@ -21,6 +24,7 @@
   },
   "required": [
     "imports",
+    "parquet",
     "join",
     "report",
     "selection"
@@ -216,6 +220,16 @@
     "LocalChoice": {
       "type": "object",
       "properties": {
+        "parquet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParquetRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sheet": {
           "anyOf": [
             {
@@ -265,6 +279,30 @@
         "index",
         "fields",
         "accept_warnings"
+      ]
+    },
+    "ParquetRead": {
+      "type": "object",
+      "properties": {
+        "stable_key": {
+          "type": "string"
+        },
+        "filter_field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter_equals": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stable_key"
       ]
     },
     "TableRead": {
@@ -346,6 +384,91 @@
         "integer",
         "real",
         "boolean"
+      ]
+    },
+    "ParquetReview": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "$ref": "#/$defs/LocalSelection"
+        },
+        "column": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "retained": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "added": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "removed": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selection",
+        "key",
+        "rows",
+        "retained",
+        "added",
+        "removed",
+        "warnings"
+      ]
+    },
+    "LocalSelection": {
+      "type": "object",
+      "properties": {
+        "refresh": {
+          "description": "Reinspect a KML/KMZ snapshot as a new version of this group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KmlRefresh"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalChoice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "layers"
       ]
     },
     "SheetReview": {
@@ -446,42 +569,6 @@
         "other_key",
         "prefix",
         "selection"
-      ]
-    },
-    "LocalSelection": {
-      "type": "object",
-      "properties": {
-        "refresh": {
-          "description": "Reinspect a KML/KMZ snapshot as a new version of this group.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/KmlRefresh"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "version": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "digest": {
-          "type": "string"
-        },
-        "layers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LocalChoice"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "version",
-        "digest",
-        "layers"
       ]
     },
     "SheetDiagnostics": {

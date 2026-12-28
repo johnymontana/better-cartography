@@ -169,7 +169,9 @@ impl VectorImportSnapshot {
         // command owns only the added layer; an unreferenced new table is safe
         // after Undo, whereas overwriting an old table was not reversible.
         let mut imported = match input {
-            Some((plan, choice)) => plan.file.materialize(database, &table, choice, plan.stop)?,
+            Some((plan, choice)) => plan
+                .file
+                .materialize_interruptible(database, &table, choice, plan.stop)?,
             None => database.import_vector(&self.source, &table)?,
         };
         let crs = imported

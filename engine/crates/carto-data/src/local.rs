@@ -4,7 +4,7 @@ mod kml;
 pub use kml::{KmlBatch, KmlInfo, KmlRefresh, KmlSaved};
 mod filegdb;
 pub mod gpx;
-mod parquet;
+pub mod parquet;
 pub mod sheet;
 mod snapshot;
 mod vector;
@@ -104,6 +104,8 @@ pub struct LocalSelection {
 #[serde(deny_unknown_fields)]
 pub struct LocalChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parquet: Option<parquet::ParquetRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<sheet::TableRead>,
     pub index: u32,
     pub fields: Vec<FieldChoice>,
@@ -125,6 +127,7 @@ pub struct FieldChoice {
 #[allow(dead_code)]
 struct IntakeSchemas {
     imports: Vec<KmlBatch>,
+    parquet: parquet::ParquetReview,
     join: crate::join::sheet::SheetReview,
     report: LocalReport,
     selection: LocalSelection,
@@ -146,7 +149,7 @@ enum Source {
     Table(sheet::Cells),
     Vector(PathBuf, usize),
     Raster(Box<RasterInfo>),
-    Parquet(PathBuf, Option<String>),
+    Parquet(Box<parquet::ParquetColumn>),
 }
 
 pub struct LocalFile {
@@ -258,6 +261,11 @@ impl LocalFile {
                 return Err(invalid("Repeated layer index"));
             }
             let layer = self.layer(choice)?;
+            if choice.parquet.is_some()
+                && !matches!(self.sources[choice.index as usize], Source::Parquet(_))
+            {
+                return Err(invalid("Parquet choices require a Parquet source"));
+            }
             if let Some(opts) = &choice.sheet
                 && self
                     .report
@@ -320,6 +328,19 @@ impl LocalFile {
         }
     }
 
+    pub fn materialize_interruptible(
+        &self,
+        db: &Database,
+        table: &str,
+        choice: &LocalChoice,
+        stop: &std::sync::Arc<AtomicBool>,
+    ) -> Result<ImportSummary> {
+        let _cancel =
+            crate::interrupt_guard::InterruptGuard::new(db.conn(), stop.clone(), "local-file")
+                .map_err(|e| invalid(e.to_string()))?;
+        self.materialize(db, table, choice, stop)
+    }
+
     /// Populate one *fresh* table on a private candidate database. The caller
     /// discards the entire database on failure, including failed conversions.
     pub fn materialize(
@@ -344,7 +365,11 @@ impl LocalFile {
             Source::Vector(path, index) => {
                 vector::load(db, table, path, *index, layer, choice, stop)?
             }
-            Source::Parquet(path, geom) => parquet::load(db, table, path, geom.as_deref(), choice)?,
+            Source::Parquet(column) => {
+                let rows = column.load(db, table, layer, choice, stop)?;
+                check(stop)?;
+                return db.finish_local(table, rows, choice.crs(layer)?);
+            }
             Source::Raster(_) => return Err(invalid("Use raster intake for GeoTIFF")),
         }
         check(stop)?;

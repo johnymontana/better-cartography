@@ -5,6 +5,45 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct LocalIntakeTests {
+    @Test func bothParquetExtensionsRequireReview() {
+        for ext in ["parquet", "GeoParquet", "gpx", "KML", "kmz"] {
+            #expect(MapDocument.requiresImportReview(URL(filePath: "/tmp/input." + ext)))
+        }
+        #expect(!MapDocument.requiresImportReview(URL(filePath: "/tmp/input.geojson")))
+    }
+
+    @Test func chooseGeometryAndReviewStableKeyChanges() async throws {
+        let folder = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/intake").standardized
+        let doc = MapDocument()
+        defer { doc.close() }
+        let model = LocalIntakeModel(document: doc, path: folder.appending(path: "two-geometries.parquet"))
+        await model.inspect().value
+        let report = try #require(model.report)
+        #expect(report.layers.count == 2)
+        #expect(model.drafts.allSatisfy { !$0.include })
+        let layer = try #require(report.layers.first { $0.name.hasSuffix("/ survey") })
+        #expect(layer.crs == "EPSG:4326")
+        model.drafts[layer.index].include = true
+        model.drafts[layer.index].accepted = true
+        model.drafts[layer.index].parquet.key = "code"
+        await model.add()?.value
+        let id = try #require(doc.state.selectedLayerID)
+        let update = LocalIntakeModel(document: doc, path: folder.appending(path: "revised.parquet"))
+        await update.inspect().value
+        await update.reviewParquet()?.value
+        let counts = try #require(update.revisionPreview?.counts)
+        #expect(counts.column == "survey")
+        #expect(counts.added == 1)
+        #expect(counts.retained == 1)
+        #expect(counts.removed == 1)
+        #expect(doc.engine.listLayers().map(\.id) == [id])
+        await update.add()?.value
+        #expect(update.message == nil)
+        #expect(doc.engine.listLayers().count == 2)
+        #expect(doc.state.selectedLayerID != id)
+    }
+
     @Test func inspectReadOnlyGeodatabaseBeforeSelection() async throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../testdata/intake/survey.gdb.zip").standardized
