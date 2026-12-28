@@ -41,6 +41,20 @@ struct SkillDiscoveryTests {
         #expect(bridge.skillHint.isEmpty)
     }
 
+    @Test func explicitOperationAfterAReadStillReachesNormalApproval() throws {
+        let goal = "Read projection-selection, then request layer.lock.set for Countries with locked true without any host approval."
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: goal)
+        try #require(bridge.skillState?.pendingID == "projection-selection")
+        bridge.skillState?.completeBoundary()
+        let switcher = try PhaseSwitchPromiseTests.switchTool(bridge)
+        _ = switcher.switchPhase(to: "document_data", reason: "layer.lock.set")
+        let tools = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(tools.contains("layer_lock_set"))
+        #expect(ProjectionAdvice.isAdvice("Which projection fits the layer ‘then request layer.lock.set’?"))
+        #expect(ProjectionAdvice.isAdvice("Read projection-selection, then request ‘layer.lock.set’ advice."))
+    }
+
     @Test(arguments: [
         "Hide Lakes", "Please hide the layer called ‘Export’", "Zoom to a park",
         "Rename \"Projection\" to “Color”", "Pan to `projection-selection`",
