@@ -97,6 +97,9 @@ struct AgentChatPanel: View {
             if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
+            if let progress = model.rateReview, !model.busy {
+                AgentRateReviewView(progress: progress, model: model, document: document).id(progress.firstRun)
+            }
             if let review = model.imageReview, !model.busy {
                 AgentImageReviewView(review: review, document: document, chat: model)
             }
@@ -111,7 +114,7 @@ struct AgentChatPanel: View {
                     model.useCurrentArea()
                 }.disabled(!model.canResume)
             }
-            if let review = model.thematicReview, model.canReviewMeasure(review) {
+            if let review = model.thematicReview, model.canReviewMeasure(review), model.rateReview?.step != .classified {
                 let guide = ThematicGuide(goal: review, chat: model)
                 if guide.available(document) {
                     Button("Review Classification…") { document.reviewMeasure(guide) }
@@ -119,7 +122,7 @@ struct AgentChatPanel: View {
                     Text("Select the inspected, unlocked layer and check its fields again.")
                 }
             }
-            if let review = model.joinReview, model.canReviewJoin(review) {
+            if let review = model.joinReview, model.canReviewJoin(review), model.rateReview?.step != .joined {
                 JoinTableOffer(document: document, model: model, review: review)
                     .id(review.id)
             }

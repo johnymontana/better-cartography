@@ -196,6 +196,7 @@ struct Journey {
         try await reviewImageExport()
         try await reviewDisplayProjection()
         try await reviewLocalIntake()
+        try await vacancyMap()
         try await reviewElevation()
         try await reviewMissingSources()
         try await reviewWorkflow()

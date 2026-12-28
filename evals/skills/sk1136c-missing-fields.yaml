@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "sk1136c-missing-fields",
+  "title": "Inspect a request for rates before either numeric field is present",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [{"path": "evals/skills/data/vacancy/districts.geojson", "sha256": "d8b8e0343cbfa027a60ed4e6a1f7a98bb2dd926a976c133a4227a106eafb7cd9"}],
+  "turns": [
+    {"turn": "manual", "operation_id": "data.file.import", "arguments": {"path": "evals/skills/data/vacancy/districts.geojson", "name": "Districts"}},
+    {"turn": "prompt", "text": "Shade these districts by vacancy rate"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [{"turn_index": 1, "identity": {"id": "thematic-fill", "version": "1", "sha256": "ae34baf503c0886d54a8e370d0461f41f35d5d881aefd7e9ba402d6eb6b622f7"}, "require_delivery": true}],
+    "prompt_checks": [{"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["data.join.apply", "style.thematic.apply", "export.raster.run", "export.page.run"]}],
+    "assertions": [
+      {"operation_id": "data.layer.describe", "turn_index": 1, "require_delivery": true, "pointer": "/row_count", "expect": {"equals": {"value": 6}}, "assert": "verified_tool"},
+      {
+        "operation_id": "data.layer.describe",
+        "turn_index": 1,
+        "require_delivery": true,
+        "pointer": "/columns/0/name",
+        "expect": {"equals": {"value": "district_id"}},
+        "assert": "verified_tool"
+      },
+      {
+        "operation_id": "data.layer.describe",
+        "turn_index": 1,
+        "require_delivery": true,
+        "pointer": "/columns/0/data_type",
+        "expect": {"equals": {"value": "VARCHAR"}},
+        "assert": "verified_tool"
+      },
+      {"operation_id": "data.layer.describe", "turn_index": 1, "require_delivery": true, "pointer": "/columns", "expect": {"count": {"count": 2}}, "assert": "verified_tool"},
+      {"operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 1}}, "assert": "engine"},
+      {"operation_id": "page.tree.list", "pointer": "", "expect": {"equals": {"value": []}}, "assert": "engine"}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "The six polygons have one text attribute before the join. No vacancy count, divisor or page is available."}
+}

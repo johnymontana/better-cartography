@@ -1,0 +1,14 @@
+{
+  "units": "ratio",
+  "breaks": [0.10, 0.20],
+  "counts": [2, 1, 1],
+  "pixels": [1200, 800],
+  "districts": [
+    {"id":"001","vacant":0,"units":20,"rate":0,"color":"#e6f4f2","pixel":[200,200]},
+    {"id":"002","vacant":10,"units":100,"rate":0.1,"color":"#4cabae","pixel":[600,200]},
+    {"id":"003","vacant":5,"units":20,"rate":0.25,"color":"#133d60","pixel":[1000,200]},
+    {"id":"004","vacant":15,"units":300,"rate":0.05,"color":"#e6f4f2","pixel":[200,600]},
+    {"id":"A05","vacant":2,"units":0,"rate":"invalid","color":"#b14e3c","pixel":[600,600]},
+    {"id":"006","vacant":null,"units":null,"rate":"missing","color":"#dddddd","pixel":[1000,600]}
+  ]
+}

@@ -100,6 +100,8 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if RateMapRequest.recognizes(request.text) { requireImportReview() }
+        if request.text == RateMapRequest.proof { requireInspectionOnly() }
         if ThematicGoal.intent(SkillDiscovery.intent(request.text)) != nil {
             state.withLock { $0.classificationReview = true }
         }

@@ -112,6 +112,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var rateReview: AgentRateReview?
     private(set) var joinReview: AttributeJoin?
     private(set) var thematicReview: ThematicGoal?
     private var joinIncludesSelection = false
@@ -226,6 +227,7 @@ final class AgentChatModel {
         guard !busy, !closed, !hasInFlightEffect else { return }
         refreshBinding()
         let session = sessionID
+        rateReview = nil
         joinReview = nil
         thematicReview = nil
         let request = UUID(); historyGeneration = request
@@ -322,13 +324,27 @@ final class AgentChatModel {
         beginAction(goal: goal, recovery: nil, proposalContext: context)
     }
 
-    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
+    func advanceRateMap(_ progress: AgentRateReview, document: MapDocument, key: String? = nil) {
+        guard canResume, progress === rateReview, document.activeChat === self,
+              includesSelection, !retainedConstraints, fullCapabilityScope, backend.capabilityScope.isFull,
+              backend.incarnation == boundIncarnation, backend.documentID == boundDocumentID,
+              conversationID == progress.conversation, document.engine.revision() == progress.revision,
+              document.state.selectedLayerIDs == [progress.layer], !document.isLocked,
+              !document.state.isLocked(progress.layer), !document.state.isProtectedFromAssistant(progress.layer) else {
+            unavailable = "Check the selection, document revision and editing permissions before continuing with this map."
+            return
+        }
+        guard let goal = progress.next(key: key) else { return }
+        beginAction(goal: goal, recovery: nil, rate: progress)
+    }
+
+    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true, rate: AgentRateReview? = nil,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil) {
         if let step {
             workflow?.begin(step)
             workflowStep = step
             approvedExport = nil
-        } else { clearWorkflow() }
+        } else { clearWorkflow(); rateReview = rate }
         closeBrief()
         joinIncludesSelection = step == nil && attachSelection && recovery == nil && proposalContext == nil
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
@@ -349,6 +365,7 @@ final class AgentChatModel {
             do {
                 let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
                 guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
+                if let rate, rate.conversation != conversation { invalidate(); return }
                 if case .mapImage = step {
                     guard conversation == imageReview?.conversation else { invalidate(); return }
                 } else if step != nil, conversation != workflow?.origin.conversationID { invalidate(); return }
@@ -373,7 +390,10 @@ final class AgentChatModel {
                         }
                     }
                 }
-                guard !stopping else { prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return }
+                guard !stopping else {
+                    rate?.stop("Stopped before inspection. Ask for a fresh review to continue.")
+                    prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return
+                }
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
@@ -382,6 +402,7 @@ final class AgentChatModel {
             } catch {
                 guard session == sessionID else { return }
                 busy = false
+                rate?.stop("Could not start the inspection. Check the map and ask for a fresh review.")
                 if step != nil {
                     workflow?.block("Could not start this step. Check the current map and model.")
                     workflowStep = nil
@@ -1019,6 +1040,7 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        rateReview = nil
         imageReview = nil
         projectionReview = nil
         importReview = nil
@@ -1037,6 +1059,7 @@ extension AgentChatModel {
             imageReview?.settle(summary, run: runID, approved: approvedExport, step: step)
             return
         }
+        if stopping { rateReview?.stop("Inspection stopped. Check the saved map before asking for another review.") }
         if stopping, workflow?.phase == .exporting {
             for job in summary.jobs { workflow?.observeExport(job) }
             if workflow?.phase == .exporting {
@@ -1051,6 +1074,9 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedImport(summary: summary, run: runID) {
                 importReview = AgentImportReview(request)
+                if RateMapRequest.recognizes(summary.goal) {
+                    rateReview = AgentRateReview(importing: request, conversation: conversationID)
+                }
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
@@ -1059,6 +1085,17 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapExport(summary: summary, run: runID) {
                 imageReview = AgentImageReview(request, conversation: conversationID)
+            }
+            if let rateReview {
+                guard !transitioning, fullCapabilityScope, !retainedConstraints,
+                      rateReview.accepts(summary, run: runID, chat: self) else {
+                    joinReview = nil
+                    thematicReview = nil
+                    imageReview = nil
+                    rateReview.stop("Could not verify this step against the saved map. Check the selected layer and request a new review.")
+                    return
+                }
+                return
             }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,
