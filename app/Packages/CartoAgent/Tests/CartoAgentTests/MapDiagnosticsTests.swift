@@ -9,6 +9,14 @@ struct MapDiagnosticsTests {
     private let skill = "map-diagnostics"
     private let goal = "Where did the rivers go?"
 
+    @Test func diagnosticsKeepTheirOwnReviewAcrossPhaseChanges() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        _ = bridge.nextTurnTools(phase: .control, request: .init(text: goal))
+        #expect(bridge.turn.mapCheck == .diagnostics && !bridge.turn.requiresProposal)
+        _ = bridge.generationTools(phase: .output, request: .init(text: "Make it look better"))
+        #expect(bridge.turn.mapCheck == .diagnostics && !bridge.turn.requiresProposal)
+    }
+
     @Test func whyAndApprovalHaveDistinctEffects() async throws {
         let f = try MapCheckFixture()
         let id = try f.layer("Rivers")
