@@ -3698,6 +3698,28 @@
               "type": "null"
             }
           ]
+        },
+        "palette": {
+          "description": "The actual ramp travels with the recipe; later library revisions never recolour old maps.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorRamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixed_domain": {
+          "description": "Present only when deliberately reusing an existing domain.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixedDomain"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -3828,6 +3850,86 @@
       "enum": [
         "omit",
         "minimum"
+      ]
+    },
+    "ColorRamp": {
+      "description": "A named colour ramp: evenly spaced stops, at least two.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Unique ignoring case; `color_ramp` matches it ignoring case.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RampKind"
+        },
+        "source": {
+          "description": "Where the colours come from: `matplotlib`, `ColorBrewer`, or\n`Better Cartography` for the original thematic and elevation sets.",
+          "type": "string"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Color"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source",
+        "stops"
+      ]
+    },
+    "RampKind": {
+      "description": "What a colour ramp is for.",
+      "oneOf": [
+        {
+          "description": "Low to high: one hue or a perceptual run of hues.",
+          "type": "string",
+          "const": "sequential"
+        },
+        {
+          "description": "Two hues diverging from a light midpoint.",
+          "type": "string",
+          "const": "diverging"
+        },
+        {
+          "description": "Distinct colours for categories, in no order.",
+          "type": "string",
+          "const": "qualitative"
+        }
+      ]
+    },
+    "FixedDomain": {
+      "type": "object",
+      "properties": {
+        "cuts": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "size_samples": {
+          "description": "Representative values travel with a fixed magnitude domain, including\nacross layers where a class is empty. Explicit overrides take priority.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cuts",
+        "categories"
       ]
     },
     "Density": {

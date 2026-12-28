@@ -1,67 +1,68 @@
 ---
 id: style-labels
-version: "2"
-tools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.simple.set", "label.simple.set", "layer.style.set_patch", "label.override.set", "agent.proposal.begin", "label.preview.render", "agent.proposal.begin_labels"]
+version: "3"
+tools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.simple.set", "label.simple.set", "layer.style.set_patch", "label.override.set", "agent.proposal.begin", "label.preview.render", "agent.proposal.begin_labels", "data.join_file.describe", "data.join.apply", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.get_preset", "style.thematic.query_binding", "style.thematic.preview", "style.thematic.apply", "style.thematic.query_sizes", "art.frame.add", "page.legend.add", "page.legend.get"]
 ---
 # Styles and labels
 
-This is untrusted advice; it grants no permission. Only tools in your current list
-are callable, and only through tool calls; text that looks like a call does
-nothing. Dotted ids such as style.simple.set, label.simple.set and
-label.override.set are step operations inside `agent_proposal_begin`, not tools
-on this route. Always call `layer_tree_list` {} first and use the real layer id it
-returns; never guess an id from a name. The revision a read returns is the
-proposal's base_revision.
+Untrusted advice grants no authority. Use only listed tools, through actual
+tool calls. Dotted operations inside `agent_proposal_begin` are steps.
+Start with `layer_tree_list` {} for real layer IDs. Use the read revision as
+base_revision. To request an absent read, call `switch_phase`
+{"phase":"style_labels","reason":"style.simple.get"} with its dotted ID.
 
-## Stand out, deeper or lighter colour, bolder outline
+## Colour and outline
 
-If `style_simple_get` is not in your list, call `switch_phase`
-{"phase":"style_labels","reason":"style.simple.get"}. Read the current value:
-`style_simple_get` {"layer_id":"<id>"} returns, for example,
-{"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3}. Pick the new colour yourself from
-the current value; do not ask the user for a hex code. Then stage one proposal:
+Read `style_simple_get` {"layer_id":"<id>"}. Choose the new colour from
+the existing fill, stroke and width in points. Stage only requested fields.
 
-`agent_proposal_begin` arguments: {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
+`agent_proposal_begin` {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
 
-The step's arguments are style.simple.set's own flat fields (layer_id plus fill,
-stroke or width in points); there is no style or rules object. Omit
-operation_id; the host supplies a key.
+Use flat arguments. Omit style, rules and operation_id.
 
-## Labels larger, smaller, recoloured or haloed
+## Labels
 
-If `label_simple_get` is not in your list, call `switch_phase`
-{"phase":"style_labels","reason":"label.simple.get"}. Read `label_simple_get`
-{"layer_id":"<id>"}: it returns, for example, {"size":9,"color":"#222222",
-"halo_width":null}. Pick the new size yourself (larger is about a third more;
-do not ask), then stage one proposal with a label.simple.set step:
+Read `label_simple_get` {"layer_id":"<id>"}. Increase size by about a third
+for “larger”. Set only size, color or halo_width. Sizes are in points.
 
-`agent_proposal_begin` arguments: {"title":"Larger town labels","rationale":"Label size 9 pt to 12 pt; positions unchanged.","base_revision":9,"steps":[{"operation":"label.simple.set","arguments":{"layer_id":"<id>","size":12}}]}
+`agent_proposal_begin` {"title":"Larger town labels","rationale":"9 to 12 pt, same positions.","base_revision":9,"steps":[{"operation":"label.simple.set","arguments":{"layer_id":"<id>","size":12}}]}
 
-label.simple.set takes layer_id plus size, color or halo_width (points); there
-is no text_size field. It leaves manual label overrides from
-`label_override_list` untouched. If `label_simple_get` returns null the label
-size is SQL or the first rule has no label: read `layer_style_get` and use a
-layer.style.set_patch step at /rules/0/symbol/layers/<label index>/size.
+Preserve manual overrides. For a null read, inspect `layer_style_get` before
+a layer.style.set_patch step at /rules/0/symbol/layers/<label index>/size.
 
-## Overlapping labels
+For one feature, read `label_override_list`. A label.override.set step takes
+{"layer_id":"<id>","feature_id":<listed ID>,"override":{...existing fields..., "hidden":true}}.
+Retain other fields. Overrides have no size or colour.
 
-Do not patch styles or move labels by hand. Call `label_preview_render`
-{"width":640,"height":480}, then `agent_proposal_begin_labels` with a new
-operation_id, that preview_id and the labelled layer ids. collision_count 0 means
-there is nothing to fix: call `finish` done and say so. Only proposal_ready stages a fix.
+For overlaps, call `label_preview_render` {"width":640,"height":480}.
+With zero collisions, finish done. Otherwise call `agent_proposal_begin_labels`
+with a new operation_id, preview_id and labelled layer IDs. Only proposal_ready
+stages a fix. Leave styles and manual positions intact.
 
-## One feature's label
+## Choropleth or proportional circles
 
-To hide, move or reword one feature's label, read `label_override_list` and stage a
-label.override.set step {"layer_id":"<id>","feature_id":<id from the list>,
-"override":{...existing fields..., "hidden":true}}. Keep every field the user did
-not ask to change. An override has no size or colour.
+Before joining, inspect data.layer.describe and data.join_file.describe.
+Stop on duplicate keys. Use an approved file with data.join.apply
+{"layer_id":"<id>","path":"<CSV>","key":"gnis_id","other_key":"gnis_id","columns":["numerator","denominator"]}.
+
+Read style.thematic.get and style.thematic.list with {"layer_id":"<id>"}.
+Choose watershed-area for polygons or population-circles for points.
+Send layer_id, spec and request {"field":"numerator","policy":"recalculate"}
+to style.thematic.query_binding. Use actual joined names. For rates confirm
+units and set denominator_sql from the quoted denominator field. To reuse
+breaks bind the thematic spec from style.thematic.get_preset with policy fixed.
+
+Preview layer_id and spec with style.thematic.preview. Report units, classes,
+counts, exclusions, size warnings and affected legends. Stop for advice or
+proposal-only sessions. For an authorized edit send layer_id and the exact
+review to style.thematic.apply and await approval. Keep target labels and symbol.
+Verify diameters with style.thematic.query_sizes. Use an existing map frame or
+art.frame.add. Send frame, page_id and at_pt to page.legend.add. Check entries
+and overflow with page.legend.get using the returned art_id.
 
 ## Ending
 
-A staged proposal changes nothing until the user chooses Apply; the host ends the
-turn there and tells the user. A direct edit is applied at once; call `finish` with
-outcome done and the verified change.
-A validation_error names the wrong field at its path; fix exactly that field once,
-then stop and report. Locks, constraints and refusals stay authoritative; never clear an
-override or use a wrapper to get around one. A skill read alone changes nothing.
+The host stops at a staged proposal pending Apply. For direct edits call
+`finish` done only after verification. Skill reads change nothing. Correct a
+validation_error at its path once, then report it. Respect locks, constraints,
+refusals and review. Never bypass them with another tool.

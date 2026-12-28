@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod breaks;
 pub mod magnitude;
+pub mod reuse;
 pub use breaks::estimate;
 
 pub const MAX_ROWS: usize = 100_000;
@@ -57,10 +58,37 @@ pub struct ThematicSpec {
     /// Magnitude circle sizes, in addition to class colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<magnitude::SizeSpec>,
+    /// The actual ramp travels with the recipe; later library revisions never recolour old maps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<crate::library::ColorRamp>,
+    /// Present only when deliberately reusing an existing domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_domain: Option<reuse::FixedDomain>,
 }
 
 impl ThematicSpec {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(domain) = &self.fixed_domain {
+            domain.validate(self)?;
+        }
+        if let Some(palette) = &self.palette {
+            if !(2..=64).contains(&palette.stops.len())
+                || palette.name.is_empty()
+                || palette.name.len() > 128
+                || palette.source.len() > 256
+            {
+                return Err("Choose a named palette with 2–64 stops.".into());
+            }
+            if palette.kind == crate::library::RampKind::Qualitative
+                && (self.method != Method::Categorical
+                    || usize::from(self.classes) > palette.stops.len())
+            {
+                return Err(
+                    "Use categorical colors with no more classes than distinct palette stops."
+                        .into(),
+                );
+            }
+        }
         if let Some(size) = &self.size {
             size.validate(self)?;
         }
@@ -104,12 +132,25 @@ impl ThematicSpec {
     }
 
     fn color(&self, i: usize, count: usize) -> Color {
-        let (low, high) = if self.reverse {
-            (self.high, self.low)
-        } else {
-            (self.low, self.high)
-        };
         let t = i as f64 / count.saturating_sub(1).max(1) as f64;
+        let (low, high, t) = if let Some(palette) = &self.palette {
+            let i = if self.reverse { count - 1 - i } else { i };
+            let t = i as f64 / count.saturating_sub(1).max(1) as f64;
+            if palette.kind == crate::library::RampKind::Qualitative {
+                return palette.stops[i];
+            }
+            let step = t * (palette.stops.len() - 1) as f64;
+            let from = (step.floor() as usize).min(palette.stops.len() - 2);
+            (
+                palette.stops[from],
+                palette.stops[from + 1],
+                step - from as f64,
+            )
+        } else if self.reverse {
+            (self.high, self.low, t)
+        } else {
+            (self.low, self.high, t)
+        };
         let lerp = |a: u8, b: u8| (f64::from(a) * (1. - t) + f64::from(b) * t).round() as u8;
         Color::rgba(
             lerp(low.r, high.r),
@@ -298,6 +339,11 @@ impl Binding {
             || cuts.iter().any(|v| !v.is_finite())
             || cuts.windows(2).any(|w| w[0] >= w[1])
             || self.spec.method == Method::Manual && cuts != self.spec.breaks
+            || self
+                .spec
+                .fixed_domain
+                .as_ref()
+                .is_some_and(|fixed| fixed.cuts != cuts || fixed.categories != categories)
             || self.classes != classes(&self.spec, &categories, &cuts)
         {
             return Err("Invalid thematic thresholds, colours or identities.".into());
@@ -398,6 +444,8 @@ pub struct ThematicSchema {
     pub probe: magnitude::SizeProbe,
     pub effective_sizes: magnitude::EffectiveSizes,
     pub inspection: Inspection,
+    pub library: reuse::Catalog,
+    pub rebind: reuse::Rebind,
     pub spec: ThematicSpec,
     pub binding: Binding,
     pub preview: Preview,

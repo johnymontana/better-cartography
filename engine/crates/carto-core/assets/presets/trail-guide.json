@@ -1,0 +1,27 @@
+{
+  "id": "trail-guide",
+  "name": "Footpath guide",
+  "description": "Short ochre dashes distinguish a footpath from vehicle routes.",
+  "geometry": "line",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#9d4d1f",
+              "width": 1.15,
+              "dash": [
+                2.0,
+                1.5
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -361,12 +361,19 @@
         "multiscale",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
+          "app/Sources/Document/ThematicAssistant.swift",
+          "app/Sources/Document/ThematicInspector.swift",
+          "app/Tests/ThematicInspectorTests.swift",
           "engine/crates/carto-core/src/library.rs",
-          "engine/crates/carto-session/src/art/legend.rs"
+          "engine/crates/carto-core/src/thematic/reuse.rs",
+          "engine/crates/carto-session/src/thematic.rs",
+          "engine/crates/carto-session/src/policy.rs",
+          "skills/style-labels.md",
+          "docs/thematic-classification.md"
         ],
         "outstanding": "Run joined spreadsheet through native, keyboard and local-agent styling to production legend."
       }

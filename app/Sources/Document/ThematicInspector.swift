@@ -17,6 +17,8 @@ struct ThematicRecipe: Codable, Equatable {
     var nullColor = "#dddddd"
     var invalidColor = "#b14e3c"
     var size: MagnitudeRecipe?
+    var palette: ThematicPalette?
+    var fixedDomain: ThematicDomain?
 }
 
 struct ThematicDraft: Equatable {
@@ -79,6 +81,8 @@ final class ThematicInspectorModel {
     let layerID: String
     let owner: DocumentLifecycleControl
     let request = MetadataRequest()
+    let catalogRequest = MetadataRequest()
+    private(set) var catalog: ThematicCatalog?
     @ObservationIgnored weak var host: NSViewController?
     private var operation: ThematicOperation?
     private(set) var revision: UInt64?
@@ -114,6 +118,27 @@ final class ThematicInspectorModel {
         }
     }
 
+    func checkRevision() throws {
+        try checkOwner()
+        guard revision == document.engine.revision() else {
+            throw EngineError.Failed(message: "This document changed. Reload the classification before continuing.")
+        }
+    }
+
+    @discardableResult
+    func loadFields() -> Task<Void, Never> {
+        let engine = document.engine
+        let layer = layerID
+        return catalogRequest.start(prepare: {
+            try engine.thematicCatalog(layerId: layer)
+        }, apply: { [self] text in
+            try checkRevision()
+            catalog = try CatalogJSON.decode(ThematicCatalog.self, from: text)
+        }, failure: { [self] error in
+            message = tableErrorMessage(error)
+        })
+    }
+
     func reload() {
         struct Inspection: Decodable {
             struct Classification: Decodable {
@@ -125,6 +150,8 @@ final class ThematicInspectorModel {
             let binding: Classification?
         }
         cancel()
+        catalogRequest.cancel()
+        catalog = nil
         revision = nil
         saved = nil
         savedSizes = nil
@@ -138,6 +165,7 @@ final class ThematicInspectorModel {
             savedSizes = state.binding?.sizes
             draft = ThematicDraft(state.binding?.spec ?? .init())
             message = nil
+            loadFields()
         } catch { message = tableErrorMessage(error) }
     }
 
@@ -181,7 +209,7 @@ final class ThematicInspectorModel {
             return request.start(cancelPreparation: { work.cancel() }, prepare: {
                 try work.prepare()
             }, apply: { [self] text in
-                try checkOwner()
+                try checkRevision()
                 report = try CatalogJSON.decode(ThematicReport.self, from: text)
             }, failure: { [self] error in
                 operation = nil
@@ -221,6 +249,7 @@ struct ThematicInspector: View {
             Text(layerName).font(.headline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    ThematicAssistant(model: model).disabled(model.revision == nil)
                     controls.disabled(model.revision == nil)
                     if model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled {
                         MagnitudeControls(draft: $model.draft.magnitude)
@@ -229,7 +258,7 @@ struct ThematicInspector: View {
                     else if let saved = model.saved {
                         Text("Fixed breaks • \(saved.domain) • \(saved.rows) rows at last classification")
                         if let sizes = model.savedSizes { MagnitudeReadout(report: sizes) }
-                        Text("Preview to recalculate. Detach to edit the generated rules directly.").foregroundStyle(.secondary)
+                        Text("Preview to review the draft. Detach to edit generated rules directly.").foregroundStyle(.secondary)
                     }
                     if model.savedSizes != nil {
                         Divider()
@@ -252,15 +281,35 @@ struct ThematicInspector: View {
                     Button("Stop") { model.cancel() }
                 } else {
                     Button("Preview") { model.preview() }.disabled(model.revision == nil)
+                        .keyboardShortcut("p", modifiers: [.command, .shift])
                 }
-                Button("Apply") { model.commit() }.disabled(model.report == nil)
+                Button("Apply") { model.commit() }.disabled(model.report == nil).keyboardShortcut(.return, modifiers: .command)
                 Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
             }
-        }.padding(20).frame(width: 620, height: 620).onDisappear { model.cancel() }
+        }.padding(20).frame(width: 620, height: 620)
+            .onDisappear {
+                model.cancel()
+                model.catalogRequest.cancel()
+            }
+            .onChange(of: model.message) { _, message in
+                if let message { announce(message) }
+            }
+            .onChange(of: model.report != nil) { _, ready in
+                if ready, let report = model.report {
+                    announce("Preview ready. \(report.summary.rows) rows, \(report.summary.excluded) excluded. Review counts and linked legends before applying.")
+                }
+            }
+    }
+
+    private func announce(_ text: String) {
+        guard let view = model.host?.view else { return }
+        NSAccessibility.post(element: view, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     private var controls: some View {
         Form {
+            ThematicFieldPicker(label: "Value field", fields: model.catalog?.fields ?? [], sql: $model.draft.recipe.valueSql)
             TextField("Field or SQL expression", text: $model.draft.recipe.valueSql, prompt: Text("e.g. \"population\""))
             Picker("Method", selection: $model.draft.recipe.method) {
                 Text("Categories").tag("categorical")
@@ -268,30 +317,23 @@ struct ThematicInspector: View {
                 Text("Equal intervals").tag("equal_interval")
                 Text("Quantiles").tag("quantile")
                 Text("Natural breaks (Fisher–Jenks)").tag("natural_breaks")
-            }
+            }.disabled(model.draft.recipe.fixedDomain != nil)
             let categories = model.draft.recipe.method == "categorical"
             Stepper("\(categories ? "Category limit" : "Classes") · \(model.draft.recipe.classes)",
-                    value: $model.draft.recipe.classes, in: 1...24)
+                    value: $model.draft.recipe.classes, in: 1...24).disabled(model.draft.recipe.fixedDomain != nil)
             if model.draft.recipe.method == "manual" {
                 TextField("Inclusive lower bounds", text: $model.draft.cuts, prompt: Text("One fewer than classes, comma-separated"))
+                    .disabled(model.draft.recipe.fixedDomain != nil)
             }
             if !categories {
                 Toggle("Per square kilometre using the document measurement policy", isOn: $model.draft.recipe.perSquareKm)
                 if !model.draft.recipe.perSquareKm {
+                    ThematicFieldPicker(label: "Denominator field", fields: model.catalog?.fields ?? [], sql: $model.draft.denominator)
                     TextField("Denominator SQL", text: $model.draft.denominator, prompt: Text("Optional"))
                 }
                 TextField("Units", text: $model.draft.recipe.units, prompt: Text("Optional label suffix"))
             }
-            HStack {
-                TextField("Low", text: $model.draft.recipe.low)
-                TextField("High", text: $model.draft.recipe.high)
-                Toggle("Reverse ramp", isOn: $model.draft.recipe.reverse)
-            }
-            HStack {
-                TextField("Null", text: $model.draft.recipe.nullColor)
-                TextField("Invalid", text: $model.draft.recipe.invalidColor)
-                Text("Hex #rrggbb or #rrggbbaa").foregroundStyle(.secondary)
-            }
+            ThematicRampPicker(model: model)
         }
     }
 
@@ -299,6 +341,12 @@ struct ThematicInspector: View {
         let s = review.summary
         return VStack(alignment: .leading, spacing: 5) {
             Text("Preview • \(s.domain) • \(s.rows) rows").font(.headline)
+            Text("\(layerName) • \(s.rows - s.excluded) classified • \(review.classes.count) classes • \(model.draft.recipe.units.isEmpty ? "No units specified" : model.draft.recipe.units)")
+            if s.excluded > 0 { Text("Excluded values use the missing or invalid style.").foregroundStyle(.orange) }
+            if s.counts.contains(0) { Text("Some classes are empty. Review the domain.").foregroundStyle(.orange) }
+            if model.draft.recipe.method != "categorical" && review.classes.count < model.draft.recipe.classes {
+                Text("Tied cuts or a constant range reduced the class count.").foregroundStyle(.orange)
+            }
             if let previous = review.previous {
                 Text("Prior domain • \(previous.domain)")
                 if let changed = review.membershipChanges { Text("\(changed) rows change class.") }
@@ -306,11 +354,14 @@ struct ThematicInspector: View {
             }
             Text("\(s.excluded) excluded • \(s.nulls) null • \(s.invalid) invalid • \(s.nonFinite) nonfinite • \(s.zeroDenominators) zero divisors • \(s.negative) negative")
             if !s.histogram.isEmpty {
-                Text("Histogram from low to high • \(s.histogram.map { String($0) }.joined(separator: ", "))")
+                ThematicHistogram(counts: s.histogram)
             }
             ForEach(review.classes.indices, id: \.self) { index in
                 let entry = review.classes[index]
-                Text("\(entry.label) · \(s.counts[index]) features · \(entry.color)")
+                HStack {
+                    Rectangle().fill(thematicColor(entry.color)).frame(width: 22, height: 12).accessibilityHidden(true)
+                    Text("\(entry.label) · \(s.counts[index]) features · \(entry.color)")
+                }
             }
             if let sizes = review.sizes { MagnitudeReadout(report: sizes) }
             Text("Legends affected • \(review.affectedLegends.isEmpty ? "None" : review.affectedLegends.joined(separator: ", "))")
