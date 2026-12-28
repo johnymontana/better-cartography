@@ -107,6 +107,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var contourReview: AgentContourReview?
     private(set) var toolReview: GuidedMapTool?
     private(set) var projectionReview: AgentProjectionReview?
     private(set) var importReview: AgentImportReview?
@@ -971,6 +972,8 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        contourReview?.discard()
+        contourReview = nil
         toolReview = nil
         projectionReview = nil
         importReview = nil
@@ -1007,6 +1010,7 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapTool(summary: summary, run: runID) {
                 toolReview = request
+                if request.kind == .contours { contourReview = AgentContourReview(request) }
             }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,

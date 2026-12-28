@@ -72,5 +72,15 @@ extension SkillCatalog {
             outputRoles: ["scale-variant"],
             inspectionTools: ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "contours", version: "1",
+                sha256: "4e7815d623f02d690414d95155d21d62e2066e0a506019f1e73e716b35d505f5"),
+            purpose: "Prepare elevation contours from a local DEM and review index lines at print scale.",
+            positiveRequests: ["Add 20 m contours with each fifth line emphasized.", "Generate 50 ft contours.", "Prepare index contours from elevation."],
+            contrastingRequests: ["Import a local elevation GeoTIFF.", "Hide the Contours layer."],
+            inputRoles: ["elevation-surface"],
+            outputRoles: ["contour-lines"],
+            inspectionTools: ["layer.tree.list", "terrain.layer.get", "terrain.vector_lineage.get"],
+            scope: .full),
     ]
 }

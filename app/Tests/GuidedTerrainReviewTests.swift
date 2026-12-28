@@ -44,6 +44,31 @@ struct GuidedTerrainReviewTests {
         #expect(try AgentImportReview.terrainDetail(id, engine: document.engine).contains("international feet"))
     }
 
+    @Test func footGridKeepsRequestedIndexUnitsAndPhysicalMetres() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let dem = GuidedTerrainReview(document: document, file: source("dem-3857-ft.tif"))
+        await dem.inspect()?.value
+        dem.processingCRS = "EPSG:32632"
+        dem.resolution = "250"
+        dem.confirmed = true
+        await dem.prepare()?.value
+        await dem.add()?.value
+        let sourceID = try #require(document.state.selectedLayerID)
+        let plan = try #require(ContourPlan("generate 10 ft contours with every fifth line emphasized"))
+        let run = TerrainVectorRecipeRun()
+        await run.run(.contours(plan.options(sourceID)), in: document)?.value
+        let count = try #require(run.featureCount)
+        #expect(count > 0)
+        #expect(run.add(to: document, name: "Feet", action: "Generate Contours"))
+        let target = try #require(document.state.selectedLayerID)
+        let settings = try document.engine.contourSourceInfo(layerId: target)
+        #expect(settings.feet && settings.indexEvery == 5 && settings.interval == 10)
+        let checked = try document.engine.queryTable(layerId: target, query: .init(offset: 0, limit: 1,
+            sort: nil, filter: "abs(elevation_m - display_elevation * 0.3048) < 0.001"))
+        #expect(checked.total == Int64(count))
+    }
+
     @Test func nodataIsMissingAndAChangedSourceDoesNotPublish() async throws {
         let document = MapDocument()
         defer { document.close() }
