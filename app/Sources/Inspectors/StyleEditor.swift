@@ -54,12 +54,12 @@ struct StyleEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if committed != nil {
+                DisclosureGroup {
+                    styleOptions.padding(.vertical, 5).disabled(locked)
+                } label: {
+                    Text("Drawing options").fontWeight(.medium)
+                }
                 Group {
-                    DisclosureGroup {
-                        styleOptions.padding(.vertical, 5)
-                    } label: {
-                        Text("Drawing options").fontWeight(.medium)
-                    }
                     RuleList(
                         rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
                         addRule: addRule)

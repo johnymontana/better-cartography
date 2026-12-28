@@ -97,8 +97,8 @@ private struct LayerPropertiesEditor: View {
                     Image(systemName: "hand.raised.fill").foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(layer.assistantProtected
-                         ? "Protected. You can edit it; the assistant asks first."
-                         : "Protected by its group. You can edit it; the assistant asks first.")
+                         ? "Protected. The assistant asks before making changes."
+                         : "Protected by its group. The assistant asks before making changes.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)

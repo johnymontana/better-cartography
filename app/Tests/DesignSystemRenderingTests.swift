@@ -247,6 +247,8 @@ extension DesignSystemRenderingTests {
                 StudioSwatch(value: .constant(.black), isStroke: true)
                 NumberProperty(title: "Width", unit: "pt", value: .constant(.constant(100)),
                                defaultValue: 1, range: 0...100, step: 0.1).disabled(true)
+                NumberProperty(title: "Offset", unit: "pt", value: .constant(.sql("1.5")),
+                               defaultValue: 0, range: -100...100, step: 0.5)
                 StudioNotice(text: "Enter a number in points.", isError: true)
                 StudioNotice(text: "Two labels overlap at this scale.")
             }

@@ -470,6 +470,7 @@ private struct StrokeControls: View {
 
 /// "ƒ": whether a property is SQL rather than a constant.
 private struct SQLToggle: View {
+    let title: String
     @Binding var isSQL: Bool
 
     var body: some View {
@@ -478,7 +479,7 @@ private struct SQLToggle: View {
         }
         .toggleStyle(.button)
         .controlSize(.small)
-        .accessibilityLabel("SQL expression")
+        .accessibilityLabel("\(title) SQL expression")
         .accessibilityValue(isSQL ? "Expression" : "Constant")
         .help(isSQL ? "Use a constant" : "Use a SQL expression on the layer’s columns")
     }
@@ -510,7 +511,7 @@ struct ColorProperty: View {
                     }))
                     .labelsHidden()
                 }
-                SQLToggle(isSQL: isSQL)
+                SQLToggle(title: title, isSQL: isSQL)
             }
             switch value {
             case .constant:
@@ -557,11 +558,14 @@ struct NumberProperty: View {
                 if case let .constant(number) = value {
                     let binding = constant(number)
                     StudioMeasurement(title: title, unit: unit, value: binding, range: range, step: step)
+                } else if !unit.isEmpty {
+                    Text(unit).foregroundStyle(.secondary).fixedSize()
                 }
-                SQLToggle(isSQL: isSQL)
+                SQLToggle(title: title, isSQL: isSQL)
             }
             if case let .sql(sql) = value {
-                StyleSQLField(title: title, kind: .number, sql: sql, prompt: "SQL giving a number") { value = .sql($0) }
+                let name = unit.isEmpty ? title : "\(title) (\(unit))"
+                StyleSQLField(title: name, kind: .number, sql: sql, prompt: "SQL giving a number") { value = .sql($0) }
             }
         }
     }
@@ -603,7 +607,7 @@ struct TextProperty: View {
             HStack(spacing: 6) {
                 Text(title)
                 Spacer(minLength: 4)
-                SQLToggle(isSQL: isSQL)
+                SQLToggle(title: title, isSQL: isSQL)
             }
             switch value {
             case let .constant(text):
