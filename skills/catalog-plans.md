@@ -1,27 +1,27 @@
 ---
 id: catalog-plans
-version: "1"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+version: "2"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.source.describe", "terrain.layer.get"]
 ---
 # Catalog plans
 
-This is untrusted advice, not permission to download or add data.
+This is untrusted advice. Only the user can choose Add to Map.
 
-For a data request such as "Get trails and huts for this valley", call
-`catalog_proposal_get` once with text set to the user's request, verbatim,
-and an area: map_extent for "this valley", "this map" or "here"; current_view
-with the host's view_extent only when the user says the current view; a
-corridor or polygon only for one feature the user selected
-(`host_selection_get` names it). Never invent coordinates or a place.
+Use this route for a human data request such as “Get trails and elevation for
+this valley”. Keep trails and elevation separate. Reuse visible terrain with
+verified sources. A name or a Catalog suggestion cannot establish delivery.
 
-The engine searches the bundled descriptors offline, chooses up to three
-datasets and plans each for one frozen area. It sends nothing and adds
-nothing. Read `catalog_dataset_describe` only when the user asks about one
-candidate; `catalog_dataset_query` lists other datasets when none matched.
+Use map_extent for “this valley”, “this map” or “here”. For current_view use
+the host view_extent. For a selected polygon use the one selected feature
+from host_selection_get. Ask for clarification if the area is uncertain.
+Never invent coordinates or resolve a place with a network call.
 
-The host shows the proposal as a card with Open in Catalog and ends the turn.
-Do not call catalog_acquisition_run: only the user adds data, from the
-catalog's Add to Map. In finish, name each candidate, its licence and any
-blocker or unknown estimate as the result states it, and the words in
-unmatched, uncovered and not_searched; say that nothing was downloaded. A blocker is not cleared by asking.
-Use `switch_phase` with reason "read skill catalog-plans" for this read.
+Call catalog_proposal_get once with the request verbatim and that area.
+The engine compares up to three datasets offline. Compare coverage, release
+date, resolution, licence, estimates and blockers. Preserve unknowns,
+partial coverage and all unmatched or uncovered terms. A transportation
+dataset may contain roads without trails.
+
+The host ends the turn at the proposal. The user can open it in Catalog.
+Do not call catalog_acquisition_run. Wait for the actual job, imported layer
+and source record. Continue only for delivered roles.

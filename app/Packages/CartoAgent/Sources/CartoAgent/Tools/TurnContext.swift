@@ -3,6 +3,27 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// A host-only restriction on one ordinary run. This grants no permissions.
+/// Approval still happens via the original keyed request and engine policy.
+public enum WorkflowRunStep: Sendable, Equatable {
+    case design(revision: UInt64)
+    case png(revision: UInt64, path: String)
+
+    func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+        switch self {
+        case .design(let expected):
+            return expected == revision && operation == "agent.proposal.begin"
+        case .png(let expected, let path):
+            guard expected == revision, operation == "export.raster.run",
+                  let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
+                  file.utf8.elementsEqual(path.utf8) else { return false }
+            return args["format"] == .string("png")
+                && args["world_file"]?.boolValue != true && args["terrain_layer"] == nil
+                && args["extent"] == nil && (args["extent_mode"] ?? .string("current_view")) == .string("current_view")
+        }
+    }
+}
+
 /// The per-run state every tool call of the bridge shares (#502, #564): the revision the
 /// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
 /// per agent run and calls `ToolBridge.beginTurn()` before each turn.
@@ -27,10 +48,17 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var reliefRequired = false
+        var reliefCandidate: String?
         var pageWorkflow: PageComposition.Workflow?
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
         var adviceOnly = false
+        var names: NamePlacement?
         var labelEvidence = false
         var paintOnly = false
+        var typography: MapTypography?
+        var hierarchy: VisualHierarchy?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -41,7 +69,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil }) { return }
+        if state.withLock({ $0.catalogPlanRequired }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -69,11 +97,10 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
-        // Only a complete, bounded human setup can select this route. It
-        // cannot relax an existing proposal or catalog restriction.
-        if let setup = PageComposition.request(request.text) {
+        if ReliefShading.matches(SkillDiscovery.intent(request.text)) {
             state.withLock {
-                if !$0.proposalRequired && !$0.catalogPlanRequired && $0.pageWorkflow == nil { $0.pageWorkflow = setup.workflow }
+                $0.reliefRequired = true
+                $0.proposalRequired = true
             }
         }
         let style = StyleRequest(request.text)
@@ -81,22 +108,66 @@ public final class TurnContext: Sendable {
         let overlap = PhaseRouter.isLabelOverlapRequest(request)
         let keepPins = overlap && ["keep", "preserve", "leave", "without moving", "don't move"].contains(where: intent.contains)
             && ["pins", "pinned", "manual", "hand-placed", "positions"].contains(where: intent.contains)
-        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap
+        let placement = NamePlacement.matches(intent)
+        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap && !placement
         state.withLock {
+            if placement && $0.names == nil { $0.names = NamePlacement() }
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if (style.hierarchy || style.symbols) && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
+            if style.typography && $0.typography == nil { $0.typography = MapTypography() }
+            $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
+        }
+        // Only a complete, bounded human setup can select this route. It
+        // cannot relax an existing proposal or catalog restriction.
+        if let setup = PageComposition.request(request.text) {
+            state.withLock {
+                if !$0.proposalRequired && !$0.catalogPlanRequired && $0.pageWorkflow == nil { $0.pageWorkflow = setup.workflow }
+            }
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
-    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
-    var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
+    func observePlacement(_ operation: String, arguments: String, outcome: Outcome) {
+        guard ["label.override.list", "layer.style.get", "style.sql.check"].contains(operation),
+              case .success(let revision, let result, _) = outcome else { return }
+        state.withLock { $0.names?.observe(operation, arguments: arguments, result: result, at: revision) }
+    }
+    var requiresRelief: Bool { state.withLock { $0.reliefRequired } }
+
+    /// While holding the serialized engine slot, allow only the exact
+    /// proposal computed by the host. No model turn receives this grant.
+    func withReliefCandidate<T>(_ proposed: JSONValue, body: () -> T) -> T {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let json = proposed.jsonText
+        state.withLock { $0.reliefCandidate = json }
+        defer { state.withLock { $0.reliefCandidate = nil } }
+        return body()
+    }
+
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
+    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe"].contains(id),
+              case let .success(revision, result, _) = outcome else { return }
+        state.withLock {
+            $0.typography?.note(id, arguments: arguments, result: result, at: revision)
+            $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
+        }
+    }
+    var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
+    func requireWorkflowStep(_ step: WorkflowRunStep) {
+        state.withLock {
+            $0.workflowStep = step
+            if case .design = step { $0.proposalRequired = true }
+        }
+    }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
                               pageEdit: PageComposition.Edit? = nil) -> Outcome? {
         if let pageWorkflow, row.kind != "inspect" {
@@ -107,6 +178,25 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "page.setup_review_required", scope: row.id)
             }
         }
+        if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
+           row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {
+            if priority.request.symbols {
+                return .denied(reasonCode: "style.symbols", scope: row.id,
+                    diagnostic: "Inspect named symbols before proposing constant widths, dashes, marker shapes or sizes. Keep classes and geometry unchanged.")
+            }
+            return .denied(reasonCode: "style.hierarchy", scope: row.id,
+                diagnostic: "Inspect the visible, unlocked subjects and propose paint, nonzero opacity or blend only. Confirm any missing target.")
+        }
+        if row.kind != "inspect", let typography = state.withLock({ $0.typography }),
+           row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.typography", scope: row.id,
+                diagnostic: "Read current label styles and overrides. Propose one supported type patch per layer. Preserve the family, guide, names and pins.")
+        }
+        if row.kind != "inspect", let names = state.withLock({ $0.names }),
+           row.id != "agent.proposal.begin" || !names.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "labels.scale_rules", scope: row.id,
+                diagnostic: "Inspect unlabelled rules and overrides. Check both name expressions. Stage only two disjoint label rules for each layer.")
+        }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
                 diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
@@ -115,6 +205,24 @@ public final class TurnContext: Sendable {
            row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
+        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
+            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+                  state.withLock({ state in
+                      if state.issuedWorkflowAction { return false }
+                      state.issuedWorkflowAction = true
+                      return true
+                  }) else {
+                return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                    diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
+        }
+        if requiresRelief, row.kind != "inspect" {
+            guard row.id == "agent.proposal.begin", let candidate = state.withLock({ $0.reliefCandidate }),
+                  (try? JSONValue.parse(argumentsJSON))?.jsonText == candidate else {
+                return .denied(reasonCode: "terrain.relief_review", scope: row.id,
+                    diagnostic: "Only a verified relief comparison can be staged. Do not change other layers.")
+            }
         }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
