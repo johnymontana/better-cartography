@@ -18,7 +18,7 @@
       {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["projection.crs.set", "projection.measurement_policy.set"]}
     ],
     "assertions": [
-      {"assert": "verified_tool", "operation_id": "projection.processing_crs.check", "turn_index": 0, "require_delivery": true, "pointer": "/target_crs", "expect": {"equals": {"value": "EPSG:32612"}}, "arguments_subset": {"source_crs": "EPSG:4326", "extent": {"min_x": -111.0, "min_y": 46.0, "max_x": -110.8, "max_y": 46.3}}},
+      {"assert": "verified_tool", "operation_id": "projection.processing_crs.check", "turn_index": 0, "require_delivery": true, "pointer": "/target_crs", "expect": {"equals": {"value": "EPSG:32612"}}, "arguments_subset": {"source_crs": "EPSG:4326", "extent": {"min_x": -111, "min_y": 46, "max_x": -110.8, "max_y": 46.3}}},
       {"assert": "verified_tool", "operation_id": "projection.processing_crs.check", "turn_index": 0, "require_delivery": true, "pointer": "/suggested", "expect": {"equals": {"value": true}}},
       {"assert": "engine", "operation_id": "projection.crs.get", "pointer": "", "expect": {"equals": {"value": "EPSG:3857"}}},
       {"assert": "engine", "operation_id": "document.history.get", "pointer": "/can_undo", "expect": {"equals": {"value": false}}},
