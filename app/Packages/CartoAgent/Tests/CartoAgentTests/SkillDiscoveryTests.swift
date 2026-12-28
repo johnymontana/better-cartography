@@ -53,6 +53,7 @@ struct SkillDiscoveryTests {
         "Reproject the document to EPSG:4326.", "Set opacity on 'Label' to 80%",
         "Remove the layer named \"A \\\"label\\\" export\"",
         "The population table is in /tmp/export/data.csv",
+        "Set Title in a 300 by 90 pt area with a 4 pt inset and vertical centering. Keep all words.",
         "Add a projected grid to this page", "What is the length of this trail?",
         "Do not export this, just hide Lakes."
     ])
@@ -93,6 +94,12 @@ struct SkillDiscoveryTests {
 }
 
 extension SkillDiscoveryTests {
+    @Test func metadataInspectionRetainsTheSourceRead() {
+        let inspect = "Inspect the local DEM at /maps/heights.tif. Report its driver and pixel dimensions without changing this map."
+        #expect(SkillDiscovery.choose(inspect) == .none)
+        #expect(SkillDiscovery.choose("Inspect the DEM metadata before import") == .playbook("terrain-intake"))
+    }
+
     @Test func aGuidedImportCannotDispatchAPathOrAWrite() throws {
         let request = RoutingRequest(text: "Import a local GeoPackage")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
