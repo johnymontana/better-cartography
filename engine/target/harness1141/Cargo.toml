@@ -1,0 +1,12 @@
+[workspace]
+[package]
+name="library-harness"
+version="0.1.0"
+edition="2024"
+[lib]
+path="lib.rs"
+[dependencies]
+carto-core = { path = "../../crates/carto-core" }
+carto-catalog = { path = "../../crates/carto-catalog" }
+tempfile = "3"
+serde_json = { version="1", features=["preserve_order","float_roundtrip"] }

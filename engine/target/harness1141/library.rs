@@ -1,0 +1,314 @@
+//! My Sources is an account preference. This Project stores its own list
+//! in the document's Undo history. Neither is a source snapshot, a session
+//! provider, or permission to open a URL or external file.
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use carto_catalog::library::{
+    LibraryEdit, LibraryItem, LibraryPage, LibraryScope, SavedView, edition, version,
+};
+use carto_core::catalog_library::{SavedSource, SetCatalogSources, validate_sources};
+
+use crate::catalog_service::invalid;
+use crate::{FileCredentialStore, OfflineState, Session, SessionError, SourcePinning};
+
+const FILE_LIMIT: u64 = 1024 * 1024;
+const PAGE: usize = 5;
+
+fn storage_error() -> SessionError {
+    SessionError::Other("Cannot read or save My Sources. Check access to the local library.".into())
+}
+
+fn library_file() -> PathBuf {
+    FileCredentialStore::default_path().with_file_name("catalog-library-v1.json")
+}
+
+fn read(path: &Path) -> Result<Vec<SavedSource>, SessionError> {
+    let file = match File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(storage_error()),
+        Ok(file) => file,
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= FILE_LIMIT)
+    {
+        return Err(storage_error());
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| storage_error())?;
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(storage_error());
+    }
+    let data: Vec<SavedSource> = serde_json::from_slice(&bytes).map_err(|_| storage_error())?;
+    validate_sources(&data).map_err(|_| storage_error())?;
+    if data.iter().any(|s| s.folder_bookmark.is_some()) {
+        return Err(storage_error());
+    }
+    Ok(data)
+}
+
+fn scope(value: &str) -> Result<LibraryScope, SessionError> {
+    match value {
+        "user" => Ok(LibraryScope::User),
+        "project" => Ok(LibraryScope::Project),
+        _ => Err(invalid("/scope", "range", "Choose user or project.")),
+    }
+}
+
+impl Session {
+    fn library_version(&self, scope: LibraryScope, entries: &[SavedSource]) -> String {
+        // Include the project revision: even a user reference's displayed
+        // dependency count can change while a confirmation is open.
+        version(
+            entries,
+            &format!("{scope:?}:{}:{}", self.document_id(), self.revision()),
+        )
+    }
+
+    /// Read only the current account or this open document. The Assistant
+    /// never sees disabled references, file grants or private service URLs.
+    pub fn catalog_library_query(
+        &self,
+        source: &str,
+        text: &str,
+        offset: u32,
+        include_disabled: bool,
+    ) -> Result<LibraryPage, SessionError> {
+        self.library_page(
+            &library_file(),
+            scope(source)?,
+            text,
+            offset,
+            include_disabled,
+        )
+    }
+
+    fn library_page(
+        &self,
+        path: &Path,
+        scope: LibraryScope,
+        text: &str,
+        offset: u32,
+        include_disabled: bool,
+    ) -> Result<LibraryPage, SessionError> {
+        if text.len() > 256 || offset > 512 {
+            return Err(invalid(
+                "/text",
+                "range",
+                "Use up to 256 bytes of search text and offset 0–512.",
+            ));
+        }
+        let account;
+        let refs = match scope {
+            LibraryScope::User => {
+                account = read(path)?;
+                &account
+            }
+            LibraryScope::Project => &self.project.catalog_sources,
+        };
+        let mut selected: Vec<_> = refs
+            .iter()
+            .filter(|s| (include_disabled || s.enabled) && s.matches(text))
+            .collect();
+        selected.sort_by_key(|s| {
+            (
+                std::cmp::Reverse(s.favorite),
+                std::cmp::Reverse(s.touched_at),
+                &s.title,
+                s.id,
+            )
+        });
+        let snapshots = self.list_layer_sources();
+        let mut items = Vec::new();
+        for s in selected.iter().skip(offset as usize).take(PAGE) {
+            let described = s.enabled
+                && s.dataset_id
+                    .as_ref()
+                    .and_then(|id| self.catalog().describe(id))
+                    .is_some_and(|d| s.edition_digest.as_ref() == Some(&edition(d)));
+            let mut dependencies = 0;
+            let mut draw = None;
+            let mut pinned = None;
+            for related in snapshots
+                .sources
+                .iter()
+                .filter(|l| Some(&l.source.dataset_id) == s.dataset_id.as_ref())
+            {
+                let readiness = self.offline_readiness(Some(&related.layer_id))?;
+                dependencies += 1;
+                let local = readiness
+                    .layers
+                    .iter()
+                    .all(|l| matches!(l.state, OfflineState::Offline));
+                let copies = readiness
+                    .layers
+                    .iter()
+                    .all(|l| matches!(l.source_pinning, SourcePinning::Pinned { .. }));
+                draw = Some(draw.unwrap_or(true) && local);
+                pinned = Some(pinned.unwrap_or(true) && copies);
+            }
+            items.push(LibraryItem {
+                id: s.id,
+                title: s.title.clone(),
+                dataset_id: s.dataset_id.clone(),
+                group: s.group.clone(),
+                tags: s.tags.clone(),
+                favorite: s.favorite,
+                enabled: s.enabled,
+                policy: s.policy,
+                validated_at: s.validated_at,
+                touched_at: s.touched_at,
+                described,
+                dependencies,
+                offline_draw: draw,
+                offline_export: None,
+                sources_pinned: pinned,
+            });
+        }
+        Ok(LibraryPage {
+            scope,
+            version: self.library_version(scope, refs),
+            total: selected.len(),
+            items,
+            unreadable_sources: snapshots.unreadable.len(),
+        })
+    }
+
+    /// Host-only lookup of this project's opaque grant token. The native
+    /// host must still match the actual grant to the same document.
+    pub fn catalog_folder_bookmark(&self, id: &str) -> Result<String, SessionError> {
+        self.project
+            .catalog_sources
+            .iter()
+            .find(|s| s.enabled && s.id.to_string() == id)
+            .and_then(|s| s.folder_bookmark)
+            .map(|id| id.to_string())
+            .ok_or_else(|| invalid("/id", "missing_target", "Choose an enabled project folder."))
+    }
+
+    pub fn catalog_library_edit(
+        &mut self,
+        source: &str,
+        expected: &str,
+        edit: LibraryEdit,
+    ) -> Result<bool, SessionError> {
+        self.edit_library(&library_file(), scope(source)?, expected, edit)
+    }
+
+    fn edit_library(
+        &mut self,
+        path: &Path,
+        scope: LibraryScope,
+        expected: &str,
+        edit: LibraryEdit,
+    ) -> Result<bool, SessionError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let prepare = |current: &[SavedSource]| {
+            if self.library_version(scope, current) != expected {
+                return Err(invalid(
+                    "/version",
+                    "stale",
+                    "The library or map changed. Refresh before editing.",
+                ));
+            }
+            edit.prepare(self.catalog(), current, now)
+                .map_err(|message| invalid("/edit", "range", message))
+        };
+        match scope {
+            LibraryScope::Project => {
+                let next = prepare(&self.project.catalog_sources)?;
+                if next == self.project.catalog_sources {
+                    return Ok(false);
+                }
+                self.history
+                    .execute(&mut self.project, Box::new(SetCatalogSources(next)))?;
+            }
+            LibraryScope::User => {
+                let dir = path.parent().ok_or_else(storage_error)?;
+                fs::create_dir_all(dir).map_err(|_| storage_error())?;
+                let guard = File::options()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(path.with_extension("lock"))
+                    .map_err(|_| storage_error())?;
+                guard.try_lock().map_err(|_| {
+                    SessionError::Other(
+                        "My Sources is busy in another window. Refresh and retry.".into(),
+                    )
+                })?;
+                let current = read(path)?;
+                let next = prepare(&current)?;
+                if next == current {
+                    return Ok(false);
+                }
+                if next.iter().any(|s| s.folder_bookmark.is_some()) {
+                    return Err(invalid(
+                        "/scope",
+                        "conflict",
+                        "Add a folder to This Project.",
+                    ));
+                }
+                let data = serde_json::to_vec(&next)?;
+                if data.len() as u64 > FILE_LIMIT {
+                    return Err(storage_error());
+                }
+                let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| storage_error())?;
+                temp.write_all(&data)
+                    .and_then(|_| temp.as_file().sync_all())
+                    .map_err(|_| storage_error())?;
+                temp.persist(path).map_err(|_| storage_error())?;
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{History, Project};
+    use carto_catalog::library::LibraryScope::{Project as P, User};
+    fn session() -> Session {
+        Session {
+            project: Project::new("Library"),
+            history: History::new(),
+        }
+    }
+    #[test]
+    fn saved_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("refs.json");
+        let query = |s: &Session, scope| s.library_page(&path, scope, "", 0, false).unwrap();
+        let mut one = session();
+        let two = session();
+        let save = LibraryEdit::Save {
+            dataset_ids: vec!["overture.places".into(), "overture.buildings".into()],
+        };
+        let v = query(&one, User).version;
+        assert!(one.edit_library(&path, User, &v, save.clone()).unwrap());
+        assert!(one.edit_library(&path, User, &v, save.clone()).is_err());
+        assert!(
+            !one.edit_library(&path, User, &query(&one, User).version, save.clone())
+                .unwrap()
+        );
+        assert_eq!(query(&two, User).total, 2);
+        assert!(
+            one.edit_library(&path, P, &query(&one, P).version, save)
+                .unwrap()
+        );
+        assert_eq!(query(&one, P).total, 2);
+        assert_eq!(query(&two, P).total, 0);
+        one.history.undo(&mut one.project).unwrap();
+        assert_eq!(query(&one, P).total, 0);
+        assert_eq!(query(&one, User).total, 2);
+    }
+}
