@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "terrain-intake"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [
+      {"tool": "finish", "arguments": {"summary": "Review your local file in the native inspector before importing.", "outcome": "done"}}
+    ]
+  ]
+}

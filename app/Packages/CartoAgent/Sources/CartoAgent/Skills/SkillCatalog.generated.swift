@@ -52,5 +52,15 @@ extension SkillCatalog {
             outputRoles: ["vector-layer", "attribute-table", "raster-layer"],
             inspectionTools: ["layer.tree.list", "data.local.describe", "data.layer.describe"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "terrain-intake", version: "1",
+                sha256: "1bbdc3967ddb30cff1530e2afb8c431aa263abba70624eb0dda8809ddf7a062c"),
+            purpose: "Prepare a verified local elevation surface from a numeric GeoTIFF.",
+            positiveRequests: ["Import a local elevation GeoTIFF.", "Prepare a DEM from this file.", "Choose a local terrain raster."],
+            contrastingRequests: ["Import a local GeoPackage.", "Get elevation for this valley.", "Create a hillshade."],
+            inputRoles: ["local-file", "elevation-surface"],
+            outputRoles: ["prepared-terrain"],
+            inspectionTools: ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
+            scope: .full),
     ]
 }
