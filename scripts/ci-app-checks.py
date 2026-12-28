@@ -26,6 +26,7 @@ def eval_commands(carto, out):
     python = [*common, "--carto", carto]
     feedback = tasks / "regressions/fast-feedback"
     integrity = tasks / "integrity"
+    yield "skills", [sys.executable, controls / "skill_catalog.py", "--products", RUNNER.parent]
     yield "smoke", [*cli, "--task", tasks / "smoke/headless-reproject.yaml",
                     "--runner-arg=--configuration", f"--runner-arg={tasks}/smoke/headless-reproject.mock.json",
                     "--out", out / "smoke"]

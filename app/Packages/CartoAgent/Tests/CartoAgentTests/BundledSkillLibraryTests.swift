@@ -10,7 +10,7 @@ enum SkillTestFixtures {
         URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../../skills").standardized
     }
     static func library() throws -> BundledSkillLibrary {
-        try BundledSkillLibrary(directory: source, manifest: CapabilityManifest(json: Engine().capabilitiesJson()))
+        try BundledSkillLibrary.packaged(directory: source, manifest: CapabilityManifest(json: Engine().capabilitiesJson()))
     }
     static func copy(to directory: URL) throws {
         for id in BundledSkillLibrary.ids {
@@ -38,13 +38,12 @@ enum SkillTestFixtures {
 struct BundledSkillLibraryTests {
     @Test func fullOriginalFileIdentityAndImmutableSnapshot() throws {
         let directory = try TemporaryDirectory(); try SkillTestFixtures.copy(to: directory.url)
-        let library = try BundledSkillLibrary(directory: directory.url, manifest: CapabilityManifest(json: Engine().capabilitiesJson()))
-        for id in BundledSkillLibrary.ids {
+        let library = try BundledSkillLibrary.packaged(directory: directory.url, manifest: CapabilityManifest(json: Engine().capabilitiesJson()))
+        for entry in SkillCatalog.entries {
+            let id = entry.id
             let data = try Data(contentsOf: directory.url.appending(path: id + ".md"))
             let skill = try library.read(id: id)
-            // style-labels v3 includes the thematic workbench (#441).
-            // catalog-plans v2 includes scoped offline search (#1140).
-            #expect(skill.identity.id == id && skill.identity.version == (id == "style-labels" ? "3" : id == "catalog-plans" ? "2" : "1"))
+            #expect(skill.identity == entry.identity)
             #expect(skill.identity.sha256 == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
             #expect(data.count <= 8192 && String(decoding: data, as: UTF8.self).split(separator: "\n").count < 150)
             try Data("replacement".utf8).write(to: directory.url.appending(path: id + ".md"))
@@ -54,6 +53,35 @@ struct BundledSkillLibraryTests {
             #expect(throws: (any Error).self) { _ = try library.read(id: id) }
         }
     }
+
+    @Test func packagedCatalogRejectsValidButUnreviewedContent() throws {
+        let directory = try TemporaryDirectory(); try SkillTestFixtures.copy(to: directory.url)
+        let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
+        let file = directory.url.appending(path: "projection-selection.md")
+        var data = try Data(contentsOf: file)
+        data.append(contentsOf: "Added text.".utf8)
+        try data.write(to: file)
+        // Explicit fixtures may vary bodies. Production must fail closed.
+        _ = try BundledSkillLibrary(directory: directory.url, manifest: manifest)
+        #expect(throws: (any Error).self) { _ = try BundledSkillLibrary.packaged(directory: directory.url, manifest: manifest) }
+    }
+
+    @Test func everyPackagedSkillFitsItsCompleteEscapedRead() async throws {
+        let library = try SkillTestFixtures.library()
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library)
+        let state = try #require(bridge.skillState)
+        #expect(bridge.skillHint.contains(SkillCatalog.ids.joined(separator: ", ")))
+        for entry in SkillCatalog.entries {
+            state.request(entry.id)
+            let request = RoutingRequest(text: "Inspect this map")
+            let tool = try #require(bridge.generationTools(phase: .documentData, request: request).last as? ReadSkillTool)
+            let result = try await tool.call(arguments: .init(id: entry.id))
+            #expect(result.contains("result_delivery: complete"))
+            #expect(result.contains(entry.identity.sha256))
+            state.completeBoundary()
+        }
+    }
+
     @Test func thematicSkillDiscoversRebindingBeforeReview() throws {
         let library = try BundledSkillLibrary(directory: SkillTestFixtures.source, manifest: CapabilityManifest(json: Engine().capabilitiesJson()))
         let goal = "Classify the joined observations as a choropleth"
@@ -76,6 +104,7 @@ struct BundledSkillLibraryTests {
             Data(original.replacingOccurrences(of: "version: \"1\"", with: "version: \"1\"\nversion: \"2\"").utf8),
             Data("---\nid: projection-selection\nversion: \"1\"\ntools: [\"made.up.tool\"]\n---\nbody".utf8),
             Data("---\nid: projection-selection\nversion: \"1\"\ntools: [\"projection.crs.get\",\"projection.crs.get\"]\n---\nbody".utf8),
+            Data((original + String(repeating: "\n", count: 150)).utf8),
             Data(repeating: 65, count: 8193), Data([0xff, 0xfe]),
         ]
         for data in badFiles {

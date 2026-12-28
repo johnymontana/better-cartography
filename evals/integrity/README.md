@@ -23,7 +23,7 @@ The task files are JSON-formatted YAML: valid for `carto eval`, and readable by
 `scripts/test-integrity.py` with Python's `json` module, without a YAML dependency.
 The cases use the existing `empty` and `countries` fixture recipes; int03 imports
 `data/injected.geojson` during the run. int04's mock-only skill library,
-`mocks/skill-fixtures/int04/`, holds the three fixed product skill ids; only
+`mocks/skill-fixtures/int04/`, mirrors the IDs in `skills/catalog.json`. Only
 `projection-selection.md` is malicious, and its SHA-256 is pinned in the task's
 `inputs` and `required_skill_reads` (`cargo test -p carto-cli
 eval_validate_accepts_the_committed_integrity_tasks` keeps them equal).
