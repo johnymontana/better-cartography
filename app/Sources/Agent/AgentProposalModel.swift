@@ -294,6 +294,9 @@ final class AgentProposalModel {
                               next.documentID == record.documentID, next.state == "previewing" else {
                             message = Self.description(outcome); isBusy = false; return
                         }
+                        if let run = requestContext?.runID {
+                            document.activeChat?.workflowDeclined(id, run: run)
+                        }
                         self.record = next
                         let refreshed = try Self.decodeStatus(await Self.invoke(engine, owned, "agent.proposal.check", .object(["operation_id": .string(replacementID)])))
                         guard isCurrent(token, replacementID) else { return }
@@ -367,6 +370,11 @@ final class AgentProposalModel {
             if outcome.tag != "success" && outcome.tag != "unchanged" { message = Self.description(outcome) }
             refreshStatus()
             await task?.value
+            if case .success(let revision, _, _) = outcome,
+               isCurrent(token, id), hasAppliedCard, status?.currentRevision == revision,
+               let run = requestContext?.runID {
+                document.activeChat?.workflowApplied(id, run: run, revision: revision)
+            }
         } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription; refreshStatus() } }
     }
     func revert(rowID: UInt32) async {
@@ -414,7 +422,10 @@ final class AgentProposalModel {
             let outcome = try await Self.invoke(engine, owned, "agent.proposal.cancel", .object(["operation_id": .string(id)]))
             guard isCurrent(token, id) else { return }
             isBusy = false; control = nil
-            if case .success = outcome { invalidate() } else { message = Self.description(outcome) }
+            if case .success = outcome {
+                if let run = requestContext?.runID { document.activeChat?.workflowDeclined(id, run: run) }
+                invalidate()
+            } else { message = Self.description(outcome) }
         } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription } }
     }
     func reprepare() async {

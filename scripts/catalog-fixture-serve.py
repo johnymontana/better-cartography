@@ -118,7 +118,7 @@ def main():
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key))
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
-    print(f"serving {PACK} on http://127.0.0.1:{args.port} at {args.rate} B/s{keyed}")
+    print(f"serving {PACK} on http://127.0.0.1:{server.server_port} at {args.rate} B/s{keyed}")
     server.serve_forever()
 
 
