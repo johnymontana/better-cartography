@@ -107,6 +107,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var toolReview: GuidedMapTool?
     private(set) var projectionReview: AgentProjectionReview?
     private(set) var importReview: AgentImportReview?
     private(set) var mapBrief: AgentMapBrief?
@@ -950,6 +951,13 @@ extension AgentChatModel {
         return WorkflowData.Request(human) == nil
     }
 
+    func canReviewTool(_ review: GuidedMapTool, document: MapDocument) -> Bool {
+        canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
+            backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
+            review.id == currentRunID && toolReview == review && document.activeChat === self &&
+            document.engine.revision() == review.revision && !document.isLocked
+    }
+
     func canReviewProjection(_ review: AgentProjectionReview) -> Bool {
         canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
             backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
@@ -963,6 +971,7 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        toolReview = nil
         projectionReview = nil
         importReview = nil
         areaQuestion = nil
@@ -994,6 +1003,10 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
                 projectionReview = AgentProjectionReview(request)
+            }
+            if !transitioning, fullCapabilityScope, !retainedConstraints,
+               proposalRequests[runID]?.human == summary.goal, let request = GuidedMapTool(summary: summary, run: runID) {
+                toolReview = request
             }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,

@@ -69,6 +69,7 @@ enum SkillDiscovery {
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
         func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
+        if let tool = GuidedMapTool.intent(text) { return .playbook(tool.rawValue) }
         if let intake = GuidedImport.intent(text) { return .playbook(intake.rawValue) }
         if text.hasPrefix("reproject "), words.contains("epsg") { return .direct }
         if words.contains("fill"), contains(["with a ", "with an ", "fill to ", "fill of "]),

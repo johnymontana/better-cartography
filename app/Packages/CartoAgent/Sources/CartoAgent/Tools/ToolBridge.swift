@@ -56,6 +56,7 @@ public struct ToolBridge: Sendable {
             if skillState.pendingID == id, id == "projection-selection", ProjectionAdvice.isAdvice(trustedGoal) {
                 turn.requireInspectionOnly()
             }
+            if skillState.pendingID == id, GuidedMapTool.Kind(rawValue: id) != nil { turn.requireInspectionOnly() }
             if skillState.pendingID == id, GuidedImport.Kind(rawValue: id) != nil { turn.requireImportReview() }
         case .clarify: skillState.clarify()
         case .none, .direct: break

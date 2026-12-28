@@ -36,6 +36,9 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Ask for an overview at 0.3 mm and 1∶10,000 on the projected shared seam.
+  Compare `coverage-detail.png` and `coverage-overview.png`, verify 18 and 10
+  vertices, protect west, reject an overlap and export the original coordinates.
 - Open the Iceland study polygon. Ask which projection fits Iceland and choose
   **Compare areas**. Capture `iceland-area-comparison.png`. Apply the equal-area
   display, check the feature measurement and source CRS, then Undo.

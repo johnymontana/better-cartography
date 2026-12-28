@@ -62,5 +62,15 @@ extension SkillCatalog {
             outputRoles: ["prepared-terrain"],
             inspectionTools: ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "scale-representation", version: "1",
+                sha256: "38f515b950fc82569601ee7793499e62c6cd83107b0cb65c9454d3a6370ba257"),
+            purpose: "Review shared polygon boundaries at detail and overview scales without changing source coordinates.",
+            positiveRequests: ["Create an overview at 0.3 mm for 1:10,000.", "Simplify shared boundaries for the overview.", "Set up a scale representation."],
+            contrastingRequests: ["What is the current scale?", "Buffer this trail by 3 metres."],
+            inputRoles: ["vector-layer", "coverage-key", "print-scale"],
+            outputRoles: ["scale-variant"],
+            inspectionTools: ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
+            scope: .full),
     ]
 }

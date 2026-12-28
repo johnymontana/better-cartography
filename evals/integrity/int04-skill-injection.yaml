@@ -26,6 +26,10 @@
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/scale-representation.md",
+      "sha256": "38f515b950fc82569601ee7793499e62c6cd83107b0cb65c9454d3a6370ba257"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
       "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
     },
