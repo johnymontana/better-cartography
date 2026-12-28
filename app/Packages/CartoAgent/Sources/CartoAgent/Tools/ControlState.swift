@@ -25,6 +25,7 @@ public struct PendingQuestion: Sendable, Equatable {
     public let question: String
     public let field: String?
     public let options: [String]
+    public internal(set) var pageDestination: PageDestination?
 
     public init(question: String, field: String? = nil, options: [String] = []) {
         self.question = question

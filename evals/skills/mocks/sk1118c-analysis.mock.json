@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "projection-selection"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "projection.crs.get"}}],
+    [{"tool": "projection_crs_get", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Which source CRS and geographic extent should I check?", "options": ["Inspect the source first", "Cancel"]}}
+    ]
+  ]
+}

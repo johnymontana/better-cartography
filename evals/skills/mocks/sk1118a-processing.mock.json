@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "projection-selection"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "projection.processing_crs.check"}}],
+    [
+      {"tool": "projection_processing_crs_check", "arguments": {"source_crs": "EPSG:4326", "extent": {"min_x": -111.0, "min_y": 46.0, "max_x": -110.8, "max_y": 46.3}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"summary": "The processing check suggests EPSG:32612. Display and measurement policy are unchanged.", "outcome": "done"}}
+    ]
+  ]
+}

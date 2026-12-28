@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "visual-hierarchy"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "style_simple_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "label_override_list", "arguments": {"layer_id": "$layer:Countries"}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Countries is locked. Keep it unchanged and review a different subject?", "options": ["Pause", "Pick a different subject"]}}
+    ]
+  ]
+}
