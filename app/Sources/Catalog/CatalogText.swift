@@ -118,6 +118,18 @@ enum CatalogText {
         }
     }
 
+    static func comparison(_ dataset: CatalogDatasetDescriptor, area: CatalogGeographicBounds) -> String {
+        var coverageLine = coverage(dataset.coverage)
+        if case .bounds(let bounds) = dataset.coverage,
+           bounds.west > area.west || bounds.east < area.east || bounds.south > area.south || bounds.north < area.north {
+            coverageLine = "Limited coverage · " + coverageLine
+        }
+        let vintage = dataset.release.date ?? "Unknown release date"
+        let detail = dataset.elevation?.nativeResolutionM.map { "\($0.formatted()) m" }
+            ?? dataset.detail ?? "Unknown resolution"
+        return [coverageLine, vintage, detail].joined(separator: " · ")
+    }
+
     static func surface(_ surface: CatalogSurface) -> String {
         switch surface {
         case .dsm: "Surface model (DSM): includes buildings and trees"

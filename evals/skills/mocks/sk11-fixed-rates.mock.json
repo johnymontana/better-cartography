@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-color"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.get"}}],
+    [{"tool": "style_thematic_get", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.list"}}],
+    [{"tool": "style_thematic_list", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.query_binding"}}],
+    [
+      {"tool": "style_thematic_query_binding", "arguments": {"layer_id": "$layer:Districts", "spec": {"value_sql": "\"vacancy_pct\"", "classes": 5, "method": "manual", "breaks": [3, 6, 9, 12], "units": "%", "low": "#e6f4f2", "high": "#133d60", "null_color": "#d6d6d6", "invalid_color": "#aa2489", "palette": {"name": "Tidewater", "kind": "sequential", "source": "Better Cartography", "stops": ["#e6f4f2", "#9cd5ce", "#4cabae", "#26758e", "#133d60"]}}, "request": {"field": "next_pct", "policy": "fixed"}}}
+    ],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.preview"}}],
+    [
+      {"tool": "style_thematic_preview", "arguments": {"layer_id": "$layer:Districts", "spec": {"value_sql": "\"next_pct\"", "classes": 5, "method": "manual", "breaks": [3, 6, 9, 12], "units": "%", "low": "#e6f4f2", "high": "#133d60", "null_color": "#d6d6d6", "invalid_color": "#aa2489", "palette": {"name": "Tidewater", "kind": "sequential", "source": "Better Cartography", "stops": ["#e6f4f2", "#9cd5ce", "#4cabae", "#26758e", "#133d60"]}}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"summary": "Keep all five ordered vacancy classes including empty bins. Preview only.", "outcome": "done"}}
+    ]
+  ]
+}
