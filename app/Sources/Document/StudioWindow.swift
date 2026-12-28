@@ -96,6 +96,7 @@ extension MapWindowController {
         if (window.firstResponder as? NSTextView)?.hasMarkedText() == true { refuse("text"); return false }
         if layersContext?.hasPendingFields == true { refuse("Layers"); return false }
         if inspector?.hasPendingEdits == true { refuse(isLayoutVisible ? "Layout" : "inspector"); return false }
+        if hasPendingTableFilter { refuse("table"); return false }
         if document.terrainEdits.hasPendingEdits { refuse("terrain"); return false }
         if canvas?.hasActiveCanvasGesture == true { refuse("canvas"); return false }
         if isLayoutVisible, let page = layoutWorkspace?.model,

@@ -37,12 +37,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private var toolControl: NSSegmentedControl?
     private var activityHost: AgentActivityToolbarHost?
     let composerPresentation = AgentComposerPresentation()
-    private weak var composerPreviousResponder: NSResponder?
+    private weak var composerPreviousResponder: NSView?
+    private var composerSelection: [NSValue]?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
     private static let assistantToolbar = NSToolbarItem.Identifier("ShowAssistant")
     private static let inspectorToolbar = NSToolbarItem.Identifier("Inspector")
     private static let layersToolbar = NSToolbarItem.Identifier("Layers")
     private var attributeTable: NSSplitViewItem?
+    private weak var tableModel: AttributeTableModel?
+    var hasPendingTableFilter: Bool { tableModel?.hasPendingFilter == true }
     private var layersSidebar: NSSplitViewItem?
     private var inspectorItem: NSSplitViewItem?
     private var center: NSSplitViewController?
@@ -115,7 +118,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         sidebar.minimumThickness = 220; sidebar.maximumThickness = 380; sidebar.canCollapse = true
         shell.split.addSplitViewItem(sidebar); layersSidebar = sidebar
         let canvas = MapCanvasViewController(document: document, composerPresentation: composerPresentation); self.canvas = canvas
-        canvas.beforeComposerFocusMove = { [weak self] in self?.preparePanelFocusMove() }
+        canvas.beforeComposerFocusMove = { [weak self] in self?.prepareComposerFocusMove() }
         composerPresentation.onAsk = { [weak self] in self?.askAssistant(nil) }
         composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
         composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
@@ -123,7 +126,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
         let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
         center.addSplitViewItem(canvasItem)
-        let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
+        let model = AttributeTableModel(reader: .init(engine: document.engine))
+        tableModel = model
+        let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document, model: model)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
         let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center, processing: processing.center)
@@ -179,6 +184,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     private func observePendingPanels() {
         withObservationTracking {
+            _ = hasPendingTableFilter
             _ = inspector?.hasPendingEdits
             _ = layersContext?.hasPendingFields
             _ = layersContext?.document?.state.refreshGeneration
@@ -197,9 +203,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     func refuse(_ panel: String) {
         refusedComposition = panel == "text"
-        transitionRefusal = refusedComposition
-            ? "Finish or cancel text composition before changing panels."
-            : "Finish the \(panel) edit before switching. Correct the value and press Return."
+        transitionRefusal = switch panel {
+        case "text": "Finish or cancel text composition before changing panels."
+        case "table": "Finish the table filter first. Press Return to apply or Escape in the filter to revert."
+        case "Layout" where layoutWorkspace?.model.textDraft != nil:
+            "Choose Finish Editing or Discard Text Edit in Layout before switching."
+        case "Layout", "canvas", "terrain": "Finish or cancel the \(panel) edit before switching."
+        default: "Finish the \(panel) edit before switching. Correct the value and press Return."
+        }
         shell?.showRefusal(transitionRefusal)
     }
     func clearRefusal() {
@@ -250,10 +261,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if composingInspector || composingSidebar {
             state = .init(inspectorDocked: composingInspector ? layoutState.inspectorDocked : state.inspectorDocked,
                           sidebarDocked: composingSidebar ? layoutState.sidebarDocked : state.sidebarDocked)
-        } else if refusedComposition || (transitionRefusal != nil && !inspector.hasPendingEdits
+        } else if field == nil && (refusedComposition || (transitionRefusal != nil && !inspector.hasPendingEdits
+                                         && !hasPendingTableFilter
                                          && layersContext?.hasPendingFields != true
                                          && inspector.document.terrainEdits.hasPendingEdits == false
-                                         && !isLayoutVisible && canvas?.hasActiveCanvasGesture != true) {
+                                         && !isLayoutVisible && canvas?.hasActiveCanvasGesture != true)) {
             clearRefusal()
         }
         let reposition = state != layoutState || previousSize != size || previousTableVisible != tableVisible
@@ -294,6 +306,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         // AppKit divider gestures use these flags too; a toolbar guard alone
         // cannot protect an editor from native split-item collapse admission.
+        attributeTable?.canCollapse = !tableVisible || (!hasPendingTableFilter && field == nil)
         sidebar.canCollapse = !state.sidebarDocked || (!composingSidebar && layersContext?.hasPendingFields != true)
         trailing.canCollapse = !state.inspectorDocked || (!composingInspector && !inspector.hasPendingEdits)
         sidebar.isCollapsed = !state.sidebarDocked
@@ -396,8 +409,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     // MARK: Document-targeted presentation
+    private func canPresentInspector() -> Bool {
+        guard canMovePanel() else { return false }
+        if (window?.frame.width ?? 0) < MapShellLayout.inspectorCollapseWidth, overlay != .inspector {
+            if hasPendingTableFilter { refuse("table"); return false }
+        }
+        return true
+    }
     func showInspector(tab: MapInspectorTab) {
-        guard canMovePanel() else { return }
+        guard canPresentInspector() else { return }
         guard switchStudio(to: .workbench) else { return }
         // View › Style/Data/History/Assistant name a map tab: leave the
         // catalog first so the choice is visible.
@@ -437,7 +457,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
     @IBAction func toggleInspector(_ sender: Any?) {
-        guard canMovePanel() else { return }
+        guard canPresentInspector() else { return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
             if layoutState.inspectorDocked || overlay == .inspector { return }
@@ -466,7 +486,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             refuse("inspector"); return
         }
         clearRefusal()
-        if window?.frame.width ?? 0 < MapShellLayout.sidebarCollapseWidth { overlay = overlay == .layers ? nil : .layers }
+        if window?.frame.width ?? 0 < MapShellLayout.sidebarCollapseWidth {
+            if hasPendingTableFilter && overlay != .layers { refuse("table"); return }
+            overlay = overlay == .layers ? nil : .layers
+        }
         else { shellPreferences.sidebarRequested.toggle() }
         applyShellLayout(); savePreferences()
     }
@@ -474,10 +497,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         guard canMovePanel() else { return }
         if overlay == .inspector, inspector?.hasPendingEdits == true { refuse("inspector"); return }
         if overlay == .layers, layersContext?.hasPendingFields == true { refuse("Layers"); return }
-        inspector?.prepareFocusMove()
-        layersContext?.withoutImplicitCommit { if let window { window.makeFirstResponder(window) } }
+        let ownsFocus = (window?.firstResponder as? NSView).map { responder in
+            shell.map { responder.isDescendant(of: $0.overlayBody) } ?? false
+        } ?? false
+        if ownsFocus { preparePanelFocusMove() }
         overlay = nil; clearRefusal(); applyShellLayout()
-        window?.makeFirstResponder(canvas?.view)
+        if ownsFocus { window?.makeFirstResponder(canvas?.view) }
     }
     override func cancelOperation(_ sender: Any?) {
         // Field composition/menu/drag gets first refusal via the responder
@@ -492,10 +517,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
            let composer = canvas?.assistantOverlay, field.isDescendant(of: composer) {
             composerPresentation.hide()
             preparePanelFocusMove()
-            if let previous = composerPreviousResponder as? NSView,
-               previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
-                window.makeFirstResponder(previous)
+            if let previous = composerPreviousResponder, previous.window === window,
+               !previous.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(previous) {
+                if let text = window.firstResponder as? NSTextView, let selection = composerSelection,
+                   selection.allSatisfy({ NSMaxRange($0.rangeValue) <= text.string.utf16.count }) {
+                    text.selectedRanges = selection
+                }
             } else { window.makeFirstResponder(canvas?.view) }
+            composerPreviousResponder = nil
+            composerSelection = nil
             return
         }
         // The permission question hides after a focused composer and before
@@ -513,15 +543,24 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func askAssistant(_ sender: Any?) {
         guard studio.mode != .proof, let document = inspector?.document, window?.attachedSheet == nil,
               !document.engine.documentLifecycleControl().isClosed() else { return }
-        if let responder = window?.firstResponder {
-            let inComposer: Bool
-            if let field = responder as? NSView, let overlay = canvas?.assistantOverlay {
-                inComposer = field.isDescendant(of: overlay)
-            } else { inComposer = false }
-            if !inComposer { composerPreviousResponder = responder }
-        }
-        preparePanelFocusMove()
+        guard canMovePanel() else { return }
+        prepareComposerFocusMove()
         composerPresentation.showAndFocus()
+    }
+
+    /// Mouse-down reaches the overlay before Ask fires. The second call must
+    /// not replace the remembered editor with the window that parked it.
+    private func prepareComposerFocusMove() {
+        guard canMovePanel(), let responder = window?.firstResponder as? NSView else { return }
+        if let overlay = canvas?.assistantOverlay, responder.isDescendant(of: overlay) { return }
+        let text = responder as? NSTextView
+        if let text, text.isFieldEditor {
+            composerPreviousResponder = text.delegate as? NSView
+        } else {
+            composerPreviousResponder = responder
+        }
+        composerSelection = text?.selectedRanges
+        preparePanelFocusMove()
     }
     @IBAction func stopAssistant(_ sender: Any?) {
         guard let model = inspector?.document.chatModel, model.canStop else { return }
@@ -561,6 +600,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             if attributeTable?.isCollapsed == false { return }
         }
         guard let attributeTable else { return }
+        if !attributeTable.isCollapsed && hasPendingTableFilter { refuse("table"); return }
         attributeTable.isCollapsed.toggle()
         applyShellLayout()
     }

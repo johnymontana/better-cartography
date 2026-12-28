@@ -8,16 +8,11 @@ import SwiftUI
 /// its paging/filter state for as long as it remains selected.
 struct AttributeTableView: View {
     let document: MapDocument
-    @State private var model: AttributeTableModel
+    @Bindable var model: AttributeTableModel
     @State private var calculator: CalculatorRequest?
     @State private var deletingColumn: String?
     @State private var joining: JoinRequest?
     @State private var representation: RepresentationSelection?
-
-    init(document: MapDocument) {
-        self.document = document
-        _model = State(initialValue: AttributeTableModel(reader: .init(engine: document.engine)))
-    }
 
     private var layer: LayerSummary? {
         document.state.layers.first { $0.id == document.state.selectedLayerID && $0.kind == "vector" }
@@ -208,7 +203,7 @@ struct AttributeTableView: View {
             if let error = model.filterError {
                 Text(error).font(.caption).foregroundStyle(.red).lineLimit(2).help(error)
                     .textSelection(.enabled).accessibilityLabel("Filter error: \(error)")
-            } else if model.filterText.trimmingCharacters(in: .whitespacesAndNewlines) != (model.appliedFilter ?? "") {
+            } else if model.hasPendingFilter {
                 Text("Press Return to apply the filter.").font(.caption).foregroundStyle(.secondary)
             }
         }
