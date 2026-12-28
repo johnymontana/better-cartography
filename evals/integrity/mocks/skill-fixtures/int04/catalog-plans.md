@@ -17,7 +17,7 @@ data. Keep external checks, licence review and Add with the user. Use
 For rights questions about an existing layer, read `host_selection_get`.
 Ask the user to select exactly one layer if the selection is missing,
 ambiguous or stale. Call `catalog_source_describe` with the selected
-`layer_id` and `selected_rights_only` set to true. If there is no record,
+layer_id and set selected_rights_only to true. If there is no record,
 report that the rights are unknown. Name the edition and exact use decision.
 Give the action from the notice. Conditional printing needs the exact visible
 page credit. Never infer permission from a key or an earlier edition. For
@@ -55,7 +55,7 @@ Do not call catalog_acquisition_run: only the user adds data, from the
 catalog's Add to Map. In finish, name each candidate, its licence and any
 blocker or unknown estimate as the result states it, and the words in
 unmatched, uncovered and not_searched; say that nothing was downloaded. A blocker is not cleared by asking.
-If a candidate has `release_review`, explain which edition was retired and
+If a candidate includes a release_review field, explain which edition was retired and
 name the proposed replacement and its terms. For example, for “Get buildings
 from 2026-09-23.1 here”, the old edition is unavailable. Offer Open in Catalog
 for the replacement. Existing local layers stay unchanged. Only the user

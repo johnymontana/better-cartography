@@ -636,7 +636,7 @@ pub(super) const ROWS: &[Capability] = &[
             "overture_probe_reuses_the_pinned_client_rules",
             "overture_base_url_override_is_explicit_and_reversible",
             "catalog_cli_add_runs_overture_on_loopback",
-            "provider_connection_loads_httpfs_but_project_connections_do_not",
+            "only_the_isolated_extension_probe_loads_httpfs",
             "provider_connection_reads_only_the_row_groups_whose_bbox_statistics_intersect",
             "ogc_paged_items_follow_next_links_as_one_undo_step",
             "ogc_malformed_or_other_host_next_link_is_partial_and_adds_nothing",
@@ -833,7 +833,10 @@ pub(super) const ROWS: &[Capability] = &[
             "catalog_libraries_reopen_independently_offline",
         ],
         bindings: Bindings {
-            session: &["Session.catalog_library_edit"],
+            session: &[
+                "Session.catalog_library_edit",
+                "Session.catalog_folder_bookmark",
+            ],
             ffi: &[
                 "Engine.catalog_library_edit",
                 "Engine.catalog_folder_bookmark",
