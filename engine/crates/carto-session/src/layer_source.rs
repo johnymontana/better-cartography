@@ -54,6 +54,7 @@ pub struct LayerSourceReport {
     pub release_review: Option<carto_catalog::OvertureReleaseReview>,
     /// What the acquisition delivered, exactly as it was recorded.
     pub snapshot: SourceSnapshot,
+    pub rights: carto_catalog::EditionRights,
 }
 
 /// One layer of [`LayerSourcesReport::sources`].
@@ -232,6 +233,7 @@ impl Session {
                 .and_then(|d| {
                     carto_catalog::OvertureReleaseReview::for_release(d, &snapshot.release.id)
                 }),
+            rights: snapshot.edition_rights(self.catalog()),
             snapshot,
         }))
     }

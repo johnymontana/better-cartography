@@ -776,6 +776,7 @@ fn imagery_descriptor(service: &ServiceFacts<'_>, f: LayerFacts) -> DatasetDescr
             )),
         },
         licence: Licence {
+            publication: None,
             status,
             name: None,
             url: None,
