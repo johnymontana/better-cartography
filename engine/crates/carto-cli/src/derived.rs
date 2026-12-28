@@ -290,6 +290,23 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
                         "Processing in {} — {} primary rows, {} secondary rows, {} empty results omitted",
                         report.crs, review.left_rows, review.right_rows, review.empty_omitted
                     );
+                    if let Some(matches) = review.location {
+                        println!(
+                            "{} pairs, {} matched primary rows, {} with multiple matches, {} unmatched, {} unused secondary rows",
+                            matches.pairs,
+                            matches.matched,
+                            matches.multiple,
+                            matches.unmatched,
+                            matches.unused_secondary
+                        );
+                        println!(
+                            "Selected source keys {}",
+                            serde_json::to_string(&matches.selected_keys)?
+                        );
+                        for field in matches.nulls {
+                            println!("{} — {} null values excluded", field.field, field.excluded);
+                        }
+                    }
                     if let Some(distance) = review.distance {
                         println!(
                             "Source revision {} — {:?} in {:?}",

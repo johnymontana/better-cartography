@@ -317,6 +317,16 @@ final class DerivedVectorRecipeModel {
         }
     }
 
+    /// Only use host row IDs from this exact revision. Durable reruns use keys.
+    func selectMatches() {
+        guard let review, current(review), let report = preview, report.revision == review.revision,
+              let location = report.process?.location else { mapChanged(); return }
+        let layer = report.request.source
+        document.state.selectedLayerIDs = [layer]
+        document.state.selectedFeatureLayerID = layer
+        document.state.selectedFeatureIDs = Set(location.selectedRowIds)
+    }
+
     func useIssue(_ issue: GeometryIssue) {
         guard let review, current(review), let inspection,
               inspection.findings.diagnostics.contains(issue), resultID.isEmpty else { mapChanged(); return }

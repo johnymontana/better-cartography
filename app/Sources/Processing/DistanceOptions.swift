@@ -73,7 +73,7 @@ struct DistanceOptions: Equatable {
         case "measure":
             op.method = method
             op.unit = unit
-        case "nearest":
+        case "nearest", "nearest_join":
             op.method = "planar"
             op.unit = unit
             if !maximum.isEmpty {

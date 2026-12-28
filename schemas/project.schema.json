@@ -3332,6 +3332,71 @@
         {
           "type": "object",
           "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "predicate": {
+              "$ref": "#/$defs/SpatialPredicate"
+            },
+            "output": {
+              "$ref": "#/$defs/LocationOutput"
+            },
+            "kind": {
+              "type": "string",
+              "const": "by_location"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "predicate",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            },
+            "kind": {
+              "type": "string",
+              "const": "nearest_join"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "method",
+            "unit",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "settings": {
               "$ref": "#/$defs/BufferSettings"
             },
@@ -3523,6 +3588,148 @@
         }
       ]
     },
+    "SecondaryLayer": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "key_column"
+      ]
+    },
+    "SpatialPredicate": {
+      "description": "The primary geometry is the left operand of every predicate.",
+      "type": "string",
+      "enum": [
+        "intersects",
+        "within",
+        "covered_by",
+        "contains",
+        "covers",
+        "touches",
+        "overlaps",
+        "crosses",
+        "equals"
+      ]
+    },
+    "LocationOutput": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "extract"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "prefix": {
+              "type": "string"
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            },
+            "mode": {
+              "type": "string",
+              "const": "one_to_many"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "prefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "aggregates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Aggregate"
+              }
+            },
+            "keep_unmatched": {
+              "type": "boolean",
+              "default": true
+            },
+            "mode": {
+              "type": "string",
+              "const": "summary"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "aggregates"
+          ]
+        }
+      ]
+    },
+    "Aggregate": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Leave empty only for a count of matching rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "function": {
+          "$ref": "#/$defs/Reduction"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "output"
+      ]
+    },
+    "Reduction": {
+      "type": "string",
+      "enum": [
+        "count",
+        "sum",
+        "min",
+        "max",
+        "mean"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "DistanceUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "feet",
+        "us_survey_feet"
+      ]
+    },
     "BufferSettings": {
       "type": "object",
       "properties": {
@@ -3625,14 +3832,6 @@
         }
       ]
     },
-    "DistanceUnit": {
-      "type": "string",
-      "enum": [
-        "metres",
-        "feet",
-        "us_survey_feet"
-      ]
-    },
     "EndCap": {
       "type": "string",
       "enum": [
@@ -3647,30 +3846,6 @@
         "round",
         "mitre",
         "bevel"
-      ]
-    },
-    "MeasurementMethod": {
-      "type": "string",
-      "enum": [
-        "ellipsoidal",
-        "planar"
-      ]
-    },
-    "SecondaryLayer": {
-      "type": "object",
-      "properties": {
-        "layer": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "key_column": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer",
-        "key_column"
       ]
     },
     "FieldFilter": {
@@ -3707,39 +3882,6 @@
         "at_least",
         "is_null",
         "is_not_null"
-      ]
-    },
-    "Aggregate": {
-      "type": "object",
-      "properties": {
-        "field": {
-          "description": "Leave empty only for a count of matching rows.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "function": {
-          "$ref": "#/$defs/Reduction"
-        },
-        "output": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "function",
-        "output"
-      ]
-    },
-    "Reduction": {
-      "type": "string",
-      "enum": [
-        "count",
-        "sum",
-        "min",
-        "max",
-        "mean"
       ]
     },
     "DerivedLineage": {

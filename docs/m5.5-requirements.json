@@ -496,14 +496,19 @@
         "editorial",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/joins.rs",
-          "engine/crates/carto-data/src/join.rs"
+          "engine/crates/carto-core/src/derived/process.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process/location.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process/distance.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests/location_tests.rs",
+          "app/Sources/Processing/LocationOptions.swift",
+          "docs/vector-processing.md",
+          "testdata/m5.5/check.py"
         ],
-        "outstanding": "Independent boundary-point, empty match and tied-distance results with stable order."
+        "outstanding": "Run and archive native, CLI and approved agent comparisons on the same projected join fixtures, including table selection, changed-source review and target hardware measurements."
       }
     },
     {

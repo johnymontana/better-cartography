@@ -341,6 +341,7 @@ impl Session {
                 spec.operation,
                 SpatialOperation::Buffer { .. }
                     | SpatialOperation::Measure { .. }
+                    | SpatialOperation::NearestJoin { .. }
                     | SpatialOperation::Nearest { .. }
             ) && maximum_rows > 256
             {
@@ -354,6 +355,10 @@ impl Session {
                 let right = extract_input(layer, &other.key_column)?
                     .estimate(self.database().ok_or(SessionError::NoDatabase)?)?;
                 maximum_rows = match spec.operation {
+                    SpatialOperation::ByLocation {
+                        output: LocationOutput::OneToMany { .. },
+                        ..
+                    } => maximum_rows.saturating_mul(right.rows.max(1)),
                     SpatialOperation::Intersect { .. } => maximum_rows.saturating_mul(right.rows),
                     SpatialOperation::Merge { .. } => maximum_rows + right.rows,
                     _ => maximum_rows,

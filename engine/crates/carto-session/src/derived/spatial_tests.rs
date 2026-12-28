@@ -52,6 +52,7 @@ fn request(source: LayerId, operation: SpatialOperation) -> DerivedRequest {
                 operation,
                 SpatialOperation::Buffer { .. }
                     | SpatialOperation::Measure { .. }
+                    | SpatialOperation::NearestJoin { .. }
                     | SpatialOperation::Nearest { .. }
             ) {
                 None
@@ -297,3 +298,4 @@ fn spatial_refusals_cancellation_and_portable_recipe_round_trip() {
 }
 
 mod distance_tests;
+mod location_tests;

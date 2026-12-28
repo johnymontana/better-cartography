@@ -178,6 +178,11 @@ struct DerivedVectorRecipeResults: View {
                 if let details = report.process {
                     LabeledContent("Source revision", value: report.revision.formatted())
                     SpatialReview(details: details)
+                    if let matches = details.location {
+                        LocationPreview(details: matches)
+                        Button("Select Matched Features on Map") { model.selectMatches() }
+                            .disabled(matches.selectedRowIds.isEmpty)
+                    }
                 }
                 if let repair = report.repair { GeometryChanges(review: repair) }
                 LabeledContent("Source features", value: report.sourceRows.formatted())

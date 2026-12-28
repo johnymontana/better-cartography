@@ -124,6 +124,7 @@ pub(super) fn validate_extent(
         || !matches!(
             spec.operation,
             Buffer { .. }
+                | NearestJoin { .. }
                 | Nearest { .. }
                 | Measure {
                     method: MeasurementMethod::Planar,
@@ -134,7 +135,7 @@ pub(super) fn validate_extent(
         return Ok(None);
     }
     let area = located(crs, extent(db, source, geom, filter)?)?;
-    if matches!(spec.operation, Nearest { .. }) {
+    if matches!(spec.operation, NearestJoin { .. } | Nearest { .. }) {
         inspect(crs, area, Some(&spec.crs().to_auth_string()))?;
     }
     Ok(Some(area))
@@ -429,6 +430,7 @@ fn nearest(
     left: &Working,
     right: &Working,
     maximum: Option<f64>,
+    operation: &SpatialOperation,
     review: &mut DistanceReview,
 ) -> Result<String, DataError> {
     let scale = review
@@ -441,17 +443,44 @@ fn nearest(
         .map(|value| format!("WHERE distance<={value}"))
         .unwrap_or_default();
     let table = quote_ident(&format!("{}_nearest", stage.target));
+    // For bounded searches use the indexed envelope as a conservative
+    // candidate filter. Only exact GEOS distances decide the inclusive cut.
+    let candidates = match maximum.map(|value| value / scale) {
+        Some(limit) if limit <= 100_000_000. => {
+            let radius = limit + 1e-6;
+            format!(
+                "JOIN {} b ON system.main.ST_Intersects(system.main.ST_Expand(a.bc_shape,{radius}),b.bc_shape)",
+                right.table
+            )
+        }
+        _ => format!("CROSS JOIN {} b", right.table),
+    };
+    let (join, extra) = if let SpatialOperation::NearestJoin {
+        prefix,
+        keep_unmatched,
+        ..
+    } = operation
+    {
+        let columns = prefixed(left, right, prefix)?;
+        let join = if *keep_unmatched { "LEFT JOIN" } else { "JOIN" };
+        (
+            format!("{join} {} b ON b.bc_feature=n.bc_nearest", right.table),
+            columns,
+        )
+    } else {
+        (String::new(), String::new())
+    };
     stage.db.conn().execute_batch(&format!("CREATE TEMP TABLE {table} AS
         WITH pairs AS MATERIALIZED (
             SELECT a.bc_feature AS k,b.bc_feature AS other,system.main.ST_Distance_GEOS(a.bc_shape,b.bc_shape)*{scale} AS distance
-            FROM {} a CROSS JOIN {} b
+            FROM {} a {candidates}
         ), closest AS (
             SELECT * FROM pairs {condition} QUALIFY distance=system.main.min(distance) OVER (PARTITION BY k)
         )
         SELECT k,system.main.min(other) AS bc_nearest,system.main.min(distance) AS bc_distance,
           system.main.count(*) AS bc_ties,
           system.main.to_json(system.main.list(other ORDER BY other))::VARCHAR AS ids
-        FROM closest GROUP BY k",left.table,right.table))?;
+        FROM closest GROUP BY k",left.table))?;
     let mut stmt = stage.db.conn().prepare(&format!(
         "SELECT a.bc_feature,n.bc_nearest,n.bc_distance,coalesce(n.bc_ties,0)
         FROM {} a LEFT JOIN {table} n ON n.k=a.bc_feature ORDER BY a.bc_feature",
@@ -472,7 +501,7 @@ fn nearest(
         }
     }
     Ok(format!("SELECT {SINGLE_LEFT} AS bc_left_ids,coalesce(n.ids,'[]') AS bc_right_ids,a.bc_shape AS bc_result,
-        n.bc_nearest,n.bc_distance,coalesce(n.bc_ties,0) AS bc_ties {} FROM {} a LEFT JOIN {table} n ON n.k=a.bc_feature",attrs(&left.fields,"a"),left.table))
+        n.bc_nearest,n.bc_distance,coalesce(n.bc_ties,0) AS bc_ties {} {extra} FROM {} a LEFT JOIN {table} n ON n.k=a.bc_feature {join}",attrs(&left.fields,"a"),left.table))
 }
 
 pub(super) fn prepare(
@@ -485,7 +514,9 @@ pub(super) fn prepare(
     use SpatialOperation::*;
     let (method, unit) = match &spec.operation {
         Buffer { settings } => (MeasurementMethod::Planar, settings.unit),
-        Measure { method, unit } | Nearest { method, unit, .. } => (*method, *unit),
+        Measure { method, unit }
+        | NearestJoin { method, unit, .. }
+        | Nearest { method, unit, .. } => (*method, *unit),
         _ => return Ok(None),
     };
     if !(1..=MAX_FEATURES).contains(&left.count) {
@@ -513,11 +544,12 @@ pub(super) fn prepare(
     let sql = match &spec.operation {
         Buffer { settings } => buffer(stage, left, settings, &mut review)?,
         Measure { .. } => measure(stage, left, source_crs, spec, &mut review)?,
-        Nearest { maximum, .. } => nearest(
+        NearestJoin { maximum, .. } | Nearest { maximum, .. } => nearest(
             stage,
             left,
             right.ok_or_else(|| invalid("Nearest requires two layers"))?,
             *maximum,
+            &spec.operation,
             &mut review,
         )?,
         _ => unreachable!(),

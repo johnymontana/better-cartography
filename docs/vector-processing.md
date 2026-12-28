@@ -87,3 +87,69 @@ For a field, use `{"type":"field","field":"width"}`. For arithmetic, use `{"type
 2. Try zero and a negative radius without erosion and verify both fail before publication. With erosion enabled, use a radius of −60,000 m on the same square. Expect an empty result and collapsed key `a`. Switch to **Measure length and area** and compare planar and ellipsoidal results. Change display projection and output DPI and rerun the same measurement. Stored values should remain identical.
 3. Choose **Nearest distance** with the second copy and a zero maximum. The square touches or overlaps two secondary features including its copy. Check zero distance, key `a`, and two ties. Stop a preview and check the previous layer is intact.
 4. Run `cargo test -p carto-session derived::spatial_tests::distance_tests` on a supported build. The point fixture at 10 m and 64 segments per quadrant requires radius error below 10⁻⁸ m, maximum chord error below 0.000754 m and absolute area error below 0.04 m². A 10 m square with a 2 m square hole has 48 m perimeter and 96 m² area. Two targets offset by (3, 4) and (−3, −4) metres tie at 5 m. The 4.99 m limit excludes both.
+
+## Spatial joins
+
+In **Prepare Vector Layer** choose **Select or join by location**. Set the primary source and key, projection, second layer and second key. Both keys must be unique and non-null. The primary feature is the first operand of each predicate.
+
+| Predicate | Match rule |
+| --- | --- |
+| Intersects | Any shared point, including a boundary |
+| Within | The primary lies inside the second and their interiors intersect. A point on a polygon boundary alone fails. |
+| Covered by | Every point of the primary lies inside or on the boundary of the second. |
+| Contains or covers | Reverse the roles of within or covered by, respectively. |
+| Touches | The boundaries meet without interior intersection. |
+| Overlaps | Same-dimensional features share some of their interiors and neither covers the other. |
+| Crosses | Interiors intersect across the other feature, as when a line enters and leaves a polygon. |
+| Equals | Both shapes occupy the same point set. |
+
+Run the preview. Review the number of pairs, primary features with multiple or zero matches, unused secondary features, output fields and excluded nulls. **Select Matched Features on Map** selects the primary rows at the reviewed revision. Discard the preview to keep only the selection. The CLI and agent receive the same durable keys in `process.location.selected_keys`. The accompanying row IDs expire when the revision changes.
+
+For a new output choose one of the following.
+
+- **Select or extract matches** keeps one feature for each matched primary. Its `bc_right_ids` records every corresponding secondary key.
+- **One feature per pair** adds prefixed attributes from one secondary per row. Matched rows carry a pair identity. A retained unmatched row has null joined attributes and an empty secondary key list. Change the prefix to resolve duplicate or reserved names.
+- **Summarize on primary features** adds `bc_match_count` and up to sixteen named summaries from the second layer. Count all matching rows or count non-null field values. Sum, minimum, maximum and mean use non-null numeric values. Preview counts excluded nulls for each selected field over matching pairs. A retained unmatched primary has zero counts and null numeric summaries.
+
+One-to-many and summary outputs retain unmatched features by default. Disable **Keep unmatched primary features** to omit them. Each mode preserves the primary geometry, attributes and match count. Indexed predicate joins share the processing limits above. An expansion beyond 4,096 output features requires a smaller selection or a summary.
+
+**Join nearest feature** adds prefixed attributes from the nearest secondary in a suitable projected CRS. Enter a maximum in the chosen unit or leave it blank. An exact tie uses ascending text key order for attributes. All tied keys, distance and tie count remain available in the result. The optional maximum includes equality, including zero for intersecting shapes. Ellipsoidal nearest joins are unsupported and rejected. The 256-primary limit applies. Reruns compare both source snapshots. Existing manual edits on changed rows can block replacement.
+
+### Spatial join verification
+
+1. Import [join-points.geojson](../testdata/m5.5/join-points.geojson) as Sites and [join-zones.geojson](../testdata/m5.5/join-zones.geojson) as Zones. Confirm EPSG 3857 on both. Choose Sites, key `point_id`, all rows, EPSG 3857, full precision, Zones and key `area_id`. In **Select or join by location** choose **Is covered by second feature**, **Summarize on primary features**, and add a sum of `value` named `zone_sum`. Keep unmatched rows.
+2. Estimate and run. Expect six pairs, four matched sites, two sites with multiple matches, one unmatched, two excluded nulls and five output rows. Select matches and confirm `corner`, `edge`, `inside` and `tie`. Add the result. Check `edge` and `tie` each have count two and sum 12. The unmatched `outside` row has count zero and a null sum. Undo, redo, save and reopen.
+3. Try **Is within second feature** instead. Four pairs remain. With covered by and one row per pair, expect seven rows including the unmatched site. Switch to **Join nearest feature** in metres with prefix `zone_` and maximum 1. The outside site matches B at 1 m. Both tie sites select A at 0 m and list A and B. A maximum of zero excludes B for the outside site.
+4. Use the following process file with the CLI commands above, replacing the layer ID with the Zones UUID and using `--source Sites --key-column point_id`. Compare preview counts, selected keys, fields and parent lists with `data.derived.preview` and the app. To verify stale review, edit a secondary value and refresh. Inspect changes before replacement. Stop a staged join and verify no new layer appears.
+
+```json
+{
+  "processing_epsg": 3857,
+  "operation": {
+    "kind": "by_location",
+    "predicate": "covered_by",
+    "other": {"layer": "11111111-2222-4333-8444-555555555555", "key_column": "area_id"},
+    "output": {
+      "mode": "summary",
+      "keep_unmatched": true,
+      "aggregates": [{"field": "value", "function": "sum", "output": "zone_sum"}]
+    }
+  }
+}
+```
+
+For extraction use `{"mode":"extract"}`. For all pairs use `{"mode":"one_to_many","prefix":"zone_","keep_unmatched":true}`. To join nearest, replace the operation with the following.
+
+```json
+{
+  "kind": "nearest_join",
+  "other": {"layer": "11111111-2222-4333-8444-555555555555", "key_column": "area_id"},
+  "method": "planar",
+  "unit": "metres",
+  "maximum": 1,
+  "prefix": "zone_",
+  "keep_unmatched": true
+}
+```
+
+Run `python3 testdata/m5.5/check.py` for the independent rectangle calculation. Run `cargo test -p carto-session derived::spatial_tests::location_tests` in `engine` for the joined fields, exact ties, collision and duplicate refusal, approval cancellation, lock, label-conflict and persistence checks.
