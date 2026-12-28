@@ -36,6 +36,11 @@ struct AgentMapBrief: Sendable {
         struct Page: Decodable, Sendable {
             let id, name: String
             let sizePt: [Double]
+            let pageCount: Int
+            let active: Bool
+        }
+        struct Frame: Decodable, Sendable {
+            let id, pageId: String
         }
         struct View: Decodable, Sendable {
             struct Extent: Decodable, Sendable {
@@ -51,6 +56,7 @@ struct AgentMapBrief: Sendable {
         let hostIsStale: Bool
         let selection: Selection
         let page: Page?
+        let frames: [Frame]?
         let layers: [Layer]
         let locks: [Lock]
         let constraints: [Constraint]
@@ -64,7 +70,9 @@ struct AgentMapBrief: Sendable {
     let originalEventID: Int64
     let context: Context
     let labels: [Label]
+    let evidence: PlanEvidence
     var request: MapBriefRequest
+    var manualSteps: Set<MapWorkflowPlan.Role> = []
     var pins: [Label] = []
     var corrections: [String] = []
 

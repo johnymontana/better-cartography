@@ -218,8 +218,10 @@ extension NativeAgentChatBackend: MapBriefProviding {
         let engine = document.engine
         let session = session
         let path = document.fileURL?.path
+        let scope = capabilityScope
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
+            let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
             let info = engine.documentInfo()
             let current = engine.documentLifecycleControl()
             guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
@@ -231,7 +233,7 @@ extension NativeAgentChatBackend: MapBriefProviding {
             let original = try store.record(.init(conversationID: id, kind: .userPrompt,
                                                   revision: context.revision, text: request.original))
             let brief = AgentMapBrief(incarnation: owner.incarnation, conversationID: id, originalEventID: original,
-                                      context: context, labels: labels, request: request)
+                                      context: context, labels: labels, evidence: evidence, request: request)
             return (brief, store)
         }
         guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }

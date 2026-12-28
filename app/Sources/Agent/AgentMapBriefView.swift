@@ -48,6 +48,12 @@ struct AgentMapBriefView: View {
                     }
                 }
             }
+            if let plan = brief.plan {
+                AgentMapPlanView(plan: plan, changeManual: { step in
+                    if current && !stale { model.toggleManualStep(step) }
+                }).disabled(stale)
+                Divider()
+            }
             summary
             Divider()
             pins

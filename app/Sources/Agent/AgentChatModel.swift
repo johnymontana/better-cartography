@@ -760,6 +760,15 @@ extension AgentChatModel {
         saveBrief(brief, correction: changes.joined(separator: "\n"))
     }
 
+    func toggleManualStep(_ step: MapWorkflowPlan.Step) {
+        guard var brief = mapBrief, step.mode != .reuse,
+              brief.plan?.steps.contains(step) == true else { return }
+        let manual = step.mode != .manual
+        if manual { brief.manualSteps.insert(step.id) }
+        else { brief.manualSteps.remove(step.id) }
+        saveBrief(brief, correction: "\(manual ? "By hand" : "In the plan") → \(step.title)")
+    }
+
     func toggleBriefPin(_ label: AgentMapBrief.Label) {
         guard var brief = mapBrief, brief.labels.contains(label) else { return }
         let pinned = brief.pins.contains(label)
