@@ -2,6 +2,9 @@
 # Run after producing the engine bindings and sample as in mac-ui-smoke.yml.
 # A new bundle ID prevents state restoration and preferences from an earlier run.
 set -euo pipefail
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF:-}" == refs/heads/codex/mac-ui-smoke/m8-1139-berlin-buildings ]]; then
+  exec bash "$(dirname "$0")/berlin-buildings-smoke.sh"
+fi
 cd "$(dirname "$0")/../app"
 umask 077
 root=$(mktemp -d /private/tmp/better-cartography-smoke.XXXXXXXX)
