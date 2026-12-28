@@ -36,6 +36,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Request places in a separate disposable map. Open the suggestion in Catalog
+  and use Add to Map against the committed GeoJSON on a temporary loopback
+  server. Compare the proposed design, Apply, and explicitly review the map.
+  Capture `workflow-catalog.png`, `workflow-review.png` and `workflow-continued.png`.
+  Check that the assistant made no export request.
 - Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector

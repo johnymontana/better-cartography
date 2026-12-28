@@ -8,6 +8,7 @@ struct AgentMapBriefView: View {
     let model: AgentChatModel
     let brief: AgentMapBrief
     let revision: Int
+    let document: MapDocument
     @State private var editing = false
     @State private var choosingLabel = false
 
@@ -52,6 +53,11 @@ struct AgentMapBriefView: View {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
                 }).disabled(stale)
+                if MapWorkflowReview(plan: plan) != nil {
+                    Button("Prepare design for review") {
+                        if current { model.startBriefDesign(plan, document: document) }
+                    }.disabled(stale || !model.canResume)
+                }
                 Divider()
             }
             summary
