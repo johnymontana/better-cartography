@@ -155,7 +155,7 @@
     "version_note": "Contained in this foundation revision; cite its exact Git commit when reviewing. Existing package heads remain pinned above."
   },
   "consolidated_baseline": {
-    "version": "0.2",
+    "version": "0.4",
     "path": "docs/design/baseline.md",
     "source_baseline": "b8010812e2c3680884c518378902b9b0b9d91082",
     "direction_status": "accepted_direction",
@@ -166,7 +166,8 @@
       726,
       727
     ],
-    "milestone_changes": false
+    "milestone_changes": false,
+    "studio_disposition": "unscheduled_full_ui_replacement"
   },
   "design_basis": {
     "key": "native-v0.2",
@@ -203,6 +204,37 @@
       "VEC"
     ],
     "native_validation": "outstanding",
+    "production_qualification": false,
+    "scope": "existing_milestones"
+  },
+  "studio_replacement": {
+    "key": "studio-v1",
+    "planned": "2026-12-28",
+    "milestone": 20,
+    "execution_index": 1218,
+    "handoff_issue": 1219,
+    "source_baseline": "43ad539b8f7cde3782e29ffa69e5d6fc607b237d",
+    "scope": "full_ui_replacement",
+    "scheduled": false,
+    "path": "design/studio-v1",
+    "boards": "design/studio-v1/boards",
+    "prototype_path": "design/studio-v1/Studio/Package.swift",
+    "run": "design/studio-v1/run.sh",
+    "study": "design/studio-v1/studies.html",
+    "adoption_plan": "docs/design/studio.md",
+    "dependencies": "docs/design/studio-roadmap.md",
+    "parity": "docs/design/studio-routes.md",
+    "requirement_families": [
+      "ST",
+      "SH",
+      "COLLAB",
+      "CAT",
+      "GEO",
+      "VEC",
+      "IR"
+    ],
+    "implementation_status": "design_kit_only",
+    "native_validation": "production_outstanding",
     "production_qualification": false
   }
 }
