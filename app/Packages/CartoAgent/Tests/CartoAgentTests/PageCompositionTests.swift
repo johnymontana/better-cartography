@@ -8,6 +8,14 @@ import Testing
 struct PageCompositionTests {
     private let goal = "Fit this map on an A4 portrait page"
 
+    @Test func reviewedPageSetupStaysOnItsOwnRouteAcrossPhaseChanges() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        _ = bridge.nextTurnTools(phase: .output, request: .init(text: goal))
+        #expect(bridge.turn.requiresPageSetup && !bridge.turn.requiresProposal)
+        _ = bridge.generationTools(phase: .output, request: .init(text: "Make it look better"))
+        #expect(bridge.turn.requiresPageSetup && !bridge.turn.requiresProposal)
+    }
+
     private func run(_ engine: Engine, prompt: String? = nil, answer: String? = nil,
                      scope: AgentCapabilityScope = .full, calls: Int = 20,
                      beforeAnswer: () throws -> Void = {}) async throws -> AgentRunSummary {
