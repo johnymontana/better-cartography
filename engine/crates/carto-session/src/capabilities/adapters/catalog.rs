@@ -68,13 +68,15 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         .unwrap_or(carto_catalog::DEFAULT_SEARCH_LIMIT);
     let offset = a.opt::<u32>("offset")?.unwrap_or(0);
     let page = s.catalog_search(CatalogSearchRequest {
+        filters: a.opt("filters")?.unwrap_or_default(),
+        cursor: a.opt_str("cursor")?,
         text,
         area,
         limit,
         offset,
     })?;
     let summary = format!(
-        "{} of {} bundled dataset(s), descriptors cached {}",
+        "{} of {} cached dataset(s), descriptors cached {}",
         page.hits.len(),
         page.total,
         page.cached_on
@@ -98,7 +100,8 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         return Ok(unknown_dataset(&id));
     }
     let descriptor = s.catalog_describe(&id)?;
-    let summary = format!("{} ({})", descriptor.title, descriptor.provider_name);
+    // Untrusted service metadata belongs in the fenced result only.
+    let summary = format!("Dataset {}", descriptor.id);
     Ok(Reply::value(result_json(&descriptor)?, summary))
 }
 
@@ -475,6 +478,8 @@ mod tests {
         let mut s = Session::new("Catalog");
         let direct = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "buildings".into(),
                 area: None,
                 limit: 20,
@@ -491,6 +496,8 @@ mod tests {
         let view = Bbox::new(-1_000_000.0, -1_000_000.0, 1_000_000.0, 1_000_000.0);
         let direct = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "elevation".into(),
                 area: Some(AreaKind::CurrentView { extent: view }),
                 limit: 5,
@@ -504,7 +511,14 @@ mod tests {
             full.clone(),
             result_json(&direct).unwrap(),
         );
-        assert_reads_every_argument(&mut s, "catalog.dataset.query", full);
+        let mut all = full;
+        all["filters"] = json!({"role":"elevation"});
+        all["cursor"] = json!("stale");
+        assert_reads_every_argument(&mut s, "catalog.dataset.query", all.clone());
+        assert_eq!(
+            problem(s.invoke(InvokeRequest::new("catalog.dataset.query", all))).0,
+            "/cursor"
+        );
         // current_view needs view_extent; view_extent needs current_view.
         let (path, code) = problem(s.invoke(InvokeRequest::new(
             "catalog.dataset.query",

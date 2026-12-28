@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
-    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    ProposalCandidate, ProposalRequest, choose_candidates, proposal_id, proposal_words,
+    uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
@@ -86,21 +86,24 @@ impl Session {
             Frozen::Unsupported { envelope, .. } => envelope,
         };
         let words = proposal_words(&request.text);
-        let hits: Vec<SearchHit> = if words.is_empty() {
-            Vec::new()
-        } else {
+        request
+            .filters
+            .validate(Some(&frozen))
+            .map_err(|reason| invalid("/filters", "range", reason))?;
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && !request.filters.matches(d, Some(&frozen))
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "dataset excluded by filters",
+                ));
+            }
+        }
+        let hits =
             self.catalog()
-                .search(
-                    &SearchRequest {
-                        text: words.join(" "),
-                        area: None,
-                        limit: carto_catalog::MAX_SEARCH_LIMIT,
-                        offset: 0,
-                    },
-                    None,
-                )
-                .hits
-        };
+                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
             if request.dataset_ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
@@ -163,6 +166,7 @@ impl Session {
             not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
+            filters: request.filters,
             area_request: request.area,
             area: frozen,
             cached_on: self.catalog().cached_on().to_string(),
@@ -204,6 +208,7 @@ mod tests {
 
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
+            filters: Default::default(),
             text: text.into(),
             area: AreaKind::MapExtent,
             dataset_ids: vec![],

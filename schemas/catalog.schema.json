@@ -3860,9 +3860,137 @@
           "format": "uint32",
           "minimum": 0,
           "default": 0
+        },
+        "cursor": {
+          "description": "Resume the same search at this opaque cursor instead of an offset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filters": {
+          "$ref": "#/$defs/SearchFilters",
+          "default": {
+            "role": null,
+            "provider": null,
+            "dataset_ids": [],
+            "intersects_area": false,
+            "released_since": null,
+            "released_until": null,
+            "rights": null,
+            "availability": null
+          }
         }
       },
       "additionalProperties": false
+    },
+    "SearchFilters": {
+      "description": "All specified filters must match. Dates refer to the release, never the\nobservation time. An unknown release date or footprint cannot prove a match.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dataset_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "default": []
+        },
+        "intersects_area": {
+          "type": "boolean",
+          "default": false
+        },
+        "released_since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "released_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rights": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LicenceStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "availability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListingStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SearchRole": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "elevation",
+            "imagery",
+            "services",
+            "natural_earth",
+            "vector"
+          ]
+        },
+        {
+          "description": "The small built-in index used for the sidebar, never connected services.",
+          "type": "string",
+          "const": "bundled"
+        }
+      ]
+    },
+    "ListingStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "blocked",
+            "review"
+          ]
+        },
+        {
+          "description": "No build or rights restriction recorded. Always consult the actual plan.",
+          "type": "string",
+          "const": "supported"
+        }
+      ]
     },
     "SearchPage": {
       "description": "One page of search results.",
@@ -3890,6 +4018,26 @@
           "items": {
             "$ref": "#/$defs/SearchHit"
           }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "collection_terms": {
+          "description": "Distinct terms per sidebar collection over every match, before paging.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "title_match": {
+          "description": "Whether a complete or prefix title matched anywhere in these results.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -3898,7 +4046,9 @@
         "cached_on",
         "total",
         "offset",
-        "hits"
+        "hits",
+        "collection_terms",
+        "title_match"
       ]
     },
     "SearchHit": {
@@ -3942,10 +4092,18 @@
           }
         },
         "score": {
-          "description": "How many fields matched; hits are sorted by it, then by id.",
+          "description": "How many fields matched. See SearchPage for ordering.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "coverage_match": {
+          "description": "Compares the requested envelope to the advertised footprint only.",
+          "$ref": "#/$defs/CoverageMatch"
+        },
+        "listing": {
+          "description": "Descriptor evidence only. A plan checks actual blockers.",
+          "$ref": "#/$defs/ListingStatus"
         },
         "unavailable": {
           "description": "Why this build cannot add the dataset (the descriptor's\n`unavailable`, #835); omitted when it can.",
@@ -3966,7 +4124,9 @@
         "release_id",
         "estimates",
         "matched",
-        "score"
+        "score",
+        "coverage_match",
+        "listing"
       ]
     },
     "MatchReason": {
@@ -3985,6 +4145,16 @@
       "required": [
         "field",
         "term"
+      ]
+    },
+    "CoverageMatch": {
+      "type": "string",
+      "enum": [
+        "no_area",
+        "contains",
+        "partial",
+        "outside",
+        "unknown"
       ]
     },
     "CatalogConnections": {
@@ -5060,6 +5230,19 @@
             "type": "string"
           },
           "default": []
+        },
+        "filters": {
+          "$ref": "#/$defs/SearchFilters",
+          "default": {
+            "role": null,
+            "provider": null,
+            "dataset_ids": [],
+            "intersects_area": false,
+            "released_since": null,
+            "released_until": null,
+            "rights": null,
+            "availability": null
+          }
         }
       },
       "additionalProperties": false,
@@ -5125,6 +5308,19 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ProposalCandidate"
+          }
+        },
+        "filters": {
+          "$ref": "#/$defs/SearchFilters",
+          "default": {
+            "role": null,
+            "provider": null,
+            "dataset_ids": [],
+            "intersects_area": false,
+            "released_since": null,
+            "released_until": null,
+            "rights": null,
+            "availability": null
           }
         }
       },

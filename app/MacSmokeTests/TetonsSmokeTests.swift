@@ -120,6 +120,23 @@ private struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
 
+        // #1140, board 04. The mounted workspace interprets without a model.
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        let beforeSearch = sample.engine.revision()
+        XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
+        await catalog.settleInterpretation()
+        let first = try XCTUnwrap(catalog.visibleHits.first)
+        XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
+        XCTAssertEqual(first.listing, "blocked")
+        catalog.select(first.datasetId)
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.acquirable, false)
+        XCTAssertEqual(sample.engine.revision(), beforeSearch)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-search")
+        controller.showMap()
+
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
         try menu("View", "Geoprocessing")

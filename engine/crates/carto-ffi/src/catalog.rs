@@ -366,6 +366,27 @@ mod tests {
     }
 
     #[test]
+    fn catalog_ffi_search_filters_and_cursor_refusals() {
+        let engine = Engine::new();
+        let revision = engine.revision();
+        let mut request = json!({"text":"1 m DEM","limit":1,"filters":{"role":"elevation"}});
+        let page: CatalogSearchPage =
+            serde_json::from_str(&engine.catalog_search(request.to_string()).unwrap()).unwrap();
+        assert_eq!(page.hits[0].dataset_id, "usgs.3dep-1m");
+        request["cursor"] = json!(page.next_cursor.unwrap());
+        let reply = engine.catalog_search(request.to_string()).unwrap();
+        let direct = engine
+            .with(|s| s.catalog_search(serde_json::from_value(request.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(direct.offset, 1);
+        assert_eq!(reply, serde_json::to_string(&direct).unwrap());
+        request["filters"] = json!({"role":"services"});
+        assert!(engine.catalog_search(request.to_string()).is_err());
+        assert_eq!(engine.revision(), revision);
+        assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_ffi_round_trips_engine_json() {
         let engine = Engine::new();
         let page: CatalogSearchPage = serde_json::from_str(
