@@ -9,6 +9,6 @@ enum BundledAgentSkills {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey:
                 "Bundled skills are missing. Restore the application's skills resources before asking the assistant."])
         }
-        return try BundledSkillLibrary(directory: root, manifest: manifest)
+        return try BundledSkillLibrary.packaged(directory: root, manifest: manifest)
     }
 }

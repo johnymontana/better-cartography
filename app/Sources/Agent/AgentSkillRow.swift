@@ -4,11 +4,7 @@ import Foundation
 
 enum AgentSkillRow {
     static func valid(_ identity: SkillIdentity) -> Bool {
-        ["projection-selection", "style-labels", "export", "catalog-plans"].contains(identity.id)
-            && !identity.version.isEmpty && identity.version.first != "0"
-            && identity.version.utf8.allSatisfy { (48...57).contains($0) }
-            && identity.sha256.utf8.count == 64
-            && identity.sha256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        identity.isValid
     }
     static func history(_ event: ConversationEvent) -> AgentChatRow? {
         guard event.kind == .toolResult, event.capabilityID == nil, let run = event.runID,
