@@ -106,10 +106,14 @@ struct StudioLayerSelection: View {
     let state: DocumentState
 
     private func row(_ name: String, _ value: String) -> some View {
-        LabeledContent(name, value: value)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(name)
-            .accessibilityValue(value)
+        VStack {
+            LabeledContent(name, value: value)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel(name)
+                .accessibilityValue(value)
+        }
+        .accessibilityElement(children: .contain)
     }
 
     static func common<Value: Equatable>(_ values: [Value], format: (Value) -> String) -> String {
