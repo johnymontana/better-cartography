@@ -1,0 +1,41 @@
+name: Verify M8 catalog changes
+on:
+  push:
+    branches: ['codex/m8-validation-*']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/linux-rust
+      - name: Check Rust and Swift without native linking
+        env:
+          GDAL_VERSION: "3.13.0"
+          DUCKDB_LIB_DIR: /tmp
+        run: |
+          rustup component add clippy
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/object-cache"
+          result=0
+          for name in combined; do
+            echo "CHECKING $name"
+            root="$RUNNER_TEMP/$name"
+            mkdir -p "$root"
+            git archive HEAD | tar -x -C "$root"
+            base64 -d < "$name.patch.b64" | gzip -d > "$root/local.patch"
+            cd "$root"
+            git apply local.patch
+            git apply --numstat local.patch | cut -f3 | grep '\.swift$' | xargs -n 25 swiftc -frontend -parse || result=1
+            cd engine
+            python3 ../check.py
+            cargo clippy -p carto-session -p carto-ffi -p carto-cli --tests --keep-going --no-deps --message-format short || result=1
+            cd "$GITHUB_WORKSPACE"
+          done
+          exit "$result"
