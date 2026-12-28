@@ -48,5 +48,55 @@
     "outputRoles": ["typography-proposal"],
     "inspectionTools": ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
     "scope": "full"
+  },
+  {
+    "id": "label-review",
+    "purpose": "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
+    "positiveRequests": ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
+    "contrastingRequests": ["Make the town labels larger.", "Fix overlapping labels.", "Why is this layer missing?", "Give rivers more presence and leave the town names where I put them"],
+    "inputRoles": ["vector-layer", "placed-label"],
+    "outputRoles": ["label-diagnostics"],
+    "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
+    "scope": "full"
+  },
+  {
+    "id": "compose-page",
+    "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
+    "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
+    "contrastingRequests": ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
+    "inputRoles": ["map", "map-view", "page-artwork"],
+    "outputRoles": ["page", "map-frame"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
+    "scope": "full"
+  },
+  {
+    "id": "map-furniture",
+    "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
+    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+    "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
+    "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
+    "outputRoles": ["page-title", "linked-legend", "scale-bar"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
+    "id": "map-color",
+    "purpose": "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
+    "positiveRequests": ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero."],
+    "contrastingRequests": ["Which choropleth presets fit Lakes?", "Make the lakes stand out.", "Will this still work in black and white?", "Set the lake fill to blue."],
+    "inputRoles": ["vector-layer", "thematic-binding"],
+    "outputRoles": ["thematic-key", "classification-preview"],
+    "inspectionTools": ["layer.tree.list", "style.thematic.get", "style.thematic.list", "style.thematic.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "color-accessibility",
+    "purpose": "Review grayscale legibility, contrast over imagery and colorblind simulations at the intended size.",
+    "positiveRequests": ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?"],
+    "contrastingRequests": ["Set the lake fill to black.", "Which colors distinguish the land cover categories?", "Increase the town label size.", "How do I export a PNG?"],
+    "inputRoles": ["vector-layer", "thematic-binding", "page-artwork"],
+    "outputRoles": ["grayscale-proof", "contrast-review"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
+    "scope": "full"
   }
 ]
