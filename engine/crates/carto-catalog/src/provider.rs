@@ -178,6 +178,11 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             _ => descriptor.detail.clone(),
         };
         let mut plan = AcquisitionPlan {
+            transfer: Some(crate::TransferPlan::new(
+                &descriptor.provider_id,
+                &credential,
+                zoom.map(|z| xyz_range(&area.bounds, z).count()),
+            )),
             plan_id: plan_id_full(
                 &descriptor.id,
                 &descriptor.release.id,

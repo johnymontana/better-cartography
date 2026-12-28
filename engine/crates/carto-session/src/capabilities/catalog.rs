@@ -143,6 +143,92 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.transfer.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Read this document's file or tile transfer budget, progress and matching committed delivery by plan ID. No network or changes. A paused job or missing delivery never satisfies a workflow.",
+        arguments: &[arg(
+            "plan_id",
+            ValueType::String,
+            Unit::None,
+            "The plan ID returned by catalog.acquisition.preview.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/TransferStatus",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1143",
+        tests: &[
+            "catalog_transfer_is_an_inspection_and_retry_is_host_only",
+            "catalog_transfer_ffi_checks_identity_before_any_request",
+            "catalog_cli_transfer_is_offline_and_requires_review_for_resume",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_transfer_status"],
+            ffi: &["Engine.catalog_transfer_status"],
+            cli: &["catalog transfer"],
+            native: &["CatalogPlanInspector"],
+        },
+    },
+    Capability {
+        id: "catalog.transfer.retry",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Job,
+        summary: "The user resumes the exact paused Add or confirms Start Over for that attempt. Check the plan, document, source validators and all reused ranges before publishing once. Only the host can request a retry.",
+        arguments: &[
+            arg(
+                "job_id",
+                ValueType::String,
+                Unit::None,
+                "The paused job ID from catalog.transfer.get.",
+            ),
+            arg(
+                "plan",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+                },
+                Unit::None,
+                "The reviewed acquisition plan.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "A new catalog.acquisition.run job ID. Use the job registry for progress and Stop.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Download,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Network,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: true,
+        undoable: true,
+        owner: "#1143",
+        tests: &[
+            "catalog_transfer_is_an_inspection_and_retry_is_host_only",
+            "resume_rechecks_the_exact_plan_and_commits_once",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.begin_acquisition_restart",
+                "Session.begin_acquisition_resume",
+                "Session.resume_acquisition",
+            ],
+            ffi: &[
+                "Engine.catalog_acquisition_restart",
+                "Engine.catalog_acquisition_resume",
+            ],
+            cli: &["catalog add"],
+            native: &["CatalogActionBar"],
+        },
+    },
+    Capability {
         id: "catalog.lookout.describe",
         version: 1,
         domain: Domain::Catalog,
