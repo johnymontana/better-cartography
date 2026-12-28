@@ -133,6 +133,14 @@ fn objection(found: Option<String>) -> Value {
     found.map_or(Value::Null, Value::from)
 }
 
+fn kml_imports(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let batches = s.kml_imports();
+    Ok(Reply::value(
+        result_json(&batches)?,
+        format!("{} KML import groups", batches.len()),
+    ))
+}
+
 fn inspect_local(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
     let sheet = args.opt("sheet")?;
@@ -512,6 +520,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.database.query", database_query),
     ("data.file.describe", file_describe),
     ("data.file.import", file_import),
+    ("data.kml.list", kml_imports),
     ("data.local.describe", inspect_local),
     ("data.local.import", import_local),
     ("data.sheet.preview", sheet_review),
@@ -696,7 +705,16 @@ pub(super) mod tests {
         assert_eq!(existing["layer_id"], json!(id));
         assert_eq!(existing["existing"], json!(true));
         assert!(existing["job_id"].is_string());
-        assert_eq!(s.list_layers().len(), 1, "{operation}: a duplicate layer");
+        assert_eq!(
+            s.project().layers.len(),
+            1,
+            "{operation}: a duplicate root layer"
+        );
+        assert_eq!(
+            s.list_layers().len(),
+            d.list_layers().len(),
+            "{operation}: different group size after retry"
+        );
         assert!(s.take_change_events().is_empty());
         (s, id)
     }
@@ -732,6 +750,37 @@ pub(super) mod tests {
             "data.vector.import",
             json!({"path": file, "name": "Again"}),
         );
+    }
+
+    #[test]
+    fn kml_layers_through_registry() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/trails.kmz");
+        let mut s = Session::new("KML");
+        let report = s.inspect_local(&path).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "data.local.describe",
+            json!({"path":path}),
+            json!(report),
+        );
+        let selection:crate::local::LocalSelection=serde_json::from_value(json!({
+            "version":1,"digest":report.digest,"layers":[{"index":0,"accept_warnings":true,
+            "fields":[{"name":"kml_id","policy":"text"},{"name":"kml_key","policy":"text"},{"name":"name","policy":"text"}]}]
+        })).unwrap();
+        let args = json!({"path":path,"selection":selection});
+        let (mut called, _) = assert_import_matches("data.local.import", args, |direct| {
+            let plan = direct
+                .capture_local(&path, selection)
+                .unwrap()
+                .prepare(Default::default())
+                .unwrap();
+            direct.publish_local(plan).unwrap()
+        });
+        let saved = called.kml_imports();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].target.digest, report.digest);
+        assert_inspect_matches(&mut called, "data.kml.list", json!({}), json!(saved));
     }
 
     #[test]

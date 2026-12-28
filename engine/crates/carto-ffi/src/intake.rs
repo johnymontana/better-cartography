@@ -53,6 +53,11 @@ pub struct SheetJoinJob {
 
 #[uniffi::export]
 impl Engine {
+    pub fn kml_imports(&self) -> Result<String, EngineError> {
+        let batches = self.with(|s| Ok(s.kml_imports()))?;
+        serde_json::to_string(&batches).map_err(failed)
+    }
+
     pub fn review_sheet_join(
         &self,
         layer_id: String,

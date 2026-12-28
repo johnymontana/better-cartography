@@ -1,5 +1,6 @@
 //! Selected file intake. A single snapshot owns every sublayer. Even a
 //! failure on the final table leaves the live database and History untouched.
+mod kml;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -163,6 +164,9 @@ impl Session {
         path: &Path,
         selection: LocalSelection,
     ) -> Result<LocalCapture, SessionError> {
+        if let Some(target) = &selection.refresh {
+            self.kml_refresh_target(target)?;
+        }
         Ok(LocalCapture {
             basis: self.snapshot_vector_import(path, None)?,
             incarnation: self.agent_document_control().incarnation_id().to_string(),
@@ -187,11 +191,14 @@ impl Session {
         }
         stop.check()?;
         match outcome {
-            Pending::Vector(p) => self.commit_vector_import_with_job(
-                *p,
-                "Import Local Data".into(),
-                Some(&stop.publication),
-            ),
+            Pending::Vector(p) => {
+                let label = if p.kml_refresh.is_some() {
+                    "Refresh KML"
+                } else {
+                    "Import Local Data"
+                };
+                self.commit_vector_import_with_job(*p, label.into(), Some(&stop.publication))
+            }
             Pending::Raster(layer, view) => {
                 let id = layer.id;
                 if self.db.is_none() {

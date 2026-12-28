@@ -421,16 +421,16 @@ class MapDocument: DraftAwareDocument {
     @IBAction func importData(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Import Data"
-        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, GPX…) "
+        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, KMZ, GPX…) "
             + "or a raster (GeoTIFF, JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid, PNG or JPEG with a world file)"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Self.importableTypes
         guard panel.runModal() == .OK else { return }
-        if let file = panel.urls.first(where: { $0.pathExtension.lowercased() == "gpx" }) {
+        if let file = panel.urls.first(where: { ["kml", "kmz", "gpx"].contains($0.pathExtension.lowercased()) }) {
             guard panel.urls.count == 1 else {
                 let alert = NSAlert()
-                alert.messageText = "Choose one GPX file at a time to review its layers and metadata."
+                alert.messageText = "Choose one GPX, KML or KMZ file at a time to review its layers and metadata."
                 alert.informativeText = "No files were imported."
                 alert.runModal()
                 return
@@ -479,6 +479,10 @@ class MapDocument: DraftAwareDocument {
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
     func importFile(at url: URL) {
+        if ["kml", "kmz", "gpx"].contains(url.pathExtension.lowercased()) {
+            inspectLocalFile(url)
+            return
+        }
         do {
             let admission = try beginNativeEngineEdit()
             defer { admission.finish() }
@@ -849,7 +853,7 @@ class MapDocument: DraftAwareDocument {
         .json, .commaSeparatedText,
         UTType(filenameExtension: "geojson"), UTType(filenameExtension: "gpkg"),
         UTType(filenameExtension: "shp"), UTType(filenameExtension: "parquet"),
-        UTType(filenameExtension: "fgb"), UTType(filenameExtension: "kml"),
+        UTType(filenameExtension: "fgb"), UTType(filenameExtension: "kml"), UTType(filenameExtension: "kmz"),
         UTType(filenameExtension: "gpx"), UTType(filenameExtension: "gml"),
     ].compactMap { $0 } + RasterOptions.rasterExtensions.compactMap { UTType(filenameExtension: $0) }
 }

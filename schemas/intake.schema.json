@@ -3,6 +3,12 @@
   "title": "IntakeSchemas",
   "type": "object",
   "properties": {
+    "imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/KmlBatch"
+      }
+    },
     "join": {
       "$ref": "#/$defs/SheetReview"
     },
@@ -14,135 +20,198 @@
     }
   },
   "required": [
+    "imports",
     "join",
     "report",
     "selection"
   ],
   "$defs": {
-    "SheetReview": {
+    "KmlBatch": {
       "type": "object",
       "properties": {
-        "incarnation": {
+        "target": {
+          "$ref": "#/$defs/KmlRefresh"
+        },
+        "name": {
           "type": "string"
         },
-        "revision": {
+        "file": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KmlSaved"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "name",
+        "file",
+        "layers"
+      ]
+    },
+    "KmlRefresh": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "description": "Stable enclosing group UUID, visible snapshot group UUID and prior source digest.",
+          "type": "string"
+        },
+        "batch": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "batch",
+        "digest"
+      ]
+    },
+    "KmlSaved": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "$ref": "#/$defs/KmlInfo"
+        },
+        "choice": {
+          "$ref": "#/$defs/LocalChoice"
+        },
+        "rows": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
-        },
-        "layer_id": {
-          "type": "string"
-        },
-        "mapping": {
-          "$ref": "#/$defs/SheetMapping"
-        },
-        "file_name": {
-          "type": "string"
-        },
-        "targets": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "inferred": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "prefixItems": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/$defs/FieldPolicy"
-              }
-            ],
-            "minItems": 2,
-            "maxItems": 2
-          }
         },
         "warnings": {
           "type": "array",
           "items": {
             "type": "string"
           }
-        },
-        "refresh": {
-          "type": "boolean"
-        },
-        "changed_types": {
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mapping",
+        "choice",
+        "rows",
+        "warnings"
+      ]
+    },
+    "KmlInfo": {
+      "type": "object",
+      "properties": {
+        "folders": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/KmlFolder"
           }
         },
-        "diagnostics": {
-          "$ref": "#/$defs/SheetDiagnostics"
+        "family": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/$defs/KmlStyle"
+        },
+        "ignored_assets": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
       "required": [
-        "incarnation",
-        "revision",
-        "layer_id",
-        "mapping",
-        "file_name",
-        "targets",
-        "inferred",
-        "warnings",
-        "refresh",
-        "changed_types",
-        "diagnostics"
+        "folders",
+        "family",
+        "style",
+        "ignored_assets"
       ]
     },
-    "SheetMapping": {
+    "KmlFolder": {
       "type": "object",
       "properties": {
-        "key": {
-          "type": "string"
-        },
-        "other_key": {
-          "type": "string"
-        },
-        "prefix": {
-          "type": "string"
-        },
-        "selection": {
-          "$ref": "#/$defs/LocalSelection"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "key",
-        "other_key",
-        "prefix",
-        "selection"
-      ]
-    },
-    "LocalSelection": {
-      "type": "object",
-      "properties": {
-        "version": {
+        "ordinal": {
+          "description": "Identity within this exact snapshot. Equally named folders stay separate.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
-        "digest": {
+        "name": {
           "type": "string"
         },
-        "layers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LocalChoice"
-          }
+        "original_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "version",
-        "digest",
-        "layers"
+        "ordinal",
+        "name"
       ]
+    },
+    "KmlStyle": {
+      "description": "KML stores alpha-blue-green-red. Width is in screen pixels, mapped\nnominally to 72 pt/in at 96 px/in. We never decode an icon reference.",
+      "type": "object",
+      "properties": {
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "diameter_pt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
     "LocalChoice": {
       "type": "object",
@@ -279,6 +348,142 @@
         "boolean"
       ]
     },
+    "SheetReview": {
+      "type": "object",
+      "properties": {
+        "incarnation": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "mapping": {
+          "$ref": "#/$defs/SheetMapping"
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inferred": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/FieldPolicy"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refresh": {
+          "type": "boolean"
+        },
+        "changed_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/SheetDiagnostics"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "incarnation",
+        "revision",
+        "layer_id",
+        "mapping",
+        "file_name",
+        "targets",
+        "inferred",
+        "warnings",
+        "refresh",
+        "changed_types",
+        "diagnostics"
+      ]
+    },
+    "SheetMapping": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "other_key": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/LocalSelection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "other_key",
+        "prefix",
+        "selection"
+      ]
+    },
+    "LocalSelection": {
+      "type": "object",
+      "properties": {
+        "refresh": {
+          "description": "Reinspect a KML/KMZ snapshot as a new version of this group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KmlRefresh"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalChoice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "digest",
+        "layers"
+      ]
+    },
     "SheetDiagnostics": {
       "type": "object",
       "properties": {
@@ -345,6 +550,16 @@
     "LocalReport": {
       "type": "object",
       "properties": {
+        "kml": {
+          "description": "Per-layer folder and rendering choices, aligned with layers.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/KmlInfo"
+          }
+        },
         "sheet": {
           "anyOf": [
             {

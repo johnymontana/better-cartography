@@ -96,6 +96,7 @@ fn gpx_rejects_dtd_malformed_coordinates_and_broken_paths() {
     selected.fields.remove(0);
     assert!(
         f.verify(&LocalSelection {
+            refresh: None,
             version: 1,
             digest: f.report.digest.clone(),
             layers: vec![selected]

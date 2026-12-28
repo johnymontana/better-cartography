@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document id="routes">
+    <name>Alpine</name>
+    <Style id="trail">
+      <IconStyle><color>ff3366cc</color><scale>1.5</scale><Icon><href>icons/symbol.png</href></Icon></IconStyle>
+      <LineStyle><color>ff0000ff</color><width>4</width></LineStyle>
+      <PolyStyle><color>8000ff00</color></PolyStyle>
+      <BalloonStyle><text>Unsupported popup</text></BalloonStyle>
+    </Style>
+    <Folder id="forest"><name>森林</name>
+      <Folder id="north"><name>Nord</name>
+        <Placemark id="001">
+          <name>Crête du lac</name>
+          <description><![CDATA[<b>Never rendered</b> & text]]></description>
+          <styleUrl>#trail</styleUrl>
+          <ExtendedData>
+            <Data name="code"><value>0007</value></Data>
+            <SchemaData schemaUrl="#local"><SimpleData name="label">北</SimpleData></SchemaData>
+          </ExtendedData>
+          <MultiGeometry>
+            <Point><altitudeMode>absolute</altitudeMode><coordinates>5,45,1200</coordinates></Point>
+            <LineString><altitudeMode>relativeToGround</altitudeMode><coordinates>5,45,2 6,46,5</coordinates></LineString>
+            <LineString><coordinates>7,46 7,47</coordinates></LineString>
+          </MultiGeometry>
+        </Placemark>
+        <Placemark id="reserve">
+          <name>Étang</name><styleUrl>#trail</styleUrl>
+          <Polygon>
+            <outerBoundaryIs><LinearRing><coordinates>5,45 7,45 7,47 5,47 5,45</coordinates></LinearRing></outerBoundaryIs>
+            <innerBoundaryIs><LinearRing><coordinates>5.5,45.5 5.5,46 6,46 6,45.5 5.5,45.5</coordinates></LinearRing></innerBoundaryIs>
+          </Polygon>
+        </Placemark>
+      </Folder>
+      <Folder><name>Sud</name>
+        <Placemark><name>南</name><styleUrl>https://example.invalid/style.kml#remote</styleUrl><Point><coordinates>5,44</coordinates></Point></Placemark>
+      </Folder>
+    </Folder>
+    <NetworkLink><Link><href>https://example.invalid/disabled.kml</href></Link></NetworkLink>
+    <gx:Tour><name>Ignored animation</name></gx:Tour>
+  </Document>
+</kml>
