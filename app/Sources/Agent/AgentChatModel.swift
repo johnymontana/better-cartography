@@ -52,6 +52,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var nativePreparationInFlight: Bool { get }
     var capabilityScope: AgentCapabilityScope { get }
     var skillFocus: Set<SkillFocus> { get }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     /// `attachSelection: false` publishes the live view and revision with no
     /// selection for this request; the map's own selection never changes.
@@ -70,6 +71,7 @@ extension AgentChatBackend {
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? { nil }
 }
 
@@ -78,6 +80,7 @@ final class AgentChatModel {
     static let rowLimit = 200
     static let textLimit = 16_384
     private(set) var rows: [AgentChatRow] = []
+    private(set) var pageResult: AgentPageResult?
     private(set) var stage: AgentRunStage = .idle
     private(set) var activity = "Ready"
     private(set) var modelName = "Selected local profile"
@@ -106,6 +109,10 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var mapBrief: AgentMapBrief?
+    @ObservationIgnored private var briefStore: ConversationStore?
+    @ObservationIgnored private var formatTask: Task<Void, Never>?
+    @ObservationIgnored private var briefWrite: Task<Void, Never>?
     var composer = ""
     private var attachesSelection = true
     /// The composer's removable selection chip (#507): read once when a
@@ -200,8 +207,11 @@ final class AgentChatModel {
             guard let self else { return }
             defer { if session == sessionID, historyGeneration == request { loadingHistory = false } }
             do {
+                await briefWrite?.value
+                guard session == sessionID, historyGeneration == request else { return }
                 let history = try await backend.history(conversationID: selected ?? conversationID)
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
+                if history.selected != conversationID { closeBrief() }
                 conversations = history.conversations; conversationID = history.selected
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
                 rows = Self.historyRows(history.events)
@@ -214,7 +224,7 @@ final class AgentChatModel {
         guard !busy, !hasInFlightEffect else { return }
         sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
         loadingHistory = false
-        detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
+        closeBrief(); detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
@@ -223,7 +233,23 @@ final class AgentChatModel {
     func send() {
         guard canSend else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
-        composer = ""; beginAction(goal: goal, recovery: nil, attachSelection: includesSelection)
+        if backend is any MapBriefProviding, MapBriefRequest.recognizes(goal) {
+            requestBrief()
+        } else if let brief = mapBrief {
+            // A correction in planning mode must never start an editing run.
+            if brief.request.concernsPopulation, let answer = MapBriefRequest.Measure.answer(goal) {
+                chooseBriefMeasure(answer)
+            } else if ["portrait", "landscape"].contains(goal.lowercased()) {
+                changeBriefOrientation(goal.capitalized)
+            } else {
+                unavailable = "Use Edit to revise this brief, or close the brief to send a new request."
+                return
+            }
+            unavailable = nil
+            composer = ""
+        } else {
+            composer = ""; beginAction(goal: goal, recovery: nil, attachSelection: includesSelection)
+        }
     }
 
     func resume(_ run: RunRecord) {
@@ -243,8 +269,10 @@ final class AgentChatModel {
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil) {
+        closeBrief()
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs
+            ?? backend.styleTargets(for: goal, attachSelection: attachSelection)
         refreshBinding()
         historyGeneration = UUID()
         loadingHistory = false
@@ -296,7 +324,8 @@ final class AgentChatModel {
     func stop() {
         guard busy else { return }
         stopping = true; stage = .cancelling; activity = "Stopping; waiting for actual in-flight results"
-        runner?.stop()
+        if let formatTask { formatTask.cancel() }
+        else { runner?.stop() }
         question = nil; approval = nil; nativeInput = nil
     }
 
@@ -374,6 +403,7 @@ final class AgentChatModel {
     /// Called on close/replacement, even when the replacement preserves the UUID.
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
+        closeBrief()
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
         loadingHistory = false
@@ -470,6 +500,7 @@ final class AgentChatModel {
             // A cached runner from an older turn cannot revise backend preflight.
             if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
             endedRunIDs.append(event.runID)
             if endedRunIDs.count > Self.rowLimit { endedRunIDs.removeFirst() }
             if summary.stage == .completed, !stopping, let text = summary.finishSummary,
@@ -527,6 +558,8 @@ final class AgentChatModel {
     }
     static func historyRow(_ event: ConversationEvent) -> AgentChatRow? {
         switch event.kind {
+        case .briefCorrection:
+            return .init(kind: .user, text: bounded(event.text ?? "Updated map brief"))
         case .userPrompt, .questionAnswered:
             return .init(kind: .user, text: bounded(event.text ?? ""), runID: event.runID)
         case .goalSet:
@@ -652,6 +685,173 @@ final class AgentChatModel {
         case .streaming: "Generating text"
         case .callingTool(let name): "Calling \(name)"
         case .finishing: "Finishing generation"
+        }
+    }
+}
+
+// MARK: - Read-only map brief (#1093)
+
+extension AgentChatModel {
+    func requestBrief() {
+        guard canSend, let provider = backend as? any MapBriefProviding else { return }
+        guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }
+        let goal = composer
+        guard goal.count <= Self.textLimit else {
+            unavailable = "Shorten your request to prepare a map brief."
+            return
+        }
+        let session = sessionID
+        let selection = includesSelection
+        historyGeneration = UUID()
+        runReadyForCorrections = false
+        busy = true; stopping = false; unavailable = nil
+        stage = .inspecting; activity = "Reading the map for your brief"
+        composer = ""
+        actionTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if session == sessionID {
+                    busy = false; stopping = false
+                }
+            }
+            do {
+                await briefWrite?.value
+                guard session == sessionID, !closed else { return }
+                guard !stopping else { throw CancellationError() }
+                let (brief, store) = try await provider.prepareBrief(.init(humanRequest: goal),
+                    conversationID: conversationID, attachSelection: selection)
+                guard session == sessionID, !closed else { return }
+                guard backend.incarnation == brief.incarnation, boundIncarnation == brief.incarnation,
+                      backend.documentID == brief.context.documentId else { invalidate(); return }
+                conversationID = brief.conversationID
+                append(.init(kind: .user, text: goal))
+                refreshConversationList()
+                guard !stopping else { stage = .cancelled; activity = "Stopped before showing the brief"; return }
+                mapBrief = brief
+                briefStore = store
+                stage = .idle; activity = "Review map brief"
+            } catch {
+                guard session == sessionID else { return }
+                if composer.isEmpty { composer = goal }
+                stage = stopping ? .cancelled : .failed
+                activity = stopping ? "Stopped reading the map" : "Could not prepare the brief"
+                if !stopping { unavailable = Self.errorText(error) }
+            }
+        }
+    }
+
+    func closeBrief() {
+        guard mapBrief != nil else { return }
+        formatTask?.cancel(); formatTask = nil
+        mapBrief = nil; briefStore = nil
+        unavailable = nil
+        activity = "Ready"
+    }
+
+    func suggestBriefFormat() {
+        guard let provider = backend as? any MapBriefProviding, let brief = mapBrief,
+              canResume, brief.request.planTarget == nil, brief.question == nil else { return }
+        let session = sessionID
+        busy = true; stopping = false; unavailable = nil
+        stage = .planning; activity = "Asking the local model about file formats"
+        formatTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if session == sessionID {
+                    busy = false; stopping = false; formatTask = nil
+                    stage = .idle; activity = "Review map brief"
+                }
+            }
+            do {
+                let suggestion = try await provider.suggestFormat(for: brief)
+                guard !Task.isCancelled, session == sessionID, mapBrief?.origin == brief.origin else { return }
+                mapBrief?.suggestedFormat = suggestion
+            } catch {
+                guard !Task.isCancelled, session == sessionID, mapBrief?.origin == brief.origin else { return }
+                unavailable = "No local suggestion available. Choose a format below or check Models."
+            }
+        }
+    }
+
+    func chooseBriefFormat(_ format: MapBriefRequest.Format) {
+        guard var request = mapBrief?.request else { return }
+        request.chooseFormat(format)
+        updateBrief(request)
+    }
+
+    func changeBriefOrientation(_ orientation: String) {
+        guard var request = mapBrief?.request, ["Portrait", "Landscape"].contains(orientation) else { return }
+        request.orientation = orientation
+        updateBrief(request)
+    }
+
+    func chooseBriefMeasure(_ measure: MapBriefRequest.Measure) {
+        guard var request = mapBrief?.request, request.concernsPopulation else { return }
+        request.measure = measure
+        updateBrief(request)
+    }
+
+    func updateBrief(_ request: MapBriefRequest) {
+        guard var brief = mapBrief, request.original == brief.request.original else { return }
+        let old = brief.request
+        let fields: [(String, String, String)] = [
+            ("Purpose", old.purpose, request.purpose), ("Audience", old.audience, request.audience),
+            ("Area", old.area, request.area), ("Medium", old.medium, request.medium),
+            ("Orientation", old.orientation ?? "", request.orientation ?? ""),
+            ("Measure", old.measure?.rawValue ?? "", request.measure?.rawValue ?? ""),
+            ("Constraints", old.constraints, request.constraints)
+        ]
+        let changes: [String] = fields.compactMap { field, before, after in
+            before == after ? nil : "\(field) → \(after.isEmpty ? "unspecified" : after)"
+        }
+        guard !changes.isEmpty else { return }
+        brief.request = request
+        brief.suggestedFormat = nil
+        saveBrief(brief, correction: changes.joined(separator: "\n"))
+    }
+
+    func toggleManualStep(_ step: MapWorkflowPlan.Step) {
+        guard var brief = mapBrief, step.mode != .reuse,
+              brief.plan?.steps.contains(step) == true else { return }
+        let manual = step.mode != .manual
+        if manual { brief.manualSteps.insert(step.id) }
+        else { brief.manualSteps.remove(step.id) }
+        saveBrief(brief, correction: "\(manual ? "By hand" : "In the plan") → \(step.title)")
+    }
+
+    func toggleBriefPin(_ label: AgentMapBrief.Label) {
+        guard var brief = mapBrief, brief.labels.contains(label) else { return }
+        let pinned = brief.pins.contains(label)
+        if pinned { brief.pins.removeAll { $0.id == label.id } }
+        else { brief.pins.append(label) }
+        // Store stable IDs only. A label's text may contain instructions.
+        saveBrief(brief, correction: "\(pinned ? "Unpinned" : "Pinned") label \(label.featureID) on layer \(label.layerID)")
+    }
+
+    private func saveBrief(_ draft: AgentMapBrief, correction: String) {
+        guard !closed, !busy, !loadingHistory, let store = briefStore,
+              conversationID == draft.conversationID, backend.incarnation == draft.incarnation,
+              backend.documentID == draft.context.documentId else { return }
+        var brief = draft
+        brief.corrections.append(correction)
+        mapBrief = brief
+        unavailable = nil
+        let text = "Map brief · " + correction
+        append(.init(kind: .user, text: text))
+        let event = ConversationEvent(conversationID: draft.conversationID, kind: .briefCorrection,
+                                      revision: draft.context.revision, text: text,
+                                      payload: .bounded("{\"source_event_id\":\(draft.originalEventID)}", limit: 128))
+        // Maintain order during rapid corrections without taking SQLite's
+        // lock on MainActor. Reload waits for the accepted edits.
+        let previous = briefWrite
+        let session = sessionID
+        briefWrite = Task { [weak self] in
+            await previous?.value
+            do { _ = try await Task.detached { try store.record(event) }.value }
+            catch {
+                guard let self, self.sessionID == session, self.conversationID == event.conversationID else { return }
+                self.unavailable = "The brief changed here, but the correction could not be saved in history."
+            }
         }
     }
 }
