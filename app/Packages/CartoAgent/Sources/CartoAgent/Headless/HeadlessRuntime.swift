@@ -164,7 +164,11 @@ public actor HeadlessRuntime {
             guard case .mock = configuration.provider else { throw HeadlessConfigurationError.invalid }
             library = try await Self.engineWork { try BundledSkillLibrary(directory: directory,
                 manifest: CapabilityManifest(json: engine.capabilitiesJson())) }
-        } else { library = skillLibrary }
+        } else {
+            // The executable validates the same packaged library in both arms.
+            // The comparison arm omits only the advisory index and read tool.
+            library = configuration.skillGuidance ? skillLibrary : nil
+        }
         do { profile = try await configuration.prepare(on: coordinator, catalog: catalog, mockToolArguments: resolver) }
         catch HeadlessConfigurationError.modelNotVerified {
             guard case .local(let id, _) = configuration.provider, let known = catalog.profile(id: id) else { throw HeadlessConfigurationError.unknownProfile }

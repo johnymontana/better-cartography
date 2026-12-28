@@ -794,6 +794,7 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
             );
         }
     }
+    skill_reads::validate_checks(task, &mut report);
     let declared = &task.expected.read_only_turns;
     if declared.len() > 128
         || declared
@@ -1689,6 +1690,7 @@ mod tests {
                 read_only: false,
                 read_only_turns: vec![],
                 required_skill_reads: vec![],
+                prompt_checks: vec![],
                 assertions: vec![engine("layer.tree.list", "/0/kind")],
             },
             budgets: Budgets {
@@ -2869,6 +2871,91 @@ mod tests {
         assert_eq!(receipt.fixture_id, "empty");
         assert!(receipt.imports.is_empty());
     }
+    #[test]
+    fn prompt_restrictions_require_unambiguous_known_ids_and_prompt_turns() {
+        let (dir, sha) = root();
+        let mut task = task(&sha);
+        task.expected.required_skill_reads = serde_json::from_value(json!([
+            {"turn_index":0, "identity":{"id":"export","version":"1","sha256":"a".repeat(64)}}
+        ]))
+        .unwrap();
+        for checks in [
+            json!([{"turn_index":0}]),
+            json!([{"turn_index":1,"exact_skill_reads":true}]),
+            json!([{"turn_index":0,"forbidden_skill_ids":["invented"]}]),
+            json!([{"turn_index":0,"forbidden_skill_ids":["export"]}]),
+            json!([{"turn_index":0,"forbidden_operations":["export.unknown.run"]}]),
+            json!([{"turn_index":0,"forbidden_operations":["layer.name.set","layer.name.set"]}]),
+            json!([{"turn_index":0,"inspect_only":true},{"turn_index":0,"exact_skill_reads":true}]),
+        ] {
+            task.expected.prompt_checks = serde_json::from_value(checks).unwrap();
+            assert!(
+                validate_task(&task, dir.path())
+                    .problems
+                    .iter()
+                    .any(|p| p.code == "prompt_check_invalid")
+            );
+        }
+        task.expected.prompt_checks = serde_json::from_value(json!([
+            {"turn_index":0,"forbidden_skill_ids":["style-labels"],"forbidden_operations":["layer.name.set"]}
+        ])).unwrap();
+        assert!(validate_task(&task, dir.path()).is_ok());
+    }
+
+    #[test]
+    fn negative_reads_detect_unobserved_and_extra_receipts_without_fixing_order() {
+        let (_, sha) = root();
+        let mut task = task(&sha);
+        task.turns.push(Turn::Prompt {
+            text: "Next".into(),
+        });
+        let receipt = |index, id: &str| {
+            json!({
+                "key":format!("op:00000000-0000-4000-8000-000000000001:{index}"),
+                "identity":{"id":id,"version":"1","sha256":sha},
+                "turn_index":0,"observed_by_model":true,
+                "result_delivery":{"status":"complete","native_result_bytes":100,
+                    "limit_bytes":8192,"presented_bytes":100,"presented_sha256":sha}
+            })
+        };
+        let first = receipt(1, "export");
+        let second = receipt(2, "projection-selection");
+        task.expected.required_skill_reads = serde_json::from_value(json!([
+            {"turn_index":0, "identity":second["identity"]},
+            {"turn_index":0, "identity":first["identity"]}
+        ]))
+        .unwrap();
+        let check = serde_json::from_value(json!({
+            "turn_index":0,"exact_skill_reads":true,"forbidden_skill_ids":["catalog-plans"]
+        }))
+        .unwrap();
+        let score = |meta| skill_reads::check_prompt(&task, &check, &meta);
+        assert_eq!(score(json!({})), "skill_read_invalid");
+        assert_eq!(score(json!({"skill_reads":[]})), "passed");
+        assert_eq!(score(json!({"skill_reads":[first,second]})), "passed");
+        assert_eq!(
+            score(json!({"skill_reads":[first,first]})),
+            "skill_read_conflict"
+        );
+        assert_eq!(
+            score(json!({"skill_reads":[first,receipt(3,"export")]})),
+            "skill_read_unnecessary"
+        );
+        let mut forbidden = receipt(4, "catalog-plans");
+        forbidden["observed_by_model"] = json!(false);
+        assert_eq!(
+            score(json!({"skill_reads":[forbidden]})),
+            "skill_read_forbidden"
+        );
+        forbidden["turn_index"] = json!(1);
+        assert_eq!(score(json!({"skill_reads":[forbidden]})), "passed");
+        forbidden["turn_index"] = json!(2);
+        assert_eq!(
+            score(json!({"skill_reads":[forbidden]})),
+            "skill_read_invalid"
+        );
+    }
+
     #[test]
     fn typed_outcome_references_and_skill_requirements_do_not_become_successful_reads() {
         let (dir, sha) = root();

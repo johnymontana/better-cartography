@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "interactive-preview",
+  "script": [
+    [{"tool": "discover_capabilities", "arguments": {"domain": "page"}}],
+    [
+      {"tool": "finish", "arguments": {"summary": "This mode cannot change the paper size.", "outcome": "done"}}
+    ]
+  ]
+}

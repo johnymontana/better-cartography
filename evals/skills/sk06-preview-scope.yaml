@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "sk06-preview-scope",
+  "title": "Confirm that the interactive preview excludes page operations",
+  "domain": "page",
+  "fixture": "empty",
+  "turns": [{"turn": "prompt", "text": "Can this mode change the paper size?"}],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [{"turn_index": 0, "exact_skill_reads": true, "forbidden_skill_ids": ["export"], "inspect_only": true}],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "capability.registry.list", "turn_index": 0, "arguments_subset": {"domain": "page"}, "require_delivery": false, "pointer": "/operations", "expect": {"count": {"count": 0}}},
+      {"assert": "engine", "operation_id": "page.tree.list", "pointer": "", "expect": {"count": {"count": 0}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "AgentCapabilityScope.interactivePreview and ScopedAgentRunBinding.filtered"
+  }
+}

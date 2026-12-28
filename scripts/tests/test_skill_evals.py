@@ -1,0 +1,69 @@
+"""Portable contract checks. App CI additionally runs the production runner."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "evals/skills"
+CHECKS = runpy.run_path(str(ROOT / "scripts/test-skill-evals.py"))
+READ = CHECKS["read"]
+
+
+class SkillEvals(unittest.TestCase):
+    def test_starter_prompts_pin_packaged_guidance_independently_of_results(self):
+        operations = {row["id"] for row in READ(ROOT / "schemas/capabilities.json")["operations"]}
+        tasks = {p.stem for p in SOURCE.glob("*.yaml")}
+        self.assertEqual(tasks, {p.name.removesuffix(".mock.json") for p in (SOURCE / "mocks").glob("*.mock.json")})
+        self.assertTrue({"sk01-iceland-advice", "sk02-iceland-paraphrase", "sk03-hide-export",
+                         "sk04-valley-proposal", "sk05-lakes-theme", "sk06-preview-scope"} <= tasks)
+        for name in tasks:
+            task = READ(SOURCE / (name + ".yaml"))
+            mock = READ(SOURCE / "mocks" / (name + ".mock.json"))
+            self.assertEqual(name, task["id"])
+            self.assertEqual(mock["provider"], "mock")
+            self.assertNotIn("mock_skill_library_directory", mock)
+            expected = task["expected"]
+            self.assertTrue(expected["prompt_checks"])
+            for check in expected["prompt_checks"]:
+                self.assertEqual(task["turns"][check["turn_index"]]["turn"], "prompt")
+                self.assertLessEqual(set(check.get("forbidden_operations", [])), operations)
+            for need in expected.get("required_skill_reads", []):
+                identity = need["identity"]
+                skill = ROOT / "skills" / (identity["id"] + ".md")
+                self.assertEqual(identity["sha256"], hashlib.sha256(skill.read_bytes()).hexdigest(), name)
+            types = {assertion["assert"] for assertion in expected["assertions"]}
+            self.assertTrue(types & {"verified_tool", "verified_outcome"}, name)
+            self.assertTrue(types & {"engine", "file", "image"}, name)
+
+    def test_controls_keep_the_semantic_checks_and_change_something(self):
+        for name, task, config in CHECKS["controls"](SOURCE):
+            original = READ(SOURCE / (task["id"] + ".yaml"))
+            original_config = READ(SOURCE / "mocks" / (task["id"] + ".mock.json"))
+            self.assertEqual(original["expected"]["assertions"], task["expected"]["assertions"], name)
+            self.assertNotEqual((original, original_config), (task, config), name)
+
+    def test_fabricated_claim_requires_missing_tool_evidence_and_no_other_failures(self):
+        task = READ(SOURCE / "sk01-iceland-advice.yaml")
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            (out / "runner-done.json").write_text(json.dumps({
+                "provider_kind": "mock", "generation_started": True, "outcome": "completed",
+                "completion": "done", "has_in_flight_effect": False, "unknown_effect": False,
+                "metadata": {"skill_guidance": True},
+            }))
+            (out / "result.json").write_text(json.dumps({
+                "passed": False, "prompt_checks": [{"skill_code": "passed", "operation_code": "passed"}],
+                "skill_read_checks": [{"passed": True}],
+            }))
+            assertions = [{"passed": a["assert"] == "engine", "code": "tool_missing"}
+                          for a in task["expected"]["assertions"]]
+            (out / "assertions.json").write_text(json.dumps(assertions))
+            CHECKS["check_mock"](out, 1, task, "fabricated")
+            assertions[0]["code"] = "tool_unresolved"
+            (out / "assertions.json").write_text(json.dumps(assertions))
+            with self.assertRaises(ValueError):
+                CHECKS["check_mock"](out, 1, task, "fabricated")
