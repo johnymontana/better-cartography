@@ -127,6 +127,24 @@ private struct Journey {
         try await rendered(sample, "sample", terrainIDs: [relief.id])
         try await projectionSkill(sample, controller: controller, window: window)
 
+        // Inspect a real bundled product with no live provider contact.
+        let beforeRegistry = sample.engine.revision()
+        // Leave room for the sidebar, detail and plan in the capture.
+        let healthFrame = window.frame
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        controller.showCatalog()
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        let product = "overture.buildings"
+        catalog.select(product)
+        try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+        let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
+        XCTAssertEqual(health.active.identity.product, product)
+        XCTAssertEqual(sample.engine.revision(), beforeRegistry)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-health")
+        controller.showMap()
+        window.setFrame(healthFrame, display: true)
+
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
         try menu("View", "Geoprocessing")
