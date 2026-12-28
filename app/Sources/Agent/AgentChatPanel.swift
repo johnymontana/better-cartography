@@ -93,6 +93,11 @@ struct AgentChatPanel: View {
             if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
+            if let request = model.areaQuestion {
+                Button("Use current view for " + request.roles.map(\.rawValue).joined(separator: " and ")) {
+                    model.useCurrentArea()
+                }.disabled(!model.canResume)
+            }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
             }
