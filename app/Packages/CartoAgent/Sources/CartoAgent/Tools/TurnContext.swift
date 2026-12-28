@@ -3,6 +3,35 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// A host-only restriction on one ordinary run. This grants no permissions.
+/// Approval still happens via the original keyed request and engine policy.
+public enum WorkflowRunStep: Sendable, Equatable {
+    case design(revision: UInt64)
+    case png(revision: UInt64, path: String)
+
+    case mapImage(revision: UInt64, operation: String, arguments: JSONValue)
+
+    public func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+        switch self {
+        case .mapImage(let expected, let id, let payload):
+            guard expected == revision, operation == id, ["export.raster.run", "export.svg.run"].contains(id),
+                  let path = payload["path"]?.stringValue, let args = try? JSONValue.parse(arguments),
+                  let file = args["path"]?.stringValue, path.utf8.elementsEqual(file.utf8),
+                  args["terrain_layer"] == nil, args["world_file"] == nil, args["link_images"] == nil else { return false }
+            return args.jsonText == payload.jsonText
+        case .design(let expected):
+            return expected == revision && operation == "agent.proposal.begin"
+        case .png(let expected, let path):
+            guard expected == revision, operation == "export.raster.run",
+                  let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
+                  file.utf8.elementsEqual(path.utf8) else { return false }
+            return args["format"] == .string("png")
+                && args["world_file"]?.boolValue != true && args["terrain_layer"] == nil
+                && args["extent"] == nil && (args["extent_mode"] ?? .string("current_view")) == .string("current_view")
+        }
+    }
+}
+
 /// The per-run state every tool call of the bridge shares (#502, #564): the revision the
 /// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
 /// per agent run and calls `ToolBridge.beginTurn()` before each turn.
@@ -29,9 +58,13 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var joinReview = false
         var classificationReview = false
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
+        var guidedImport = false
+        var inspectionOnly = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
     }
@@ -79,6 +112,21 @@ public final class TurnContext: Sendable {
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
+    func requireWorkflowStep(_ step: WorkflowRunStep) {
+        state.withLock {
+            $0.workflowStep = step
+            if case .design = step { $0.proposalRequired = true }
+        }
+    }
+
+    var workflowStep: WorkflowRunStep? { state.withLock { $0.workflowStep } }
+
+    func requireInspectionOnly() { state.withLock { $0.inspectionOnly = true } }
+    var inspectionOnly: Bool { state.withLock { $0.inspectionOnly } }
+
+    func requireImportReview() { state.withLock { $0.guidedImport = true } }
+    var requiresImportReview: Bool { state.withLock { $0.guidedImport } }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
         if state.withLock({ $0.joinReview }), !["layer.tree.list", "data.layer.describe"].contains(row.id) {
             return .denied(reasonCode: "join.review_required", scope: row.id,
@@ -87,6 +135,25 @@ public final class TurnContext: Sendable {
         if state.withLock({ $0.classificationReview }), row.kind != "inspect" {
             return .denied(reasonCode: "classification.review_required", scope: row.id,
                 diagnostic: "Check the layer with data.layer.describe. Preview and Apply need native classification review.")
+        }
+        if inspectionOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                           diagnostic: "This request permits advice only. Leave any change to explicit user review.")
+        }
+        if requiresImportReview, row.id != "layer.tree.list" {
+            return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                diagnostic: "Choose the local file and confirm the import in native review.")
+        }
+        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
+            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+                  state.withLock({ state in
+                      if state.issuedWorkflowAction { return false }
+                      state.issuedWorkflowAction = true
+                      return true
+                  }) else {
+                return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                    diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
         }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the

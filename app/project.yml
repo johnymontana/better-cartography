@@ -66,6 +66,8 @@ targets:
           - $(SRCROOT)/../skills/join-attributes.md
           - $(SRCROOT)/../skills/thematic-fill.md
           - $(SRCROOT)/../skills/proportional-symbols.md
+          - $(SRCROOT)/../skills/local-intake.md
+          - $(SRCROOT)/../skills/terrain-intake.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -74,6 +76,8 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
           - $(TARGET_BUILD_DIR)/skills/thematic-fill.md
           - $(TARGET_BUILD_DIR)/skills/proportional-symbols.md
+          - $(TARGET_BUILD_DIR)/skills/local-intake.md
+          - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
         # End generated skills
     dependencies:
       - package: CartoEngine

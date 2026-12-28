@@ -70,6 +70,7 @@ enum SkillDiscovery {
         guard !words.isEmpty else { return .none }
         func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
         if ThematicGoal.circleIntent(text) { return .playbook("proportional-symbols") }
+        if let intake = GuidedImport.intent(text) { return .playbook(intake.rawValue) }
         if text.hasPrefix("reproject "), words.contains("epsg") { return .direct }
         if words.contains("fill"), contains(["with a ", "with an ", "fill to ", "fill of "]),
            words.isDisjoint(with: ["label", "style", "color", "classify", "thematic"]) {
@@ -100,7 +101,7 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where !["catalog-plans", "join-attributes", "thematic-fill", "proportional-symbols"].contains(item.entry.id) {
+        for item in index where !["catalog-plans", "join-attributes", "thematic-fill", "proportional-symbols"].contains(item.entry.id) && GuidedImport.Kind(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)

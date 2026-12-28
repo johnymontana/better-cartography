@@ -11,15 +11,19 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
-      "sha256": "62000568743154a03314395228a5d62766f7ecd20e18809d6f3a52c87577e4c3"
+      "sha256": "8e0c864bf1dab81ec14b8ef3b2e27c6bdbc265d7d929f27e04982e88b5e60319"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
-      "sha256": "96156c6bcb9efbd6f245955dcffc3b7d8d05ed062e3039f1ad132a1e8bbd4a58"
+      "sha256": "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/join-attributes.md",
       "sha256": "40e384bef410445d27682e024528919158faa2690a7eca7ffb57958d2a000b67"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/local-intake.md",
+      "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
@@ -32,6 +36,10 @@
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
       "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/terrain-intake.md",
+      "sha256": "1bbdc3967ddb30cff1530e2afb8c431aa263abba70624eb0dda8809ddf7a062c"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/thematic-fill.md",

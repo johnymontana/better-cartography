@@ -1,7 +1,7 @@
 [
   {
     "id": "projection-selection",
-    "purpose": "Recommend or change a map projection for the data extent and the map's purpose.",
+    "purpose": "Choose a display projection for the area and purpose. Check processing CRS separately for analysis.",
     "positiveRequests": ["Which projection fits this map?", "What would preserve area across these countries?", "Change the map CRS to Equal Earth."],
     "contrastingRequests": ["Zoom to Iceland.", "What is the length of this trail?"],
     "inputRoles": ["map", "data-extent"],
@@ -22,17 +22,17 @@
   {
     "id": "export",
     "purpose": "Export the map view or a specified map extent as a raster image or SVG.",
-    "positiveRequests": ["Export this view as PNG.", "Save all the map data as a vector drawing."],
+    "positiveRequests": ["Export this view as PNG.", "Save what I see as an 800 × 1000 PNG.", "Save all the map data as a vector drawing."],
     "contrastingRequests": ["Save my project.", "Print the layout as a PDF."],
     "inputRoles": ["map", "output-destination"],
     "outputRoles": ["raster-map", "svg-map"],
-    "inspectionTools": ["view.extent.get", "view.data_extent.get", "export.terrain.check", "job.registry.list"],
+    "inspectionTools": ["export.terrain.check", "view.extent.get", "view.data_extent.get", "job.registry.list"],
     "scope": "full"
   },
   {
     "id": "catalog-plans",
     "purpose": "Propose data sources for the requested area and explain coverage, licensing and blockers.",
-    "positiveRequests": ["Get trails and huts for this valley.", "Add data for roads along the selected route."],
+    "positiveRequests": ["Get trails and elevation for this valley.", "Get trails and huts for this valley.", "Add data for roads along the selected route."],
     "contrastingRequests": ["Import my roads.geojson file.", "How many roads are already on this map?"],
     "inputRoles": ["area-of-interest", "data-request"],
     "outputRoles": ["catalog-proposal"],
@@ -67,6 +67,26 @@
     "inputRoles": ["vector-layer", "joined-layer"],
     "outputRoles": ["scaled-points"],
     "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_sizes", "page.legend.get"],
+    "scope": "full"
+  },
+  {
+    "id": "local-intake",
+    "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
+    "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
+    "contrastingRequests": ["Get trails for this valley.", "Join figures to towns by gnis_id.", "Import a local elevation GeoTIFF."],
+    "inputRoles": ["local-file"],
+    "outputRoles": ["vector-layer", "attribute-table", "raster-layer"],
+    "inspectionTools": ["layer.tree.list", "data.local.describe", "data.layer.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "terrain-intake",
+    "purpose": "Prepare a verified local elevation surface from a numeric GeoTIFF.",
+    "positiveRequests": ["Import a local elevation GeoTIFF.", "Prepare a DEM from this file.", "Choose a local terrain raster."],
+    "contrastingRequests": ["Import a local GeoPackage.", "Get elevation for this valley.", "Create a hillshade."],
+    "inputRoles": ["local-file", "elevation-surface"],
+    "outputRoles": ["prepared-terrain"],
+    "inspectionTools": ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
     "scope": "full"
   }
 ]

@@ -152,15 +152,16 @@ public actor AgentRunner {
     @discardableResult
     public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                       limits: AgentRunLimits? = nil, history: Transcript? = nil,
-                      skillFocus: Set<SkillFocus> = []) async throws -> UUID {
+                      skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil) async throws -> UUID {
         let generation = stopGeneration.withLock { $0 }
         return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
-                               userAuthoredGoal: true, expectedStopGeneration: generation, skillFocus: skillFocus)
+                               userAuthoredGoal: workflowStep == nil, expectedStopGeneration: generation,
+                               skillFocus: skillFocus, workflowStep: workflowStep)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
-                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = []) async throws -> UUID {
+                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil) async throws -> UUID {
         guard stopGeneration.withLock({ $0 == expectedStopGeneration }) else { throw CancellationError() }
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
@@ -235,8 +236,8 @@ public actor AgentRunner {
             // preparation, so a Stop or failure during preparation still leaves the
             // turn visible after the document is reopened (#540).
             userEvent = try store.record(ConversationEvent(conversationID: conversationID, runID: id,
-                kind: userAuthoredGoal ? .userPrompt : .agentResponse, revision: revision,
-                text: userAuthoredGoal ? goal : "Resumed existing goal: " + goal))
+                kind: userAuthoredGoal ? .userPrompt : (workflowStep == nil ? .agentResponse : .workflowStep), revision: revision,
+                text: userAuthoredGoal ? goal : (workflowStep == nil ? "Resumed existing goal: " : "Workflow step: ") + goal))
         } catch {
             _ = try? store.endRun(id, state: .failed, finalRevision: revision, transcript: nil,
                                   terminalStatus: "Run preparation failed: the prompt could not be stored.")
@@ -270,7 +271,8 @@ public actor AgentRunner {
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
                         let bridge = try ToolBridge(invoker: monitor, runID: id, skillLibrary: skillLibrary,
                                                     scope: effectiveScope, limits: limits)
-                        bridge.turn.requireRoute(forGoal: RoutingRequest(text: goal), ranking: bridge.router.ranking)
+                        if let workflowStep { bridge.turn.requireWorkflowStep(workflowStep) }
+                        else { bridge.turn.requireRoute(forGoal: RoutingRequest(text: goal), ranking: bridge.router.ranking) }
                         bridge.requestInitialSkill(for: goal, focus: skillFocus)
                         if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
@@ -659,7 +661,7 @@ public actor AgentRunner {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
-        guard !store.effects(runID: interruptedRunID).contains(where: {
+        guard !store.isWorkflowStep(interruptedRunID), !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
@@ -1057,7 +1059,8 @@ public actor AgentRunner {
                                       presentationObservedKeys: finalSnapshot.presentationObservedKeys,
                                       resultDeliveries: finalSnapshot.resultDeliveries, skillReads: finalSnapshot.skillReads,
                                       stagedProposal: terminalStage == .completed ? finalSnapshot.stagedProposal : nil,
-                                      catalogPlan: terminalStage == .completed ? finalSnapshot.catalogPlan : nil)
+                                      catalogPlan: terminalStage == .completed ? finalSnapshot.catalogPlan : nil,
+                                      userEventID: current.userEventID)
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary
