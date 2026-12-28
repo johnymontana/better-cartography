@@ -54,6 +54,8 @@ public final class TurnContext: Sendable {
         var paintOnly = false
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
+        var reliefRequired = false
+        var reliefCandidate: String?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -110,6 +112,12 @@ public final class TurnContext: Sendable {
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
         }
+        if ReliefShading.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                $0.reliefRequired = true
+                $0.proposalRequired = true
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
@@ -117,6 +125,18 @@ public final class TurnContext: Sendable {
     var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
+    var requiresRelief: Bool { state.withLock { $0.reliefRequired } }
+
+    /// While holding the serialized engine slot, allow only the exact
+    /// proposal computed by the host. No model turn receives this grant.
+    func withReliefCandidate<T>(_ proposed: JSONValue, body: () -> T) -> T {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let json = proposed.jsonText
+        state.withLock { $0.reliefCandidate = json }
+        defer { state.withLock { $0.reliefCandidate = nil } }
+        return body()
+    }
+
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
@@ -155,6 +175,13 @@ public final class TurnContext: Sendable {
                   }) else {
                 return .denied(reasonCode: "workflow.review_required", scope: row.id,
                     diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
+        }
+        if requiresRelief, row.kind != "inspect" {
+            guard row.id == "agent.proposal.begin", let candidate = state.withLock({ $0.reliefCandidate }),
+                  (try? JSONValue.parse(argumentsJSON))?.jsonText == candidate else {
+                return .denied(reasonCode: "terrain.relief_review", scope: row.id,
+                    diagnostic: "Only a verified relief comparison can be staged. Do not change other layers.")
             }
         }
         if requiresCatalogPlan, row.kind != "inspect" {

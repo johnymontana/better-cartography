@@ -95,6 +95,7 @@ enum SkillDiscovery {
             words.insert("export")
         }
         if asksForLabelEvidence(text) { return .playbook("label-review") }
+        if ReliefShading.matches(text) { return .playbook("relief-shading") }
         if words == ["population"] || words == ["rate"] { return .clarify }
         let roles = Set(focus.map(\.rawValue))
         var best = 0

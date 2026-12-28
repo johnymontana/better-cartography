@@ -102,5 +102,15 @@ extension SkillCatalog {
             outputRoles: ["page-pdf", "page-png", "page-svg"],
             inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "projection.crs.get", "terrain.layer.check", "page.legend.get", "page.preflight.run", "job.registry.list"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "relief-shading", version: "1",
+                sha256: "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"),
+            purpose: "Reduce hillshade contrast behind towns and rivers without changing elevations.",
+            positiveRequests: ["Soften the mountains so the towns stand out", "Make the shaded relief less intense.", "Lighten the hillshade behind the rivers."],
+            contrastingRequests: ["Give rivers more presence and leave the town names where I put them", "Hide Relief.", "Create elevation contours."],
+            inputRoles: ["elevation-surface", "map"],
+            outputRoles: ["shaded-relief"],
+            inspectionTools: ["layer.tree.list", "terrain.layer.get", "terrain.pipeline.get", "terrain.builtin_preset.list", "terrain.render_status.get", "view.scale.get"],
+            scope: .full),
     ]
 }

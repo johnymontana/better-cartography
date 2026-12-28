@@ -69,6 +69,7 @@ targets:
           - $(SRCROOT)/../skills/label-review.md
           - $(SRCROOT)/../skills/page-preflight.md
           - $(SRCROOT)/../skills/page-export.md
+          - $(SRCROOT)/../skills/relief-shading.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -80,6 +81,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/label-review.md
           - $(TARGET_BUILD_DIR)/skills/page-preflight.md
           - $(TARGET_BUILD_DIR)/skills/page-export.md
+          - $(TARGET_BUILD_DIR)/skills/relief-shading.md
         # End generated skills
     dependencies:
       - package: CartoEngine
