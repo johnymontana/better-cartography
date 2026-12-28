@@ -53,6 +53,7 @@ public final class TurnContext: Sendable {
         var issuedWorkflowAction = false
         var adviceOnly = false
         var constraintOnly = false
+        var textFrameOnly = false
         var paintOnly = false
         var labelOverlapRequired = false
         var catalogLookouts = false
@@ -94,6 +95,7 @@ public final class TurnContext: Sendable {
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         let style = StyleRequest(request.text)
         if style.constraintOnly { state.withLock { $0.constraintOnly = true } }
+        if style.textFrameOnly { state.withLock { $0.textFrameOnly = true } }
         state.withLock {
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
@@ -130,6 +132,10 @@ public final class TurnContext: Sendable {
                   pageEdit.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
                 return .denied(reasonCode: "page.setup_review_required", scope: row.id)
             }
+        }
+        if state.withLock({ $0.textFrameOnly }), row.kind != "inspect", row.id != "art.text.set_frame" {
+            return .denied(reasonCode: "style.text_frame_only", scope: row.id,
+                diagnostic: "Only resize the text frame. Preserve the wording and font.")
         }
         if state.withLock({ $0.constraintOnly }), row.kind != "inspect", row.id != "agent.constraint.add" {
             return .denied(reasonCode: "style.constraint_only", scope: row.id,
