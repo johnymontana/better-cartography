@@ -13,7 +13,7 @@ struct AgentPageResult {
 
     init?(_ summary: AgentRunSummary, runID: UUID, incarnation: UUID?) {
         guard let incarnation, summary.stage == .completed,
-              summary.skillReads.contains(where: { $0.identity.id == "compose-page" && $0.observedByModel }),
+              summary.skillReads.contains(where: { ["compose-page", "map-furniture"].contains($0.identity.id) && $0.observedByModel }),
               let last = summary.toolCompletions.last, last.key.runID == runID, last.operationID == "art.frame.get",
               case .success(let revision, let frame, _) = last.outcome, revision == summary.finalRevision,
               let page = frame["page_id"]?.stringValue, let id = frame["node"]?["id"]?.stringValue else { return nil }

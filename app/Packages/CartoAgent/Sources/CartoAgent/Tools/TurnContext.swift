@@ -27,7 +27,7 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
-        var pageSetupRequired = false
+        var pageWorkflow: PageComposition.Workflow?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -38,7 +38,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.pageSetupRequired }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -68,25 +68,26 @@ public final class TurnContext: Sendable {
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         // Only a complete, bounded human setup can select this route. It
         // cannot relax an existing proposal or catalog restriction.
-        if PageComposition.request(request.text) != nil {
+        if let setup = PageComposition.request(request.text) {
             state.withLock {
-                if !$0.proposalRequired && !$0.catalogPlanRequired { $0.pageSetupRequired = true }
+                if !$0.proposalRequired && !$0.catalogPlanRequired && $0.pageWorkflow == nil { $0.pageWorkflow = setup.workflow }
             }
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
-    var requiresPageSetup: Bool { state.withLock { $0.pageSetupRequired } }
+    var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
+    var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
                               pageEdit: PageComposition.Edit? = nil) -> Outcome? {
-        if requiresPageSetup && row.kind != "inspect" {
+        if let pageWorkflow, row.kind != "inspect" {
             guard let pageEdit, pageEdit.operation == row.id,
-                  ["page.tree.add", "art.frame.add"].contains(row.id),
+                  pageWorkflow.edits.contains(row.id),
                   pageEdit.revision == lastKnownRevision,
-                  pageEdit.arguments == (try? JSONValue.parse(argumentsJSON)) else {
+                  pageEdit.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
                 return .denied(reasonCode: "page.setup_review_required", scope: row.id)
             }
         }

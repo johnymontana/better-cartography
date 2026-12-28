@@ -4,10 +4,21 @@ import Foundation
 /// A narrowly scoped setup, independent of the wording in a playbook, document
 /// or generated response. Other layout work keeps its regular proposal route.
 struct PageComposition: Sendable {
-    static let skill = "compose-page"
     static let confirm = "Set up page"
     static let cancel = "Cancel"
     static let frameName = "Main map"
+    enum Workflow: String, Sendable {
+        case fit = "compose-page"
+        case furniture = "map-furniture"
+
+        var edits: Set<String> {
+            switch self {
+            case .fit: ["page.tree.add", "art.frame.add"]
+            case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
+            }
+        }
+    }
+    let workflow: Workflow
     let landscape: Bool
     var pageName: String { landscape ? "A4 landscape" : "A4 portrait" }
     var trim: String { landscape ? "297 × 210 mm" : "210 × 297 mm" }
@@ -17,12 +28,13 @@ struct PageComposition: Sendable {
     /// quoted names or trailing qualifications to turn another goal into this one.
     static func request(_ goal: String) -> Self? {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if MapFurniture.matches(text) { return Self(workflow: .furniture, landscape: false) }
         let paper = #"(?:an? |the )?(?:(?:portrait|landscape) a4|a4(?: portrait| landscape)?)"#
         let fit = #"(?:fit|place|put) (?:this |the |my )?(?:current )?(?:map|view|map view) (?:on|onto|in|to) "# + paper + #"(?: page| sheet)?"#
         let create = #"(?:make|create|add|set up) "# + paper + #" page with (?:a |one )?map frame"#
         let pattern = #"^(?:(?:can|could|would) you )?(?:please )?(?:"# + fit + "|" + create + #")[.!?]?$"#
         guard text.range(of: pattern, options: .regularExpression) != nil else { return nil }
-        return Self(landscape: text.contains("landscape"))
+        return Self(workflow: .fit, landscape: text.contains("landscape"))
     }
 
     struct Review: Sendable {
@@ -30,6 +42,7 @@ struct PageComposition: Sendable {
         let revision: UInt64
         let pageID: String?
         let question: PendingQuestion
+        var furniture: MapFurniture?
     }
 
     enum Status: Sendable {
@@ -39,7 +52,7 @@ struct PageComposition: Sendable {
         case blocked(String)
     }
 
-    /// Only the host workflow below constructs these two actions. An SDK call
+    /// Only the host workflow below constructs these actions. An SDK call
     /// never has this value, even when its JSON matches the requested action.
     struct Edit: Sendable {
         let operation: String
@@ -52,8 +65,8 @@ struct PageComposition: Sendable {
         }
     }
 
-    private struct Block: Error { let reason: String; init(_ reason: String) { self.reason = reason } }
-    private struct Page: Decodable {
+    struct Block: Error { let reason: String; init(_ reason: String) { self.reason = reason } }
+    struct Page: Decodable, Sendable {
         let id: String
         let sizePt, marginsPt: [Double]
         func matches(_ request: PageComposition) -> Bool {
@@ -68,9 +81,14 @@ struct PageComposition: Sendable {
             return box[2] > box[0] && box[3] > box[1] ? box : nil
         }
     }
-    private struct Art: Decodable {
-        struct Node: Decodable {
-            struct Kind: Decodable { let type: String; let clip: Bool? }
+    struct Art: Decodable, Sendable {
+        struct Node: Decodable, Sendable {
+            struct Kind: Decodable, Sendable {
+                let type: String
+                let clip: JSONValue?
+                let frame: JSONValue?
+                let content, units: String?
+            }
             let id, name: String
             let locked, visible: Bool
             let kind: Kind
@@ -80,7 +98,7 @@ struct PageComposition: Sendable {
         let node: Node
         let boundsPt: [Double]
     }
-    private struct Frame: Decodable {
+    struct Frame: Decodable, Sendable {
         let pageId, crs: String
         let node: Art.Node
         let scaleDenominator, rotationDeg: Double
@@ -93,7 +111,7 @@ struct PageComposition: Sendable {
 
     /// Run under TurnContext's serial action slot. Every read and write goes
     /// through the normal capability, evidence, Stop and engine policy checks.
-    private struct Dispatch {
+    struct Dispatch {
         let bridge: ToolBridge
         let monitor: AgentRunMonitor
         var revision: UInt64
@@ -110,6 +128,7 @@ struct PageComposition: Sendable {
             }
             guard actual == revision + (edit == nil ? 0 : 1) else { throw Block("The map changed during setup.") }
             revision = actual
+            if let raw = result as? T { return raw }
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             return try decoder.decode(T.self, from: Data(result.jsonText.utf8))
@@ -125,27 +144,38 @@ struct PageComposition: Sendable {
     }
 
     func answer(_ text: String, review: Review, bridge: ToolBridge, monitor: AgentRunMonitor) async -> Status {
-        guard text == Self.confirm else { return .cancelled }
-        guard review.runID == bridge.turn.runID, bridge.turn.requiresPageSetup else {
+        guard text != Self.cancel else { return .cancelled }
+        guard review.runID == bridge.turn.runID, bridge.turn.pageWorkflow == workflow else {
             return .blocked("The original setup is no longer active. Request a fresh setup.")
         }
-        return await run(bridge: bridge, monitor: monitor, confirmed: review)
+        return await run(bridge: bridge, monitor: monitor, confirmed: review, reply: text)
     }
 
-    private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?) async -> Status {
+    private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?, reply: String = "") async -> Status {
         await bridge.turn.withActionSlot { revision in
             var session = Dispatch(bridge: bridge, monitor: monitor, revision: revision)
             do {
+                guard bridge.turn.pageWorkflow == workflow else { throw Block("The page request changed.") }
                 if let confirmed {
                     guard confirmed.revision == revision, monitor.currentRevision() == revision else {
                         throw Block("The map changed after review. Request a fresh setup.")
                     }
-                    return try apply(confirmed, session: &session)
                 }
-                return try inspect(session: &session)
+                switch workflow {
+                case .fit:
+                    guard let confirmed else { return try inspect(session: &session) }
+                    guard reply == Self.confirm else { return .cancelled }
+                    return try apply(confirmed, session: &session)
+                case .furniture:
+                    if let confirmed, let plan = confirmed.furniture {
+                        return try plan.answer(reply, session: &session)
+                    }
+                    return try MapFurniture.inspect(session: &session)
+                }
             } catch {
                 let reason = (error as? Block)?.reason ?? "A page or frame could not be verified."
-                return .blocked("\(reason) Check the map in Layout before continuing.")
+                let edited = session.revision > revision ? " Some changes remain. Use Undo to remove them." : ""
+                return .blocked("\(reason)\(edited) Check the map in Layout before continuing.")
             }
         }
     }
@@ -176,7 +206,7 @@ struct PageComposition: Sendable {
                 throw Block("This frame uses a different CRS. Relief will be omitted. Use the project CRS.")
             }
             guard !frame.node.locked else { throw Block("This map frame is locked. Its position and view were preserved.") }
-            guard frame.node.visible, item.parentId == nil, frame.node.kind.clip != false,
+            guard frame.node.visible, item.parentId == nil, frame.node.kind.clip != .bool(false),
                   let box = page.printable, contains(box, item.boundsPt), frame.rotationDeg == 0,
                   (1...1e10).contains(frame.scaleDenominator), contains(frame.extent, view.bounds) else {
                 throw Block("The existing frame cannot be verified as a clipped, printable fit for the whole view.")

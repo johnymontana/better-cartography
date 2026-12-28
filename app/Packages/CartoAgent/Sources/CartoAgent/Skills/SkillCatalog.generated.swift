@@ -52,5 +52,15 @@ extension SkillCatalog {
             outputRoles: ["page", "map-frame"],
             inspectionTools: ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-furniture", version: "1",
+                sha256: "928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"),
+            purpose: "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
+            positiveRequests: ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+            contrastingRequests: ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
+            inputRoles: ["map-frame", "page-artwork", "styled-layer"],
+            outputRoles: ["page-title", "linked-legend", "scale-bar"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+            scope: .full),
     ]
 }
