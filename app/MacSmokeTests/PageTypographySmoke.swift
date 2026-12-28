@@ -46,14 +46,14 @@ extension Journey {
             call("read_skill", #"{"id":"page-typography"}"#)
             call("page_tree_list")
             call("art_tree_list", #"{"page_id":"\#(page.id)"}"#)
+            // Read both text records while the title comparison offers
+            // art.text.get. Switching to host selection reranks these slots.
+            let targets = [caption, title].map { #"{"art_id":"\#($0)"}"# }
+            for target in targets { call("art_text_get", target) }
             call("switch_phase", #"{"phase":"control","reason":"host.selection.get"}"#)
             call("host_selection_get")
-            for id in [caption, title] {
-                let target = #"{"art_id":"\#(id)"}"#
-                call("art_text_get", target)
-                call("switch_phase", #"{"phase":"output","reason":"art.text_layout.get"}"#)
-                call("art_text_layout_get", target)
-            }
+            call("switch_phase", #"{"phase":"output","reason":"art.text_layout.get"}"#)
+            for target in targets { call("art_text_layout_get", target) }
             call("switch_phase", #"{"phase":"output","reason":"art.font_report.get"}"#)
             call("art_font_report_get")
             call("agent_proposal_begin", """
