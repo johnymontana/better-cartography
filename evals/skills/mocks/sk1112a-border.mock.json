@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "visual-hierarchy"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "style_simple_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "label_override_list", "arguments": {"layer_id": "$layer:Countries"}}],
+    [
+      {"tool": "agent_proposal_begin", "arguments": {"title": "Emphasize Countries", "rationale": "Try a darker blue border at 1.3 pt in place of 0.8 pt. Check context at full and reduced size.", "base_revision": 2, "steps": [{"operation": "style.simple.set", "arguments": {"layer_id": "$layer:Countries", "width": 1.3, "stroke": "#09577f"}}]}}
+    ]
+  ]
+}

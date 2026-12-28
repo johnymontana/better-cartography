@@ -121,3 +121,27 @@ Use `recalculate` to derive new automatic thresholds on the target. Review the o
 The five new [style presets](../engine/crates/carto-core/assets/presets/) and three new [ramps](../engine/crates/carto-core/assets/ramps.json) are original Better Cartography work under the repository's [Apache 2.0 license](../LICENSE). The polygon and population starters use the existing style library with an optional [thematic companion](../schemas/preset.schema.json). The regular preset menu applies the base style. The classification assistant binds the companion to a target field. The line styles use short dashes for trails, a continuous casing for roads and alternating long and short dashes for boundaries. Compare all three at equal scale on a simple line layer using the style inspector and the three exports.
 
 Tidewater varies luminance from light to dark. Ice and Rust diverges from a light middle. Trail Signs uses discrete hues and is restricted to categories with at most six requested classes. The picker also references the library's existing cividis, RdBu and Paired entries with their recorded sources. Class labels, counts, numeric bounds and hex values provide non-color cues. Keep a labeled key and check grayscale and color-vision simulations at the intended print size. Saved recipes include actual colors, so future library changes cannot recolor existing maps. These instructions describe verification steps. They do not establish human, model or print qualification.
+
+## Choosing colors in Assistant
+
+Ask “Which colors distinguish the land cover categories?” in Full Agent mode.
+A successful thematic preview shows a key below the engine result. Its revision,
+labels, class colors, counts and missing and invalid swatches come from that
+preview. Reopened conversations show the recorded key. Ask for a fresh preview
+after changing fields or classes. The existing thematic approval step controls
+Apply.
+
+For a small exercise import [seven fictional districts](../evals/skills/data/districts.geojson).
+The numeric fields include one blank and one invalid input. No source values
+need editing. Compare the three keys in Assistant.
+
+| Request | What to look for |
+| --- | --- |
+| Preview land cover by category with Trail Signs. | Lake, Meadow and Woodland use blue, orange and green and two rows each. The order is alphabetical. |
+| Shade vacancy_pct and next_pct with Tidewater and fixed lower bounds of 3, 6, 9 and 12 percent. | The original year has one observation per class. In the second year the counts are 3, 0, 0, 0 and 2. Keep the empty classes. The outlier at 100 percent stays in the top class. |
+| Show whole-point changes in change_pp with Ice and Rust around zero. Use cuts −4, −0.5, 0.5 and 4. | Losses and gains darken in opposite directions. The neutral class contains zero. The blank and invalid inputs have independent swatches. |
+
+The neutral interval assumes whole percentage points. For continuous changes,
+agree on its width first. For a target comparison, specify the target in the
+field's units. A change of palette by itself supplies no evidence of a valid
+denominator, a common domain or accessibility at print size.
