@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import SwiftUI
 
@@ -72,6 +73,7 @@ struct ThematicReport: Decodable {
     let previous: Summary?
     let sizes: MagnitudeReport?
     let membershipChanges: Int?
+    let zeroValues: Int?
     let affectedLegends: [String]
 }
 
@@ -80,6 +82,11 @@ final class ThematicInspectorModel {
     let document: MapDocument
     let layerID: String
     let owner: DocumentLifecycleControl
+    let guide: ThematicGuide?
+    var measure: ThematicGoal.Measure {
+        didSet { if oldValue != measure { cancel() } }
+    }
+    private(set) var verifiedBinding = false
     let request = MetadataRequest()
     let catalogRequest = MetadataRequest()
     private(set) var catalog: ThematicCatalog?
@@ -105,7 +112,9 @@ final class ThematicInspectorModel {
     }
     var message: String?
 
-    init(document: MapDocument) {
+    init(document: MapDocument, guide: ThematicGuide? = nil) {
+        self.guide = guide
+        measure = guide?.goal.measure ?? .undecided
         self.document = document
         layerID = document.state.selectedLayerID ?? ""
         owner = document.engine.documentLifecycleControl()
@@ -150,6 +159,7 @@ final class ThematicInspectorModel {
             let binding: Classification?
         }
         cancel()
+        verifiedBinding = false
         catalogRequest.cancel()
         catalog = nil
         revision = nil
@@ -164,6 +174,11 @@ final class ThematicInspectorModel {
             saved = state.binding?.summary
             savedSizes = state.binding?.sizes
             draft = ThematicDraft(state.binding?.spec ?? .init())
+            if guide != nil, state.binding != nil {
+                // Saved presets include the actual cuts. A live automatic
+                // recipe on its own would silently estimate them again.
+                draft = ThematicDraft(try SavedThematicPreset.read(savedPresetData()).thematic)
+            }
             message = nil
             loadFields()
         } catch { message = tableErrorMessage(error) }
@@ -203,6 +218,7 @@ final class ThematicInspectorModel {
         do {
             try checkOwner()
             guard let revision else { return nil }
+            try bindForReview()
             let work = try document.engine.thematicCapture(layerId: layerID, expectedRevision: revision, specJson: draft.payload())
             message = nil
             operation = work
@@ -221,6 +237,15 @@ final class ThematicInspectorModel {
     @discardableResult
     func commit(detach: Bool = false) -> Bool {
         guard let revision, detach ? saved != nil : report != nil else { return false }
+        if let guide {
+            guard !detach, guide.available(document), guide.goal.revision == revision else {
+                cancel()
+                message = "This classification review expired. Inspect the current layer again."
+                return false
+            }
+        }
+        let expected = try? CatalogJSON.decode(ThematicRecipe.self, from: draft.payload())
+        let expectedCounts = report?.summary.counts
         let action = detach ? "Detach Classification" : "Apply Thematic Classification"
         let changed = document.performScopedEngineEdit(action, expectedHistory: owner, onError: { [self] in
             message = tableErrorMessage($0)
@@ -232,7 +257,17 @@ final class ThematicInspectorModel {
             return try engine.thematicApply(admission: admission, operation: operation)
         }
         cancel()
-        if changed { reload() }
+        if changed {
+            reload()
+            if guide != nil {
+                let actual = try? CatalogJSON.decode(ThematicRecipe.self, from: draft.payload())
+                var comparable = actual
+                comparable?.fixedDomain = expected?.fixedDomain
+                verifiedBinding = actual != nil && comparable == expected && saved?.counts == expectedCounts &&
+                    (expected?.fixedDomain == nil || actual?.fixedDomain == expected?.fixedDomain)
+                if !verifiedBinding { message = "Classification applied. Reopen and inspect the binding before continuing." }
+            }
+        }
         return changed
     }
 }
@@ -247,11 +282,16 @@ struct ThematicInspector: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Thematic Classification").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(layerName).font(.headline)
+            if let guide = model.guide {
+                if model.verifiedBinding {
+                    Label("Saved fields, units and class counts verified", systemImage: "checkmark.circle")
+                } else { ThematicMeasureReview(model: model, goal: guide.goal) }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ThematicAssistant(model: model).disabled(model.revision == nil)
                     controls.disabled(model.revision == nil)
-                    if model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled {
+                    if model.guide == nil && (model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled) {
                         MagnitudeControls(draft: $model.draft.magnitude)
                     }
                     if let report = model.report { review(report) }
@@ -274,7 +314,7 @@ struct ThematicInspector: View {
             if let message = model.message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Button("Reload") { model.reload() }
-                if model.saved != nil { Button("Detach Rules") { model.commit(detach: true) } }
+                if model.saved != nil && model.guide == nil { Button("Detach Rules") { model.commit(detach: true) } }
                 Spacer()
                 if model.request.isLoading {
                     ProgressView("Classifying…").controlSize(.small)
@@ -353,6 +393,7 @@ struct ThematicInspector: View {
                 else { Text("Input changed. Class memberships cannot be directly compared.") }
             }
             Text("\(s.excluded) excluded • \(s.nulls) null • \(s.invalid) invalid • \(s.nonFinite) nonfinite • \(s.zeroDenominators) zero divisors • \(s.negative) negative")
+            if let zero = review.zeroValues { Text("\(zero) valid zero values") }
             if !s.histogram.isEmpty {
                 ThematicHistogram(counts: s.histogram)
             }
@@ -371,8 +412,12 @@ struct ThematicInspector: View {
 
 extension MapDocument {
     @IBAction func showThematicInspector(_ sender: Any?) {
-        guard let presenter = windowForSheet?.contentViewController else { return }
-        let model = ThematicInspectorModel(document: self)
+        reviewMeasure(nil)
+    }
+
+    func reviewMeasure(_ guide: ThematicGuide?) {
+        guard let presenter = windowForSheet?.contentViewController, guide?.available(self) != false else { return }
+        let model = ThematicInspectorModel(document: self, guide: guide)
         let sheet = NSHostingController(rootView: ThematicInspector(model: model))
         sheet.sizingOptions = .preferredContentSize
         model.host = sheet
