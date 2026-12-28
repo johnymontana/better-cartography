@@ -94,7 +94,10 @@ public struct ManifestTool: Tool, Sendable {
         observer?.resolved(operationID: row.id, argumentsJSON: normalizedJSON,
                            expectedRevision: expectedRevision, key: key, outcome: outcome)
         let representation = OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
-        if representation.delivery.status == .complete { turn.notePageArrangementRead(row.id, outcome: outcome) }
+        if representation.delivery.status == .complete {
+            turn.notePageArrangementRead(row.id, outcome: outcome)
+            turn.noteStyleRead(row.id, arguments: normalizedJSON, outcome: outcome)
+        }
         observer?.preparedPresentation(representation)
         return representation
     }

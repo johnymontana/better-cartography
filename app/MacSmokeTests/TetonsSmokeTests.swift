@@ -135,6 +135,10 @@ struct Journey {
         window.makeKeyAndOrderFront(nil)
         try await riverWeight(sample, controller: controller, window: window)
         try await missingTown(sample, controller: controller, window: window)
+        try await mapTypography(sample, controller: controller, window: window)
+        try await visualHierarchy(sample, controller: controller, window: window)
+        try await mapSymbols()
+        window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 
         // Run and Add are the bound actions of the visible surface recipe.

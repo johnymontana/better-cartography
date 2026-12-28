@@ -48,13 +48,15 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
-        var pageWorkflow: PageComposition.Workflow?
         var adviceOnly = false
         var labelEvidence = false
         var paintOnly = false
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
         var arrangement: PageArrangement?
+        var typography: MapTypography?
+        var hierarchy: VisualHierarchy?
+        var pageWorkflow: PageComposition.Workflow?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -67,7 +69,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil }) { return }
+        if state.withLock({ $0.catalogPlanRequired }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -112,6 +114,9 @@ public final class TurnContext: Sendable {
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if (style.hierarchy || style.symbols) && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
+            if style.typography && $0.typography == nil { $0.typography = MapTypography() }
+            $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
@@ -127,6 +132,14 @@ public final class TurnContext: Sendable {
     }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
+    func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe"].contains(id),
+              case let .success(revision, result, _) = outcome else { return }
+        state.withLock {
+            $0.typography?.note(id, arguments: arguments, result: result, at: revision)
+            $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
+        }
+    }
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
@@ -154,6 +167,20 @@ public final class TurnContext: Sendable {
         if requiresImportReview, row.id != "layer.tree.list" {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
+        }
+        if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
+           row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {
+            if priority.request.symbols {
+                return .denied(reasonCode: "style.symbols", scope: row.id,
+                    diagnostic: "Inspect named symbols before proposing constant widths, dashes, marker shapes or sizes. Keep classes and geometry unchanged.")
+            }
+            return .denied(reasonCode: "style.hierarchy", scope: row.id,
+                diagnostic: "Inspect the visible, unlocked subjects and propose paint, nonzero opacity or blend only. Confirm any missing target.")
+        }
+        if row.kind != "inspect", let typography = state.withLock({ $0.typography }),
+           row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.typography", scope: row.id,
+                diagnostic: "Read current label styles and overrides. Propose one supported type patch per layer. Preserve the family, guide, names and pins.")
         }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
