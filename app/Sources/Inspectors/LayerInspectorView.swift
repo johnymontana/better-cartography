@@ -24,7 +24,7 @@ struct LayerInspectorView: View {
                     .padding(12)
             }
         } else if state.selectedLayerIDs.count > 1 {
-            StudioLayerSelection(layers: state.layers.filter { state.selectedLayerIDs.contains($0.id) })
+            StudioLayerSelection(layers: state.layers.filter { state.selectedLayerIDs.contains($0.id) }, state: state)
         } else {
             ContentUnavailableView("No layer selected", systemImage: "square.3.layers.3d",
                                    description: Text("Choose a layer in Layers to see its style."))

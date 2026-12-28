@@ -103,6 +103,14 @@ struct StudioNotice: View {
 /// owns multi-layer actions, including their permission checks and Undo.
 struct StudioLayerSelection: View {
     let layers: [LayerSummary]
+    let state: DocumentState
+
+    private func row(_ name: String, _ value: String) -> some View {
+        LabeledContent(name, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(value)
+    }
 
     static func common<Value: Equatable>(_ values: [Value], format: (Value) -> String) -> String {
         guard let first = values.first else { return "None" }
@@ -112,11 +120,15 @@ struct StudioLayerSelection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             StudioHeading("\(layers.count) layers selected", isTarget: true)
-            LabeledContent("Opacity", value: Self.common(layers.map(\.opacity)) {
+            row("Opacity", Self.common(layers.map(\.opacity)) {
                 $0.formatted(.percent.precision(.fractionLength(0...2)))
             })
-            LabeledContent("Blend", value: Self.common(layers.map(\.blend), format: BlendModes.title))
-            LabeledContent("Visibility", value: Self.common(layers.map(\.visible)) { $0 ? "Visible" : "Hidden" })
+            row("Blend", Self.common(layers.map(\.blend), format: BlendModes.title))
+            row("Visibility", Self.common(layers.map(\.visible)) { $0 ? "Visible" : "Hidden" })
+            row("Edit lock", Self.common(layers.map { state.isLocked($0.id) }) { $0 ? "Locked" : "Unlocked" })
+            row("Assistant", Self.common(layers.map { state.isProtectedFromAssistant($0.id) }) {
+                $0 ? "Protected" : "Unprotected"
+            })
             Divider()
             Text("Select one layer to edit its style. Use the Layers context menu for the selection.")
                 .font(.callout).foregroundStyle(.secondary)

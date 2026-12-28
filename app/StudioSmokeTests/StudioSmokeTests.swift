@@ -19,6 +19,16 @@ final class StudioSmokeTests: XCTestCase {
         try await sample.reveal(width)
         let value = width.string == "1.75" ? "2.25" : "1.75"
         let editor = try XCTUnwrap(width.delegate as? SQLTextView.Coordinator)
+        XCTAssertTrue(editor.textView(width, doCommandBy: #selector(NSResponder.insertTab(_:))))
+        try await sample.settle()
+        let following = try XCTUnwrap(sample.window.firstResponder as? NSView)
+        XCTAssertFalse(following === width)
+        if let field = following as? NSTextView, let next = field.delegate as? SQLTextView.Coordinator {
+            XCTAssertTrue(next.textView(field, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+            try await sample.settle()
+            XCTAssertTrue(sample.window.firstResponder === width, "Backtab must leave the next field")
+        }
+        try await sample.reveal(width)
         width.insertText(value, replacementRange: NSRange(location: 0, length: width.string.utf16.count))
         XCTAssertTrue(editor.textView(width, doCommandBy: #selector(NSResponder.insertNewline(_:))))
         for _ in 0..<15 {
