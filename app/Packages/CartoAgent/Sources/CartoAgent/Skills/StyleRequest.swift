@@ -5,6 +5,7 @@ import Foundation
 /// an operation or require review, never authorize a change.
 public struct StyleRequest: Sendable {
     let adviceOnly: Bool
+    let constraintOnly: Bool
     let preserveLabels: Bool
     let emphasis: Bool
     private let subject: String
@@ -22,8 +23,14 @@ public struct StyleRequest: Sendable {
         let asks = ["how could i ", "how can i ", "how should i ", "how would you ", "how do i ",
                     "what would you ", "what do you recommend", "should i ", "would it ", "can i ",
                     "which color", "which colour", "which style", "which palette", "suggest ways "]
+        // A constraint can protect existing labels without editing the map.
+        // Require an explicit, unquoted request for the approval-gated tool.
+        constraintOnly = text.hasPrefix("add ") && words.contains("constraint")
+            && PhaseRanking.literalTokens(of: text).contains("agent.constraint.add")
+            && text.contains("do not edit the map")
         adviceOnly = appearance && (asks.contains(where: text.hasPrefix)
-            || ["advice only", "without editing", "don't change anything", "do not edit"].contains(where: text.contains))
+            || ["advice only", "without editing", "don't change anything"].contains(where: text.contains)
+            || (text.contains("do not edit") && !constraintOnly))
         preserveLabels = appearance && !words.isDisjoint(with: ["names", "labels", "positions", "pins"])
             && !words.isDisjoint(with: ["preserve", "keep", "leave", "retain", "untouched", "unchanged"])
         // Exclude the protected object from positive target matching. Do not
