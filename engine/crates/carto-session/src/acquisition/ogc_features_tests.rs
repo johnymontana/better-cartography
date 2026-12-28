@@ -63,6 +63,10 @@ fn licence_and_plan(s: &mut Session, id: &str) -> AcquisitionPlan {
         blocked.blockers[..],
         [Blocker::LicenceToCheck { .. }]
     ));
+    review_and_plan(s, id)
+}
+
+fn review_and_plan(s: &mut Session, id: &str) -> AcquisitionPlan {
     s.set_service_licence(
         id,
         ServiceLicence {
@@ -688,6 +692,18 @@ fn service_pages_restart_from_the_first_request_after_reopen() {
         let mut fresh: serde_json::Value = serde_json::from_slice(&old_page).unwrap();
         fresh["features"][0]["properties"]["name"] = "Changed before restart".into();
         if wfs {
+            // GetCapabilities may include a new generation timestamp on
+            // every read, even though the terms and feature type agree.
+            let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+                .unwrap()
+                .replace(
+                    "<wfs:WFS_Capabilities ",
+                    "<wfs:WFS_Capabilities timeStamp=\"2026-10-20T00:00:00Z\" ",
+                );
+            server.set_resource(
+                &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+                Resource::new(caps.into_bytes(), "\"new\"", "application/xml"),
+            );
             server.set_resource(&second, json(read("ogc/wfs-page-2.json")));
         } else {
             fresh["links"][0]["href"] = server.url("/ogc/next/2").into();
@@ -736,6 +752,96 @@ fn service_pages_restart_from_the_first_request_after_reopen() {
         assert!(usage.staged_bytes <= done.budget.scratch_bytes);
         assert!(usage.peak_buffer_bytes <= done.budget.buffer_bytes);
     }
+}
+
+#[test]
+fn service_restart_rechecks_the_terms_before_requesting_any_page() {
+    for wfs in [false, true] {
+        let server = FaultServer::start();
+        let base = if wfs {
+            serve_wfs(&server, "ogc/wfs-capabilities.xml")
+        } else {
+            serve_ogc(&server)
+        };
+        let (mut s, dir) = session();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let reviewed = describe_and_plan(&mut s, &base);
+        let first = ogc_first_route(&reviewed, &s);
+        server.script(&first, vec![Fault::Reset]);
+        let before = s.project_json().unwrap();
+        assert!(run(&mut s, reviewed.clone()).is_err());
+        let prior = s
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .attempt
+            .unwrap();
+        if wfs {
+            let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+                .unwrap()
+                .replace("<ows:Fees>none", "<ows:Fees>New terms per download");
+            server.set_resource(
+                &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+                Resource::new(caps.into_bytes(), "\"fixture\"", "application/xml"),
+            );
+        } else {
+            server.set_resource(
+                "/ogc/collections/places",
+                json(br#"{"id":"places","links":[{"rel":"license","href":"https://example.org/terms?private=abc"}]}"#.to_vec()),
+            );
+        }
+        let count = server.requests().len();
+        let error = s
+            .restart_acquisition(reviewed, &prior.job_id, Default::default())
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("the advertised terms changed"),
+            "{error}"
+        );
+        assert!(!error.to_string().contains("private"));
+        assert_eq!(server.requests_for(&first).len(), 1);
+        assert_eq!(server.requests().len() - count, if wfs { 1 } else { 3 });
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn collection_terms_bind_the_edition_even_when_the_landing_page_is_unchanged() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let original = s
+        .catalog_describe_service(&base)
+        .unwrap()
+        .datasets
+        .remove(0);
+    let mut list: serde_json::Value =
+        serde_json::from_slice(&read("ogc/collections.json")).unwrap();
+    list["collections"][0]["links"] = serde_json::json!([
+        {"rel":"license", "href":"https://example.org/use"},
+        {"rel":"license", "href":"https://example.org/credit"}
+    ]);
+    server.set_resource("/ogc/collections", json(serde_json::to_vec(&list).unwrap()));
+    let updated = s
+        .catalog_describe_service(&base)
+        .unwrap()
+        .datasets
+        .remove(0);
+    assert_eq!(updated.id, original.id);
+    assert_ne!(updated.release.id, original.release.id);
+    let plan = review_and_plan(&mut s, &updated.id);
+    let first = ogc_first_route(&plan, &s);
+    // The collection detail route still advertises no terms.
+    refused_and_nothing_added(&mut s, plan.clone(), "the advertised terms changed");
+    assert!(server.requests_for(&first).is_empty());
+    let collection = &mut list["collections"][0];
+    collection["links"].as_array_mut().unwrap().reverse();
+    server.set_resource(
+        "/ogc/collections/places",
+        json(serde_json::to_vec(collection).unwrap()),
+    );
+    serve_items(&server, &first);
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.release.id, updated.release.id);
 }
 
 #[test]

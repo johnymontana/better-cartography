@@ -582,7 +582,7 @@ impl Session {
         };
         let plan = self
             .catalog()
-            .plan(&plan_request, area)
+            .plan(&plan_request, area.clone())
             .map_err(|e| match e {
                 CatalogError::UnknownDataset(id) => problem(
                     "/layer_id",
@@ -591,7 +591,7 @@ impl Session {
                 ),
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
-        let (descriptor, runner) = self.check_plan(&plan)?;
+        let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
         };

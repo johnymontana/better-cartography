@@ -19,6 +19,9 @@ struct CatalogServiceLicenceSheet: View {
     /// A WMS/WMTS dataset (#348): the sheet asks whether the terms permit
     /// storing copies of its images.
     var offersStorage = false
+    /// Only for a live STAC service. Storing ranges is separate from
+    /// recording attribution and from permission to publish.
+    var offersRangeStorage = false
     /// Records the entry; returns the engine's refusal, or `nil` when it
     /// was recorded.
     let record: (_ name: String, _ attribution: String, _ url: String?, _ permitsStorage: Bool, _ publication: CatalogPublicationReview) async -> String?
@@ -67,7 +70,10 @@ struct CatalogServiceLicenceSheet: View {
                     .accessibilityHint("The credit a map must show")
                 TextField("Terms URL", text: $url, prompt: Text("Optional, https://…"))
                     .accessibilityHint("Where the terms are published; optional")
-                if offersStorage {
+                if offersRangeStorage {
+                    Toggle("Terms permit saving ranges for Resume", isOn: $permitsStorage)
+                        .accessibilityHint("Leave off to discard interrupted imagery downloads.")
+                } else if offersStorage {
                     Toggle("Terms permit storing copies", isOn: $permitsStorage)
                         .accessibilityHint("Only when the service's terms say stored copies are allowed; otherwise the layer stays a live link")
                 }
@@ -78,7 +84,7 @@ struct CatalogServiceLicenceSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
-            .frame(height: offersStorage ? 390 : 350)
+            .frame(height: offersStorage || offersRangeStorage ? 390 : 350)
             Label(Self.note, systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -116,7 +122,7 @@ struct CatalogServiceLicenceSheet: View {
         recording = true; error = nil
         Task { @MainActor in
             let refusal = await record(Self.trimmed(name), Self.trimmed(attribution), link.isEmpty ? nil : link,
-                                       offersStorage && permitsStorage,
+                                       (offersStorage || offersRangeStorage) && permitsStorage,
                                        CatalogPublicationReview(releaseId: releaseId, printing: printing,
                                                                 embedding: embedding, redistribution: redistribution))
             recording = false

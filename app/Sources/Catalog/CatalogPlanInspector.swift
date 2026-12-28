@@ -29,7 +29,8 @@ struct CatalogPlanInspector: View {
                 CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
                                            releaseId: target.releaseId,
                                            advertised: target.advertised,
-                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts.")) {
+                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts."),
+                                           offersRangeStorage: CatalogStac.isStac(target.id)) {
                     name, attribution, url, permitsStorage, publication in
                     await model.recordServiceLicence(name: name, attribution: attribution, url: url,
                                                      permitsStorage: permitsStorage, publication: publication,

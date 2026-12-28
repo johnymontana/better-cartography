@@ -19,8 +19,8 @@ use crate::{AreaKind, Bbox, JobState, PlanRequest};
 const DATASET: &str = "overture.places";
 const PART0: &str = "vector/overture/part-0.parquet";
 const PART1: &str = "vector/overture/part-1.parquet";
-const ETAG0: &str = "\"part-0-1\"";
-const ETAG1: &str = "\"part-1-1\"";
+const ETAG0: &str = "\"414e0e4240461a34\"";
+const ETAG1: &str = "\"465699a4b527502d\"";
 /// Around part 0's first row group, west of its second (10.15–10.19 E).
 const VIEW: [f64; 4] = [10.0, 50.0, 10.1, 50.08];
 
@@ -149,6 +149,8 @@ fn overture_fixture_constants_match_the_manifest() {
     for (asset, name) in parts.iter().zip([PART0, PART1]) {
         let entry = &manifest.outputs[name];
         assert_eq!(asset.bytes, Some(entry.bytes), "{name}");
+        let digest = super::checkpoint::digest(fixtures::read(name));
+        assert_eq!(asset.etag, Some(format!("\"{}\"", &digest[..16])), "{name}");
         let bbox = asset.bbox.unwrap();
         assert_eq!(
             [bbox.west, bbox.south, bbox.east, bbox.north],
@@ -690,7 +692,11 @@ fn overture_requires_strong_pinned_validators_for_probes_and_ranges() {
     let source = fixtures::read(PART0);
     let length = source.len();
     let size = manifest_groups(PART0)[0]["bytes"].as_u64().unwrap() as usize;
-    for (tag, start) in [(ETAG0, 5), ("W/\"part-0-1\"", 4), ("\"changed\"", 4)] {
+    for (tag, start) in [
+        (ETAG0, 5),
+        ("W/\"414e0e4240461a34\"", 4),
+        ("\"changed\"", 4),
+    ] {
         let ok = Fault::Ok(resource.clone());
         // The HEAD peeks at the first GET. Supply the correct bytes but
         // lie about the range or revision of the final row group.

@@ -376,6 +376,9 @@ impl std::fmt::Debug for AcquisitionSnapshot {
 /// Dropping it publishes nothing, removes its staging and ends the job
 /// (cancelled when a cancel was requested, else failed).
 pub struct PreparedAcquisition {
+    // Transient only. Never put a secret or its fingerprint in a receipt,
+    // journal, debug rendering or checkpoint.
+    grant: Option<String>,
     checkpoint: Option<checkpoint::Checkpoint>,
     job: JobHandle,
     publication: Option<Arc<carto_core::command::CommitControl>>,
@@ -1063,6 +1066,16 @@ impl Session {
         &self,
         plan: &AcquisitionPlan,
     ) -> Result<(DatasetDescriptor, Runner), SessionError> {
+        self.check_plan_for_area(plan, None)
+    }
+
+    /// A refresh uses the area stored with its source, even if the viewport
+    /// or selection has since changed. Only the session supplies this value.
+    fn check_plan_for_area(
+        &self,
+        plan: &AcquisitionPlan,
+        recorded: Option<&carto_catalog::Area>,
+    ) -> Result<(DatasetDescriptor, Runner), SessionError> {
         let recomputed = plan.expected_id();
         if plan.plan_id != recomputed {
             return Err(problem(
@@ -1138,8 +1151,13 @@ impl Session {
             {
                 line.clear();
             }
-            if !matches!(self.freeze_area(kind)?, crate::catalog::Frozen::Area(area) if area == plan.area)
-            {
+            let matches_area = match recorded {
+                Some(area) => area == &plan.area,
+                None => {
+                    matches!(self.freeze_area(kind)?, crate::catalog::Frozen::Area(area) if area == plan.area)
+                }
+            };
+            if !matches_area {
                 return Err(problem(
                     "/plan/area",
                     "stale",
@@ -1260,6 +1278,7 @@ impl Session {
         prepared: PreparedAcquisition,
     ) -> Result<AcquisitionOutcome, SessionError> {
         let PreparedAcquisition {
+            grant,
             mut checkpoint,
             job,
             publication,
@@ -1292,13 +1311,24 @@ impl Session {
                 actual: self.revision(),
             }
             .into())
-        } else if let Some(checkpoint) = checkpoint.as_mut() {
-            self.check_plan(&plan).and_then(|(descriptor, _)| {
-                let scope = transfer::scope(self, &plan, &descriptor)?;
-                checkpoint.publishing(&scope).map_err(transfer::failure)
-            })
         } else {
-            Ok(())
+            // Service grants can change without touching the document's
+            // revision. A non-resumable Add must honor that change too.
+            self.check_plan(&plan).and_then(|(descriptor, _)| {
+                let current = self.plan_credential(&plan, &descriptor)?;
+                if current.as_ref().map(|key| checkpoint::digest(key.expose())) != grant {
+                    return Err(problem(
+                        "/plan/credential",
+                        "stale",
+                        "the connection changed during transfer, review a fresh plan",
+                    ));
+                }
+                if let Some(checkpoint) = checkpoint.as_mut() {
+                    let scope = transfer::scope(self, &plan, &descriptor)?;
+                    checkpoint.publishing(&scope).map_err(transfer::failure)?;
+                }
+                Ok(())
+            })
         };
         if let Err(error) = checked {
             drop(checkpoint);
@@ -1411,6 +1441,10 @@ impl AcquisitionSnapshot {
         if let Err(error) = job.start_unless_cancelled(&move || flag.load(Ordering::Acquire)) {
             return job.finish(Err(error), Vec::new(), None);
         }
+        let grant = capture
+            .credential
+            .as_ref()
+            .map(|key| checkpoint::digest(key.expose()));
         match prepare_role(&job, None, capture, &options) {
             Ok(RolePrepared {
                 checkpoint,
@@ -1422,6 +1456,7 @@ impl AcquisitionSnapshot {
                 basis,
                 staging,
             }) => Ok(PreparedAcquisition {
+                grant,
                 checkpoint,
                 job,
                 publication,
