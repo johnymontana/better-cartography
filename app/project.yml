@@ -65,6 +65,7 @@ targets:
           - $(SRCROOT)/../skills/catalog-plans.md
           - $(SRCROOT)/../skills/map-diagnostics.md
           - $(SRCROOT)/../skills/derived-refresh.md
+          - $(SRCROOT)/../skills/offline-review.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -72,6 +73,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
           - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
           - $(TARGET_BUILD_DIR)/skills/derived-refresh.md
+          - $(TARGET_BUILD_DIR)/skills/offline-review.md
         # End generated skills
     dependencies:
       - package: CartoEngine

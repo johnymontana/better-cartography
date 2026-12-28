@@ -62,5 +62,15 @@ extension SkillCatalog {
             outputRoles: ["rerun-preview", "derived-layer"],
             inspectionTools: ["data.derived.list", "layer.tree.list", "data.derived.preview"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "offline-review", version: "1",
+                sha256: "76218015d4890a3b28969cf6d351a83218a5d7e6df1eac42c690f6ee89a81738"),
+            purpose: "Assess current-view offline rendering, source coverage, external links and the inputs needed to regenerate results.",
+            positiveRequests: ["Can I take this map offline?", "Will this project work without internet?", "Check offline coverage."],
+            contrastingRequests: ["Download a basemap.", "Hide the Offline layer."],
+            inputRoles: ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
+            outputRoles: ["offline-readiness"],
+            inspectionTools: ["catalog.offline.describe", "catalog.source.list", "layer.tree.list", "view.extent.get", "host.context.get", "view.fitted_extent.get", "view.lonlat_extent.get", "data.derived.list", "data.raster.list", "data.raster.get", "terrain.vector_lineage.get", "terrain.source_conflict.list"],
+            scope: .full),
     ]
 }

@@ -26,6 +26,10 @@
       "sha256": "17a1c2f7b3efeeff92a040479e0b5d9a76b6a5abcaaa24dc5dc627f04a8788e9"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/offline-review.md",
+      "sha256": "76218015d4890a3b28969cf6d351a83218a5d7e6df1eac42c690f6ee89a81738"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
