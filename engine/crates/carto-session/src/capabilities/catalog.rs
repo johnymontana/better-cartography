@@ -575,7 +575,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Action,
-        summary: "Connect a provider that needs an API key: the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
+        summary: "Connect or replace a provider account for no-charge acquisitions to the declared host only. In Catalog > Connections the user can test Keychain access or revoke the profile. To connect, the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
         arguments: &[
             arg(
                 "profile_id",
@@ -614,7 +614,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_credential_store"],
             ffi: &["Engine.set_catalog_credential"],
             cli: &["catalog connect"],
-            native: &["CatalogConnectSheet", "CatalogKeychain"],
+            native: &[
+                "CatalogConnectSheet",
+                "CatalogKeychain",
+                "CatalogConnectionsSheet",
+            ],
         },
     },
     Capability {
