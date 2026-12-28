@@ -33,8 +33,9 @@ extension SkillIdentity {
     var jsonValue: JSONValue {
         .object(["id": .string(id), "version": .string(version), "sha256": .string(sha256)])
     }
-    var isValid: Bool {
-        BundledSkillLibrary.ids.contains(id) && !version.isEmpty && version.first != "0"
+    /// History can retain a previous revision. Never reread a file to display it.
+    public var isValid: Bool {
+        SkillCatalog.ids.contains(id) && !version.isEmpty && version.first != "0"
             && version.utf8.allSatisfy { (48...57).contains($0) }
             && sha256.utf8.count == 64 && sha256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
