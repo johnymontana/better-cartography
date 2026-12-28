@@ -71,7 +71,8 @@ struct SkillHeadlessTests {
         #expect(done["outcome"] == .string("completed"))
         let metadata = try JSONValue.parse(String(contentsOf: out.appending(path: "metadata.json"), encoding: .utf8))
         let reads = try #require(metadata["skill_reads"]?.arrayValue); try #require(reads.count == 1)
-        let read = reads[0]; let identity = try library.read(id: "projection-selection").identity
+        let read = reads[0]
+        let identity = try #require(SkillCatalog.entries.first { $0.id == "projection-selection" }).identity
         #expect(read["identity"] == identity.jsonValue)
         let origin: Int64 = readAfterAnswer ? 1 : 0
         #expect(read["turn_index"] == .integer(origin) && read["observed_by_model"] == .bool(true))

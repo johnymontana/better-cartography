@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "1"
+version: "2"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.library.query"]
 ---
 # Catalog plans
