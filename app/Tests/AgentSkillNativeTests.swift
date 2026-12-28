@@ -84,6 +84,37 @@ struct AgentSkillNativeTests {
     }
     /// #47: a real engine begin_labels report shows the ordinary proposal card,
     /// and Apply makes one native Undo step; a no_change report shows nothing.
+    @Test func imageExportFailsClosedOnMissingTerrainAndUnknownPublication() throws {
+        let engine = Engine()
+        let d = AgentImageReview.Draft(mode: .custom, bounds: .init(minX: 0, minY: 0, maxX: 800, maxY: 800),
+                                       width: 800, height: 1000, dpi: 144, physical: false)
+        let canvas = CGSize(width: 900, height: 600)
+        #expect(throws: (any Error).self) {
+            _ = try AgentImageReview.inspect(d, canvas: canvas, engine: engine, terrain: true, format: .png)
+        }
+        let checked = try AgentImageReview.inspect(d, canvas: canvas, engine: engine, terrain: false, format: .png)
+        #expect(checked.fit.minY == -100 && checked.fit.maxY == 900)
+        #expect(checked.pixelsWide == 800 && checked.pixelsHigh == 1000)
+        let run = UUID()
+        let identity = try #require(SkillCatalog.entries.first { $0.id == "export" }?.identity)
+        let read = SkillReadReceipt(key: .init(runID: run, index: 1), identity: identity,
+                                    delivery: ResultDelivery(result: .bool(true)), observedByModel: true)
+        let call = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "export.terrain.check",
+                                       arguments: .object([:]), expectedRevision: nil,
+                                       outcome: .success(revision: 0, result: .bool(false), summary: "No terrain"))
+        let summary = AgentRunSummary(goal: "Save what I see as an 800 × 1000 PNG", stage: .completed,
+            toolCompletions: [call], message: "", finalRevision: 0, presentationObservedKeys: [call.key], skillReads: [read])
+        let request = try #require(GuidedMapExport(summary: summary, run: run))
+        #expect(GuidedMapExport(summary: summary, run: UUID()) == nil)
+        let card = try #require(AgentImageReview(request, conversation: UUID()))
+        let unknown = AgentRunSummary(goal: "", stage: .cancelled, toolCompletions: [], message: "",
+                                      finalRevision: 0, hasInFlightEffect: true)
+        card.settle(unknown, run: run, approved: .init(runID: run, index: 3),
+                    step: .mapImage(revision: 0, operation: "export.raster.run", arguments: .object([:])))
+        #expect(card.jobID == nil && card.message?.contains("unconfirmed") == true)
+        #expect(!engine.canUndo())
+    }
+
     @Test func regionalProjectionRejectsUnknownOrCrossingExtents() throws {
         let crossing = ViewExtent(minX: -179, minY: -10, maxX: 179, maxY: 10)
         let local = ViewExtent(minX: -21, minY: 64, maxX: -17, maxY: 65)

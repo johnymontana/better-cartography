@@ -9,8 +9,16 @@ public enum WorkflowRunStep: Sendable, Equatable {
     case design(revision: UInt64)
     case png(revision: UInt64, path: String)
 
-    func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+    case mapImage(revision: UInt64, operation: String, arguments: JSONValue)
+
+    public func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
         switch self {
+        case .mapImage(let expected, let id, let payload):
+            guard expected == revision, operation == id, ["export.raster.run", "export.svg.run"].contains(id),
+                  let path = payload["path"]?.stringValue, let args = try? JSONValue.parse(arguments),
+                  let file = args["path"]?.stringValue, path.utf8.elementsEqual(file.utf8),
+                  args["terrain_layer"] == nil, args["world_file"] == nil, args["link_images"] == nil else { return false }
+            return args.jsonText == payload.jsonText
         case .design(let expected):
             return expected == revision && operation == "agent.proposal.begin"
         case .png(let expected, let path):
@@ -102,6 +110,8 @@ public final class TurnContext: Sendable {
             if case .design = step { $0.proposalRequired = true }
         }
     }
+
+    var workflowStep: WorkflowRunStep? { state.withLock { $0.workflowStep } }
 
     func requireInspectionOnly() { state.withLock { $0.inspectionOnly = true } }
     var inspectionOnly: Bool { state.withLock { $0.inspectionOnly } }

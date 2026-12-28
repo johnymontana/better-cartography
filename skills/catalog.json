@@ -22,11 +22,11 @@
   {
     "id": "export",
     "purpose": "Export the map view or a specified map extent as a raster image or SVG.",
-    "positiveRequests": ["Export this view as PNG.", "Save all the map data as a vector drawing."],
+    "positiveRequests": ["Export this view as PNG.", "Save what I see as an 800 × 1000 PNG.", "Save all the map data as a vector drawing."],
     "contrastingRequests": ["Save my project.", "Print the layout as a PDF."],
     "inputRoles": ["map", "output-destination"],
     "outputRoles": ["raster-map", "svg-map"],
-    "inspectionTools": ["view.extent.get", "view.data_extent.get", "export.terrain.check", "job.registry.list"],
+    "inspectionTools": ["export.terrain.check", "view.extent.get", "view.data_extent.get", "job.registry.list"],
     "scope": "full"
   },
   {
