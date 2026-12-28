@@ -5,7 +5,19 @@ import XCTest
 @testable import BetterCartography
 
 extension Journey {
-    func pageTypography(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+    /// Keep the variant page, its locked credit and manual caption out
+    /// of the visitor export and the single-page brief after reopening.
+    func pageTypography() async throws {
+        let document = try await BundledSampleLoader.makeDocument()
+        defer { document.close() }
+        XCTAssertEqual(Set(document.state.layers.map(\.name)), ["Relief", "Lakes", "Rivers", "Towns"])
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        let window = try XCTUnwrap(document.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         controller.showLayout()
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         let page = try XCTUnwrap(layout.addPage(.a4, landscape: false))
@@ -34,14 +46,14 @@ extension Journey {
             call("read_skill", #"{"id":"page-typography"}"#)
             call("page_tree_list")
             call("art_tree_list", #"{"page_id":"\#(page.id)"}"#)
+            // Read both text records while the title comparison offers
+            // art.text.get. Switching to host selection reranks these slots.
+            let targets = [caption, title].map { #"{"art_id":"\#($0)"}"# }
+            for target in targets { call("art_text_get", target) }
             call("switch_phase", #"{"phase":"control","reason":"host.selection.get"}"#)
             call("host_selection_get")
-            for id in [caption, title] {
-                let target = #"{"art_id":"\#(id)"}"#
-                call("art_text_get", target)
-                call("switch_phase", #"{"phase":"output","reason":"art.text_layout.get"}"#)
-                call("art_text_layout_get", target)
-            }
+            call("switch_phase", #"{"phase":"output","reason":"art.text_layout.get"}"#)
+            for target in targets { call("art_text_layout_get", target) }
             call("switch_phase", #"{"phase":"output","reason":"art.font_report.get"}"#)
             call("art_font_report_get")
             call("agent_proposal_begin", """

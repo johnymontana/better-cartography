@@ -21,12 +21,63 @@ final class TetonsSmokeTests: XCTestCase {
             let parents = try XCTUnwrap(type["UTTypeConformsTo"] as? [String], identifier)
             XCTAssertTrue(parents.contains("public.data"), identifier)
         }
+        try await exercise("Welcome and export") { try await $0.run() }
+    }
+
+    // Each group owns its documents. Run serially, in any order, with a
+    // separate XCTest time allowance and the same private evidence folder.
+    @MainActor
+    func testWorkflowMapDesign() async throws {
+        try await exercise("Map design") { try await $0.reviewMapDesign() }
+    }
+
+    @MainActor
+    func testWorkflowColorAndLayout() async throws {
+        try await exercise("Color and layout") { journey in
+            try await journey.pageTypography()
+            try await journey.colorKeys()
+            try await journey.colorProof()
+            try await journey.mapSymbols()
+            try await journey.namePlacement()
+            try await journey.districtClassification()
+            try await journey.visitorCircles()
+            try await journey.visitorPage()
+        }
+    }
+
+    @MainActor
+    func testWorkflowSpatialAnalysis() async throws {
+        try await exercise("Spatial analysis") { journey in
+            try await journey.refreshClip()
+            try await journey.checkOffline()
+            try await journey.measureFeatures()
+            try await journey.checkFeatures()
+            try await journey.overlayFeatures()
+            try await journey.aggregateFeatures()
+            try await journey.bufferFeatures()
+            try await journey.relateFeatures()
+        }
+    }
+
+    @MainActor
+    func testWorkflowIntakeAndDelivery() async throws {
+        try await exercise("Intake and delivery") { try await $0.reviewInputsAndDelivery() }
+    }
+
+    @MainActor
+    private func exercise(_ name: String, _ body: @MainActor (Journey) async throws -> Void) async throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              NSApp.delegate is AppDelegate else { throw Failure("Expected the isolated smoke app") }
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
         let journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+        let start = ContinuousClock.now
+        NSApp.activate()
+        try journey.log("Starting \(name)")
         do {
-            try await journey.run()
+            try await body(journey)
+            try journey.log("Completed \(name) in \(ContinuousClock.now - start)")
         } catch {
-            try journey.log("Failed: \(error)")
+            try journey.log("Failed \(name): \(error)")
             throw error
         }
     }
@@ -102,7 +153,6 @@ struct Journey {
             throw Failure("Expected a clean, isolated application host")
         }
         guard CanvasGPU.queue != nil else { throw Failure("No Metal device or command queue") }
-        NSApp.activate()
         try log("Application launched. Opening the bundled sample.")
         try menu("Window", "Welcome")
         let welcome = try XCTUnwrap(NSApp.windows.first { $0.windowController is WelcomeWindowController })
@@ -127,37 +177,12 @@ struct Journey {
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
-        try await soften(sample, layer: relief.id, controller: controller, window: window)
         // GitHub's display can open an 800 × 500 document. Give the live
         // inspector room for the question, Skill receipt and engine result.
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
         window.setContentSize(NSSize(width: 1320, height: 1260))
+        try await soften(sample, layer: relief.id, controller: controller, window: window)
         try await projectionSkill(sample, controller: controller, window: window)
-        try await diagnoseRivers(sample, controller: controller, window: window)
-        try await refreshClip()
-        try await checkOffline()
-        window.makeKeyAndOrderFront(nil)
-        try await riverWeight(sample, controller: controller, window: window)
-        try await missingTown(sample, controller: controller, window: window)
-        try await colorKeys()
-        try await colorProof()
-        window.makeKeyAndOrderFront(nil)
-        try await mapTypography(sample, controller: controller, window: window)
-        try await visualHierarchy(sample, controller: controller, window: window)
-        try await mapSymbols()
-        window.makeKeyAndOrderFront(nil)
-        try await namePlacement()
-        window.makeKeyAndOrderFront(nil)
-        try await joinFigures(sample, controller: controller, window: window)
-        try await districtClassification()
-        try await visitorCircles()
-        try await visitorPage()
-        try await measureFeatures()
-        try await checkFeatures()
-        try await overlayFeatures()
-        try await aggregateFeatures()
-        try await bufferFeatures()
-        try await relateFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 
@@ -215,6 +240,12 @@ struct Journey {
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        reopened.windowForSheet?.makeKeyAndOrderFront(nil)
+        try await export(reopened)
+        try log("Verified PNG and SVG exports.")
+    }
+
+    func reviewInputsAndDelivery() async throws {
         try await reviewRouteProfile()
         try await reviewContours()
         try await reviewScaleRepresentations()
@@ -224,9 +255,28 @@ struct Journey {
         try await reviewElevation()
         try await reviewMissingSources()
         try await reviewWorkflow()
-        reopened.windowForSheet?.makeKeyAndOrderFront(nil)
-        try await export(reopened)
-        try log("Verified PNG and SVG exports.")
+    }
+
+    func reviewMapDesign() async throws {
+        // A fresh sample avoids carrying any print-frame overrides or
+        // selected artwork from the export and typography exercises.
+        let sample = try await BundledSampleLoader.makeDocument()
+        defer { sample.close() }
+        NSDocumentController.shared.addDocument(sample)
+        sample.makeWindowControllers()
+        let window = try XCTUnwrap(sample.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        sample.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" })
+        try await rendered(sample, "design-sample", terrainIDs: [relief.id])
+        try await diagnoseRivers(sample, controller: controller, window: window)
+        try await riverWeight(sample, controller: controller, window: window)
+        try await missingTown(sample, controller: controller, window: window)
+        try await mapTypography(sample, controller: controller, window: window)
+        try await visualHierarchy(sample, controller: controller, window: window)
+        try await joinFigures(sample, controller: controller, window: window)
     }
 
     /// Exercise the signed app resources and native history through a scripted
@@ -428,7 +478,6 @@ struct Journey {
         }
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         try await composePage(document, chat: chat, controller: controller, window: window)
-        try await pageTypography(document, controller: controller, window: window)
         controller.showStyle(nil)
     }
 
@@ -1889,7 +1938,7 @@ struct Journey {
     }
 
     /// Queue the copy behind Skia's writes, before the drawable is presented.
-    /// This runs twice, only on the smoke-test host. No desktop capture API.
+    /// Only on the smoke-test host. No desktop capture API.
     func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
@@ -2037,7 +2086,7 @@ private extension Journey {
     }
 }
 
-private extension Journey {
+fileprivate extension Journey {
     func refreshClip() async throws {
         let document = MapDocument()
         NSDocumentController.shared.addDocument(document)
@@ -2102,7 +2151,7 @@ private extension Journey {
     }
 }
 
-private extension Journey {
+fileprivate extension Journey {
     func checkOffline() async throws {
         let study = try OfflineStudy(directory: root)
         let document = MapDocument()
