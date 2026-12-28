@@ -42,7 +42,8 @@ enum SkillDiscovery {
         "larger": "increase", "bigger": "increase", "smaller": "decrease",
         "points": "point", "lines": "line", "polygons": "polygon", "rivers": "river", "lakes": "lake",
         "countries": "country", "areas": "area", "trails": "trail", "districts": "district",
-        "preserving": "preserve", "keep": "preserve", "saving": "save", "exporting": "export"
+        "preserving": "preserve", "keep": "preserve", "saving": "save", "exporting": "export",
+        "palettes": "palette", "rates": "rate", "hues": "hue", "categories": "category"
     ]
 
     private static func tokens(_ text: String) -> Set<String> {
@@ -65,6 +66,7 @@ enum SkillDiscovery {
     /// selection alone never trigger a skill. Keep the proposal and catalog
     /// decisions in the existing host latches.
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
+        if PageComposition.request(goal) != nil { return .playbook(PageComposition.skill) }
         let text = intent(goal)
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
@@ -94,14 +96,20 @@ enum SkillDiscovery {
             words.insert("export")
         }
         if words == ["population"] || words == ["rate"] { return .clarify }
+        let thematicColors = !words.isDisjoint(with: ["palette", "color", "hue", "shade", "shaded", "ramp"])
+            && (!words.isDisjoint(with: ["rate", "category", "reference", "pivot", "outlier", "zero",
+                                          "diverging", "qualitative", "sequential", "deviation", "deviations"])
+                || contains(["land cover", "same breaks", "fixed classes", "year to year"]))
+        if thematicColors { words.insert("palette") }
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" {
+        for item in index where item.entry.id != "catalog-plans" && item.entry.id != PageComposition.skill {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)
-            let anchors = overlap.intersection(["projection", "style", "label", "color", "export"])
+            var anchors = overlap.intersection(["projection", "style", "label", "color", "export"])
+            if thematicColors && overlap.contains("palette") { anchors.insert("palette") }
             let positive = item.examples.map { $0.intersection(words).count }.max() ?? 0
             let negative = item.contrasts.map { $0.intersection(words).count }.max() ?? 0
             if item.contrasts.contains(words) { continue }

@@ -85,6 +85,9 @@ public struct ToolBridge: Sendable {
 
     private func routedTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
+        if turn.requiresAdviceOnly {
+            return router.controlTools + router.ranking.adviceTools(for: phase, request: request).map { $0 as any Tool }
+        }
         if turn.requiresCatalogPlan {
             return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts).map { $0 as any Tool }
         }

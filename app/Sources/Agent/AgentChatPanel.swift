@@ -76,6 +76,7 @@ struct AgentChatPanel: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.kind.rawValue).font(.caption).bold().foregroundStyle(row.kind == .verified ? .primary : .secondary)
                                 Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
                                 if let key = row.operationKey {
                                     Text(key).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
@@ -92,6 +93,10 @@ struct AgentChatPanel: View {
             }
             if let review = model.workflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document)
+            }
+            if let result = model.pageResult, result.runID == model.rows.last?.runID,
+               !model.busy, !model.loadingHistory, result.isCurrent(document) {
+                Button("Open in Layout") { result.open(document) }
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
