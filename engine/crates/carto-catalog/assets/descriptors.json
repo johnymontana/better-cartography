@@ -1644,7 +1644,7 @@
         },
         {
           "name": "geometry",
-          "data_type": "GEOMETRY('EPSG:4326')",
+          "data_type": "GEOMETRY('OGC:CRS84')",
           "doc": null
         }
       ],
@@ -1790,7 +1790,7 @@
         },
         {
           "name": "geometry",
-          "data_type": "GEOMETRY('EPSG:4326')",
+          "data_type": "GEOMETRY('OGC:CRS84')",
           "doc": null
         }
       ],
@@ -1875,7 +1875,7 @@
         },
         {
           "name": "geometry",
-          "data_type": "GEOMETRY('EPSG:4326')",
+          "data_type": "GEOMETRY('OGC:CRS84')",
           "doc": null
         }
       ],
