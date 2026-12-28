@@ -45,7 +45,7 @@ impl Session {
         plan: &AcquisitionPlan,
         descriptor: &DatasetDescriptor,
         bounds: &AcquisitionLimits,
-        resume: Option<&str>,
+        review: Option<checkpoint::Review>,
     ) -> Result<Option<checkpoint::Request>, SessionError> {
         let unavailable = || {
             problem(
@@ -60,15 +60,19 @@ impl Session {
                 .is_some_and(|p| p.checkpoint_budget.is_some())
                 && plan.credential == CredentialRef::None
         }) else {
-            return if resume.is_some() {
+            return if review.is_some() {
                 Err(unavailable())
             } else {
                 Ok(None)
             };
         };
-        if let Some(prior) = resume {
+        if let Some(ref prior) = review {
             let status = self.catalog_transfer_status(&plan.plan_id)?;
-            if !status.can_resume || status.attempt.as_ref().is_none_or(|a| a.job_id != prior) {
+            if status
+                .attempt
+                .as_ref()
+                .is_none_or(|a| !prior.matches(&a.job_id, a.state, status.can_resume))
+            {
                 return Err(unavailable());
             }
         }
@@ -79,7 +83,7 @@ impl Session {
             revision: self.revision(),
             plan_id: plan.plan_id.clone(),
             budget: limits(bounds),
-            resume_job_id: resume.map(str::to_owned),
+            review,
         }))
     }
 

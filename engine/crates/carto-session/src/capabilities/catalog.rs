@@ -180,7 +180,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "The user reviews and resumes the exact paused Add. Check the plan, document, source validators and all reused ranges before publishing once. Only the host can request a resume.",
+        summary: "The user resumes the exact paused Add or confirms Start Over for that attempt. Check the plan, document, source validators and all reused ranges before publishing once. Only the host can request a retry.",
         arguments: &[
             arg(
                 "job_id",
@@ -216,10 +216,14 @@ pub(super) const ROWS: &[Capability] = &[
         ],
         bindings: Bindings {
             session: &[
+                "Session.begin_acquisition_restart",
                 "Session.begin_acquisition_resume",
                 "Session.resume_acquisition",
             ],
-            ffi: &["Engine.catalog_acquisition_resume"],
+            ffi: &[
+                "Engine.catalog_acquisition_restart",
+                "Engine.catalog_acquisition_resume",
+            ],
             cli: &["catalog add"],
             native: &["CatalogActionBar"],
         },

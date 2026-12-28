@@ -46,6 +46,18 @@ final class CatalogJobModel {
         relay = nil
     }
 
+    /// Keep the slots distinct. On the first Stop the same job ID moves
+    /// from live to last, and the action bar needs a fresh offline status.
+    struct TransferKey: Equatable, Sendable {
+        let planId: String?
+        let live: String?
+        let last: String?
+    }
+
+    func transferKey(for planId: String?) -> TransferKey {
+        TransferKey(planId: planId, live: live?.id, last: last?.id)
+    }
+
     /// Cancel the running acquisition through the engine's registry.
     func cancel() {
         guard let document, let live, live.state == .queued || live.state == .running else { return }

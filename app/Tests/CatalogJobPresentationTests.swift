@@ -38,6 +38,23 @@ struct CatalogJobPresentationTests {
         #expect(paused.pausedJob(for: id) == nil)
     }
 
+    @Test func firstStopRefreshesTheSelectedPlansTransferStatus() {
+        let document = MapDocument()
+        defer { document.close() }
+        let jobs = CatalogJobModel(document: document)
+        let initial = jobs.transferKey(for: "p")
+        jobs.observe(record(.running, stage: "download", done: 100))
+        let running = jobs.transferKey(for: "p")
+        #expect(running != initial)
+        jobs.observe(record(.running, stage: "download", done: 200))
+        #expect(jobs.transferKey(for: "p") == running)
+        jobs.observe(record(.cancelled, stage: "download", done: 200))
+        let stopped = jobs.transferKey(for: "p")
+        #expect(stopped != running && stopped != initial)
+        #expect(stopped.live == nil && stopped.last == running.live)
+        #expect(stopped != jobs.transferKey(for: "another"))
+    }
+
     @Test func otherJobsAreNotNetworkJobs() {
         #expect(NetworkJobPresentation(record: record(.running, stage: "commit", operation: "export.raster.run"),
                                        stages: stages) == nil)

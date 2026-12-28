@@ -148,6 +148,14 @@ impl Ledger {
 
     pub(super) fn inspect(root: &Path, plan_id: &str) -> io::Result<Option<Self>> {
         let dir = root.join(plan_id);
+        for path in [root, &dir] {
+            match path.symlink_metadata() {
+                Ok(metadata) if metadata.is_dir() => (),
+                Ok(_) => return Err(io::Error::other("unsafe checkpoint directory")),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
         let mut ledger = match Self::load(&dir) {
             Ok(l) => l,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -155,7 +163,11 @@ impl Ledger {
         };
         // Inspection never creates a lock file or changes the queue.
         if ledger.attempt.state == TransferState::Running
-            && let Ok(owner) = File::open(dir.join("owner"))
+            && let Ok(owner) = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(dir.join("owner"))
+            && owner.metadata()?.is_file()
             && owner.try_lock().is_ok()
         {
             ledger = Self::load(&dir)?;
@@ -171,10 +183,27 @@ impl Ledger {
             && self.attempt.state == TransferState::Paused
             && self.attempt.usage.checkpoint_bytes > 0
             && self.attempt.usage.requests < self.budget.requests
+            && self.attempt.usage.metadata_bytes < self.budget.metadata_bytes
             && self
                 .attempt
                 .retry_after_unix
                 .is_none_or(|when| when <= now())
+    }
+}
+
+/// Only explicit review of the matching attempt can reuse its ranges or
+/// discard them after a crash. Recheck under the owner lock before either.
+pub(super) enum Review {
+    Resume(String),
+    Restart(String),
+}
+
+impl Review {
+    pub(super) fn matches(&self, job_id: &str, state: TransferState, resumable: bool) -> bool {
+        match self {
+            Self::Resume(prior) => prior == job_id && resumable,
+            Self::Restart(prior) => prior == job_id && state == TransferState::Paused,
+        }
     }
 }
 
@@ -184,7 +213,7 @@ pub(super) struct Request {
     pub(super) revision: u64,
     pub(super) scope: String,
     pub(super) budget: TransferBudget,
-    pub(super) resume_job_id: Option<String>,
+    pub(super) review: Option<Review>,
 }
 
 pub(super) struct Checkpoint {
@@ -200,7 +229,7 @@ impl Request {
         let _queue = lock(&self.root.join("queue.lock"))?;
         let dir = self.root.join(&self.plan_id);
         if !dir.try_exists()? {
-            if self.resume_job_id.is_some() {
+            if self.review.is_some() {
                 return Err(io::Error::other("checkpoint was evicted"));
             }
             // Bounded cache per document. Only evict a previous unlocked
@@ -231,20 +260,28 @@ impl Request {
         }
         directory(&dir)?;
         let owner = lock(&dir.join("owner"))?;
-        let ledger = if let Some(ref prior) = self.resume_job_id {
+        let resuming = matches!(&self.review, Some(Review::Resume(_)));
+        let prior = if let Some(ref review) = self.review {
             let mut ledger = Ledger::load(&dir)?;
             if ledger.attempt.state == TransferState::Running {
                 ledger.attempt.state = TransferState::Paused;
             }
-            if ledger.attempt.job_id != *prior
-                || ledger.scope != self.scope
-                || ledger.budget != self.budget
-                || !ledger.resumable(self.revision)
+            if !review.matches(
+                &ledger.attempt.job_id,
+                ledger.attempt.state,
+                ledger.resumable(self.revision),
+            ) || ledger.revision != self.revision
+                || (resuming && (ledger.scope != self.scope || ledger.budget != self.budget))
             {
                 return Err(io::Error::other(
                     "the reviewed checkpoint is stale or unavailable",
                 ));
             }
+            resuming.then_some(ledger)
+        } else {
+            None
+        };
+        let ledger = if let Some(mut ledger) = prior {
             ledger.attempt.job_id = job_id;
             ledger.attempt.state = TransferState::Running;
             ledger.attempt.usage.staged_bytes = 0;
@@ -273,7 +310,7 @@ impl Request {
             dir,
             _owner: owner,
             ledger,
-            resuming: self.resume_job_id.is_some(),
+            resuming,
         };
         checkpoint.save()?;
         Ok(checkpoint)
@@ -480,6 +517,13 @@ impl Checkpoint {
         self.save()
     }
 
+    /// A known rollback (including a Stop that won the final commit gate)
+    /// is safe to resume. A process crash leaves Publishing untouched.
+    pub(super) fn rolled_back(&mut self) {
+        self.ledger.attempt.state = TransferState::Paused;
+        let _ = self.save();
+    }
+
     pub(super) fn committed(&mut self) {
         self.ledger.attempt.state = TransferState::Committed;
         if fs::remove_dir_all(self.dir.join("blocks")).is_ok() {
@@ -511,7 +555,7 @@ mod tests {
             scope: digest("document and descriptor"),
             revision: 4,
             budget: TransferBudget::for_limits(32, 8),
-            resume_job_id: prior.map(str::to_owned),
+            review: prior.map(|id| Review::Resume(id.to_owned())),
         }
     }
 
@@ -566,6 +610,39 @@ mod tests {
         repaired.committed();
         assert_eq!(read_status().attempt.state, TransferState::Committed);
         assert_eq!(read_status().attempt.usage.checkpoint_bytes, 0);
+    }
+
+    #[test]
+    fn rollback_and_start_over_are_bound_to_the_reviewed_attempt() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let restart = |job: &str| {
+            let mut next = request(root, None);
+            next.review = Some(Review::Restart(job.to_string()));
+            next
+        };
+        let mut initial = request(root, None).start(first.clone()).unwrap();
+        let key = initial.bind("https://example.test", "\"v1\"", 8).unwrap();
+        initial.store(&key, 0, b"abcdefgh").unwrap();
+        initial
+            .publishing(&digest("document and descriptor"))
+            .unwrap();
+        assert!(restart(&first).start(id()).is_err());
+        initial.rolled_back();
+        drop(initial);
+
+        // Simulate a competing Resume while the confirmation is open.
+        let prior = restart(&first);
+        let second = id();
+        let resumed = request(root, Some(&first)).start(second.clone()).unwrap();
+        let file = resumed.block(&key, 0, 8);
+        drop(resumed);
+        assert!(prior.start(id()).is_err());
+        assert!(file.exists());
+        let fresh = restart(&second).start(id()).unwrap();
+        assert!(!fresh.resuming() && !file.exists());
+        assert_eq!(fresh.ledger.attempt.usage, TransferUsage::default());
     }
 
     #[test]

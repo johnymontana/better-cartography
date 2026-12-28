@@ -473,6 +473,17 @@ final class CatalogSearchModel {
         catch { addError = CatalogText.message(error); return nil }
     }
 
+    /// Only the confirmed paused job can be discarded, even if the plan
+    /// remains selected while another attempt finishes.
+    @discardableResult
+    func restart(_ status: CatalogTransferStatus) -> String? {
+        guard canAdd, let planJSON, plan?.planId == status.planId,
+              let attempt = status.attempt, attempt.state == "paused",
+              document.catalogJobs.live == nil else { return nil }
+        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: attempt.jobId) }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
     // MARK: STAC scenes (#347)
 
     /// Find Scenes…: the one call that searches the STAC API, off the main

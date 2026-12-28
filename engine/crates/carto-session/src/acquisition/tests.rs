@@ -599,6 +599,19 @@ fn plans_are_checked_before_anything_is_sent() {
         problem(begin(edited)),
         ("/plan_id".into(), "mismatch".into())
     );
+    // Omitting transfer limits must not silently select the older runner.
+    let mut edited = plan(&s);
+    edited.transfer = None;
+    assert_eq!(problem(begin(edited)), ("/plan".into(), "mismatch".into()));
+    // A consistent ID alone is not evidence that the requested area was
+    // frozen from the reviewed view in this document.
+    let mut edited = plan(&s);
+    edited.area.bounds.east += 0.01;
+    edited.plan_id = edited.expected_id();
+    assert_eq!(
+        problem(begin(edited)),
+        ("/plan/area".into(), "stale".into())
+    );
     let mut edited = plan(&s);
     edited.acquirable = false;
     assert_eq!(problem(begin(edited)), ("/plan".into(), "range".into()));
@@ -1388,6 +1401,11 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
     assert!(
         reopened
             .resume_acquisition(reviewed.clone(), "wrong", options.clone())
+            .is_err()
+    );
+    assert!(
+        reopened
+            .begin_acquisition_restart(reviewed.clone(), "wrong", options.clone())
             .is_err()
     );
     let mut edited = reviewed.clone();

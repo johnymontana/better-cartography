@@ -142,6 +142,21 @@ impl Engine {
         self.spawn_catalog_transfer(snapshot)
     }
 
+    /// Host-only: discard only the paused attempt the user confirmed.
+    pub fn catalog_acquisition_restart(
+        self: Arc<Self>,
+        plan_json: String,
+        prior_job_id: String,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let snapshot = self.with(|s| {
+            s.begin_acquisition_restart(plan, &prior_job_id, AcquisitionOptions::default())?
+                .into_new()
+        })?;
+        self.spawn_catalog_transfer(snapshot)
+    }
+
     /// Debug QA only: add the loopback fixture provider served from `url`
     /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
     /// (`None`). Kept when another document is opened.
@@ -393,7 +408,13 @@ mod tests {
         assert!(engine.catalog_transfer_status("../jobs".into()).is_err());
         assert!(
             engine
+                .clone()
                 .catalog_acquisition_resume("{}".into(), "other".into())
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_acquisition_restart("{}".into(), "other".into())
                 .is_err()
         );
     }

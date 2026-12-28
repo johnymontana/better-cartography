@@ -251,9 +251,8 @@ struct CatalogActionBar: View {
     @State private var transfer: CatalogTransferStatus?
     @State private var transferError: String?
 
-    private var transferKey: String {
-        [model.plan?.planId, model.document.catalogJobs.live?.id, model.document.catalogJobs.last?.id]
-            .compactMap { $0 }.joined(separator: "/")
+    private var transferKey: CatalogJobModel.TransferKey {
+        model.document.catalogJobs.transferKey(for: model.plan?.planId)
     }
 
     private var current: CatalogTransferStatus? {
@@ -307,6 +306,11 @@ struct CatalogActionBar: View {
                     guard !Task.isCancelled, model.plan?.planId == id else { return }
                     let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: text)
                     transfer = status
+                    // Another process may still own this plan.
+                    if status.attempt?.state == "running" {
+                        try await Task.sleep(for: .seconds(3))
+                        continue
+                    }
                     guard let until = status.attempt?.retryAfterUnix else { break }
                     let delay = Double(until) - Date.now.timeIntervalSince1970
                     guard delay > 0 else { break }
@@ -353,21 +357,27 @@ struct CatalogActionBar: View {
                                         datasetTitle: model.plan?.title, engine: model.document.engine,
                                         onConnected: { model.replan() })
                 }
-        } else if let current, let attempt = current.attempt,
-                  attempt.state == "paused", attempt.usage.checkpointBytes > 0 {
-            Button { model.resume(current) } label: { Label("Resume", systemImage: "play.fill") }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(!current.canResume || !model.canAdd || model.document.catalogJobs.live != nil)
-                .accessibilityHint("Checks the source and reuses verified ranges for this plan")
-            Button("Start Over…") { confirmingRestart = current.planId }
+        } else if let current, let attempt = current.attempt, attempt.state == "paused" {
+            if attempt.usage.checkpointBytes > 0 {
+                Button { model.resume(current) } label: { Label("Resume", systemImage: "play.fill") }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(!current.canResume || !model.canAdd || model.document.catalogJobs.live != nil)
+                    .accessibilityHint("Checks the source and reuses verified ranges for this plan")
+            }
+            Button("Start Over…") { confirmingRestart = attempt.jobId }
                 .disabled(!model.canAdd || model.document.catalogJobs.live != nil)
                 .confirmationDialog("Discard saved ranges and download again?", isPresented: Binding(
-                    get: { confirmingRestart == current.planId }, set: { if !$0 { confirmingRestart = nil } }
+                    get: { confirmingRestart == attempt.jobId }, set: { if !$0 { confirmingRestart = nil } }
                 )) {
                     Button("Start Over", role: .destructive) {
-                        if model.plan?.planId == current.planId { model.add() }
+                        model.restart(current)
                     }
                 }
+        } else if current?.attempt?.state == "publishing" {
+            Text("The last transfer may have added a layer. Check the map before reviewing a new plan.")
+                .font(.caption)
+        } else if current?.attempt?.state == "running" {
+            Text("Another transfer is using this plan.").font(.caption)
         } else {
             Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)

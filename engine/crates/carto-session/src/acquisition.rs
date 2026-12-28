@@ -777,7 +777,25 @@ impl Session {
             JobRequest::default(),
             options,
             false,
-            Some(prior_job_id),
+            Some(checkpoint::Review::Resume(prior_job_id.to_owned())),
+        )
+    }
+
+    /// Host confirmation to discard only the paused attempt the user saw.
+    /// A previous process's unfinished journal entry may be UnknownEffect, so
+    /// do not submit the original plan key as an ordinary Add.
+    pub fn begin_acquisition_restart(
+        &self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
+        self.begin_acquisition_job(
+            plan,
+            JobRequest::default(),
+            options,
+            false,
+            Some(checkpoint::Review::Restart(prior_job_id.to_owned())),
         )
     }
 
@@ -794,7 +812,7 @@ impl Session {
                 JobRequest::default(),
                 options,
                 true,
-                Some(prior_job_id),
+                Some(checkpoint::Review::Resume(prior_job_id.to_owned())),
             )?
             .into_new()?;
         self.commit_acquisition(snapshot.prepare()?)
@@ -806,14 +824,14 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
         inline: bool,
-        resume: Option<&str>,
+        review: Option<checkpoint::Review>,
     ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
         if let Some(record) = self.existing_job(&request) {
             return Ok(Started::Existing(record));
         }
         let mut capture = self.capture_role(&plan)?;
         capture.transfer =
-            self.transfer_request(&plan, &capture.descriptor, &options.limits, resume)?;
+            self.transfer_request(&plan, &capture.descriptor, &options.limits, review)?;
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
@@ -1038,6 +1056,21 @@ impl Session {
             ));
         }
         self.check_plan_matches_catalog(plan)?;
+        // A plan ID covers the frozen envelope, but cannot prove the
+        // envelope was derived from these inputs in this document.
+        if plan
+            .transfer
+            .as_ref()
+            .is_some_and(|t| t.checkpoint_budget.is_some())
+            && !matches!(self.freeze_area(plan.area.kind.clone())?,
+                crate::catalog::Frozen::Area(area) if area == plan.area)
+        {
+            return Err(problem(
+                "/plan/area",
+                "stale",
+                "the transfer area changed, review a fresh plan",
+            ));
+        }
         let owner = pending_owner(&plan.provider_id, &plan.stages);
         if !RUNNABLE_PROVIDERS.contains(&plan.provider_id.as_str()) {
             return Err(AcquisitionFailure::ProviderUnavailable {
@@ -1105,10 +1138,7 @@ impl Session {
             (expected.licence != plan.licence, "licence"),
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
-            (
-                plan.transfer.is_some() && expected.transfer != plan.transfer,
-                "transfer budget",
-            ),
+            (expected.transfer != plan.transfer, "transfer budget"),
             (expected.stages != plan.stages, "stages"),
             (expected.release != plan.release, "release"),
             (expected.provider_id != plan.provider_id, "provider"),
@@ -1223,10 +1253,12 @@ impl Session {
                 raster_commit::commit_raster_link(self, prepared, &snapshot, &plan.layer_name)
             }
         };
-        if result.is_ok()
-            && let Some(checkpoint) = checkpoint.as_mut()
-        {
-            checkpoint.committed();
+        if let Some(checkpoint) = checkpoint.as_mut() {
+            if result.is_ok() {
+                checkpoint.committed();
+            } else {
+                checkpoint.rolled_back();
+            }
         }
         drop(checkpoint);
         drop(_staging);
