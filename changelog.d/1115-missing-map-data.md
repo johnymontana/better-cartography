@@ -1,0 +1,1 @@
+The Assistant can check for missing trails and elevation, compare offline Catalog suggestions, and reuse verified terrain. Choose Add to Map in Catalog to download a source. The workflow keeps missing inputs visible until it verifies the delivered layers.

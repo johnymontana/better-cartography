@@ -77,6 +77,8 @@ final class LocalIntakeModel {
     let owner: DocumentLifecycleControl
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
+    @ObservationIgnored var reviewIsCurrent: (() -> Bool)?
+    @ObservationIgnored var published: ((String) -> Void)?
     var message: String?
     var revisionPreview: ParquetReview?
     var isParquet: Bool { ["parquet", "geoparquet"].contains(path.pathExtension.lowercased()) }
@@ -134,7 +136,7 @@ final class LocalIntakeModel {
                 inspectedForm = table
             }
             drafts = read.layers.map(LocalSelectionDraft.init(layer:))
-            if isParquet, drafts.count > 1 {
+            if isParquet || reviewIsCurrent != nil, drafts.count > 1 {
                 for index in drafts.indices { drafts[index].include = false }
             }
             report = read
@@ -160,6 +162,10 @@ final class LocalIntakeModel {
             return request.start(cancelPreparation: { job.cancel() }, prepare: {
                 try job.prepare()
             }, apply: { [self] _ in
+                guard reviewIsCurrent?() != false else {
+                    message = "The map or conversation changed. Review the file again."
+                    return
+                }
                 var id: String?
                 let title = prior == nil ? "Import Local Data" : "Refresh KML"
                 let changed = document.performScopedEngineEdit(title, changesSchema: true,
@@ -169,6 +175,7 @@ final class LocalIntakeModel {
                     }
                 if changed, let id {
                     document.state.selectedLayerIDs = [id]
+                    published?(id)
                     host?.dismiss(nil)
                 }
             }, failure: { [self] error in message = tableErrorMessage(error) })
@@ -197,7 +204,11 @@ private struct IntakeLayerView: View {
             if draft.include {
                 if let mapping { KMLDetails(mapping: mapping) }
                 ForEach(layer.bands.indices, id: \.self) { i in Text(layer.bands[i]) }
-                if layer.geometry == nil { coordinates }
+                if layer.geometry == nil {
+                    coordinates
+                    Text("For points choose X (longitude or easting), Y (latitude or northing) and the source CRS. Without coordinates the table needs a join to appear on the map.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if layer.driver == "DuckDB Parquet" {
                     ParquetControls(layer: layer, draft: $draft.parquet)
                 }
@@ -341,19 +352,27 @@ private struct LocalIntakeView: View {
 }
 
 extension MapDocument {
-    @IBAction func inspectLocalData(_ sender: Any?) {
+    static func localDataPanel() -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.title = "Inspect and Import Local Data"
         panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, GPX, KML, KMZ, Parquet or GeoTIFF."
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
+        return panel
+    }
+
+    @IBAction func inspectLocalData(_ sender: Any?) {
+        let panel = Self.localDataPanel()
         guard panel.runModal() == .OK, let file = panel.url else { return }
         inspectLocalFile(file)
     }
 
     func inspectLocalFile(_ file: URL) {
-        guard let presenter = windowForSheet?.contentViewController else { return }
-        let model = LocalIntakeModel(document: self, path: file)
+        presentLocalIntake(LocalIntakeModel(document: self, path: file))
+    }
+
+    func presentLocalIntake(_ model: LocalIntakeModel) {
+        guard model.document === self, let presenter = windowForSheet?.contentViewController else { return }
         let sheet = NSHostingController(rootView: LocalIntakeView(model: model))
         sheet.sizingOptions = .preferredContentSize
         model.host = sheet
