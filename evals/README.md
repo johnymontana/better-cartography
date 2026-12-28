@@ -704,8 +704,9 @@ The two Iceland mocks query candidates and read the current CRS in opposite
 orders. Compare the native Assistant's skill row for “Which projection for
 Iceland?” with `sk01-iceland-advice/results/runner-done.json` under the
 output directory. Check the recorded version and SHA-256, observed delivery,
-current CRS, revision and Undo before and after. The live history check in
-`SkillRunnerTests.swift` matters because reopening a saved package resets Undo.
+current CRS, revision and Undo before and after. The script compares live Undo availability in
+`metadata.initial_can_undo` and `metadata.final_can_undo` before saving.
+Reopening a saved package resets Undo.
 The negative runs require specific errors for missing and extra reads, a
 forbidden read, a fabricated completion, a query about Ireland and a
 transparent layer whose visibility is still on.

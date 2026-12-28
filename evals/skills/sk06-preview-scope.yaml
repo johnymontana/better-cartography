@@ -4,7 +4,7 @@
   "title": "Confirm that the interactive preview excludes page operations",
   "domain": "page",
   "fixture": "empty",
-  "turns": [{"turn": "prompt", "text": "Can this mode change the paper size?"}],
+  "turns": [{"turn": "prompt", "text": "Which page export tools are available in this mode?"}],
   "expected": {
     "outcome": "completed",
     "read_only": true,

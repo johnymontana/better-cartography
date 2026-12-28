@@ -23,6 +23,7 @@ public actor HeadlessRuntime {
     private var profile: ModelProfile?
     private var budgets: HeadlessBudgets?
     private var limitsJSON: JSONValue = .null
+    private var initialCanUndo = false
     private var outDirectory: URL?
     private var taskID: String?
     private var eventsTask: Task<Void, Never>?
@@ -146,6 +147,7 @@ public actor HeadlessRuntime {
         let coordinator = coordinator
         let engine = Engine()
         try await Self.engineWork { try engine.openPackage(path: package) }
+        initialCanUndo = engine.canUndo()
         guard !stopState.withLock({ $0.stopped }) else { throw CancellationError() }
         let profile: ModelProfile
         if case .mock = configuration.provider {
@@ -379,11 +381,16 @@ public actor HeadlessRuntime {
         while !(await bridge.physicalSettlementSnapshot()).isQuiescent {
             try await Task.sleep(for: .milliseconds(50))
         }
+        // A reopened snapshot starts a new history. Capture Undo while this
+        // session is still open and all callbacks have settled.
+        let finalCanUndo = engine.canUndo()
         let saved = try await Self.engineWork { try engine.saveNewPackageSnapshot(path: final.path) }
         var metadataFields = try HeadlessMetadata.make(configuration: configuration, profile: profile,
             actualModels: actualModels, limits: limitsJSON, catalog: catalog)
             .objectValue ?? [:]
         metadataFields["engine_version"] = .string(engine.version())
+        metadataFields["initial_can_undo"] = .bool(initialCanUndo)
+        metadataFields["final_can_undo"] = .bool(finalCanUndo)
         metadataFields["tool_manifest_sha256"] = .string(SHA256.hash(data: Data(engine.capabilitiesJson().utf8))
             .map { String(format: "%02x", $0) }.joined())
         metadataFields["skill_identities"] = .array(skillIdentities.map(\.jsonValue))

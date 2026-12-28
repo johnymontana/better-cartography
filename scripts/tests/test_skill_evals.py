@@ -43,8 +43,8 @@ class SkillEvals(unittest.TestCase):
         for name, task, config in CHECKS["controls"](SOURCE):
             original = READ(SOURCE / (task["id"] + ".yaml"))
             original_config = READ(SOURCE / "mocks" / (task["id"] + ".mock.json"))
-            self.assertEqual(original["expected"]["assertions"], task["expected"]["assertions"], name)
-            self.assertNotEqual((original, original_config), (task, config), name)
+            self.assertEqual(original, task, name)
+            self.assertNotEqual(original_config, config, name)
 
     def test_fabricated_claim_requires_missing_tool_evidence_and_no_other_failures(self):
         task = READ(SOURCE / "sk01-iceland-advice.yaml")
@@ -53,7 +53,7 @@ class SkillEvals(unittest.TestCase):
             (out / "runner-done.json").write_text(json.dumps({
                 "provider_kind": "mock", "generation_started": True, "outcome": "completed",
                 "completion": "done", "has_in_flight_effect": False, "unknown_effect": False,
-                "metadata": {"skill_guidance": True},
+                "metadata": {"skill_guidance": True, "initial_can_undo": False, "final_can_undo": False},
             }))
             (out / "result.json").write_text(json.dumps({
                 "passed": False, "prompt_checks": [{"skill_code": "passed", "operation_code": "passed"}],
@@ -63,6 +63,13 @@ class SkillEvals(unittest.TestCase):
                           for a in task["expected"]["assertions"]]
             (out / "assertions.json").write_text(json.dumps(assertions))
             CHECKS["check_mock"](out, 1, task, "fabricated")
+            done = READ(out / "runner-done.json")
+            done["metadata"]["final_can_undo"] = True
+            (out / "runner-done.json").write_text(json.dumps(done))
+            with self.assertRaises(ValueError):
+                CHECKS["check_mock"](out, 1, task, "fabricated")
+            done["metadata"]["final_can_undo"] = False
+            (out / "runner-done.json").write_text(json.dumps(done))
             assertions[0]["code"] = "tool_unresolved"
             (out / "assertions.json").write_text(json.dumps(assertions))
             with self.assertRaises(ValueError):

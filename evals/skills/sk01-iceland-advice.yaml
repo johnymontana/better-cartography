@@ -14,7 +14,7 @@
     ],
     "prompt_checks": [{"turn_index": 0, "exact_skill_reads": true, "inspect_only": true}],
     "assertions": [
-      {"assert": "verified_tool", "operation_id": "projection.crs.query", "turn_index": 0, "arguments_subset": {"query": "Iceland"}, "require_delivery": true, "pointer": "/0/crs", "expect": {"exists": {"exists": true}}},
+      {"assert": "verified_tool", "operation_id": "projection.crs.query", "turn_index": 0, "arguments_subset": {"query": "Iceland"}, "require_delivery": true, "pointer": "/0/area", "expect": {"contains": {"text": "Iceland"}}},
       {"assert": "verified_tool", "operation_id": "projection.crs.get", "turn_index": 0, "require_delivery": true, "pointer": "", "expect": {"equals": {"value": "EPSG:3857"}}},
       {"assert": "engine", "operation_id": "projection.crs.get", "pointer": "", "expect": {"equals": {"value": "EPSG:3857"}}},
       {"assert": "engine", "operation_id": "document.history.get", "pointer": "/can_undo", "expect": {"equals": {"value": false}}},

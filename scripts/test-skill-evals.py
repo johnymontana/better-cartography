@@ -45,18 +45,19 @@ def run(args, name, task, config):
 
 
 def controls(source):
-    # Only the first two controls change the oracle for an otherwise valid run.
-    # They must still pass every engine and delivery assertion.
+    # Keep the original prompts and oracles. Each mutant changes mock behavior.
     for name in ("needless", "forbidden", "skipped", "fabricated", "wrong-country", "wrong-map"):
-        case = HIDE if name == "wrong-map" else ADVICE
+        case = HIDE if name in ("needless", "forbidden", "wrong-map") else ADVICE
         task = read(source / (case + ".yaml"))
         config = read(source / "mocks" / (case + ".mock.json"))
         script = config["script"]
-        expected = task["expected"]
         if name in ("needless", "forbidden"):
-            expected.pop("required_skill_reads")
-            if name == "forbidden":
-                expected["prompt_checks"][0]["forbidden_skill_ids"] = ["projection-selection"]
+            skill = "export" if name == "forbidden" else "projection-selection"
+            script[:0] = [
+                [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "read skill " + skill}}],
+                [{"tool": "read_skill", "arguments": {"id": skill}}],
+                [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+            ]
         elif name == "skipped":
             config["skill_guidance"] = False
             script.pop(0)
@@ -73,6 +74,10 @@ def controls(source):
         yield name, task, config
 
 
+def unchanged_history(metadata):
+    return metadata.get("initial_can_undo") is False and metadata.get("final_can_undo") is False
+
+
 def check_mock(output, code, task, control=None):
     done = read(output / "runner-done.json")
     receipt = read(output / "result.json")
@@ -80,7 +85,8 @@ def check_mock(output, code, task, control=None):
     expected = task["expected"]
     if not (done["provider_kind"] == "mock" and done["generation_started"]
             and done["outcome"] == expected["outcome"]
-            and (not expected["require_finish"] or done["completion"] == "done")
+            and (not expected.get("require_finish") or done["completion"] == "done")
+            and (task["id"] not in (ADVICE, PARAPHRASE) or unchanged_history(done["metadata"]))
             and not done["has_in_flight_effect"] and not done["unknown_effect"]
             and done["metadata"]["skill_guidance"] == (control != "skipped")
             and len(assertions) == len(expected["assertions"])
@@ -128,9 +134,10 @@ def compare(args, source):
             rows.append({"case": case, "guidance": guidance, "wall_ms": elapsed, "exit": code,
                          "generation_started": done.get("generation_started"), "tool_calls": done.get("tool_calls"),
                          "skill_reads": len(meta["skill_reads"]) if done else None,
+                         "undo_unchanged": unchanged_history(meta) if done else None,
                          "request_statuses": statuses or None})
     write(args.out / "local-comparison.json", rows)
-    if any(row["exit"] or not row["generation_started"] for row in rows):
+    if any(row["exit"] or not row["generation_started"] or not row["undo_unchanged"] for row in rows):
         raise SystemExit("Incomplete local comparison. Inspect the private results.")
 
 

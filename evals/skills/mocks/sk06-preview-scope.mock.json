@@ -5,7 +5,7 @@
   "script": [
     [{"tool": "discover_capabilities", "arguments": {"domain": "page"}}],
     [
-      {"tool": "finish", "arguments": {"summary": "This mode cannot change the paper size.", "outcome": "done"}}
+      {"tool": "finish", "arguments": {"summary": "This mode has no page export tools.", "outcome": "done"}}
     ]
   ]
 }
