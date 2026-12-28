@@ -485,5 +485,58 @@ pub fn locked_in(nodes: &[ArtNode]) -> Option<&ArtNode> {
     nodes.iter().find_map(find_locked)
 }
 
+/// Replace a reviewed profile's children atomically, or remove just the data
+/// link. Preserve the group's identity, position in the tree and transform.
+#[derive(Debug)]
+pub struct UpdateRouteProfile {
+    pub before: Box<ArtNode>,
+    pub after: Box<ArtNode>,
+}
+
+impl Command for UpdateRouteProfile {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::document(ChangeFacet::Page)
+    }
+    fn label(&self) -> String {
+        if self.after.route_profile.is_some() {
+            "Update Route Profile".into()
+        } else {
+            "Detach Route Profile".into()
+        }
+    }
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let id = self.before.id;
+        check_unlocked(project, id)?;
+        if let Some(node) = find_locked(&self.before) {
+            return Err(locked(node));
+        }
+        if self.before.route_profile.is_none()
+            || project.art(id) != Some(self.before.as_ref())
+            || id != self.after.id
+            || self.before.transform != self.after.transform
+            || !matches!(self.after.kind, ArtKind::Group { .. })
+        {
+            return Err(other("The route profile changed. Review it again."));
+        }
+        let location = project.art_location(id).ok_or_else(|| art_not_found(id))?;
+        let page = project
+            .page_mut(location.page)
+            .ok_or_else(|| art_not_found(id))?;
+        *page.art_mut(id).ok_or_else(|| art_not_found(id))? = (*self.after).clone();
+        if let Err(e) = page.validate() {
+            *page.art_mut(id).ok_or_else(|| art_not_found(id))? = (*self.before).clone();
+            return Err(other(e.message));
+        }
+        project.refresh_schema_version();
+        Ok(())
+    }
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let id = self.before.id;
+        *project.art_mut(id).ok_or_else(|| art_not_found(id))? = (*self.before).clone();
+        project.refresh_schema_version();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests;

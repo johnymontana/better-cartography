@@ -659,6 +659,15 @@ const TABLE: &[(&str, Template)] = &[
         "art.outline_stroke.apply",
         |i| json!({"art_id": i.card, "slot_id": i.slots[1]}),
     ),
+    // Profile operations need a matching route, DEM and review. The
+    // fixture supplies those only for these rows, below.
+    ("art.route_profile.preview", |i| json!({"page":i.page})),
+    ("art.route_profile.apply", |i| json!({"page":i.page})),
+    ("art.route_profile.describe", |i| json!({"page":i.page})),
+    (
+        "art.route_profile.remove_binding",
+        |i| json!({"page":i.page}),
+    ),
     // No such preview: dropped nothing, so unchanged.
     (
         "art.path_preview.cancel",
@@ -703,6 +712,14 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
         assert_eq!(row.availability, Availability::Implemented, "{id}");
         let (mut s, _dir, ids) = fixture();
         let mut args = template(&ids);
+        if id.starts_with("art.route_profile.") {
+            args = crate::profile::tests::context_args(
+                &mut s,
+                ids.page.parse().unwrap(),
+                _dir.path(),
+                id,
+            );
+        }
         if *id == "art.freeze.apply" {
             let preview = ok(invoke_approved(
                 &mut s,

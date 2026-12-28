@@ -5788,6 +5788,215 @@
       }
     },
     {
+      "id": "art.route_profile.apply",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Verify the reviewed route and elevation samples and insert or update the linked profile group as one edit. Preserve compatible appearance overrides and refuse changed paths, labels, locks and stale inputs.",
+      "arguments": [
+        {
+          "name": "report",
+          "type": "json",
+          "schema": "route-profile.schema.json#/$defs/ProfileReport",
+          "unit": "none",
+          "required": true,
+          "doc": "The complete review returned by art.route_profile.preview."
+        }
+      ],
+      "result": {
+        "type": "string"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#453",
+      "tests": [
+        "linked_profile_preserves_gaps_edits_and_history",
+        "route_profile_distances_preserve_track_breaks_nodata_and_units",
+        "route_profile_operations_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.profile_apply",
+          "Session.insert_profile"
+        ],
+        "ffi": [
+          "Engine.apply_route_profile"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RouteProfileModel.apply"
+        ]
+      }
+    },
+    {
+      "id": "art.route_profile.describe",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Inspect a linked profile's saved sampling policy, sources, units, totals and artwork edits. Use its request for a reviewed recomputation.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Linked group UUID on this page."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "route-profile.schema.json#/$defs/ProfileStatus"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#453",
+      "tests": [
+        "linked_profile_preserves_gaps_edits_and_history",
+        "route_profile_distances_preserve_track_breaks_nodata_and_units",
+        "route_profile_operations_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.profile_describe"
+        ],
+        "ffi": [
+          "Engine.describe_route_profile"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RouteProfileModel.inspect"
+        ]
+      }
+    },
+    {
+      "id": "art.route_profile.preview",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Sample a keyed route or GPX track over a local DEM. Review horizontal geodesic length, part and gap counts, raw elevation range and optional ascent and descent before inserting or refreshing editable artwork.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "route-profile.schema.json#/$defs/ProfileRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Page UUID and placement in points for new artwork or a target group to refresh. Choose a keyed line, DEM band, interval in metres, interpolation, missing height unit, title, chart size, stroke, fill, units and totals."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "route-profile.schema.json#/$defs/ProfileReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#453",
+      "tests": [
+        "linked_profile_preserves_gaps_edits_and_history",
+        "route_profile_distances_preserve_track_breaks_nodata_and_units",
+        "route_profile_operations_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_profile",
+          "Session.profile_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_route_profile",
+          "RouteProfileJob.run",
+          "RouteProfileJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RouteProfileModel.preview"
+        ]
+      }
+    },
+    {
+      "id": "art.route_profile.remove_binding",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Detach a route profile at the reviewed revision, preserving the ordinary editable artwork and its current appearance. Undo restores the link.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Linked group UUID on this page."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Current revision from art.route_profile.describe."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#453",
+      "tests": [
+        "linked_profile_preserves_gaps_edits_and_history",
+        "route_profile_distances_preserve_track_breaks_nodata_and_units",
+        "route_profile_operations_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.detach_profile"
+        ],
+        "ffi": [
+          "Engine.detach_route_profile"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "RouteProfileModel.detach"
+        ]
+      }
+    },
+    {
       "id": "art.shape.add",
       "version": 1,
       "domain": "art",

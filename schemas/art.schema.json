@@ -3782,6 +3782,17 @@
             }
           ]
         },
+        "route_profile": {
+          "description": "A profile remains ordinary editable group artwork.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RouteProfile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "graphic_style": {
           "description": "Materialised appearance follows this shared style until detached.",
           "anyOf": [
@@ -4551,6 +4562,384 @@
         "snapshot",
         "key",
         "frame"
+      ]
+    },
+    "RouteProfile": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/ProfileSource"
+        },
+        "chart": {
+          "$ref": "#/$defs/ProfileChart"
+        },
+        "lineage": {
+          "$ref": "#/$defs/ProfileLineage"
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfilePosition"
+          }
+        },
+        "metrics": {
+          "$ref": "#/$defs/ProfileMetrics"
+        },
+        "content_sha256": {
+          "description": "Generated child geometry and content, excluding editable paint.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "chart",
+        "lineage",
+        "positions",
+        "metrics",
+        "content_sha256"
+      ]
+    },
+    "ProfileSource": {
+      "type": "object",
+      "properties": {
+        "route": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "dem": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "band": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "interpolation": {
+          "$ref": "#/$defs/RasterSampling"
+        },
+        "interval_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "missing_unit": {
+          "description": "Fill a missing band unit only. A contradictory declaration is refused.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VerticalUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "route",
+        "key_column",
+        "key",
+        "dem",
+        "band",
+        "interpolation",
+        "interval_m"
+      ]
+    },
+    "RasterSampling": {
+      "type": "string",
+      "enum": [
+        "nearest",
+        "bilinear"
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "international_feet",
+        "us_survey_feet",
+        "unknown"
+      ]
+    },
+    "ProfileChart": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "size_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "units": {
+          "$ref": "#/$defs/ProfileUnits"
+        },
+        "show_totals": {
+          "type": "boolean"
+        },
+        "show_fill": {
+          "type": "boolean"
+        },
+        "stroke_rgb": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "fill_rgb": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "stroke_pt": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "size_pt",
+        "units",
+        "show_totals",
+        "show_fill",
+        "stroke_rgb",
+        "fill_rgb",
+        "stroke_pt"
+      ]
+    },
+    "ProfileUnits": {
+      "type": "string",
+      "enum": [
+        "metric",
+        "imperial"
+      ]
+    },
+    "ProfileLineage": {
+      "type": "object",
+      "properties": {
+        "source_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "route_sha256": {
+          "type": "string"
+        },
+        "raster_sha256": {
+          "type": "string"
+        },
+        "route_crs": {
+          "type": "string"
+        },
+        "raster_epsg": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "band_unit": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "vertical_unit": {
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_reference": {
+          "$ref": "#/$defs/VerticalReference"
+        },
+        "policy": {
+          "description": "A versioned policy, fixed by the implementation. No hidden smoothing.",
+          "$ref": "#/$defs/ProfilePolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_revision",
+        "route_sha256",
+        "raster_sha256",
+        "route_crs",
+        "raster_epsg",
+        "band_unit",
+        "scale",
+        "offset",
+        "vertical_unit",
+        "vertical_reference",
+        "policy"
+      ]
+    },
+    "VerticalReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "required": [
+            "status",
+            "name"
+          ]
+        }
+      ]
+    },
+    "ProfilePolicy": {
+      "oneOf": [
+        {
+          "description": "WGS84 ellipsoid, original part order. Restart the spacing at each\npart and keep both endpoints. Gaps break the profile and the totals.",
+          "type": "string",
+          "const": "wgs84_stored_parts_raw_v1"
+        }
+      ]
+    },
+    "ProfilePosition": {
+      "type": "object",
+      "properties": {
+        "segment": {
+          "description": "One-based, in source part order. Distance omits the gap between parts.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "distance_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "elevation_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "gap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MissingSample"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "segment",
+        "distance_m"
+      ]
+    },
+    "MissingSample": {
+      "type": "string",
+      "enum": [
+        "outside_coverage",
+        "nodata",
+        "missing_tile",
+        "transform_failure",
+        "missing_geometry",
+        "non_finite"
+      ]
+    },
+    "ProfileMetrics": {
+      "type": "object",
+      "properties": {
+        "length_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "segments": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "positions": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "ascent_m": {
+          "description": "Raw positive and negative differences on contiguous measured runs.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "descent_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "length_m",
+        "min_m",
+        "max_m",
+        "segments",
+        "positions",
+        "missing"
       ]
     },
     "DefinitionId": {

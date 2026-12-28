@@ -3731,7 +3731,7 @@ mod art_appearance;
 pub use art_appearance::SetArtAppearance;
 // Groups of page artwork (#855): group, ungroup and move into or out of one.
 mod art_group;
-pub use art_group::{FreezeArt, GroupArt, ReparentArt, UngroupArt};
+pub use art_group::{FreezeArt, GroupArt, ReparentArt, UngroupArt, UpdateRouteProfile};
 mod art_transfer;
 pub use art_transfer::TransferDefinitions;
 mod art_clipboard;
