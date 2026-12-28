@@ -83,6 +83,15 @@ impl Session {
         // lon/lat rectangle is refused here as catalog_plan refuses it.
         let frozen = match self.freeze_area(request.area.clone())? {
             Frozen::Area(area) => area,
+            // An unsupported map extent has a placeholder envelope for
+            // blocked plans. It cannot provide footprint evidence.
+            Frozen::Unsupported { .. } if request.filters.intersects_area => {
+                return Err(invalid(
+                    "/filters",
+                    "range",
+                    "choose one supported area to filter by footprint",
+                ));
+            }
             Frozen::Unsupported { envelope, .. } => envelope,
         };
         let words = proposal_words(&request.text);

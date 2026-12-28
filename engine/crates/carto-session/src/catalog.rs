@@ -658,6 +658,19 @@ mod tests {
         ));
         assert!(message.contains("zoom in"), "{message}");
         s.set_view_extent(edge).unwrap();
+        let request = carto_catalog::ProposalRequest {
+            text: "Get places here".into(),
+            filters: carto_catalog::SearchFilters {
+                intersects_area: true,
+                ..Default::default()
+            },
+            area: AreaKind::MapExtent,
+            dataset_ids: vec![],
+        };
+        let Err(SessionError::Validation(errors)) = s.catalog_propose(request) else {
+            panic!("a placeholder envelope cannot prove footprint overlap");
+        };
+        assert_eq!(errors[0].path, "/filters");
         let p = plan(&s, "overture.places", AreaKind::MapExtent).unwrap();
         assert!(!p.acquirable);
         assert!(p.is_consistent());
