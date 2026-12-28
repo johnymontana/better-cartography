@@ -58,12 +58,17 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
+# Verify the mode comparison independently of the domain journey below.
+for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
+    image = evidence / f"studio-{mode}.png"
+    if not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {image.name}")
+
 summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 2
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly two passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "studio-workbench", "studio-drawing-board",
-             "studio-map-review", "contours", "reopened", "reopened-metal",
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
              "export", "extract", "extract-rerun"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

@@ -24,8 +24,9 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   image, placed vector labels and a nonblank Metal drawable.
 - Use View to switch the same document through Workbench, Drawing Board and Proof Room.
   Require a rendered map preview, then restore the map, selection, revision and Undo name.
-  The three Studio images use ScreenCaptureKit restricted to this test host’s own sample
-  window. This includes the live Metal surface and native toolbar.
+  Verify a nonblank Metal frame with Final terrain and placed labels both before leaving
+  Workbench and after returning. The three mode comparisons use ScreenCaptureKit
+  restricted to this test host’s own sample window, including its native toolbar.
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
