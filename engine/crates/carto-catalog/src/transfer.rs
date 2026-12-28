@@ -1,0 +1,154 @@
+//! Offline, redacted transfer facts (#1143). Only a completed job whose
+//! snapshot still belongs to its delivered layer can supply a delivery.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The work unit the provider must validate before reuse. An advertised
+/// strategy is not permission to issue a request or fall back to a full file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferUnit {
+    FileRange,
+    CogWindow,
+    ParquetGroup,
+    ServicePage,
+    Tile,
+    Image,
+}
+
+impl TransferUnit {
+    pub fn for_provider(provider: &str) -> Self {
+        match provider {
+            "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" => Self::FileRange,
+            "stac" => Self::CogWindow,
+            "overture" => Self::ParquetGroup,
+            "wfs" | "ogc-features" => Self::ServicePage,
+            "wmts" | "aws" => Self::Tile,
+            _ => Self::Image,
+        }
+    }
+}
+
+/// Limits for one Add, including its resumes. Scratch counts transfer
+/// payloads (both the private staging copy and durable blocks). Decode,
+/// document storage, and transport overhead are separate from these limits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferBudget {
+    pub requests: u64,
+    pub body_bytes: u64,
+    pub metadata_bytes: u64,
+    pub buffer_bytes: u64,
+    pub scratch_bytes: u64,
+    pub approved_charge_cents: u64,
+}
+
+pub const DEFAULT_TRANSFER_CAP: u64 = 256 * 1024 * 1024;
+/// Keep every validator in one bounded, atomically updated ledger.
+pub const MAX_CHECKPOINT_ASSETS: usize = 64;
+
+impl TransferBudget {
+    pub fn for_limits(cap: u64, chunk: u64) -> Self {
+        TransferBudget {
+            requests: 4096,
+            body_bytes: cap,
+            metadata_bytes: 8 * 1024 * 1024,
+            buffer_bytes: chunk,
+            scratch_bytes: cap.saturating_mul(2),
+            approved_charge_cents: 0,
+        }
+    }
+}
+
+/// A file-range transfer can checkpoint only after the host has enabled local
+/// job storage and the source proves both a strong validator and a size.
+/// Other units remain subject to the existing adapter's bounds and checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferPlan {
+    pub unit: TransferUnit,
+    pub checkpoint_budget: Option<TransferBudget>,
+}
+
+impl TransferPlan {
+    pub fn new(provider: &str, credential: &crate::CredentialRef, tiles: Option<u64>) -> Self {
+        let unit = TransferUnit::for_provider(provider);
+        let eligible = unit == TransferUnit::FileRange
+            || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
+        // Scale the synthetic 1,230-byte QA pack to three requests so Stop
+        // can exercise a real range boundary with no external provider.
+        let buffer = if provider == crate::FIXTURE_PROVIDER_ID {
+            512
+        } else {
+            crate::DOWNLOAD_CHUNK_BYTES
+        };
+        let checkpoint_budget = (eligible && *credential == crate::CredentialRef::None)
+            .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
+        Self {
+            unit,
+            checkpoint_budget,
+        }
+    }
+}
+
+/// Counters are measured at the HTTP client boundary. A failed transport can
+/// consume unobserved bytes, in which case its reservation stays charged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferUsage {
+    pub requests: u64,
+    pub observed_body_bytes: u64,
+    pub reserved_body_bytes: u64,
+    pub metadata_bytes: u64,
+    pub peak_buffer_bytes: u64,
+    pub checkpoint_bytes: u64,
+    pub reused_bytes: u64,
+    pub staged_bytes: u64,
+    pub final_disk_bytes: Option<u64>,
+    pub charge_cents: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferState {
+    Running,
+    Paused,
+    /// A crash at the publication boundary requires an inspection, never a replay.
+    Publishing,
+    Committed,
+}
+
+/// For a single-source Add the dataset is the role key. Hosts still have to
+/// match it to their requested role, reviewed plan, document, job and revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogDelivery {
+    pub plan_id: String,
+    pub job_id: String,
+    pub snapshot_id: String,
+    pub dataset_id: String,
+    pub layer_id: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferAttempt {
+    pub job_id: String,
+    pub state: TransferState,
+    pub usage: TransferUsage,
+    pub retry_after_unix: Option<u64>,
+}
+
+/// Local inspection. No URL, path, credential, remote text, or reusable grant.
+/// An absent attempt means no matching record in this document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferStatus {
+    pub plan_id: String,
+    pub budget: TransferBudget,
+    pub attempt: Option<TransferAttempt>,
+    pub can_resume: bool,
+    pub delivery: Option<CatalogDelivery>,
+}
