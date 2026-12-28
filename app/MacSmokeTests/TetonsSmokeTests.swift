@@ -737,8 +737,12 @@ struct Journey {
         let warnings = try XCTUnwrap(receipt["warnings"]?.arrayValue)
         XCTAssertFalse(warnings.contains { $0.jsonText.lowercased().contains("terrain") }, "\(warnings)")
         let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
-        XCTAssertGreaterThan(image.pixelsWide, 1100)
-        XCTAssertGreaterThan(image.pixelsHigh, 1600)
+        // Both Letter symbol keys and A4 visitor maps are exported at
+        // 144 dpi without bleed. Compare each proof to its actual trim.
+        let pages = LayoutPageSummary.decodeList(engine.pageList())
+        let page = try XCTUnwrap(pages.pages.first { $0.id == pageID }, pages.error ?? "Missing proof page")
+        XCTAssertEqual(Double(image.pixelsWide), page.width * 2, accuracy: 1)
+        XCTAssertEqual(Double(image.pixelsHigh), page.height * 2, accuracy: 1)
         try log("\(name) for \(pageID) · \(image.pixelsWide) × \(image.pixelsHigh).")
     }
 
