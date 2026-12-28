@@ -66,6 +66,7 @@ enum SkillDiscovery {
     /// decisions in the existing host latches.
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
         let text = intent(goal)
+        if let analysis = SpatialAnalysis.match(text) { return .playbook(analysis.skill) }
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
         func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
@@ -97,7 +98,7 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" {
+        for item in index where item.entry.id != "catalog-plans" && !SpatialAnalysis.skills.contains(item.entry.id) {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)

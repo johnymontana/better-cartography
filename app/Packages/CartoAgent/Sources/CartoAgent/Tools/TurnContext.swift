@@ -27,6 +27,7 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var spatialAnalysis: SpatialAnalysis?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -65,13 +66,21 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if let task = SpatialAnalysis.match(SkillDiscovery.intent(request.text)) {
+            state.withLock { if $0.spatialAnalysis == nil { $0.spatialAnalysis = task } }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
+    var spatialAnalysis: SpatialAnalysis? { state.withLock { $0.spatialAnalysis } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if let task = spatialAnalysis, !task.inspections.contains(row.id) || row.kind != "inspect" {
+            return .denied(reasonCode: "analysis.review_required", scope: row.id,
+                diagnostic: "Inspect only. Review any new output in Geoprocessing before adding it.")
+        }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.

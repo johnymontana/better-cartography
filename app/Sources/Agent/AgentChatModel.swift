@@ -104,6 +104,8 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var spatialReview: SpatialReview?
+    private var spatialSelection = false
     var composer = ""
     private var attachesSelection = true
     /// The composer's removable selection chip (#507): read once when a
@@ -190,6 +192,7 @@ final class AgentChatModel {
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
+        spatialReview = nil
         refreshBinding()
         let session = sessionID
         let request = UUID(); historyGeneration = request
@@ -241,6 +244,8 @@ final class AgentChatModel {
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil) {
+        spatialReview = nil
+        spatialSelection = attachSelection && recovery == nil && proposalContext == nil
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs
         refreshBinding()
@@ -467,6 +472,8 @@ final class AgentChatModel {
             // A cached runner from an older turn cannot revise backend preflight.
             if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            spatialReview = !stopping && !transitioning && spatialSelection && fullCapabilityScope
+                ? SpatialReview(summary: summary, run: event.runID) : nil
             endedRunIDs.append(event.runID)
             if endedRunIDs.count > Self.rowLimit { endedRunIDs.removeFirst() }
             if summary.stage == .completed, !stopping, let text = summary.finishSummary,
@@ -480,6 +487,12 @@ final class AgentChatModel {
             append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
             refreshConversationList()
         }
+    }
+
+    func canReviewSpatial(_ review: SpatialReview) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect && !transitioning &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && review.id == currentRunID && spatialReview == review
     }
 
     private func refreshConversationList() {

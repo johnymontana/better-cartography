@@ -36,7 +36,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -130,6 +130,8 @@ private struct Journey {
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
         window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
+        try await measureFeatures()
+        window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 
         // Run and Add are the bound actions of the visible surface recipe.
