@@ -1,0 +1,40 @@
+name: M5.2 combined Mac check
+on:
+  push:
+    branches: [codex/m52-batch-check]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: m52-batch-check
+  cancel-in-progress: true
+jobs:
+  batch:
+    runs-on: xcode-27
+    timeout-minutes: 330
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 43ad539b8f7cde3782e29ffa69e5d6fc607b237d
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Metal toolchain
+        run: |
+          xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
+            || xcodebuild -downloadComponent MetalToolchain
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/native-dependencies
+        with:
+          app: 'true'
+      - name: Test reviewed heads with the unmodified local CI script
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARTO_LOCAL_CI_FULL: '1'
+        run: |
+          df -h .
+          scripts/local-ci.sh 1167 1168 1169 1170 1171 1172 1173 1174 1175 1176 1177 1178 1179 1180 1181 1182 1183 1184 1185 1188 1190 1191
