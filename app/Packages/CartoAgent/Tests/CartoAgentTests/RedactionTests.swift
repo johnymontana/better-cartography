@@ -107,7 +107,7 @@ struct RedactionTests {
             .filter { $0.lastPathComponent.hasPrefix("Conversation") && $0.pathExtension == "swift" }
         #expect(appFiles.count >= 2, "the app's Conversation* sources were not found at \(document.path)")
         files += appFiles
-        let logging = try NSRegularExpression(pattern: #"\b(print|debugPrint|NSLog|os_log|Logger|FileHandle\.standardError)\b"#)
+        let logging = try Self.releaseLoggingPattern()
         var checked = 0
         for url in files {
             let code = Self.releaseCode(try String(contentsOf: url, encoding: .utf8))
@@ -117,6 +117,32 @@ struct RedactionTests {
             #expect(hits == 0, "\(url.lastPathComponent) calls a logging API outside #if DEBUG")
         }
         #expect(checked > 10)
+    }
+
+    /// The playbooks and their request matchers contain ordinary print
+    /// vocabulary. Distinguish the Swift function from that word. Keep
+    /// scanning interpolations and references, including qualified calls.
+    static func releaseLoggingPattern() throws -> NSRegularExpression {
+        try NSRegularExpression(pattern:
+            #"\b(debugPrint|NSLog|os_log|Logger|FileHandle\.standardError)\b"# +
+            #"|\bprint\b(?=\s*(?:\(|/))|(?:\bSwift\s*\.|[=(,{]|(?<!\?):|\breturn)\s*print\b"#)
+    }
+
+    @Test func loggingGuardSeparatesPrintVocabularyFromCode() throws {
+        let guardPattern = try Self.releaseLoggingPattern()
+        func matches(_ input: String) -> Bool {
+            guardPattern.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)) != nil
+        }
+        for line in [#"let medium = "print""#, #"let question = "Can I send this to print?""#,
+                     #"let role = "print-scale""#, #"let goal = "Review print size""#,
+                     #"let pattern = "(?:print|pdf)""#] {
+            #expect(!matches(line), "\(line)")
+        }
+        for line in ["print(secret)", "Swift.print (message)", "print /* details */ (secret)",
+                     "let output = print", "let output = Swift.print", #"let text = "\(print(secret))""#,
+                     "debugPrint(message)", "NSLog(message)", "os_log(secret)", "Logger()", "FileHandle.standardError"] {
+            #expect(matches(line), "\(line)")
+        }
     }
 
     /// `source` as a release build compiles it: `#if DEBUG` regions (up to their

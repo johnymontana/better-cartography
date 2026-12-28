@@ -16,7 +16,8 @@ struct AgentChatPanel: View {
             model.composer = value
         })
         return CartoComposerField(text: draft,
-            placeholder: model.question == nil ? "Ask or revise the goal…" : "Your answer…",
+            placeholder: model.mapBrief?.question != nil ? "Totals or density…" :
+                (model.question == nil ? "Ask or revise the goal…" : "Your answer…"),
             isBusy: model.busy, canSubmit: model.canSubmitComposer,
             onSubmit: {
                 let current = document.engine.documentLifecycleControl()
@@ -60,7 +61,12 @@ struct AgentChatPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if model.rows.isEmpty {
+                        if let brief = model.mapBrief {
+                            AgentMapBriefView(model: model, brief: brief, revision: document.state.revision, document: document)
+                                .id(brief.originalEventID)
+                            Divider()
+                        }
+                        if model.rows.isEmpty && model.mapBrief == nil {
                             Text("Ask about this map. Selection and view come from the map window. Generated text is shown separately from actual engine results.")
                                 .foregroundStyle(.secondary)
                             Text(model.capabilityScopeHelp)
@@ -70,6 +76,10 @@ struct AgentChatPanel: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.kind.rawValue).font(.caption).bold().foregroundStyle(row.kind == .verified ? .primary : .secondary)
                                 Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+                                if row.kind == .skill, row.skillID == "color-accessibility" {
+                                    AgentColorProofButton(document: document).disabled(model.busy)
+                                }
                                 if let key = row.operationKey {
                                     Text(key).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
@@ -77,11 +87,39 @@ struct AgentChatPanel: View {
                         }
                     }.padding(.vertical, 4)
                 }.accessibilityLabel("Conversation text and actual engine results")
-                    .onChange(of: model.rows) { _, rows in if let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    .onChange(of: model.mapBrief?.originalEventID) { _, id in
+                        if let id { proxy.scrollTo(id, anchor: .top) }
+                    }
+                    .onChange(of: model.rows) { _, rows in
+                        if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+            }
+            if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
+                MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
+            }
+            if let review = model.importReview, !model.busy {
+                AgentImportReviewView(review: review, chat: model, document: document)
+            }
+            if let request = model.areaQuestion {
+                Button("Use current view for " + request.roles.map(\.rawValue).joined(separator: " and ")) {
+                    model.useCurrentArea()
+                }.disabled(!model.canResume)
             }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
-                Button("Open in Layout") { result.open(document) }
+                Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
+            }
+            if let review = model.thematicReview, model.canReviewMeasure(review) {
+                let guide = ThematicGuide(goal: review, chat: model)
+                if guide.available(document) {
+                    Button("Review Classification…") { document.reviewMeasure(guide) }
+                } else {
+                    Text("Select the inspected, unlocked layer and check its fields again.")
+                }
+            }
+            if let review = model.joinReview, model.canReviewJoin(review) {
+                JoinTableOffer(document: document, model: model, review: review)
+                    .id(review.id)
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
@@ -111,6 +149,10 @@ struct AgentChatPanel: View {
                                                        onKeepProtected: model.keepProtected)
                     } else {
                         Text(AgentChatModel.outcomeText(approval)).font(.callout)
+                        if approval.operationID == "export.page.run", let path = approval.arguments["path"]?.stringValue {
+                            Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+                            Text("Allowing this request can replace the file. Undo cannot restore it.").font(.caption)
+                        }
                     }
                     DisclosureGroup("Exact request details") {
                         Text(AgentChatModel.bounded(approval.arguments.jsonText)).font(.caption.monospaced()).textSelection(.enabled)
@@ -138,13 +180,19 @@ struct AgentChatPanel: View {
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
-            sharedComposer
+            if model.question?.pageDestination == nil { sharedComposer }
             HStack {
                 if model.question != nil {
-                    Button("Answer") { model.submitComposer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if model.question?.pageDestination == nil {
+                        Button("Answer") { model.submitComposer() }.disabled(!model.canSubmitComposer)
+                    }
                 } else {
                     Button("Send") { model.submitComposer() }.disabled(!model.canSend)
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
+                    else {
+                        Button("Map brief") { model.requestBrief() }.disabled(!model.canSend)
+                            .help("Review the request and current map without editing the document")
+                    }
                 }
                 Spacer()
                 Text("Local only").font(.caption).foregroundStyle(.secondary)

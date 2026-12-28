@@ -10,16 +10,24 @@ struct PageComposition: Sendable {
     enum Workflow: String, Sendable {
         case fit = "compose-page"
         case furniture = "map-furniture"
+        case credits = "source-credits"
+        case preflight = "page-preflight"
+        case export = "page-export"
 
         var edits: Set<String> {
             switch self {
             case .fit: ["page.tree.add", "art.frame.add"]
+            case .credits: ["page.attribution.add", "art.text.add"]
+            case .preflight: []
+            case .export: [PageExport.operation]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
             }
         }
     }
     let workflow: Workflow
     let landscape: Bool
+    var proof = false
+    var exportRequest: PageExport.Request?
     var pageName: String { landscape ? "A4 landscape" : "A4 portrait" }
     var trim: String { landscape ? "297 × 210 mm" : "210 × 297 mm" }
     private static let pointsPerMM = 72.0 / 25.4
@@ -28,6 +36,13 @@ struct PageComposition: Sendable {
     /// quoted names or trailing qualifications to turn another goal into this one.
     static func request(_ goal: String) -> Self? {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if let request = PageExport.Request(text) {
+            return Self(workflow: .export, landscape: false, exportRequest: request)
+        }
+        if PagePreflight.matches(text) {
+            return Self(workflow: .preflight, landscape: false, proof: text.contains("proof"))
+        }
+        if SourceCredits.matches(text) { return Self(workflow: .credits, landscape: false) }
         if MapFurniture.matches(text) { return Self(workflow: .furniture, landscape: false) }
         let paper = #"(?:an? |the )?(?:(?:portrait|landscape) a4|a4(?: portrait| landscape)?)"#
         let fit = #"(?:fit|place|put) (?:this |the |my )?(?:current )?(?:map|view|map view) (?:on|onto|in|to) "# + paper + #"(?: page| sheet)?"#
@@ -43,10 +58,13 @@ struct PageComposition: Sendable {
         let pageID: String?
         let question: PendingQuestion
         var furniture: MapFurniture?
+        var credits: SourceCredits?
+        var export: PageExport?
     }
 
     enum Status: Sendable {
         case review(Review)
+        case approval(PageExport.Delivery)
         case cancelled
         case done(String)
         case blocked(String)
@@ -134,24 +152,43 @@ struct PageComposition: Sendable {
             return try decoder.decode(T.self, from: Data(result.jsonText.utf8))
         }
 
+        func stage(_ delivery: PageExport.Delivery) throws -> Status {
+            let id = PageExport.operation
+            let args = delivery.arguments
+            guard monitor.currentRevision() == revision, delivery.selection.revision == revision,
+                  bridge.turn.pageWorkflow == .export, bridge.turn.runID == delivery.selection.runID,
+                  let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.kind == "job", tool.row.isImplemented, monitor.remainingWorkflowCalls >= 2,
+                  monitor.reserveWorkflowCall() else { throw Block("Start a fresh page export and check the destination.") }
+            let edit = Edit(id, args, revision: revision)
+            let result = tool.run(argumentsJSON: args.jsonText, expectedRevision: revision, pageEdit: edit)
+            guard case .needsApproval = result.outcome else {
+                throw Block("No matching file approval was staged. Inspect History and the destination before retrying.")
+            }
+            return .approval(delivery)
+        }
+
         mutating func add<T: Decodable>(_ id: String, _ args: JSONValue) throws -> T {
             try call(id, args, edit: Edit(id, args, revision: revision))
         }
     }
 
-    func inspect(bridge: ToolBridge, monitor: AgentRunMonitor) async -> Status {
-        await run(bridge: bridge, monitor: monitor, confirmed: nil)
+    func inspect(bridge: ToolBridge, monitor: AgentRunMonitor, notices: [String: SourceNotice] = [:],
+                 layout: LayoutTarget = .init()) async -> Status {
+        await run(bridge: bridge, monitor: monitor, confirmed: nil, notices: notices, layout: layout)
     }
 
-    func answer(_ text: String, review: Review, bridge: ToolBridge, monitor: AgentRunMonitor) async -> Status {
+    func answer(_ text: String, review: Review, bridge: ToolBridge, monitor: AgentRunMonitor,
+                destination: URL? = nil) async -> Status {
         guard text != Self.cancel else { return .cancelled }
         guard review.runID == bridge.turn.runID, bridge.turn.pageWorkflow == workflow else {
             return .blocked("The original setup is no longer active. Request a fresh setup.")
         }
-        return await run(bridge: bridge, monitor: monitor, confirmed: review, reply: text)
+        return await run(bridge: bridge, monitor: monitor, confirmed: review, reply: text, destination: destination)
     }
 
-    private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?, reply: String = "") async -> Status {
+    private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?, reply: String = "",
+                     notices: [String: SourceNotice] = [:], layout: LayoutTarget = .init(), destination: URL? = nil) async -> Status {
         await bridge.turn.withActionSlot { revision in
             var session = Dispatch(bridge: bridge, monitor: monitor, revision: revision)
             do {
@@ -162,10 +199,23 @@ struct PageComposition: Sendable {
                     }
                 }
                 switch workflow {
+                case .export:
+                    if let export = confirmed?.export {
+                        guard let destination else { return .cancelled }
+                        return try session.stage(export.delivery(to: destination))
+                    }
+                    guard let exportRequest else { throw Block("Specify one page and one format.") }
+                    return try exportRequest.review(layout, session: &session)
+                case .preflight:
+                    let result = try PagePreflight.inspect(layout, proof: proof, session: &session)
+                    return .done(result.message)
                 case .fit:
                     guard let confirmed else { return try inspect(session: &session) }
                     guard reply == Self.confirm else { return .cancelled }
                     return try apply(confirmed, session: &session)
+                case .credits:
+                    if let plan = confirmed?.credits { return try plan.answer(reply, session: &session) }
+                    return try SourceCredits.inspect(notices: notices, session: &session)
                 case .furniture:
                     if let confirmed, let plan = confirmed.furniture {
                         return try plan.answer(reply, session: &session)
