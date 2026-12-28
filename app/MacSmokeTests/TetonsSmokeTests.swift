@@ -87,7 +87,11 @@ private struct Journey {
 
     func write(_ rep: NSBitmapImageRep, _ name: String) throws {
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try data.write(to: evidence.appending(path: "\(name).png"), options: .withoutOverwriting)
+        let output = evidence.appending(path: "\(name).png")
+        try data.write(to: output, options: .withoutOverwriting)
+        guard try Data(contentsOf: output).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+            throw Failure("Invalid capture: \(name).png")
+        }
     }
 
     func run() async throws {
@@ -190,11 +194,17 @@ private struct Journey {
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
         let skill = try library.read(id: "projection-selection").identity
         let expected = "\(skill.id) v\(skill.version) · \(skill.sha256)"
+        let lakes = try XCTUnwrap(document.state.layers.first { $0.name == "Lakes" && $0.visible })
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/projection", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: [
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
-            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the projection guidance. No edit made.","outcome":"done"}"#)])
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the projection guidance. No edit made.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
+            .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Checked the current CRS without editing the map.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -229,6 +239,42 @@ private struct Journey {
         XCTAssertEqual(document.engine.revision(), revision)
         XCTAssertEqual(document.engine.canUndo(), canUndo)
         try log("Scripted SDK read and native history agreed on \(expected).")
+
+        // Keep the prompts separate so each receipt is attributable to its
+        // request. The paraphrase gets a real CRS inspection without a switch.
+        chat.newConversation()
+        chat.composer = "Which coordinate system would minimize distortion in this region?"
+        chat.submitComposer()
+        try await wait("Coordinate system advice") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(chat.rows.filter { $0.kind == .skill }.map(\.text), [expected])
+        XCTAssertTrue(chat.rows.contains { $0.kind == .verified && $0.text.contains("projection.crs.get") })
+        XCTAssertEqual(document.engine.revision(), revision)
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen the paraphrase") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "projection-paraphrase")
+
+        chat.newConversation()
+        chat.composer = "Hide Lakes"
+        chat.submitComposer()
+        try await wait("Direct Lakes visibility edit") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(document.engine.revision(), revision + 1)
+        XCTAssertFalse(chat.rows.contains { $0.kind == .skill })
+        try await wait("Direct edit in the map") {
+            document.state.layers.contains { $0.id == lakes.id && !$0.visible } && document.undoManager?.canUndo == true
+        }
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen the direct edit") { !mounted.loadingHistory }
+        XCTAssertFalse(mounted.rows.contains { $0.kind == .skill })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "direct-hide-lakes")
+        document.undoManager?.undo()
+        try await wait("Undo the direct edit") {
+            document.engine.revision() == revision + 2 && document.state.layers.contains { $0.id == lakes.id && $0.visible }
+        }
+        try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         controller.showStyle(nil)
     }
 

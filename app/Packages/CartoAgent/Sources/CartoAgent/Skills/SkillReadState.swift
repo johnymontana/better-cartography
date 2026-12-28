@@ -40,6 +40,7 @@ final class SkillReadState: Sendable {
         }
     }
     func clarify() { state.withLock { $0.clarify = true } }
+    func answered() { state.withLock { $0.clarify = false } }
     func completeBoundary() {
         state.withLock { $0.delivered = $0.pending; $0.pending = nil }
     }
