@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "1"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+version: "2"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get"]
 ---
 # Catalog plans
 
@@ -25,3 +25,12 @@ catalog's Add to Map. In finish, name each candidate, its licence and any
 blocker or unknown estimate as the result states it, and the words in
 unmatched, uncovered and not_searched; say that nothing was downloaded. A blocker is not cleared by asking.
 Use `switch_phase` with reason "read skill catalog-plans" for this read.
+
+For a reviewed transfer, call `catalog_transfer_get` with the exact plan_id.
+Only say Resume is available for a paused job when can_resume is true.
+A publishing job may have added a layer. Ask the user to check the map.
+Never request Resume, Start Over, Add, purchase, retry or a fresh download
+on the user's behalf.
+A matching committed delivery identifies a plan, job, snapshot, dataset,
+layer and revision. Only the host can match that delivery once to the
+requested role. Missing, partial, stale or unrelated results prove nothing.

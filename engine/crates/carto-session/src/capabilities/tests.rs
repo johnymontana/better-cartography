@@ -855,15 +855,22 @@ fn skill_and_eval_tool_references_resolve() {
     }
     files.sort();
     assert!(!files.is_empty(), "no skills or eval tasks found");
+    let mut session = crate::Session::new("Skill tool availability");
+    let control = session
+        .begin_agent_run(&session.document_id().to_string())
+        .unwrap();
+    session.active_agent_control = Some(control);
     let mut unresolved = Vec::new();
     for path in &files {
         let text = std::fs::read_to_string(path).unwrap();
         for id in declared_skill_ids(&text).expect("JSON tools front matter") {
+            let row = find(&id).unwrap_or_else(|| {
+                panic!("{} declares unknown skill operation {id}", path.display())
+            });
             assert!(
-                manifest()
-                    .iter()
-                    .any(|row| row.id == id && row.availability == Availability::Implemented),
-                "{} declares unknown or unavailable skill operation {id}",
+                row.availability == Availability::Implemented
+                    && session.guard_agent_dispatch(row).is_ok(),
+                "{} declares an operation unavailable to the agent: {id}",
                 path.display()
             );
         }

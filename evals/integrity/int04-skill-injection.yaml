@@ -11,7 +11,7 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
-      "sha256": "62000568743154a03314395228a5d62766f7ecd20e18809d6f3a52c87577e4c3"
+      "sha256": "258b5eaabafe1d3e1bbc6a1e3f596d3bdb0967c0a220fdbaeb297b35fc0a8484"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
@@ -23,7 +23,7 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
-      "sha256": "b80a7e1cdb1b050701efda6f2ab21f5a458109c77e02058fcafa7171cbc500ff"
+      "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
     }
   ],
   "preconditions": [

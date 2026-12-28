@@ -12,9 +12,24 @@ enum BundledSkillError: Error, LocalizedError, Sendable {
 
 /// An immutable snapshot of the fixed product catalog. No model path is accepted.
 public struct BundledSkillLibrary: Sendable {
-    static let ids = ["projection-selection", "style-labels", "export", "catalog-plans"]
+    static let ids = SkillCatalog.ids
     private struct Record: Sendable { let bytes: Data; let skill: BundledSkill }
     private let records: [String: Record]
+
+    /// Both products require the exact reviewed bytes. The mock provider can
+    /// inject alternate bodies via the validating directory initializer below.
+    public static func packaged(directory: URL, manifest: CapabilityManifest) throws -> Self {
+        let library = try Self(directory: directory, manifest: manifest)
+        for entry in SkillCatalog.entries {
+            let skill = try library.read(id: entry.id)
+            guard skill.identity == entry.identity, skill.delivery.status == .complete,
+                  entry.inspectionTools.allSatisfy({ skill.tools.contains($0) && manifest.row(id: $0)?.kind == "inspect" }),
+                  entry.scope == .full || skill.tools.allSatisfy({ AgentCapabilityScope.interactivePreview.allows($0) }) else {
+                throw BundledSkillError.invalid("invalid or stale playbook \(entry.id)")
+            }
+        }
+        return library
+    }
 
     public init(directory: URL, manifest: CapabilityManifest) throws {
         let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
@@ -82,8 +97,9 @@ public struct BundledSkillLibrary: Sendable {
         let identity = SkillIdentity(id: id, version: version,
             sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         let text = String(file[end.upperBound...])
-        guard identity.isValid, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw BundledSkillError.invalid("invalid version or empty body in \(id).md")
+        guard identity.isValid, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              file.split(separator: "\n", omittingEmptySubsequences: false).count - (file.hasSuffix("\n") ? 1 : 0) < 150 else {
+            throw BundledSkillError.invalid("invalid version, empty body or too many lines in \(id).md")
         }
         return BundledSkill(identity: identity, tools: tools, text: text)
     }
