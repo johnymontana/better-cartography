@@ -27,12 +27,31 @@ pub(crate) struct PreparedDataPublication {
     pub(crate) database: Database,
     pub(crate) link: DataLink,
     linked: Database,
-    published: Arc<AtomicBool>,
+    pub(crate) published: Arc<AtomicBool>,
     pub(crate) directory_path: std::path::PathBuf,
 }
 impl Session {
     pub(crate) fn prepare_data_publication(&self) -> Result<PreparedDataPublication, SessionError> {
-        let live = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        self.stage_publication(false)
+    }
+    pub(crate) fn stage_publication(
+        &self,
+        offline: bool,
+    ) -> Result<PreparedDataPublication, SessionError> {
+        Self::stage_database(
+            self.db.as_ref().ok_or(SessionError::NoDatabase)?,
+            self.data.clone(),
+            offline,
+        )
+    }
+
+    /// A detached join owns its own connection. Only the final publication
+    /// changes the destination DataLink.
+    pub(crate) fn stage_database(
+        live: &Database,
+        destination: DataLink,
+        offline: bool,
+    ) -> Result<PreparedDataPublication, SessionError> {
         let directory = Arc::new(
             tempfile::Builder::new()
                 .prefix("carto-data-stage-")
@@ -44,10 +63,14 @@ impl Session {
         let recovery = directory_path.clone();
         let result = (|| {
             live.copy_to_file(&path)?;
-            let mut database = Database::open(&path)?;
+            let mut database = if offline {
+                Database::open_local_candidate(Some(&path))?
+            } else {
+                Database::open(&path)?
+            };
             database.retain_directory(directory);
             let linked = database.try_clone()?;
-            let (link, published) = DataLink::staged(database.try_clone()?, self.data.clone());
+            let (link, published) = DataLink::staged(database.try_clone()?, destination);
             Ok(PreparedDataPublication {
                 database,
                 link,
@@ -88,6 +111,17 @@ impl Session {
         operation_id: Option<String>,
         commands: Vec<Box<dyn Command>>,
     ) -> Result<(), SessionError> {
+        self.commit_prepared_data_with_job(prepared, label, operation_id, commands, None)
+    }
+
+    pub(crate) fn commit_prepared_data_with_job(
+        &mut self,
+        prepared: PreparedDataPublication,
+        label: String,
+        operation_id: Option<String>,
+        commands: Vec<Box<dyn Command>>,
+        job: Option<&carto_core::command::CommitControl>,
+    ) -> Result<(), SessionError> {
         let PreparedDataPublication {
             database,
             link,
@@ -101,10 +135,11 @@ impl Session {
         let mut main = self.data.publication_slot();
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
-        let result = self.history.transaction_for_with_publication(
+        let result = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             operation_id,
+            job,
             |history, project| {
                 for command in commands {
                     history.execute(project, command)?;

@@ -77,6 +77,8 @@ struct ManifestFixtureTests {
     ///   These dictionaries fall back individually inside the typed payload.
     /// - Local edits have layer-specific attribute dictionaries in create,
     ///   set_attributes and merge. The edit and its review stay typed.
+    /// - Sheet reviews carry inferred field names and policies as tuples.
+    ///   Only the inferred array needs JSON text.
     ///
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
@@ -96,6 +98,7 @@ struct ManifestFixtureTests {
         "catalog.refresh.apply mapping",
         "data.editable.apply review",
         "data.editable.preview request",
+        "data.sheet.apply report",
         "export.preset.run review",
         "host.context.set context",
         "layer.style.set_patch patch",
@@ -133,6 +136,7 @@ struct ManifestFixtureTests {
         #expect(!reviewedExport.bridged.jsonTextProperties.contains("review"))
         #expect(reviewedExport.bridged.nestedJSONTextSchemas["review"]?.isEmpty == false)
         try checkEditableDictionaries(catalog)
+        try checkInferredSheetColumns(catalog)
         // The SDK can still type the disposition and its action. Only the dictionary
         // with keys from this particular page's dependency report needs decoding.
         let removal = try #require(catalog.tool(named: "page_tree_remove"))
@@ -153,6 +157,26 @@ struct ManifestFixtureTests {
             #expect(tool.bridged.jsonTextProperties.contains(fallback.argument)
                 || tool.bridged.nestedJSONTextSchemas[fallback.argument]?.isEmpty == false)
         }
+    }
+
+    private func checkInferredSheetColumns(_ catalog: ToolCatalog) throws {
+        let tool = try #require(catalog.tool(named: "data_sheet_apply"))
+        #expect(!tool.bridged.jsonTextProperties.contains("report"))
+        #expect(tool.bridged.nestedJSONTextSchemas["report"]?.isEmpty == false)
+        let columns = JSONValue.array([.array([.string("station code"), .string("text")])])
+        func input(_ value: JSONValue) -> String {
+            JSONValue.object(["report": .object(["revision": .integer(1), "inferred": value])]).jsonText
+        }
+        let expected = input(columns)
+        for text in [expected, input(.string(columns.jsonText))] {
+            #expect(ArgumentNormalizer.normalize(text, bridged: tool.bridged) == .arguments(expected))
+        }
+        let invalid = ArgumentNormalizer.normalize(input(.string("[")), bridged: tool.bridged)
+        guard case .invalid(let problems) = invalid else {
+            Issue.record("Malformed inferred-column JSON accepted")
+            return
+        }
+        #expect(problems.first?.path == "/report/inferred" && problems.first?.code == "invalid_json")
     }
 
     private func checkEditableDictionaries(_ catalog: ToolCatalog) throws {

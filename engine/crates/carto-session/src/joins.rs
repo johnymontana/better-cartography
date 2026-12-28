@@ -1,4 +1,5 @@
 //! Undoable imports of file attributes into an existing vector layer.
+pub(crate) mod sheet;
 use std::{collections::HashSet, path::Path};
 
 use crate::{
@@ -163,12 +164,43 @@ impl Session {
     ) -> Result<JoinColumns, SessionError> {
         self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
-        let table = table.to_owned();
         self.check_unlocked(Self::parse_id(id)?)?;
-        let link = self.data_link()?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let layer_columns = db.describe(&table)?;
-        let source_columns = db.table_columns(path)?;
+        Self::build_join(
+            db,
+            self.data_link()?,
+            table.to_owned(),
+            Self::parse_id(id)?,
+            path,
+            key,
+            other_key,
+            columns,
+            prefix,
+            other_table,
+            db.table_columns(path)?,
+            &[],
+        )
+    }
+
+    /// Shared checks for file joins and detached workbook snapshots. The
+    /// caller validates the destination's identity and edit permissions.
+    #[allow(clippy::too_many_arguments)]
+    fn build_join(
+        db: &Database,
+        link: crate::data_commands::DataLink,
+        table: String,
+        layer: carto_core::LayerId,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+        other_table: String,
+        source_columns: Vec<ColumnInfo>,
+        replacing: &[String],
+    ) -> Result<JoinColumns, SessionError> {
+        let mut layer_columns = db.describe(&table)?;
+        layer_columns.retain(|c| !replacing.contains(&c.name));
         let find = |columns: &[ColumnInfo], name: &str| -> Result<ColumnInfo, SessionError> {
             columns
                 .iter()
@@ -226,7 +258,7 @@ impl Session {
         }
         Ok(JoinColumns {
             link,
-            layer: Self::parse_id(id)?,
+            layer,
             table,
             key: key.name,
             other_table,

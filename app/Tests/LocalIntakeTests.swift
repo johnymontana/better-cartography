@@ -5,6 +5,68 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct LocalIntakeTests {
+    @Test func reviewASelectedRangeAndRefreshOnlyAfterApproval() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let layer = file.deletingPathExtension().appendingPathExtension("geojson")
+        defer { try? FileManager.default.removeItem(at: layer) }
+        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"001"},"geometry":{"type":"Point","coordinates":[1,1]}}]}"#.utf8).write(to: layer)
+        try Data("header\nid;label\n001;Alpha\n002;Bravo\n".utf8).write(to: file)
+        let doc = MapDocument()
+        defer { doc.close() }
+        let undo = try #require(doc.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        doc.importFile(at: layer)
+        undo.endUndoGrouping()
+        let id = try #require(doc.engine.listLayers().first?.id)
+        doc.state.selectedLayerIDs = [id]
+        undo.removeAllActions()
+        let model = LocalIntakeModel(document: doc, path: file)
+        model.table.header = "2"
+        model.table.delimiter = ";"
+        model.table.range = "A2:B4"
+        await model.inspect().value
+        let sheet = try #require(model.report?.sheet)
+        #expect(sheet.columns.first?.samples == ["001", "002"])
+        model.drafts[0].accepted = true
+        model.join.key = "code"
+        model.join.otherKey = "id"
+        await model.reviewJoin(refresh: false)?.value
+        let review = try #require(model.joinResult?.review)
+        #expect(review.diagnostics.matched == 1)
+        #expect(review.diagnostics.unmatchedSheet == 1)
+        #expect(review.targets == ["sheet_label"])
+        #expect(!undo.canUndo)
+        let revision = doc.engine.revision()
+        let pending = try #require(model.applyJoin())
+        #expect(model.request.isLoading)
+        model.request.cancel()
+        await pending.value
+        #expect(!undo.canUndo)
+        #expect(doc.engine.revision() == revision)
+        let unchanged = try doc.engine.describeLayer(layerId: id)
+        #expect(!unchanged.columns.contains { $0.name == "sheet_label" })
+        undo.beginUndoGrouping()
+        await model.applyJoin()?.value
+        undo.endUndoGrouping()
+        #expect(model.message == nil)
+        #expect(undo.undoActionName == "Join Spreadsheet")
+        undo.undo()
+        undo.redo()
+        let afterRedo = doc.engine.revision()
+        let stale = try #require(model.applyJoin())
+        await stale.value
+        #expect(model.message != nil)
+        #expect(doc.engine.revision() == afterRedo)
+        #expect(undo.undoActionName == "Join Spreadsheet")
+        try Data("header\nid;label\n001;Alfa\n003;Charlie\n".utf8).write(to: file)
+        await model.reviewJoin(refresh: true)?.value
+        let refreshed = try #require(model.joinResult?.review)
+        #expect(refreshed.diagnostics.addedKeys == 1)
+        #expect(refreshed.diagnostics.removedKeys == 1)
+    }
+
     @Test func aRetiredRowCanNeverIndexOrOverwriteNewDrafts() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
         defer { try? FileManager.default.removeItem(at: file) }
