@@ -67,12 +67,18 @@ enum SkillDiscovery {
     /// selection alone never trigger a skill. Keep the proposal and catalog
     /// decisions in the existing host latches.
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
+        if let check = MapCheck.route(goal) { return .playbook(check.rawValue) }
+        if let request = PageComposition.request(goal) { return .playbook(request.workflow.rawValue) }
         let text = intent(goal)
+        if PageArrangement.matches(text) { return .playbook(PageArrangement.skill) }
+        if PageTypography.matches(text) { return .playbook(PageTypography.skill) }
+        if let analysis = SpatialAnalysis.match(text) { return .playbook(analysis.skill) }
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
         func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
-        if ThematicGoal.circleIntent(text) { return .playbook("proportional-symbols") }
+        if let tool = GuidedMapTool.intent(text) { return .playbook(tool.rawValue) }
         if let intake = GuidedImport.intent(text) { return .playbook(intake.rawValue) }
+        if ThematicGoal.circleIntent(text) { return .playbook("proportional-symbols") }
         if text.hasPrefix("reproject "), words.contains("epsg") { return .direct }
         if words.contains("fill"), contains(["with a ", "with an ", "fill to ", "fill of "]),
            words.isDisjoint(with: ["label", "style", "color", "classify", "thematic"]) {
@@ -99,7 +105,13 @@ enum SkillDiscovery {
         }
         if AttributeJoin.requestedKey(goal) != nil { return .playbook("join-attributes") }
         if ThematicGoal.intent(text) != nil { return .playbook("thematic-fill") }
+        if NamePlacement.matches(text) { return .playbook("name-placement") }
+        if asksForLabelEvidence(text) { return .playbook("label-review") }
+        if ReliefShading.matches(text) { return .playbook("relief-shading") }
         if words == ["population"] || words == ["rate"] { return .clarify }
+        if MapSymbols.matches(text) { return .playbook("map-symbols") }
+        if VisualHierarchy.matches(text) { return .playbook("visual-hierarchy") }
+        if MapTypography.matches(text) { return .playbook("map-typography") }
         let thematicColors = !words.isDisjoint(with: ["palette", "color", "hue", "shade", "shaded", "ramp"])
             && (!words.isDisjoint(with: ["rate", "category", "reference", "pivot", "outlier", "zero",
                                           "diverging", "qualitative", "sequential", "deviation", "deviations"])
@@ -114,7 +126,12 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where !["catalog-plans", "join-attributes", "thematic-fill", "proportional-symbols"].contains(item.entry.id) && GuidedImport.Kind(rawValue: item.entry.id) == nil {
+        // Guided tools require their own intent check before the native
+        // handoff. A map frame's scale alone never requests new geometry.
+        for item in index where item.entry.id != "catalog-plans" && MapCheck(rawValue: item.entry.id) == nil
+            && GuidedMapTool.Kind(rawValue: item.entry.id) == nil && !SpatialAnalysis.skills.contains(item.entry.id)
+            && ![PageArrangement.skill, PageTypography.skill, "thematic-fill", "proportional-symbols", "join-attributes", "label-review"].contains(item.entry.id)
+            && GuidedImport.Kind(rawValue: item.entry.id) == nil && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)
@@ -136,5 +153,16 @@ enum SkillDiscovery {
             }
         }
         return result
+    }
+
+    static func asksForLabelEvidence(_ text: String) -> Bool {
+        let terms = tokens(text)
+        let issue = !terms.isDisjoint(with: ["missing", "disappeared", "unplaced", "suppressed", "hidden",
+                                             "clipped", "blocked", "placement", "collision", "collisions"])
+            || ["not showing", "not visible", "doesn't appear", "not appear"].contains(where: text.contains)
+        let diagnostic = ["why ", "which ", "what ", "explain ", "check ", "inspect ", "diagnose ", "find "]
+            .contains(where: text.hasPrefix)
+        let subject = !terms.isDisjoint(with: ["town", "towns", "name", "names", "label"])
+        return diagnostic && issue && subject && (terms.contains("label") || !text.contains("layer"))
     }
 }

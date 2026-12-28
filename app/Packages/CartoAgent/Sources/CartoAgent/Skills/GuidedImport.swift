@@ -21,6 +21,12 @@ public struct GuidedImport: Equatable, Identifiable, Sendable {
         let terms = Set(words)
         if !terms.isDisjoint(with: ["dem", "terrain", "elevation"]),
            !terms.isDisjoint(with: ["local", "file", "geotiff", "tiff", "tif", "raster", "dem"]) {
+            // A source metadata read needs terrain.source.describe. The
+            // intake workflow only lists layers before native file review.
+            if verb == "inspect", terms.isDisjoint(with: ["import", "prepare", "load"]),
+               !terms.isDisjoint(with: ["driver", "pixel", "pixels", "dimensions", "metadata", "bands"]) {
+                return nil
+            }
             return .terrain
         }
         guard terms.isDisjoint(with: ["dem", "terrain", "elevation", "relief"]) else { return nil }

@@ -30,9 +30,9 @@ struct RouteProfileSheet: View {
             }
             Divider()
             HStack {
-                Button("Cancel") { model.stop(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { model.stop(); close() }.keyboardShortcut(.cancelAction)
                 if model.saved != nil {
-                    Button("Detach & Keep Artwork") { if model.detach() { dismiss() } }
+                    Button("Detach & Keep Artwork") { if model.detach() { close() } }
                         .disabled(model.preparing)
                 }
                 Spacer()
@@ -43,7 +43,7 @@ struct RouteProfileSheet: View {
                     Button("Preview") { Task { await model.preview() } }.disabled(!model.canPreview)
                 }
                 Button(model.saved == nil ? "Add Profile" : "Refresh Profile") {
-                    if model.apply() { dismiss() }
+                    if model.apply() { close() }
                 }
                 .keyboardShortcut(.defaultAction).disabled(!model.canApply)
             }.padding()
@@ -51,6 +51,10 @@ struct RouteProfileSheet: View {
         .frame(width: 750, height: 600)
         .onChange(of: model.request.source.dem, initial: true) { loadBand() }
         .onDisappear { metadata.cancel(); model.stop() }
+    }
+
+    private func close() {
+        if let host = model.host { host.dismiss(nil) } else { dismiss() }
     }
 
     private var source: some View {
@@ -150,9 +154,19 @@ struct RouteProfileSheet: View {
         if let message = model.errorMessage {
             Text(message).foregroundStyle(.red).textSelection(.enabled)
         }
+        if let problem = model.placementProblem {
+            Text(problem).foregroundStyle(.red)
+        } else {
+            Text(model.placementNote).font(.callout)
+        }
         if let preview = model.review {
             Text("Sampled elevation").font(.headline)
             trace(preview)
+            Text("Start \(height(preview.positions.first)) · End \(height(preview.positions.last))")
+            Text("Band \(model.request.source.band) · \(model.request.source.interpolation) every \(model.request.source.intervalM.formatted()) m · \(model.request.chart.units) chart")
+                .font(.callout)
+            Text("Horizontal distance follows each part. Raw totals sum consecutive valid DEM heights within parts. GPX Z is ignored. Vertical datum unknown.")
+                .font(.caption)
             metrics(preview.report.metrics, lineage: preview.report.lineage)
             ForEach(preview.report.warnings, id: \.self) { warning in
                 Text(warning).font(.callout).foregroundStyle(.secondary)
@@ -174,6 +188,11 @@ struct RouteProfileSheet: View {
                 Text("Refresh replaces generated paths and labels. Compatible appearance changes and placement are kept. Detach to edit the artwork independently.")
             }
         }
+    }
+
+    private func height(_ position: RouteProfileModel.Position?) -> String {
+        guard let value = position?.elevationM else { return "missing" }
+        return value.formatted(.number.precision(.fractionLength(0...2))) + " m"
     }
 
     private func metrics(_ values: RouteProfileModel.Metrics, lineage: RouteProfileModel.Lineage) -> some View {

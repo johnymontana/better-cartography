@@ -81,6 +81,68 @@ struct AgentMapPlanTests {
         }
     }
 
+    @Test func hikingInputsNeedHumanChoicesAndTrackEditsIndependently() async throws {
+        let scope = try #require(ConversationFixtureScope.current)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Hike-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        scope.own(root)
+        let defaults = try #require(UserDefaults(suiteName: "Hike-\(UUID())"))
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let document = MapDocument()
+        defer { document.close() }
+        let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        scope.whenQuiescent { session.forget() }
+        let backend = NativeAgentChatBackend(document: document, session: session, settings: settings)
+        let chat = AgentChatModel(backend: backend)
+        try #require(document.installChatPresentationForTesting(chat))
+        chat.composer = "Make a hiking map for this valley with trails, landmarks, contour lines and a key. I want a printable page."
+        chat.submitComposer()
+        try await settle(chat)
+        let initial = try #require(chat.mapBrief)
+        #expect(initial.offersHikingGuide && !initial.hikingReady)
+        chat.startHike(initial, document: document)
+        #expect(chat.hike == nil)
+        var edited = initial.request
+        edited.area = "Fictional Valley"
+        edited.audience = "Cartography students"
+        edited.chooseFormat(.pdf)
+        chat.updateBrief(edited)
+        chat.startHike(try #require(chat.mapBrief), document: document)
+        let guide = try #require(chat.hike)
+        #expect(!guide.complete && guide.inputs.isEmpty)
+        await chat.hikingStep(.pdf, guide: guide, document: document)
+        #expect(!chat.busy && guide.message != nil)
+        let data = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../evals/skills/data").standardized
+        var ids: [String] = []
+        for file in ["trails", "landmarks"] {
+            let imported = document.performEngineEdit("Import", changesSchema: true, onError: { Issue.record($0) }) { engine in
+                let layer = try engine.importVector(path: data.appending(path: "hiking-\(file).geojson").path, name: "Untrusted")
+                ids.append(layer.id)
+                return true
+            }
+            try #require(imported)
+        }
+        document.state.selectedLayerIDs = [ids[1]]
+        await guide.check(.trails, document: document, chat: chat)
+        #expect(guide.inputs.isEmpty && guide.message != nil)
+        await guide.check(.sites, document: document, chat: chat)
+        document.state.selectedLayerIDs = [ids[0]]
+        await guide.check(.trails, document: document, chat: chat)
+        #expect(guide.inputs[.trails]?.id == ids[0] && guide.inputs[.sites]?.id == ids[1])
+        await guide.check(.contours, document: document, chat: chat)
+        #expect(guide.inputs[.contours] == nil)
+        let changed = document.performEngineEdit("Edit trail") { try $0.setLayerOpacity(id: ids[0], opacity: 0.65) }
+        try #require(changed)
+        await guide.check(document: document, chat: chat)
+        #expect(guide.inputs[.trails] == nil && guide.inputs[.sites]?.id == ids[1])
+        #expect(document.engine.jobList().isEmpty)
+        chat.newConversation()
+        #expect(chat.hike == nil)
+        await chat.hikingStep(.catalog, guide: guide, document: document)
+        #expect(!chat.busy && chat.workflow == nil)
+    }
+
     private func settle(_ chat: AgentChatModel) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while (chat.busy || chat.loadingHistory), ContinuousClock.now < deadline {

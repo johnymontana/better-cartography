@@ -1,0 +1,329 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import FoundationModels
+import PDFKit
+import XCTest
+@testable import BetterCartography
+
+extension Journey {
+    /// The scripted SDK chooses tools. Native imports, terrain jobs, map and
+    /// print artwork, file approval, PDF readback and reopening are real.
+    func hikingPage() async throws {
+        let document = MapDocument()
+        let manager = NSDocumentController.shared
+        defer { if manager.documents.contains(document) { document.close() } }
+        let engine = document.engine
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: .init(minX: -100, minY: 40.49555, maxX: -99.99555, maxY: 40.5))
+        document.consumeNativeHistory()
+        document.state.refresh(from: engine)
+        let prompt = "Make a hiking map for this valley with trails, landmarks, contour lines and a key. I want a printable page."
+        var script: [FakeTurn] = []
+        func call(_ name: String, _ json: String = "{}") {
+            script.append(.init(steps: [.toolCall(name: name, argumentsJSON: json)]))
+        }
+        func read(_ skill: String) { call("read_skill", #"{"id":"\#(skill)"}"#) }
+        func inspect(_ skill: String, operation: String = "layer.tree.list") {
+            read(skill)
+            call("switch_phase", #"{"phase":"document_data","reason":"\#(operation)"}"#)
+            call(operation.replacingOccurrences(of: ".", with: "_"))
+            call("finish", #"{"summary":"Review the inspected inputs in the app.","outcome":"done"}"#)
+        }
+        read("catalog-plans")
+        call("catalog_proposal_get", #"{"text":"Get trails and elevation for this map","area":"map_extent"}"#)
+        inspect("local-intake")
+        inspect("local-intake")
+        inspect("projection-selection", operation: "projection.crs.get")
+        inspect("terrain-intake")
+        inspect("contours")
+        read("style-labels")
+        call("layer_tree_list")
+        call("layer_style_get", #"{"layer_id":"trail"}"#)
+        call("layer_style_get", #"{"layer_id":"site"}"#)
+        call("agent_proposal_begin")
+        read("compose-page")
+        read("page-preflight")
+        read("page-export")
+        read("page-preflight")
+        read("page-export")
+
+        let resolver: FakeToolArgumentsResolver = { operation, json in
+            guard ["layer_style_get", "agent_proposal_begin"].contains(operation) else { return json }
+            let layers = engine.listLayers().filter { $0.kind == "vector" }
+            guard let line = try layers.first(where: {
+                try engine.describeLayer(layerId: $0.id).geometryType == "LINESTRING" &&
+                    engine.terrainVectorLineage(layerId: $0.id) == nil
+            }), let site = try layers.first(where: {
+                try engine.describeLayer(layerId: $0.id).geometryType == "POINT"
+            }) else { throw CocoaError(.fileReadCorruptFile) }
+            if operation == "layer_style_get" {
+                let layer = json.contains("trail") ? line.id : site.id
+                return #"{"layer_id":"\#(layer)"}"#
+            }
+            return ##"""
+            {"title":"Walk and landmarks","rationale":"A dark 2.2 pt trail over fine contours, with point names taken from the source field. Review readability at trim.","base_revision":\##(engine.revision()),"steps":[
+              {"operation":"layer.style.set_patch","arguments":{"layer_id":"\##(line.id)","patch":[
+                 {"op":"replace","path":"/rules/0/symbol/layers","value":[{"type":"stroke","color":"#73364c","width":2.2}]}]}},
+              {"operation":"layer.style.set_patch","arguments":{"layer_id":"\##(site.id)","patch":[
+                 {"op":"replace","path":"/rules/0/symbol/layers","value":[
+                   {"type":"marker","size":8,"shape":"circle","fill":"#113c51","stroke":{"color":"#ffffff","width":1}},
+                   {"type":"label","text":{"sql":"name"},"size":11,"color":"#113c51"}]}]}}
+            ]}
+            """##
+        }
+        let (chat, window) = try await prepareReview(document, goal: prompt, script: script, resolve: resolver)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        var request = try XCTUnwrap(chat.mapBrief?.request, chat.unavailable ?? chat.activity)
+        XCTAssertEqual(request.purpose, "Trail map")
+        XCTAssertFalse(try XCTUnwrap(chat.mapBrief).hikingReady)
+        request.audience = "Cartography students"
+        request.area = "Fictional Valley • current view"
+        request.medium = "A4 · PDF"
+        request.orientation = "Portrait"
+        chat.updateBrief(request)
+        try await wait("Audience and area correction") { !chat.busy }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(window, "hiking-brief")
+        chat.startHike(try XCTUnwrap(chat.mapBrief), document: document)
+        let guide = try XCTUnwrap(chat.hike)
+        func run(_ action: AgentHikingGuide.Action) async throws {
+            try await wait("Ready for \(action.rawValue)") { !guide.reading && chat.canResume }
+            await chat.hikingStep(action, guide: guide, document: document)
+            try await wait(action.rawValue) { !chat.busy || chat.question != nil }
+            XCTAssertNil(guide.message)
+        }
+        func confirm(_ role: AgentHikingGuide.Role, _ id: String) async throws {
+            document.state.selectedLayerIDs = [id]
+            try await wait("Review \(role)") { !guide.reading }
+            await guide.check(role, document: document, chat: chat)
+            XCTAssertEqual(guide.inputs[role]?.id, id, guide.message ?? "\(role) missing")
+        }
+
+        try await run(.catalog)
+        let review = try XCTUnwrap(chat.workflow, chat.unavailable ?? chat.activity)
+        XCTAssertEqual(review.data?.missing, [.trails, .elevation])
+        let card = document.catalogPlanProposal
+        try await wait("Overture source terms") { card.descriptions["overture.transportation"] != nil }
+        try capture(window, "hiking-sources")
+        XCTAssertTrue(controller.openCatalogPlan(card))
+        await catalog.settleInterpretation()
+        await catalog.settle()
+        XCTAssertNotNil(catalog.plan)
+        XCTAssertFalse(engine.jobList().contains { $0.operationId == "catalog.acquisition.run" })
+        controller.showAssistant(nil)
+        chat.dismissWorkflow(review.id)
+        XCTAssertTrue(engine.listLayers().isEmpty)
+        let destination = evidence.appending(path: "hiking.pdf")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        func local(_ file: String, count: Int64) async throws -> String {
+            try await run(.local)
+            let card = try XCTUnwrap(chat.importReview)
+            if file == "trails" {
+                let broken = root.appending(path: "Broken.geojson")
+                try Data(#"{"type":"FeatureCollection","features":["#.utf8).write(to: broken)
+                let refused = try XCTUnwrap(card.present(broken, document: document, chat: chat))
+                try await wait("Reject partial trail file") { refused.message != nil && !refused.request.isLoading }
+                XCTAssertNil(refused.report)
+                XCTAssertTrue(engine.listLayers().isEmpty)
+                XCTAssertTrue(guide.inputs.isEmpty)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+                refused.host?.dismiss(nil)
+                try await wait("Close failed intake") { window.attachedSheet == nil }
+            }
+            let source = repo.appending(path: "evals/skills/data/hiking-\(file).geojson")
+            let model = try XCTUnwrap(card.present(source, document: document, chat: chat))
+            try await wait("Inspect \(file)") { model.report != nil && !model.request.isLoading }
+            let draft = try XCTUnwrap(model.drafts.first)
+            XCTAssertEqual(draft.layer.rows, UInt64(count))
+            draft.include = true
+            draft.accepted = true
+            let publication = try XCTUnwrap(model.add())
+            await publication.value
+            XCTAssertNil(model.message)
+            try await wait("Read \(file)") { !card.layers.isEmpty && window.attachedSheet == nil }
+            let id = try XCTUnwrap(card.layers.first?.id)
+            XCTAssertEqual(try engine.describeLayer(layerId: id).rowCount, count)
+            return id
+        }
+        let trail = try await local("trails", count: 2)
+        let sites = try await local("landmarks", count: 3)
+        try await run(.projection)
+        let projection = try XCTUnwrap(chat.projectionReview)
+        await projection.check(document: document, chat: chat, analysis: true)
+        XCTAssertTrue(projection.message?.contains("scale error") == true, projection.message ?? "No measurement check")
+        XCTAssertTrue(document.performEngineEdit("Choose UTM 14N") { try $0.setCrs(crs: "EPSG:26914") })
+
+        try await run(.terrain)
+        let source = repo.appending(path: "testdata/catalog-fixtures/raster/dem-4269-1as.tif")
+        let intake = try XCTUnwrap(chat.importReview)
+        let dem = try XCTUnwrap(intake.presentTerrain(source, document: document, chat: chat))
+        try await wait("DEM ready") { dem.inspection != nil || dem.problem != nil }
+        dem.processingCRS = "EPSG:26914"
+        dem.resolution = "30"
+        dem.confirmed = true
+        await dem.prepare()?.value
+        XCTAssertNotNil(dem.prepared, dem.problem ?? "Missing grid")
+        await dem.add()?.value
+        try await wait("Verify prepared DEM") { !intake.layers.isEmpty && window.attachedSheet == nil }
+        let elevation = try XCTUnwrap(intake.layers.first?.id)
+        try engine.setViewExtent(extent: XCTUnwrap(engine.dataExtent()))
+        document.state.refresh(from: engine)
+        try await confirm(.elevation, elevation)
+        guide.interval = "20"
+        try await run(.contours)
+        let contour = try XCTUnwrap(chat.contourReview)
+        await contour.prepare(document: document, chat: chat)
+        XCTAssertTrue(contour.add(document: document, chat: chat), contour.message ?? "No contours")
+        let lines = try XCTUnwrap(contour.resultID)
+        let index = try engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1, sort: nil,
+            filter: "is_index AND elevation_m = 1600"))
+        XCTAssertGreaterThan(index.total, 0)
+        for id in [trail, sites] {
+            let end = engine.listLayers().filter { $0.parentId == nil }.count
+            _ = document.performEngineEdit("Place above contours") { try $0.moveLayer(id: id, parentId: nil, index: UInt32(end - 1)) }
+        }
+        try await confirm(.elevation, elevation)
+        try await confirm(.contours, lines)
+        try await confirm(.trails, trail)
+        try await confirm(.sites, sites)
+        try await run(.design)
+        let proposal = document.proposalModel
+        try await wait("Trail and landmark comparison") { !proposal.isBusy }
+        XCTAssertTrue(proposal.canApply, proposal.message ?? chat.rows.last?.text ?? "Missing style review")
+        XCTAssertEqual(proposal.record?.targets, [trail, sites])
+        try capture(window, "hiking-design")
+        await proposal.apply()
+        try await confirm(.trails, trail)
+        try await confirm(.sites, sites)
+        let independent = guide.inputs[.contours]
+        XCTAssertTrue(document.performEngineEdit("Edit the trail") { engine in
+            try engine.setColumn(layerId: trail, name: "name", expr: "CASE WHEN trail_id = 'T1' THEN 'High path' ELSE name END")
+            return true
+        })
+        try await wait("Recheck trail") { !guide.reading }
+        await guide.check(document: document, chat: chat)
+        XCTAssertNil(guide.inputs[.trails])
+        XCTAssertNotNil(guide.inputs[.sites])
+        XCTAssertEqual(guide.inputs[.contours], independent)
+        XCTAssertFalse(guide.complete)
+        try await confirm(.trails, trail)
+        try await rendered(document, "hiking-map", terrainIDs: [elevation])
+
+        try await run(.layout)
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing page review")
+        AgentQuestionOptions(model: chat, question: question).choose("Set up page")
+        try await wait("Approve hiking page") { !chat.busy }
+        let frame = try XCTUnwrap(chat.pageResult)
+        try await wait("Open hiking layout") { frame.isCurrent(document) }
+        frame.open(document)
+        let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
+        try await wait("Selected hiking frame") { layout.selectedFrameItem?.id == frame.frameID }
+        try await hikingProof(document, guide: guide, chat: chat, frame: frame, controller: controller,
+                               window: window, destination: destination)
+        let file = root.appending(path: "Hiking.bcarto", directoryHint: .isDirectory)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: file, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        document.close()
+        let (opened, existing) = try await manager.openDocument(withContentsOf: file, display: true)
+        let copy = try XCTUnwrap(opened as? MapDocument)
+        defer { copy.close() }
+        XCTAssertFalse(existing)
+        XCTAssertEqual(try copy.engine.describeLayer(layerId: trail).rowCount, 2)
+        XCTAssertEqual(try copy.engine.terrainVectorLineage(layerId: lines)?.sourceLayerId, elevation)
+        let items = try XCTUnwrap(JSONValue.parse(copy.engine.artList(pageId: frame.pageID)).arrayValue)
+        XCTAssertTrue(items.contains { $0["node"]?["kind"]?["type"] == .string("legend") })
+        try log("Declined live acquisition. Verified local trail, landmarks, DEM, edited trail review, print proof, explicit PDF approval and reopened editable page.")
+    }
+
+    private func hikingProof(_ document: MapDocument, guide: AgentHikingGuide, chat: AgentChatModel,
+                             frame: AgentPageResult, controller: MapWindowController,
+                             window: NSWindow, destination: URL) async throws {
+        let engine = document.engine
+        let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
+        // Manual page edits. This very short walk calls for metres. The
+        // kilometre furniture preset would give an inappropriate scale bar.
+        XCTAssertTrue(layout.setFrameBox(frame.frameID, .init(origin: [62, 84], size: [470, 565]), actionName: "Make room for key"))
+        XCTAssertTrue(layout.setFrame(frame.frameID, .scale(2800), actionName: "Review print scale"))
+        for (y, title, size) in [(46, "Fictional Valley", 24), (68, "Practice walk   /   1:2,800   /   Contours 20 m", 11),
+                                 (776, "Trails, landmarks and sample DEM: Better Cartography, CC0", 10),
+                                 (797, "Synthetic exercise only. Do not use for navigation.", 10)] {
+            XCTAssertTrue(document.performEngineEdit("Add map text") { engine in
+                _ = try engine.artAddText(pageId: frame.pageID,
+                    specJson: #"{"at_pt":[62,\#(y)],"content":"\#(title)","font":{"family":"Helvetica","size_pt":\#(size)}}"#)
+                return true
+            })
+        }
+        XCTAssertTrue(document.performEngineEdit("Link legend to walking map") { engine in
+            _ = try engine.pageLegendAdd(pageId: frame.pageID, specJson:
+                #"{"name":"Key","frame":"\#(frame.frameID)","columns":2,"at_pt":[62,666],"heading":"Walking map key","entries_policy":"visible_in_frame"}"#)
+            return true
+        })
+        let key = try XCTUnwrap(layout.pageItems.first { $0.kind == .legend })
+        let rows = try XCTUnwrap(JSONValue.parse(engine.pageLegendGet(artId: key.id))["entries"]?.arrayValue)
+        for (role, label) in [(AgentHikingGuide.Role.trails, "Trail"), (.sites, "Landmark")] {
+            let source = try XCTUnwrap(guide.inputs[role]?.id)
+            let id = try XCTUnwrap(rows.first { $0["id"]?["layer_id"] == .string(source) }?["id"])
+            let settings = try JSONSerialization.jsonObject(with: Data(id.jsonText.utf8))
+            XCTAssertTrue(layout.editLegend(key.id, revision: engine.revision(),
+                action: ["op": "set", "entry_id": settings, "label": label], name: "Name \(label) swatch"))
+        }
+        let legend = try JSONValue.parse(engine.pageLegendGet(artId: key.id))
+        XCTAssertEqual(legend["overflow"], .array([]))
+        layout.selectItems([frame.frameID])
+        try await pageProof(document, pageID: frame.pageID, name: "hiking-proof")
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "hiking-layout")
+        controller.showAssistant(nil)
+        for cancel in [true, false] {
+            try await wait("Ready for proof") { !guide.reading && chat.canResume }
+            await chat.hikingStep(.proof, guide: guide, document: document)
+            try await wait("Inspect hiking proof") { !chat.busy }
+            let proof = try XCTUnwrap(chat.pageResult, guide.message ?? chat.rows.last?.text ?? "Missing proof")
+            XCTAssertEqual(proof.preflight?.profile, "proof")
+            XCTAssertEqual(proof.pageID, frame.pageID)
+            try await wait("Ready for destination") { !guide.reading && chat.canResume }
+            guide.proofRun = proof.runID
+            await chat.hikingStep(.pdf, guide: guide, document: document)
+            try await wait("Hiking PDF destination") { chat.question != nil || !chat.busy }
+            let picker = try XCTUnwrap(chat.question?.pageDestination, guide.message ?? chat.rows.last?.text ?? "No destination")
+            XCTAssertEqual(picker.pageID, frame.pageID)
+            if cancel {
+                chat.stop()
+                try await wait("Stopped before hiking export") { !chat.busy }
+                XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+                XCTAssertFalse(engine.jobList().contains { $0.operationId == "export.page.run" })
+                continue
+            }
+            chat.acceptPageDestination(destination, for: picker)
+            try await wait("Exact hiking PDF approval") { chat.approval != nil || !chat.busy }
+            let approval = try XCTUnwrap(chat.approval)
+            XCTAssertEqual(approval.operationID, "export.page.run")
+            XCTAssertEqual(approval.arguments["path"], .string(destination.path))
+            XCTAssertEqual(approval.arguments["page_id"], .string(frame.pageID))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            chat.allow()
+            try await wait("Write approved hiking page") { !chat.busy }
+            XCTAssertEqual(chat.stage, .completed)
+            XCTAssertEqual(engine.jobList().filter { $0.idempotencyKey == approval.key.description }.count, 1)
+        }
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertEqual(pdf.pageCount, 1)
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertEqual(page.bounds(for: .mediaBox).width, 595.276, accuracy: 0.02)
+        let text = try XCTUnwrap(page.string).lowercased().filter { !$0.isWhitespace }
+        for phrase in ["fictionalvalley", "walkingmapkey", "trailhead", "lookout", "fork", "cc0", "donotusefornavigation"] {
+            XCTAssertTrue(text.contains(phrase), phrase)
+        }
+        let image = page.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        try write(bitmap, "hiking-pdf-readback")
+    }
+}

@@ -23,8 +23,8 @@ public struct GuidedMapExport: Sendable, Equatable {
         let text = SkillDiscovery.intent(goal)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first, ["save", "export", "write", "download"].contains(first),
-              Set(words).isDisjoint(with: ["pdf", "layout", "page", "pages", "project", "csv", "geojson",
-                                           "gpkg", "gpx", "sidecar", "georeferenced", "world"]),
+              Set(words).isDisjoint(with: ["pdf", "layout", "page", "pages", "trim", "bleed", "project",
+                                           "csv", "geojson", "gpkg", "gpx", "sidecar", "georeferenced", "world"]),
               !text.contains("relief only"), !text.contains("terrain only") else { return nil }
         let formats = Set(words).intersection(["png", "jpeg", "jpg", "svg", "tiff", "tif"])
         guard formats.count == 1, let format = formats.first else { return nil }

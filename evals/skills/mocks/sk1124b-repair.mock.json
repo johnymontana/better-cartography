@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "geometry-check"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Parcels"}}],
+    [
+      {"tool": "data_geometry_check", "arguments": {"request": {"source": "$layer:Parcels", "key_column": "code", "coverage_tolerance": 0.1}}}
+    ],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.describe"}}],
+    [
+      {"tool": "data_derived_describe", "arguments": {"request": {"source": "$layer:Parcels", "key_column": "code", "name": "Repaired", "keys": ["bow"], "repair": true}}}
+    ],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.preview"}}],
+    [
+      {"tool": "data_derived_preview", "arguments": {"request": {"source": "$layer:Parcels", "key_column": "code", "name": "Repaired", "keys": ["bow"], "repair": true}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "The selected row becomes two polygon pieces in one feature. Review in Geoprocessing. Nothing was added."}}
+    ]
+  ]
+}

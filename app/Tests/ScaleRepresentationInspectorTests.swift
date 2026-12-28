@@ -5,6 +5,22 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct ScaleRepresentationInspectorTests {
+    @Test func proposedRangesKeepProtectedKeysAndConvertPaperTolerance() throws {
+        let plan = try #require(CoverageScalePlan("create an overview using 0.3 mm at 1:10,000"))
+        #expect(plan.groundMetres == 3)
+        var settings = ScaleRepresentationSettings()
+        settings.keyColumn = "area_id"
+        settings.protectedKeys = ["west"]
+        let detail = plan.draft(overview: false, keeping: settings)
+        let overview = plan.draft(overview: true, keeping: detail)
+        #expect(detail.name == "Detail" && detail.targetScale == 100 && detail.maxScale == 4999)
+        #expect(overview.name == "Overview" && overview.targetScale == 10_000 && overview.maxScale == 20_000)
+        #expect(overview.minScale == detail.maxScale + 1)
+        #expect(overview.keyColumn == "area_id" && overview.protectedKeys == ["west"])
+        #expect(CoverageScalePlan("make an overview using 3 metres") == nil)
+        #expect(CoverageScalePlan("an overview at 1:0 using 0.3 mm") == nil)
+    }
+
     @Test func protectionReviewsRequireTheSameKeyBytes() {
         var reviewed = ScaleRepresentationSettings()
         reviewed.protectedKeys = ["caf\u{00e9}"]
