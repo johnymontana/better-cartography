@@ -476,7 +476,10 @@ mod tests {
         let edit = carto_catalog::library::LibraryEdit::Save {
             dataset_ids: vec!["overture.places".into()],
         };
-        s.catalog_library_edit("project", &version, edit).unwrap();
+        assert!(s.catalog_library_edit("project", &version, edit).unwrap());
+        // Saving the project reference commits one undoable edit. Both
+        // inspections below must leave the event queue empty.
+        assert_eq!(s.take_change_events().len(), 1);
         let page = s
             .catalog_library_query("project", "places", 0, false)
             .unwrap();
