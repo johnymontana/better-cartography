@@ -192,6 +192,9 @@ private struct Journey {
         XCTAssertTrue(saved.items.allSatisfy { $0.dependencies == 0 })
         let savedWindow = try XCTUnwrap(reopened.windowForSheet)
         let savedController = try XCTUnwrap(savedWindow.windowController as? MapWindowController)
+        // Leave room for the sidebar, detail and plan in the capture.
+        let libraryFrame = savedWindow.frame
+        savedWindow.setContentSize(NSSize(width: 1440, height: 960))
         savedController.showCatalog()
         let libraryModel = try XCTUnwrap(savedController.catalogWorkspace?.model)
         libraryModel.browse(.projectFolder)
@@ -201,6 +204,7 @@ private struct Journey {
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
         savedController.showMap()
+        savedWindow.setFrame(libraryFrame, display: true)
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
