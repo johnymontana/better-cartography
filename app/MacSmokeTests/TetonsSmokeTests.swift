@@ -87,7 +87,11 @@ private struct Journey {
 
     func write(_ rep: NSBitmapImageRep, _ name: String) throws {
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try data.write(to: evidence.appending(path: "\(name).png"), options: .withoutOverwriting)
+        let output = evidence.appending(path: "\(name).png")
+        try data.write(to: output, options: .withoutOverwriting)
+        guard try Data(contentsOf: output).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+            throw Failure("Invalid capture: \(name).png")
+        }
     }
 
     func run() async throws {
