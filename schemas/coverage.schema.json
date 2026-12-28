@@ -1,0 +1,421 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoverageSchema",
+  "type": "object",
+  "properties": {
+    "inspection": {
+      "$ref": "#/$defs/CoverageInspection"
+    },
+    "preview": {
+      "$ref": "#/$defs/CoveragePreview"
+    },
+    "result": {
+      "$ref": "#/$defs/CoverageResult"
+    }
+  },
+  "required": [
+    "inspection",
+    "preview",
+    "result"
+  ],
+  "$defs": {
+    "CoverageInspection": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "crs": {
+          "type": "string"
+        },
+        "metres_per_unit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "generalize": {
+          "type": "boolean"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageVariant"
+          }
+        },
+        "stale": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "revision",
+        "crs",
+        "generalize",
+        "variants",
+        "stale"
+      ]
+    },
+    "CoverageVariant": {
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "$ref": "#/$defs/CoverageAlgorithm"
+        },
+        "settings": {
+          "$ref": "#/$defs/CoverageSettings"
+        },
+        "table": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "source_snapshot": {
+          "type": "string"
+        },
+        "output_snapshot": {
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/CoverageCounts"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "settings",
+        "table",
+        "crs",
+        "source_snapshot",
+        "output_snapshot",
+        "counts"
+      ]
+    },
+    "CoverageAlgorithm": {
+      "description": "Frozen operation. The GEOS coverage simplifier is run on the unprotected\nsubset with exterior simplification off. Outer borders never move.",
+      "type": "string",
+      "enum": [
+        "duckdb156_geos_interior_v1"
+      ]
+    },
+    "CoverageSettings": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Unique on this source. A new review under the same name replaces it.",
+          "type": "string"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "min_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "target_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "tolerance": {
+          "type": "number",
+          "format": "double"
+        },
+        "unit": {
+          "$ref": "#/$defs/ToleranceUnit"
+        },
+        "gap_metres": {
+          "description": "A positive value additionally rejects narrow pre-existing gaps.",
+          "type": "number",
+          "format": "double"
+        },
+        "protected_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "key_column",
+        "min_scale",
+        "target_scale",
+        "max_scale",
+        "tolerance",
+        "unit",
+        "gap_metres",
+        "protected_keys",
+        "enabled"
+      ]
+    },
+    "ToleranceUnit": {
+      "type": "string",
+      "enum": [
+        "ground_metres",
+        "paper_millimetres"
+      ]
+    },
+    "CoverageCounts": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "changed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "source_vertices": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "result_vertices": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "changed",
+        "source_vertices",
+        "result_vertices"
+      ]
+    },
+    "CoveragePreview": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "$ref": "#/$defs/CoverageReview"
+        },
+        "counts": {
+          "$ref": "#/$defs/CoverageCounts"
+        },
+        "ground_metres": {
+          "type": "number",
+          "format": "double"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/Surface"
+        },
+        "after": {
+          "$ref": "#/$defs/Surface"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "review",
+        "counts",
+        "ground_metres",
+        "crs",
+        "before",
+        "after",
+        "warnings"
+      ]
+    },
+    "CoverageReview": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/CoverageRequest"
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "layer_id",
+        "document_id",
+        "fingerprint"
+      ]
+    },
+    "CoverageRequest": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "settings": {
+          "$ref": "#/$defs/CoverageSettings"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "settings"
+      ]
+    },
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "Surface": {
+      "type": "object",
+      "properties": {
+        "width_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "height_pt": {
+          "type": "number",
+          "format": "double"
+        },
+        "bounds": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Path"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width_pt",
+        "height_pt",
+        "bounds",
+        "paths"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "Path": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "part": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ring": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "part",
+        "ring",
+        "points",
+        "closed"
+      ]
+    },
+    "CoverageResult": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "name",
+        "revision"
+      ]
+    }
+  }
+}

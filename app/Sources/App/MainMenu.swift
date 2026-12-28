@@ -158,6 +158,7 @@ enum MainMenu {
         m.addItem(withTitle: "Visibility Analysis Settings…", action: #selector(MapDocument.showVisibilitySettings(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Measurement Inspector…", action: #selector(MapDocument.showMeasurementInspector(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Thematic Classification…", action: #selector(MapDocument.showThematicInspector(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Scale Representations…", action: #selector(MapDocument.showScaleRepresentations(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Geographic Features…", action: #selector(MapDocument.showGeographicFeatures(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Ask Assistant", action: #selector(MapWindowController.askAssistant(_:)), keyEquivalent: "k")

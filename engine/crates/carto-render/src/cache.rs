@@ -1211,7 +1211,8 @@ impl FragmentKey {
             &layer.feature_overrides.layer,
         );
         let content =
-            serde_json::to_string(&(&layer.name, &layer.kind, overrides)).unwrap_or_default();
+            serde_json::to_string(&(&layer.name, &layer.kind, &layer.coverage, overrides))
+                .unwrap_or_default();
         let e = &vp.extent;
         FragmentKey {
             layer: layer.id,

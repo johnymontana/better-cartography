@@ -11324,6 +11324,181 @@
       }
     },
     {
+      "id": "data.coverage.apply",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Apply a reviewed named scale representation in one history step. The original remains authoritative for geographic export.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "review",
+          "type": "json",
+          "schema": "coverage.schema.json#/$defs/CoverageReview",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review from data.coverage.preview for this layer, document and revision."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "coverage.schema.json#/$defs/CoverageResult"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#448",
+      "tests": [
+        "coverage_variants_preserve_shared_edges_and_authoritative_source",
+        "scale_variants_convert_paper_tolerance_and_enforce_ranges"
+      ],
+      "bindings": {
+        "session": [
+          "Session.coverage_apply",
+          "Session.insert_coverage"
+        ],
+        "ffi": [
+          "Engine.commit_coverage_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showScaleRepresentations",
+          "ScaleRepresentationInspector",
+          "ScaleRepresentationModel"
+        ]
+      }
+    },
+    {
+      "id": "data.coverage.get",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Inspect named coverage representations on this layer, their scale ranges and stale sources.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "coverage.schema.json#/$defs/CoverageInspection"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#448",
+      "tests": [
+        "coverage_variants_preserve_shared_edges_and_authoritative_source",
+        "scale_variants_convert_paper_tolerance_and_enforce_ranges"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_coverage",
+          "Session.coverage_get"
+        ],
+        "ffi": [
+          "Engine.prepare_coverage",
+          "CoverageJob.run",
+          "CoverageJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showScaleRepresentations",
+          "ScaleRepresentationInspector",
+          "ScaleRepresentationModel"
+        ]
+      }
+    },
+    {
+      "id": "data.coverage.preview",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Validate a projected polygon coverage. Preview interior edge simplification, protected features, before and after geometry, tolerance and counts.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "coverage.schema.json#/$defs/CoverageRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Expected document revision, name, stable key, inclusive scale denominators, target scale, ground metres or paper millimetres, protected keys, gap check and enabled state."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "coverage.schema.json#/$defs/CoveragePreview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#448",
+      "tests": [
+        "coverage_variants_preserve_shared_edges_and_authoritative_source",
+        "scale_variants_convert_paper_tolerance_and_enforce_ranges"
+      ],
+      "bindings": {
+        "session": [
+          "Session.coverage_preview"
+        ],
+        "ffi": [
+          "Engine.prepare_coverage",
+          "CoverageJob.run",
+          "CoverageJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.showScaleRepresentations",
+          "ScaleRepresentationInspector",
+          "ScaleRepresentationModel"
+        ]
+      }
+    },
+    {
       "id": "data.database.import",
       "version": 1,
       "domain": "data",

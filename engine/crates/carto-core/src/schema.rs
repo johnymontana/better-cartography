@@ -26,6 +26,11 @@ pub fn thematic() -> Schema {
     root::<crate::thematic::ThematicSchema>()
 }
 
+/// Scale-dependent shared-boundary simplification.
+pub fn coverage() -> Schema {
+    root::<crate::coverage::CoverageSchema>()
+}
+
 /// Local geographic edit commands, preview receipts and comparison reports.
 pub fn editable() -> Schema {
     root::<crate::editable::EditSchema>()
@@ -71,11 +76,12 @@ pub fn eval_fixture() -> Schema {
 pub type Generate = fn() -> Schema;
 
 /// Each schema file under `schemas/` and what generates it.
-pub const FILES: [(&str, Generate); 10] = [
+pub const FILES: [(&str, Generate); 11] = [
     ("project.schema.json", project),
     ("measurement.schema.json", measurement),
     ("thematic.schema.json", thematic),
     ("editable.schema.json", editable),
+    ("coverage.schema.json", coverage),
     ("style.schema.json", style),
     ("preset.schema.json", preset),
     ("terrain.schema.json", terrain),

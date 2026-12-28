@@ -990,3 +990,179 @@ fn geographic_vertices_split_and_polygon_union_keep_lineage() {
         children.features
     );
 }
+
+#[test]
+fn coverage_variants_preserve_shared_edges_and_authoritative_source() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, Outcome};
+    use carto_core::{Crs, coverage::*};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("seam.geojson");
+    let material=json!({"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"area_id":"west"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[11,2],[9,4],[11,6],[9,8],[10,10],[0,10],[0,0]]]}},
+        {"type":"Feature","properties":{"area_id":"east"},"geometry":{"type":"Polygon","coordinates":[[[10,0],[20,0],[20,10],[10,10],[9,8],[11,6],[9,4],[11,2],[10,0]]]}}
+    ]}).to_string();
+    std::fs::write(&path, &material).unwrap();
+    let mut s = Session::new("Shared seam");
+    let id = s.import_vector(&path, None).unwrap().id;
+    let layer_id: LayerId = id.parse().unwrap();
+    let settings = CoverageSettings {
+        name: "Overview".into(),
+        key_column: "area_id".into(),
+        min_scale: 5000.,
+        target_scale: 10000.,
+        max_scale: 20000.,
+        unit: ToleranceUnit::PaperMillimetres,
+        tolerance: 0.3,
+        protected_keys: Default::default(),
+        gap_metres: 0.,
+        enabled: true,
+    };
+    let request = |s: &Session, settings: CoverageSettings| CoverageRequest {
+        expected_revision: s.revision(),
+        settings,
+    };
+    let preview = |s: &Session, settings: CoverageSettings| {
+        s.coverage_preview(&id, request(s, settings), Arc::default())
+    };
+    // Geographic input is refused. The fixture manifest assigns these raw
+    // numbers EPSG:3857. Set it explicitly without reprojecting the fixture.
+    assert!(preview(&s, settings.clone()).is_err());
+    let LayerKind::Vector {
+        source: VectorSource::Table { crs, .. },
+        ..
+    } = &mut s.project.layer_mut(layer_id).unwrap().kind
+    else {
+        panic!()
+    };
+    *crs = Crs::WEB_MERCATOR;
+    let source = extract_input(s.project().layer(layer_id).unwrap(), "area_id").unwrap();
+    let table = quote_ident(&source.table);
+    let geom = quote_ident(&source.geometry);
+    let snapshot = |s: &Session| {
+        source
+            .snapshot(
+                s.database().unwrap(),
+                &TerrainReadControl::new(4 << 20).unwrap(),
+            )
+            .unwrap()
+            .fingerprint
+    };
+    let basis = snapshot(&s);
+    s.project.crs = Crs::WEB_MERCATOR;
+    let svg = |s: &Session, width_m: f64| {
+        let extent = carto_core::Bbox::new(
+            10. - width_m / 2.,
+            5. - width_m / 2.,
+            10. + width_m / 2.,
+            5. + width_m / 2.,
+        );
+        s.render_svg(720, 720, Some(extent), &crate::SvgOptions::default())
+            .unwrap()
+            .svg
+    };
+    let raw_overview = svg(&s, 2540.);
+    let raw_detail = svg(&s, 25.4);
+    let mut protected = settings.clone();
+    protected.protected_keys.insert("west".into());
+    assert_eq!(preview(&s, protected).unwrap().counts.changed, 0);
+    assert!(
+        s.coverage_preview(
+            &id,
+            request(&s, settings.clone()),
+            Arc::new(AtomicBool::new(true))
+        )
+        .is_err()
+    );
+    let review = preview(&s, settings.clone()).unwrap();
+    assert_eq!(review.ground_metres, 3.);
+    assert_eq!(
+        review.counts,
+        CoverageCounts {
+            rows: 2,
+            changed: 2,
+            source_vertices: 18,
+            result_vertices: 10
+        }
+    );
+    assert_eq!(review.before.bounds, review.after.bounds);
+    assert_eq!(generations(&s), 0);
+    let outcome = invoke_approved(
+        &mut s,
+        InvokeRequest::new(
+            "data.coverage.apply",
+            json!({"layer_id":id,"review":review.review}),
+        ),
+    );
+    assert!(
+        matches!(&outcome, Outcome::Success { .. }),
+        "{}",
+        outcome.to_json()
+    );
+    assert_eq!(s.project().schema_version, 29);
+    assert_eq!(snapshot(&s), basis);
+    let inspect = |s: &Session| s.coverage_get(&id, Arc::default()).unwrap();
+    let initial = inspect(&s);
+    let rendered = svg(&s, 2540.);
+    assert_ne!(raw_overview, rendered);
+    assert_eq!(rendered.matches(" data-id=").count(), 2);
+    assert_eq!(raw_detail, svg(&s, 25.4));
+    assert!(initial.stale.is_empty());
+    let result = quote_ident(&initial.variants[0].table);
+    let areas = format!(
+        "SELECT system.main.min(system.main.ST_Area(__carto_geom)),system.main.max(system.main.ST_Area(__carto_geom)),system.main.ST_Area(system.main.ST_CoverageUnion(system.main.list(__carto_geom))) FROM {result}"
+    );
+    let measured: (f64, f64, f64) = s
+        .database()
+        .unwrap()
+        .conn()
+        .query_row(&areas, [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(measured, (100., 100., 200.));
+    let mut detail = settings.clone();
+    detail.name = "Detail".into();
+    assert!(preview(&s, detail.clone()).is_err());
+    detail.min_scale = 1.;
+    detail.max_scale = 4999.;
+    detail.target_scale = 100.;
+    let detail = preview(&s, detail).unwrap();
+    assert_eq!(detail.counts.result_vertices, 18);
+    s.coverage_apply(&id, detail.review, Arc::default())
+        .unwrap();
+    assert_eq!(inspect(&s).variants.len(), 2);
+    s.undo().unwrap();
+    assert_eq!(inspect(&s).variants, initial.variants);
+    s.redo().unwrap();
+    let stale = preview(&s, settings.clone()).unwrap();
+    s.set_layer_locked(&id, true).unwrap();
+    assert!(preview(&s, settings.clone()).is_err());
+    assert!(s.coverage_apply(&id, stale.review, Arc::default()).is_err());
+    s.set_layer_locked(&id, false).unwrap();
+    let package = dir.path().join("seam.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let s = Session::open_package(&package).unwrap();
+    let saved = inspect(&s);
+    assert_eq!(saved.variants.len(), 2);
+    assert!(saved.stale.is_empty());
+    assert_eq!(snapshot(&s), basis);
+    assert_ne!(raw_overview, svg(&s, 2540.));
+    s.database().unwrap().execute_batch(&format!("UPDATE {table} SET {geom}=system.main.ST_GeomFromText('POLYGON((0 0,15 0,15 10,0 10,0 0))') WHERE area_id='west'")).unwrap();
+    assert_eq!(inspect(&s).stale.len(), 2);
+    assert!(preview(&s, settings.clone()).is_err());
+    assert_eq!(inspect(&s).variants, saved.variants);
+    // West retains one lake and an offshore island. A 0.2 m exterior
+    // corridor joins the two lobes of east even at a 3 m tolerance.
+    s.database().unwrap().execute_batch(&format!("UPDATE {table} SET {geom}=system.main.ST_GeomFromText(CASE WHEN area_id='west' THEN
+        'MULTIPOLYGON (((0 0,10 0,11 2,9 4,11 6,9 8,10 10,0 10,0 0),(1 1,1 2,2 2,2 1,1 1)),((25 0,27 0,27 2,25 2,25 0)))'
+        ELSE 'POLYGON ((10 0,20 0,20 4,21 4,21 0,23 0,23 10,21 10,21 4.2,20 4.2,20 10,10 10,9 8,11 6,9 4,11 2,10 0))' END)")).unwrap();
+    let mixed = preview(&s, settings).unwrap();
+    assert_eq!(mixed.after.paths.len(), 4);
+    assert_eq!(mixed.counts.result_vertices, 28);
+    assert_eq!(mixed.counts.changed, 2);
+    assert_eq!(inspect(&s).variants, saved.variants);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), material);
+}

@@ -3679,6 +3679,7 @@ mod art_svg;
 // Prepare and insert a layer as editable page artwork (#906).
 mod art_freeze;
 pub use art_freeze::FreezeOperation;
+mod coverage;
 mod derived;
 mod editable;
 mod gpx;

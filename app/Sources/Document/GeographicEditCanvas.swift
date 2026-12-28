@@ -107,7 +107,7 @@ struct GeographicEditCanvas: View {
         Text("Selected • solid heavy line    Preview • dashed orange line").font(.caption)
     }
 
-    private static func draw(_ route: GeographicSurface.Route, in context: inout GraphicsContext,
+    static func draw(_ route: GeographicSurface.Route, in context: inout GraphicsContext,
                              color: Color, weight: CGFloat, dashed: Bool) {
         var path = Path()
         var nodes = Path()

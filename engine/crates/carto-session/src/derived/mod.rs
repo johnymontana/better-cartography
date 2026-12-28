@@ -1,6 +1,7 @@
 //! Finite, materialized vector results. Capture is cheap and can be moved to
 //! a worker. A preview owns a private database transaction, never a public
 //! layer. All clients publish through the same history and cancellation gates.
+pub mod coverage;
 pub mod editable;
 mod geometry;
 #[cfg(test)]
