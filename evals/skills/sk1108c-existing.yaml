@@ -36,7 +36,7 @@
     "assertions": [
       {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 3}}},
       {"assert": "verified_tool", "operation_id": "layer.tree.list", "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Countries"}}, "turn_index": 2},
-      {"assert": "verified_tool", "operation_id": "layer.style.get", "require_delivery": true, "pointer": "/rules", "expect": {"equals": {"value": [{"name": "Existing", "symbol": {"layers": [{"type": "fill", "color": "#e6eeee"}, {"type": "label", "text": {"sql": "NAME"}, "color": "#000000", "size": 10.0, "priority": 0.0}]}}]}}, "arguments_subset": {"layer_id": "$layer:Countries"}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "layer.style.get", "require_delivery": true, "pointer": "/rules", "expect": {"equals": {"value": [{"name": "Existing", "symbol": {"layers": [{"type": "fill", "color": "#e6eeee"}, {"type": "label", "text": {"sql": "NAME"}, "color": "#000000", "size": 10, "priority": 0}]}}]}}, "arguments_subset": {"layer_id": "$layer:Countries"}, "turn_index": 2},
       {"assert": "verified_tool", "operation_id": "label.override.list", "require_delivery": true, "pointer": "/0/override/text", "expect": {"equals": {"value": "Fíji"}}, "arguments_subset": {"layer_id": "$layer:Countries"}, "turn_index": 2},
       {"assert": "engine", "operation_id": "label.override.list", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/0/override/position", "expect": {"equals": {"value": [178.0, -18.0]}}},
       {"assert": "engine", "operation_id": "label.override.list", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/0/override/text", "expect": {"equals": {"value": "Fíji"}}},
