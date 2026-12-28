@@ -52,6 +52,7 @@ public final class TurnContext: Sendable {
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
         var adviceOnly = false
+        var constraintOnly = false
         var paintOnly = false
         var labelOverlapRequired = false
         var catalogLookouts = false
@@ -92,6 +93,7 @@ public final class TurnContext: Sendable {
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         let style = StyleRequest(request.text)
+        if style.constraintOnly { state.withLock { $0.constraintOnly = true } }
         state.withLock {
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
@@ -128,6 +130,10 @@ public final class TurnContext: Sendable {
                   pageEdit.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
                 return .denied(reasonCode: "page.setup_review_required", scope: row.id)
             }
+        }
+        if state.withLock({ $0.constraintOnly }), row.kind != "inspect", row.id != "agent.constraint.add" {
+            return .denied(reasonCode: "style.constraint_only", scope: row.id,
+                diagnostic: "Only the requested constraint can be submitted for approval. Leave the map unchanged.")
         }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
