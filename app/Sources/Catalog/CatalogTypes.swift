@@ -495,11 +495,25 @@ struct CatalogXyzTiles: Codable, Equatable, Sendable {
 
 // MARK: Search
 
+/// Search filters apply to the full catalog, before the engine pages results.
+struct CatalogSearchFilters: Codable, Equatable, Sendable {
+    var role: String?
+    var provider: String?
+    var datasetIds: [String] = []
+    var intersectsArea = false
+    var releasedSince: String?
+    var releasedUntil: String?
+    var rights: String?
+    var availability: String?
+}
+
 struct CatalogSearchRequest: Codable, Equatable, Sendable {
     var text: String
     var area: CatalogAreaKind?
     var limit: UInt32 = 20
     var offset: UInt32 = 0
+    var filters: CatalogSearchFilters?
+    var cursor: String?
 }
 
 struct CatalogMatchReason: Codable, Equatable, Hashable, Sendable {
@@ -539,6 +553,8 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var matched: [CatalogMatchReason]
     var score: UInt32
+    var listing: String?
+    var coverageMatch: String?
     /// Why this build cannot add the dataset (#835: Earth Search Landsat);
     /// `nil` when it can. Absent from the JSON then.
     var unavailable: String?
@@ -546,7 +562,7 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case datasetId, title, providerName, geometry, licenceStatus, licenceName, credential, releaseId
-        case estimates, matched, score, unavailable
+        case estimates, matched, score, unavailable, listing, coverageMatch
     }
 }
 
@@ -556,6 +572,9 @@ struct CatalogSearchPage: Codable, Equatable, Sendable {
     var total: UInt32
     var offset: UInt32
     var hits: [CatalogSearchHit]
+    var nextCursor: String?
+    var collectionTerms: [String: [String]]?
+    var titleMatch: Bool?
 }
 
 // MARK: Plan

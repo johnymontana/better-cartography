@@ -159,6 +159,21 @@ private struct Journey {
         }
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-overture")
+
+        // #1140, board 04. The mounted workspace interprets without a model.
+        catalog.interpreter = nil
+        let beforeSearch = sample.engine.revision()
+        XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
+        await catalog.settleInterpretation()
+        let first = try XCTUnwrap(catalog.visibleHits.first)
+        XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
+        XCTAssertEqual(first.listing, "blocked")
+        catalog.select(first.datasetId)
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.acquirable, false)
+        XCTAssertEqual(sample.engine.revision(), beforeSearch)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-search")
         controller.showMap()
         window.setFrame(catalogFrame, display: true)
 

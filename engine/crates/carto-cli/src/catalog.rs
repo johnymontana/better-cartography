@@ -79,6 +79,12 @@ pub(crate) enum CatalogAction {
         /// Hits to print, 1 to 50.
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
+        /// Resume the same search with the previous page's next_cursor.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Offline filters as a SearchFilters JSON object, e.g. '{"role":"elevation"}'.
+        #[arg(long, value_parser = parse_search_filters)]
+        filters: Option<Box<carto_session::SearchFilters>>,
         #[arg(long)]
         json: bool,
     },
@@ -1396,6 +1402,8 @@ pub(crate) fn lines(
             package,
             area,
             limit,
+            cursor,
+            filters,
             json,
         } => {
             if offline {
@@ -1407,6 +1415,8 @@ pub(crate) fn lines(
             };
             let page = session
                 .catalog_search(CatalogSearchRequest {
+                    filters: *filters.unwrap_or_default(),
+                    cursor,
                     text: words.join(" "),
                     area: area.map(|SearchArea::MapExtent| AreaKind::MapExtent),
                     limit,
@@ -2346,6 +2356,10 @@ fn licence_text(status: carto_session::LicenceStatus, name: Option<&str>) -> Str
     }
 }
 
+pub(crate) fn parse_search_filters(raw: &str) -> Result<Box<carto_session::SearchFilters>, String> {
+    serde_json::from_str(raw).map_err(|e| format!("invalid catalog filters: {e}"))
+}
+
 fn search_lines(page: &CatalogSearchPage) -> Vec<String> {
     let mut out: Vec<String> = page
         .hits
@@ -2396,6 +2410,13 @@ fn search_lines(page: &CatalogSearchPage) -> Vec<String> {
         .collect();
     if page.hits.is_empty() {
         out.push("no matching datasets".into());
+    }
+    if let Some(cursor) = &page.next_cursor {
+        out.push(format!(
+            "{} of {} results · next --cursor {cursor}",
+            page.offset + page.hits.len() as u32,
+            page.total
+        ));
     }
     out.push(format!("descriptors cached {}", page.cached_on));
     out
@@ -2869,6 +2890,30 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn catalog_cli_paging_uses_the_same_filter_contract() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let args = [
+            "search",
+            "1 m DEM",
+            "--filters",
+            r#"{"role":"elevation"}"#,
+            "--limit",
+            "1",
+            "--json",
+        ];
+        let first: CatalogSearchPage = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+        assert_eq!(first.hits[0].dataset_id, "usgs.3dep-1m");
+        let cursor = first.next_cursor.unwrap();
+        let mut next = args.to_vec();
+        next.extend(["--cursor", &cursor]);
+        let page: CatalogSearchPage = serde_json::from_str(&run_lines(&next)[0]).unwrap();
+        assert_eq!(page.offset, 1);
+        assert_ne!(page.hits[0].dataset_id, first.hits[0].dataset_id);
+        next[1] = "satellite";
+        assert!(lines(action(&next), |_| unreachable!()).is_err());
+    }
+
     /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the
     /// bundled Earth Search Sentinel-2 descriptor with its licence and the
     /// estimate unknown until scenes are chosen, and `--json` is exactly the
@@ -2896,6 +2941,8 @@ mod tests {
         let json = run_lines(&["search", "sentinel", "--json"]);
         let app = Session::new("Catalog")
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "sentinel".into(),
                 area: None,
                 limit: 20,
@@ -2914,7 +2961,7 @@ mod tests {
             out[at + 1],
             "  unavailable: bands are requester-pays on s3://usgs-landsat; see #834"
         );
-        assert!(out[at + 2].starts_with("stac.sentinel-2-l2a-01fccd95  "));
+        assert!(out[0].starts_with("stac.sentinel-2-l2a-01fccd95  "));
     }
 
     #[test]
