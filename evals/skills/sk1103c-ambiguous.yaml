@@ -24,8 +24,8 @@
     "assertions": [
       {"assert":"verified_tool","operation_id":"art.tree.list","turn_index":3,"require_delivery":false,"pointer":"","expect":{"count":{"count":2}}},
       {"assert":"engine","operation_id":"art.tree.list","pointer":"","expect":{"count":{"count":2}}},
-      {"assert":"engine","operation_id":"art.tree.list","pointer":"/0/node/kind/view/scale_denominator","expect":{"equals":{"value":250000}}},
-      {"assert":"engine","operation_id":"art.tree.list","pointer":"/1/node/kind/view/scale_denominator","expect":{"equals":{"value":1000000}}},
+      {"assert":"engine","operation_id":"art.tree.list","pointer":"/0/node/kind/view/scale_denominator","expect":{"equals":{"value":250000.0}}},
+      {"assert":"engine","operation_id":"art.tree.list","pointer":"/1/node/kind/view/scale_denominator","expect":{"equals":{"value":1000000.0}}},
       {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":3}}}
     ]
   },
