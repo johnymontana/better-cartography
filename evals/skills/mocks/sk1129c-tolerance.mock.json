@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "scale-representation"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "What target print scale and tolerance should I use?", "options": ["Review current inputs", "Cancel"]}}
+    ]
+  ]
+}

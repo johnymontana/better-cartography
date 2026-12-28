@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "export"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "export.terrain.check"}}],
+    [{"tool": "export_terrain_check", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "view.fitted_extent.get"}}],
+    [
+      {"tool": "view_fitted_extent_get", "arguments": {"extent": {"min_x": 0, "min_y": 0, "max_x": 800, "max_y": 800}, "width": 800, "height": 1000}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"summary": "I checked terrain and the portrait aspect. Review the current canvas and destination before saving.", "outcome": "done"}}
+    ]
+  ]
+}
