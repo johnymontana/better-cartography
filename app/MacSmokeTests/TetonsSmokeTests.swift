@@ -125,9 +125,15 @@ struct Journey {
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
+        // GitHub's display can open an 800 × 500 document. Give the live
+        // inspector room for the question, Skill receipt and engine result.
+        let initialSize = try XCTUnwrap(window.contentView).bounds.size
+        window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
         try await colorKeys()
         try await colorProof()
+        window.makeKeyAndOrderFront(nil)
+        window.setContentSize(initialSize)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
