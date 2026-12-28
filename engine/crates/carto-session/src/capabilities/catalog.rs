@@ -575,7 +575,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Action,
-        summary: "Connect a provider that needs an API key: the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
+        summary: "Connect or replace a provider account for no-charge acquisitions to the declared host only. In Catalog > Connections the user can test Keychain access or revoke the profile. To connect, the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
         arguments: &[
             arg(
                 "profile_id",
@@ -612,9 +612,54 @@ pub(super) const ROWS: &[Capability] = &[
         ],
         bindings: Bindings {
             session: &["Session.set_credential_store"],
-            ffi: &["Engine.set_catalog_credential"],
+            ffi: &[
+                "Engine.set_catalog_credential",
+                "Engine.set_scoped_catalog_credential",
+            ],
             cli: &["catalog connect"],
-            native: &["CatalogConnectSheet", "CatalogKeychain"],
+            native: &[
+                "CatalogConnectSheet",
+                "CatalogKeychain",
+                "CatalogConnectionsSheet",
+            ],
+        },
+    },
+    Capability {
+        id: "catalog.connection.check",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Test a saved account at its reviewed no-charge destination. Only the host can start a check. This build supports the local keyed fixture only.",
+        arguments: &[
+            arg(
+                "profile_id",
+                ValueType::String,
+                Unit::None,
+                "The account selected in Catalog > Connections.",
+            ),
+            arg(
+                "destination_host",
+                ValueType::String,
+                Unit::None,
+                "The exact host and port shown when the user chose Test Access.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#1144",
+        tests: &[
+            "connection_check_requires_the_reviewed_destination",
+            "catalog_connection_list_matches_session_without_secrets",
+        ],
+        bindings: Bindings {
+            session: &["Session.prepare_connection_check"],
+            ffi: &["Engine.test_catalog_connection"],
+            cli: &["catalog connections --test"],
+            native: &["CatalogConnectionsSheet"],
         },
     },
     Capability {
