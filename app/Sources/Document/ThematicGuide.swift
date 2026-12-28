@@ -22,9 +22,9 @@ extension ThematicInspectorModel {
     func bindForReview() throws {
         guard let guide else { return }
         guard guide.available(document), guide.goal.revision == revision, guide.goal.layer == layerID,
-              measure != .undecided, !draft.magnitude.enabled, draft.recipe.method != "categorical",
+              measure != .undecided, draft.magnitude.enabled == (guide.goal.measure == .circles), draft.recipe.method != "categorical",
               let fields = catalog?.fields else {
-            throw EngineError.Failed(message: "Choose a numeric measure on the inspected, editable polygon layer.")
+            throw EngineError.Failed(message: "Confirm a compatible numeric measure on the inspected, editable layer.")
         }
         let spec = try CatalogJSON.decode(ThematicRecipe.self, from: draft.payload())
         try Self.validate(spec, measure: measure, fields: fields)
@@ -34,6 +34,35 @@ extension ThematicInspectorModel {
         let divisor = fields.first(where: { $0.sql == spec.denominatorSql })
         let fixed = spec.fixedDomain != nil || spec.method == "manual"
         try bind(spec, field: value.name, denominator: divisor?.name, policy: fixed ? "fixed" : "recalculate")
+    }
+
+    /// The linked legend may have user labels or hidden entries. Check
+    /// visibility and sample space by rule index, never by editable text.
+    func circleLegendStatus(_ samples: [MagnitudeEntry], legends: [String]) -> String {
+        guard let page = document.state.activePageID, !legends.isEmpty, legends.count <= 24 else {
+            return "Inspect a linked legend on the intended page at output size. Page fit is unverified."
+        }
+        var found = false
+        for id in legends {
+            guard let record = try? JSONValue.parse(document.engine.pageLegendGet(artId: id)) else {
+                return "The linked legend could not be inspected. Check Layout."
+            }
+            guard record["page_id"] == .string(page) else { continue }
+            let entries = record["entries"]?.arrayValue?.filter { $0["id"]?["layer_id"] == .string(layerID) } ?? []
+            guard !entries.isEmpty else { continue }
+            guard record["overflow"] == .array([]), record["diagnostics"] == .array([]),
+                  samples.enumerated().allSatisfy({ index, sample in
+                      guard let item = entries.first(where: { $0["id"]?["rule_index"] == .integer(Int64(index)) }),
+                            item["sample_kind"] == .string("marker"),
+                            let box = item["sample_box_pt"]?.arrayValue?.compactMap(\.doubleValue), box.count == 4 else { return false }
+                      return min(box[2] - box[0], box[3] - box[1]) >= sample.diameterPt
+                  }) else {
+                return "Check hidden entries, fit or overflow in Layout. Manual legend text has been retained."
+            }
+            found = true
+        }
+        return found ? "Sample boxes fit the saved diameters. Compare the key and map at output size."
+            : "No matching size key found on the active page. Check Layout before publication."
     }
 
     static func validate(_ spec: ThematicRecipe, measure: ThematicGoal.Measure, fields: [ThematicCatalog.Field]) throws {
@@ -56,6 +85,11 @@ extension ThematicInspectorModel {
             guard spec.perSquareKm, spec.denominatorSql == nil else {
                 throw EngineError.Failed(message: "Use the document’s measurement policy for area per square kilometre.")
             }
+        case .circles:
+            guard let size = spec.size, !spec.perSquareKm, spec.denominatorSql == nil,
+                  ["area", "linear", "graduated"].contains(size.mapping) else {
+                throw EngineError.Failed(message: "Use a total with circle sizes. Density and rates need a different measure.")
+            }
         case .total:
             guard !spec.perSquareKm, spec.denominatorSql == nil else {
                 throw EngineError.Failed(message: "Raw totals cannot have a denominator or area normalization.")
@@ -72,7 +106,7 @@ struct ThematicMeasureReview: View {
         VStack(alignment: .leading, spacing: 6) {
             if goal.measure == .undecided {
                 Picker("What should readers compare?", selection: $model.measure) {
-                    ForEach(ThematicGoal.Measure.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(ThematicGoal.Measure.allCases.filter { $0 != .circles }, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             }
             switch model.measure {
@@ -80,6 +114,9 @@ struct ThematicMeasureReview: View {
                 Text("Ratio · Divide the numerator by its matching population. For vacancy use vacant units over all units in the same period. Zero is valid. Missing values and zero divisors are separate.")
             case .density:
                 Text("Density · Choose a count and confirm the area policy. State units per km².")
+            case .circles:
+                Text("Compare totals by circle area. Four times the value doubles the diameter until a limit is reached. A 6 pt radius is 12 pt across.")
+                Text("Linear length exaggerates area. Graduated sizes show classes. Check omissions, minimums, caps and overlapping towns at print size.")
             case .total:
                 Text("Total · Large districts may dominate the shading. Consider circles to compare counts.")
             case .undecided:

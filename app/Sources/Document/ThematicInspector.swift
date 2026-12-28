@@ -87,6 +87,7 @@ final class ThematicInspectorModel {
         didSet { if oldValue != measure { cancel() } }
     }
     private(set) var verifiedBinding = false
+    private(set) var sizeReview: String?
     let request = MetadataRequest()
     let catalogRequest = MetadataRequest()
     private(set) var catalog: ThematicCatalog?
@@ -160,6 +161,7 @@ final class ThematicInspectorModel {
         }
         cancel()
         verifiedBinding = false
+        sizeReview = nil
         catalogRequest.cancel()
         catalog = nil
         revision = nil
@@ -178,6 +180,10 @@ final class ThematicInspectorModel {
                 // Saved presets include the actual cuts. A live automatic
                 // recipe on its own would silently estimate them again.
                 draft = ThematicDraft(try SavedThematicPreset.read(savedPresetData()).thematic)
+            }
+            if guide?.goal.measure == .circles && state.binding == nil {
+                draft.magnitude.enabled = true
+                draft.magnitude.mapping = "area"
             }
             message = nil
             loadFields()
@@ -203,6 +209,17 @@ final class ThematicInspectorModel {
             measured = try CatalogJSON.decode(Response.self, from: result).entries
             message = nil
         } catch { message = tableErrorMessage(error) }
+    }
+
+    private func verifySizes(_ preview: [MagnitudeEntry]?, legends: [String]) -> Bool {
+        guard let preview, preview == savedSizes?.entries else { return false }
+        let samples = preview.filter { $0.value != nil }
+        guard !samples.isEmpty else { return false }
+        probe = (samples.compactMap { $0.value.map { String($0) } } + ["0", "-1", "null"]).joined(separator: ", ")
+        inspectSizes()
+        guard Array(measured.prefix(samples.count)) == samples else { return false }
+        sizeReview = circleLegendStatus(samples, legends: legends)
+        return revision == document.engine.revision()
     }
 
     func cancel() {
@@ -246,6 +263,8 @@ final class ThematicInspectorModel {
         }
         let expected = try? CatalogJSON.decode(ThematicRecipe.self, from: draft.payload())
         let expectedCounts = report?.summary.counts
+        let sizeSamples = report?.sizes?.entries
+        let linked = report?.affectedLegends ?? []
         let action = detach ? "Detach Classification" : "Apply Thematic Classification"
         let changed = document.performScopedEngineEdit(action, expectedHistory: owner, onError: { [self] in
             message = tableErrorMessage($0)
@@ -265,6 +284,9 @@ final class ThematicInspectorModel {
                 comparable?.fixedDomain = expected?.fixedDomain
                 verifiedBinding = actual != nil && comparable == expected && saved?.counts == expectedCounts &&
                     (expected?.fixedDomain == nil || actual?.fixedDomain == expected?.fixedDomain)
+                if verifiedBinding, measure == .circles {
+                    verifiedBinding = verifySizes(sizeSamples, legends: linked)
+                }
                 if !verifiedBinding { message = "Classification applied. Reopen and inspect the binding before continuing." }
             }
         }
@@ -282,6 +304,7 @@ struct ThematicInspector: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Thematic Classification").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(layerName).font(.headline)
+            if let sizeReview = model.sizeReview { Text(sizeReview).font(.callout) }
             if let guide = model.guide {
                 if model.verifiedBinding {
                     Label("Saved fields, units and class counts verified", systemImage: "checkmark.circle")
@@ -291,7 +314,7 @@ struct ThematicInspector: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ThematicAssistant(model: model).disabled(model.revision == nil)
                     controls.disabled(model.revision == nil)
-                    if model.guide == nil && (model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled) {
+                    if (model.guide == nil || model.measure == .circles) && (model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled) {
                         MagnitudeControls(draft: $model.draft.magnitude)
                     }
                     if let report = model.report { review(report) }

@@ -62,5 +62,15 @@ extension SkillCatalog {
             outputRoles: ["classified-polygons"],
             inspectionTools: ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_binding"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "proportional-symbols", version: "1",
+                sha256: "ca4764dcc4159761ad28651bd97f0378b09ff8ae7e62c2003053e982a2485887"),
+            purpose: "Size point circles to compare totals such as visitors by area.",
+            positiveRequests: ["Size the town circles by the number of visitors", "Scale these markers by population", "Show visitor totals with proportional circles"],
+            contrastingRequests: ["Map population density by district", "Make the town labels bigger", "Change circle fill to blue"],
+            inputRoles: ["vector-layer", "joined-layer"],
+            outputRoles: ["scaled-points"],
+            inspectionTools: ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_sizes", "page.legend.get"],
+            scope: .full),
     ]
 }

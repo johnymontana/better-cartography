@@ -9,6 +9,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
         case rate = "Ratio"
         case density = "Per square kilometre"
         case total = "Raw total"
+        case circles = "Circle area"
     }
 
     public let id: UUID
@@ -17,6 +18,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
     public let measure: Measure
 
     static func intent(_ text: String) -> Measure? {
+        if circleIntent(text) { return .circles }
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         guard ["shade ", "map ", "color ", "colour ", "compare ", "show "].contains(where: text.hasPrefix),
               !words.isDisjoint(with: ["districts", "district", "counties", "regions", "polygons", "wards", "neighborhoods"]),
@@ -30,11 +32,21 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
         return words.isDisjoint(with: ["population", "vacancy", "income", "count", "counts"]) ? nil : .undecided
     }
 
+    static func circleIntent(_ text: String) -> Bool {
+        let words = Set(text.split { !$0.isLetter }.map(String.init))
+        return ["size ", "scale ", "show ", "compare ", "map "].contains(where: text.hasPrefix) &&
+            !words.isDisjoint(with: ["circle", "circles", "markers", "symbols", "dots"]) &&
+            !words.isDisjoint(with: ["by", "proportional", "proportionally"]) &&
+            !words.isDisjoint(with: ["population", "visitors", "visitor", "counts", "totals", "number", "magnitude"]) &&
+            words.isDisjoint(with: ["density", "rate", "labels", "districts"])
+    }
+
     public init?(summary: AgentRunSummary, run: UUID) {
         guard summary.stage == .completed, !summary.hasInFlightEffect,
               let kind = Self.intent(SkillDiscovery.intent(summary.goal)),
               let receipt = summary.skillReads.last, receipt.key.runID == run,
-              receipt.identity.id == "thematic-fill", receipt.observedByModel, receipt.delivery.status == .complete,
+              receipt.identity.id == (kind == .circles ? "proportional-symbols" : "thematic-fill"),
+              receipt.observedByModel, receipt.delivery.status == .complete,
               SkillCatalog.entries.contains(where: { $0.identity == receipt.identity }) else { return nil }
         let reads = summary.toolCompletions.filter { $0.operationID == "data.layer.describe" }
         guard let read = reads.last, read.key.runID == run, read.key.index > receipt.key.index,
@@ -43,7 +55,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
               reads.allSatisfy({ $0.arguments["layer_id"] == .string(target) }),
               case .success(let revision, let schema, _) = read.outcome, revision == summary.finalRevision,
               let geometry = schema["geometry_type"]?.stringValue?.uppercased(),
-              ["POLYGON", "MULTIPOLYGON"].contains(geometry) else { return nil }
+              (kind == .circles ? ["POINT", "MULTIPOINT"] : ["POLYGON", "MULTIPOLYGON"]).contains(geometry) else { return nil }
         id = run
         self.revision = revision
         layer = target
