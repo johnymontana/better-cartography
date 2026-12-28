@@ -99,6 +99,7 @@ mod feature_override_tests;
 mod fonts;
 #[cfg(test)]
 mod fonts_tests;
+mod gpx;
 mod host;
 mod jobs;
 mod label;
@@ -164,6 +165,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     label::HANDLERS,
     data::HANDLERS,
     derived::HANDLERS,
+    gpx::HANDLERS,
     raster_prepare::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,

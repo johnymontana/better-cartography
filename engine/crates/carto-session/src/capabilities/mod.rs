@@ -86,6 +86,7 @@ pub(crate) mod fake;
 mod feature_override;
 mod feature_override_conflict;
 mod fonts;
+mod gpx;
 mod host;
 mod intake;
 mod label;
@@ -585,6 +586,7 @@ pub fn manifest() -> &'static [Capability] {
             derived::ROWS,
             raster_prepare::ROWS,
             intake::ROWS,
+            gpx::ROWS,
             document::ROWS,
             eval::ROWS,
             export::ROWS,
@@ -1049,9 +1051,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 21] {
+pub fn files() -> [(&'static str, String); 22] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "gpx.schema.json",
+            carto_data::local::gpx::schema_file_contents(),
+        ),
         (
             "intake.schema.json",
             carto_data::local::schema_file_contents(),

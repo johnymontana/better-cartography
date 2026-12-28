@@ -85,6 +85,9 @@ impl VectorImportSnapshot {
                 Database::open(&path)?
             };
             database.retain_directory(directory);
+            if let Some(plan) = selection {
+                plan.file.archive_gpx(&database, &plan.archive)?;
+            }
             let mut layers = Vec::new();
             let mut first = None;
             let mut view = None;

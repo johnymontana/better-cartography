@@ -1,6 +1,7 @@
 //! Version 1 of the file intake matrix (#433). The digest binds the entire
 //! reviewed input, including sidecars. Never accept a caller's schema or SQL.
 mod filegdb;
+pub mod gpx;
 mod parquet;
 pub mod sheet;
 mod snapshot;
@@ -131,6 +132,7 @@ pub fn schema_file_contents() -> String {
 
 #[derive(Debug)]
 enum Source {
+    Gpx(Box<gpx::Table>),
     Table(sheet::Cells),
     Vector(PathBuf, usize),
     Raster(Box<RasterInfo>),
@@ -164,6 +166,7 @@ impl LocalFile {
             check(stop)?;
             let file = snapshot.root.path().join(name);
             let entries = match extension(&file).as_str() {
+                "gpx" => gpx::inspect(&file, stop)?,
                 "xlsx" | "csv" | "tsv" => {
                     let (layer, cells, report) =
                         sheet::inspect(&file, options.cloned().unwrap_or_default(), stop)?;
@@ -247,6 +250,9 @@ impl LocalFile {
                 return Err(invalid("Review and acknowledge the layer warnings"));
             }
             let columns = choice.columns(layer)?;
+            if let Source::Gpx(_) = &self.sources[choice.index as usize] {
+                gpx::verify(layer, choice)?;
+            }
             if !layer.bands.is_empty() {
                 if !columns.is_empty() || choice.missing_crs.is_some() || choice.x.is_some() {
                     return Err(invalid(
@@ -294,6 +300,7 @@ impl LocalFile {
         let layer = self.layer(choice)?;
         check(stop)?;
         match &self.sources[choice.index as usize] {
+            Source::Gpx(data) => data.load(db, table, layer, choice, stop)?,
             Source::Table(cells) => cells.load(db, table, layer, choice, stop)?,
             Source::Vector(path, index) => {
                 vector::load(db, table, path, *index, layer, choice, stop)?

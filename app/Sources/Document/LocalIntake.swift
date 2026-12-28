@@ -190,23 +190,33 @@ private struct IntakeLayerView: View {
 
     private var fields: some View {
         VStack(alignment: .leading) {
-            Text("Choose columns and output types").font(.headline)
-            Text("Use text for IDs. Conversion to a real number uses double precision and can round large integers.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(layer.driver == "GPX" ? "Keep identity and order fields. Other fields are optional." : "Choose columns and output types")
+                .font(.headline)
+            if layer.driver != "GPX" {
+                Text("Use text for IDs. Conversion to a real number uses double precision and can round large integers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(layer.fields.indices, id: \.self) { i in
                 let field = layer.fields[i]
                 HStack {
                     Text(field.name)
                     Text(field.sourceType).foregroundStyle(.secondary)
                     Spacer()
-                    Picker("Import \(field.name) as", selection: $draft.policies[i]) {
-                        Text("Omit").tag("")
-                        Text("Text").tag("text")
-                        Text("Integer").tag("integer")
-                        Text("Real").tag("real")
-                        Text("Boolean").tag("boolean")
-                    }.labelsHidden().frame(width: 146)
-                        .disabled(field.suggested == nil || field.name.lowercased() == "geom")
+                    if layer.driver == "GPX" {
+                        Toggle("Keep \(field.name)", isOn: Binding(
+                            get: { !draft.policies[i].isEmpty },
+                            set: { draft.policies[i] = $0 ? (field.suggested ?? "") : "" }
+                        )).disabled(["gpx_id", "gpx_order", "gpx_parent", "gpx_segment", "gpx_point"].contains(field.name))
+                    } else {
+                        Picker("Import \(field.name) as", selection: $draft.policies[i]) {
+                            Text("Omit").tag("")
+                            Text("Text").tag("text")
+                            Text("Integer").tag("integer")
+                            Text("Real").tag("real")
+                            Text("Boolean").tag("boolean")
+                        }.labelsHidden().frame(width: 146)
+                            .disabled(field.suggested == nil || field.name.lowercased() == "geom")
+                    }
                 }
             }
         }
@@ -288,13 +298,17 @@ private struct LocalIntakeView: View {
 
 extension MapDocument {
     @IBAction func inspectLocalData(_ sender: Any?) {
-        guard let presenter = windowForSheet?.contentViewController else { return }
         let panel = NSOpenPanel()
         panel.title = "Inspect and Import Local Data"
-        panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, Parquet or GeoTIFF."
+        panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, GPX, Parquet or GeoTIFF."
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         guard panel.runModal() == .OK, let file = panel.url else { return }
+        inspectLocalFile(file)
+    }
+
+    func inspectLocalFile(_ file: URL) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
         let model = LocalIntakeModel(document: self, path: file)
         let sheet = NSHostingController(rootView: LocalIntakeView(model: model))
         sheet.sizingOptions = .preferredContentSize

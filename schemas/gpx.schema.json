@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GpxSchemas",
+  "type": "object",
+  "properties": {
+    "mapping": {
+      "$ref": "#/$defs/GpxMapping"
+    },
+    "report": {
+      "$ref": "#/$defs/GpxReport"
+    }
+  },
+  "required": [
+    "mapping",
+    "report"
+  ],
+  "$defs": {
+    "GpxMapping": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GpxKind"
+        },
+        "row_ids": {
+          "description": "Absent exports the entire selected layer, otherwise exactly these physical row IDs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "order": {
+          "description": "Integer order column. Absent uses ascending row ID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "elevation": {
+          "description": "Waypoint numeric field, explicitly in metres.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "description": "Waypoint RFC 3339 text field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vertices": {
+          "description": "The optional gpx_vertices text field on paths. Verified against actual XY.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "z_metres": {
+          "description": "Use the untransformed geometry Z as metres instead of a field.",
+          "type": "boolean"
+        },
+        "extensions": {
+          "description": "Omit extension blocks or refuse a source known to have them.",
+          "$ref": "#/$defs/GpxPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "z_metres",
+        "extensions"
+      ]
+    },
+    "GpxKind": {
+      "type": "string",
+      "enum": [
+        "waypoint",
+        "route",
+        "track"
+      ]
+    },
+    "GpxPolicy": {
+      "type": "string",
+      "enum": [
+        "omit",
+        "reject"
+      ]
+    },
+    "GpxReport": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/GpxKind"
+        },
+        "operation": {
+          "$ref": "#/$defs/CoordinateOperation"
+        },
+        "features": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "segments": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "positions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "elevations": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "timestamps": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unmapped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "review",
+        "layer_id",
+        "revision",
+        "kind",
+        "operation",
+        "features",
+        "segments",
+        "positions",
+        "elevations",
+        "timestamps",
+        "bytes",
+        "unmapped",
+        "warnings"
+      ]
+    },
+    "CoordinateOperation": {
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "type": "string"
+        },
+        "target_crs": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "accuracy_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "area_of_use_wgs84": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "required": [
+        "source_crs",
+        "target_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "TerrainProjectionResource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    }
+  }
+}

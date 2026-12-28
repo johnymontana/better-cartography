@@ -427,6 +427,17 @@ class MapDocument: DraftAwareDocument {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Self.importableTypes
         guard panel.runModal() == .OK else { return }
+        if let file = panel.urls.first(where: { $0.pathExtension.lowercased() == "gpx" }) {
+            guard panel.urls.count == 1 else {
+                let alert = NSAlert()
+                alert.messageText = "Choose one GPX file at a time to review its layers and metadata."
+                alert.informativeText = "No files were imported."
+                alert.runModal()
+                return
+            }
+            inspectLocalFile(file)
+            return
+        }
         for url in panel.urls {
             importFile(at: url)
         }
@@ -810,6 +821,9 @@ class MapDocument: DraftAwareDocument {
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(copyAsSVG(_:)) {
             return !state.layers.isEmpty && copySVGTask == nil
+        }
+        if menuItem.action == #selector(exportGPX(_:)) {
+            return state.layers.contains { $0.id == state.selectedLayerID && $0.kind == "vector" }
         }
         if menuItem.action == #selector(exportMap(_:)) {
             return !state.layers.isEmpty

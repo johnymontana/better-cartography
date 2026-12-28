@@ -189,13 +189,19 @@
         "trail-visitor",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/vector_import.rs"
+          "engine/crates/carto-data/src/local/gpx.rs",
+          "engine/crates/carto-data/tests/gpx.rs",
+          "engine/crates/carto-session/src/gpx.rs",
+          "engine/crates/carto-session/src/gpx/tests.rs",
+          "app/Sources/Export/GpxExport.swift",
+          "app/Tests/GpxExportTests.swift",
+          "docs/gpx.md"
         ],
-        "outstanding": "Independent GPX round-trip order, gap, coordinate and metadata checks."
+        "outstanding": "Repeat the segmented GPX round trip from the packaged app, including the extension warning, with an independent reader."
       }
     },
     {

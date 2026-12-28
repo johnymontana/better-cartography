@@ -30,3 +30,5 @@ The synthetic CC0 workbook counts.xlsx was made with openpyxl. Sheet Counts cont
 Check expected data and diagnostics with [the version 3 intake matrix](../../docs/local-intake.md).
 
 The original CC0 survey.gdb.zip was generated with GDAL 3.10.3 OpenFileGDB and [create-filegdb.py](create-filegdb.py). It includes the Survey dataset, Sites (two EPSG:3857 points ZM at 10 20 8 200 and 30 40 9 300), Paths (one two-part line), Notes (two attribute rows) and Arcs (one unsupported circular string). The code field has an alias. The status field uses the Quality coded domain with 1 for Verified and 2 for Draft. The second site has null status. Use ogrinfo -ro -al on the unpacked folder to inspect the baseline. Database-generated UUIDs and timestamps can differ on regeneration.
+
+[walk.gpx](walk.gpx) extends this synthetic set with two waypoints, one two-point route and one track with two two-point segments. It includes Unicode, an escaped ampersand, an explicit zero elevation, missing values, a timestamp offset and an inert extension link to an invalid domain. [GPX checks](../../docs/gpx.md)

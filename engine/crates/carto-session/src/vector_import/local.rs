@@ -46,6 +46,7 @@ pub(super) struct Plan<'a> {
     pub file: &'a LocalFile,
     pub selection: &'a LocalSelection,
     pub stop: &'a AtomicBool,
+    pub archive: String,
 }
 
 impl Plan<'_> {
@@ -55,6 +56,11 @@ impl Plan<'_> {
         choice: &LocalChoice,
     ) -> Result<LayerSource, SessionError> {
         let layer = self.file.layer(choice)?;
+        let mut selection =
+            serde_json::to_value(choice).map_err(|e| SessionError::Other(e.to_string()))?;
+        if let Some(origin) = self.file.gpx_provenance(&self.archive) {
+            selection["gpx"] = origin;
+        }
         Ok(LayerSource::LocalFileV1 {
             file: path
                 .file_name()
@@ -64,8 +70,7 @@ impl Plan<'_> {
             sublayer: layer.name.clone(),
             driver: layer.driver.clone(),
             sha256: self.selection.digest.clone(),
-            selection: serde_json::to_value(choice)
-                .map_err(|e| SessionError::Other(e.to_string()))?,
+            selection,
         })
     }
 }
@@ -100,6 +105,7 @@ impl LocalCapture {
             file: &file,
             selection: &self.selection,
             stop: &stop.token,
+            archive: format!("__carto_gpx_{}", uuid::Uuid::new_v4().simple()),
         };
         let outcome = if let Some(info) = file.raster() {
             let choice = &self.selection.layers[0];

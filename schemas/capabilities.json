@@ -12021,6 +12021,138 @@
       }
     },
     {
+      "id": "data.gpx.describe",
+      "version": 1,
+      "domain": "data",
+      "kind": "inspect",
+      "summary": "Review bounded GPX 1.1 output in WGS84. Reports segment and position counts, unmapped attributes, dimension loss, the horizontal operation and a review digest.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Local vector table layer UUID."
+        },
+        {
+          "name": "mapping",
+          "type": "json",
+          "schema": "gpx.schema.json#/$defs/GpxMapping",
+          "unit": "none",
+          "required": true,
+          "doc": "Waypoint, route or track. Optionally choose row IDs, integer order and text name. Map waypoint elevation (metres) and RFC 3339 time, line gpx_vertices, or Z as metres. Omit extensions or reject a known loss."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "gpx.schema.json#/$defs/GpxReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#435",
+      "tests": [
+        "gpx_tracks_round_trip_and_reopen",
+        "gpx_stale_cancelled_and_existing_destinations",
+        "gpx_export_through_the_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_gpx",
+          "Session.prepare_gpx"
+        ],
+        "ffi": [
+          "Engine.prepare_gpx",
+          "GpxExportJob.preview",
+          "GpxExportJob.cancel"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "MapDocument.exportGPX",
+          "GpxExportModel.preview"
+        ]
+      }
+    },
+    {
+      "id": "data.gpx.export",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Write reviewed WGS84 points, routes or segmented tracks to a new .gpx file. Refuses changes since review and never replaces an existing file.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Local vector table layer UUID."
+        },
+        {
+          "name": "mapping",
+          "type": "json",
+          "schema": "gpx.schema.json#/$defs/GpxMapping",
+          "unit": "none",
+          "required": true,
+          "doc": "Waypoint, route or track. Optionally choose row IDs, integer order and text name. Map waypoint elevation (metres) and RFC 3339 time, line gpx_vertices, or Z as metres. Omit extensions or reject a known loss."
+        },
+        {
+          "name": "review",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review digest from data.gpx.describe for this layer and mapping."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New absolute .gpx path outside the document."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#435",
+      "tests": [
+        "gpx_tracks_round_trip_and_reopen",
+        "gpx_stale_cancelled_and_existing_destinations",
+        "gpx_export_through_the_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.publish_gpx"
+        ],
+        "ffi": [
+          "Engine.export_gpx"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "GpxExportModel.export"
+        ]
+      }
+    },
+    {
       "id": "data.join.apply",
       "version": 1,
       "domain": "data",
@@ -12220,7 +12352,7 @@
       "version": 1,
       "domain": "data",
       "kind": "inspect",
-      "summary": "Inspect a bounded local vector, table, shapefile ZIP, FileGDB directory or .gdb.zip, or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
+      "summary": "Inspect a bounded local vector, table, GPX, shapefile ZIP, FileGDB directory or .gdb.zip, or GeoTIFF in isolation. Review sublayers, fields, warnings, units and missing georeferencing before choosing.",
       "arguments": [
         {
           "name": "path",
@@ -12255,6 +12387,7 @@
       "tests": [
         "filegdb_keeps_object_ids_and_refuses_curve_loss",
         "local_selection_through_registry",
+        "gpx_tracks_round_trip_and_reopen",
         "local_import_checks_sources_and_cancellation",
         "path_arguments_refuse_remote_locations"
       ],
@@ -12283,7 +12416,7 @@
       "version": 1,
       "domain": "data",
       "kind": "action",
-      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands.",
+      "summary": "Recheck the local file and reviewed choices, then add the selected layers as one undoable edit. Link GeoTIFF with its original bands. GPX requires identity/order fields and the suggested types. It archives the complete original, including unselected locations.",
       "arguments": [
         {
           "name": "path",
@@ -12319,6 +12452,7 @@
       "tests": [
         "filegdb_keeps_object_ids_and_refuses_curve_loss",
         "local_selection_through_registry",
+        "gpx_tracks_round_trip_and_reopen",
         "local_import_checks_sources_and_cancellation",
         "path_arguments_refuse_remote_locations"
       ],
