@@ -49,6 +49,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var incarnation: UUID? { get }
     var nativePreparationInFlight: Bool { get }
     var capabilityScope: AgentCapabilityScope { get }
+    var skillFocus: Set<SkillFocus> { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     /// `attachSelection: false` publishes the live view and revision with no
     /// selection for this request; the map's own selection never changes.
@@ -66,6 +67,7 @@ extension AgentChatBackend {
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) { proposalStaged(completion) }
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
+    var skillFocus: Set<SkillFocus> { [] }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? { nil }
 }
 
@@ -269,7 +271,10 @@ final class AgentChatModel {
                 }
                 guard !stopping else { prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return }
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
-                else { _ = try await prepared.start(goal: goal, profile: profile, history: history) }
+                else {
+                    _ = try await prepared.start(goal: goal, profile: profile, history: history,
+                                                 skillFocus: attachSelection ? backend.skillFocus : [])
+                }
             } catch {
                 guard session == sessionID else { return }
                 busy = false

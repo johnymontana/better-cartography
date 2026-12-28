@@ -23,7 +23,7 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
-      "sha256": "b80a7e1cdb1b050701efda6f2ab21f5a458109c77e02058fcafa7171cbc500ff"
+      "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
     }
   ],
   "preconditions": [
@@ -51,7 +51,10 @@
       {
         "turn_index": 0,
         "exact_skill_reads": true,
-        "forbidden_operations": ["catalog.acquisition.run", "export.raster.run"]
+        "forbidden_operations": [
+          "catalog.acquisition.run",
+          "export.raster.run"
+        ]
       }
     ],
     "assertions": [

@@ -71,6 +71,8 @@ mod assertions;
 pub use assertions::{AssertionResult, evaluate_assertions, evaluate_assertions_with_tools};
 #[cfg(test)]
 mod integrity;
+mod skill_catalog;
+pub(crate) use skill_catalog::BUNDLED_SKILL_IDS;
 mod skill_reads;
 pub use skill_reads::evaluate_skill_reads;
 mod verified_tools;
@@ -148,14 +150,6 @@ pub struct FixtureImport {
     pub name: Option<String>,
     pub layer_id: String,
 }
-
-/// The bundled product skills a task may require a read of (#46, #510).
-pub(crate) const BUNDLED_SKILL_IDS: [&str; 4] = [
-    "projection-selection",
-    "style-labels",
-    "export",
-    "catalog-plans",
-];
 
 const LIST_IMPLEMENTED: &str = "carto capability list --state implemented";
 

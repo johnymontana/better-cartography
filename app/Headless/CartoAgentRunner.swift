@@ -24,7 +24,7 @@ import Foundation
             if configuration.mockSkillLibraryDirectory != nil { library = nil }
             else {
                 guard let resources = Bundle.main.url(forResource: "skills", withExtension: nil) else { throw EntryError.missingBundledSkills }
-                do { library = try BundledSkillLibrary(directory: resources,
+                do { library = try BundledSkillLibrary.packaged(directory: resources,
                     manifest: CapabilityManifest(json: Engine().capabilitiesJson())) }
                 catch { throw EntryError.invalidBundledSkills }
             }
