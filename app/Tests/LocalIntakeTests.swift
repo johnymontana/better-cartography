@@ -5,6 +5,27 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct LocalIntakeTests {
+    @Test func inspectReadOnlyGeodatabaseBeforeSelection() async throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/intake/survey.gdb.zip").standardized
+        let before = try Data(contentsOf: file)
+        let doc = MapDocument()
+        defer { doc.close() }
+        let model = LocalIntakeModel(document: doc, path: file)
+        await model.inspect().value
+        let report = try #require(model.report)
+        #expect(report.layers.count == 4)
+        let sites = try #require(report.layers.first(where: { $0.name == "Survey / Sites" }))
+        #expect(sites.rows == 2)
+        #expect(sites.fields.last?.name == "gdb_objectid")
+        let arcs = try #require(report.layers.first(where: { $0.name == "Arcs" }))
+        #expect(arcs.blocked != nil)
+        #expect(!model.drafts[arcs.index].include)
+        #expect(doc.engine.listLayers().isEmpty)
+        let after = try Data(contentsOf: file)
+        #expect(after == before)
+    }
+
     @Test func reviewASelectedRangeAndRefreshOnlyAfterApproval() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
         defer { try? FileManager.default.removeItem(at: file) }

@@ -6,7 +6,7 @@ On an attribute table you can leave both coordinate fields blank, or choose two 
 
 Acknowledge each selected layer's warnings, then choose **Import**. All the new vector tables share a single private database and one Undo step. A multi-table result appears as a group. Invalid geometry, missing fields, source changes between inspection and preparation, a document edit during staging or a conversion failure discard the entire candidate. **Cancel** can stop publication while a native reader finishes its current call. Undo removes the layer or group. Redo restores it. The document records the original file name, sublayer, driver, input digest and field choices. A linked TIFF still needs its original path and sidecars.
 
-## Compatibility matrix 2
+## Compatibility matrix 3
 
 The actual driver must open the isolated snapshot. A filename extension alone is insufficient. The fixture paths below are relative to [the CC0 intake set](../testdata/intake/README.md), except for the linked terrain fixture. These are development checks for #72 and #405. A release package must repeat the checks using its own bundled build.
 
@@ -17,6 +17,7 @@ The actual driver must open the isolated snapshot. A filename extension alone is
 | Shapefile, GDAL ESRI Shapefile | SHP, SHX and DBF are required. Include PRJ and CPG when available. Review DBF decoding and decimal precision. A missing projection needs explicit input. Already shortened DBF field names cannot be recovered. | [sites.shp](../testdata/intake/sites.shp) with peers, [sites.zip](../testdata/intake/sites.zip) |
 | Delimited text | CSV or TSV, explicit encoding, separator, header and range. Empty cells are null. Fields start as text. Select X and Y to create points. | [names.csv](../testdata/intake/names.csv), [sites.tsv](../testdata/intake/sites.tsv) |
 | XLSX | Plain worksheet cells, cached results and explicit type choices. No file links, recalculation or legacy XLS support. | [counts.xlsx](../testdata/intake/counts.xlsx) |
+| FileGDB, GDAL OpenFileGDB | A closed .gdb directory or .gdb.zip with a single top-level .gdb. Choose individual vector classes and attribute tables. Review domain codes, aliases and IDs. Curves are blocked. | [survey.gdb.zip](../testdata/intake/survey.gdb.zip) |
 | Parquet, DuckDB | One local file. Attributes, or one GeoParquet 1.0.0 or 1.1.0 WKB geometry. Review the declared CRS. Omit unsupported nested fields. Multiple geometry selection, filtering and refresh belong to #438. | [sites.parquet](../testdata/intake/sites.parquet) |
 | TIFF or COG, GDAL GTiff | Link a georeferenced local dataset with all original bands. A world file supplies a transform only. Missing CRS or transform is inspectable and blocks linking. Place ungeoreferenced artwork on a page. | [Elevation in feet](../testdata/catalog-fixtures/raster/dem-3857-ft.tif) |
 
@@ -93,3 +94,22 @@ Invoke data.local.describe with the absolute path and an optional sheet object. 
 ```
 
 Pass this request to data.sheet.preview. Omit mapping to review a saved refresh. Pass the unmodified preview as report with layer_id and path to data.sheet.apply in the same open document. Review the returned warnings, changed types, match counts, key differences and edited rows before accepting.
+
+## Read-only FileGDB
+
+In **File → Inspect and Import Local Data**, select a closed .gdb folder or a file ending in .gdb.zip. A ZIP must contain a single .gdb folder at its root. Choose the classes and tables you need. The picker prefixes grouped classes with their feature dataset. Review individual warnings and field policies before importing. The original directory is never opened by a driver. Only the isolated snapshot is passed to OpenFileGDB, in vector read-only mode. The map stores materialized rows, not a connection or a write-back target.
+
+| Input | Local table behavior |
+| --- | --- |
+| Object IDs | The original ID is offered as gdb_objectid, initially an integer. Retain it for later comparison. A conflicting attribute name blocks the class. IDs are local to a class and may change when its supplier recreates the file. |
+| Attributes | Preserve field names, nulls, signed integral values, real numbers and text under the selected policies. Dates and timestamps are ISO text. Raw domain codes stay as values. The picker reports domain names and aliases. No constraints, display substitutions or relationship joins are applied. |
+| Geometry | The reader uses the driver-declared CRS and ISO WKB for supported linear points, lines and polygons including multipart, Z and M. Missing CRS requires a user choice. A curve blocks that entire class. There is no implicit linearization or tolerance. |
+| Other content | Relationship definitions, raster datasets, opaque binary fields, attachments, styles, layouts, topology rules, enterprise versioning and provider editing are outside the adapter. Seeing a related table does not activate relationship semantics. |
+
+Use at most 128 regular components, 512 MiB expanded and 128 MiB compressed. The adapter accepts standard .gdbtable and .gdbtablx pairs, common index files and the gdb and timestamps files. Supply a clean, closed copy without symlinks, locks, extra directories or unrelated contents. Missing catalog files or indexes fail inspection. Class and row limits from the general matrix still apply. New component layouts require separate compatibility checks.
+
+### Verify FileGDB on a packaged build
+
+1. Use [the original fixture](../testdata/intake/survey.gdb.zip). Import Survey / Sites, Survey / Paths and Notes. Verify two EPSG:3857 XYZM points, one two-part path and two unlocated rows. Expect object IDs 1 and 2, codes 001 and 002, one null status, alias Site code and domain Quality. Check the curve refusal on Arcs.
+2. Cancel once. Repeat the selection and compare with data.local.describe and data.local.import using the same options. Undo and redo the group, save, close and reopen. Unpack the fixture and repeat on its folder. Compare regular file hashes before and after. Remove a .gdbtablx from a disposable copy and verify the missing component diagnostic.
+3. For #72, the bundled GDAL 3.13.1 build enables OGR_ENABLE_DRIVER_OPENFILEGDB. The relocated native probe requires the registered driver. Test on a clean Mac with no developer libraries. Compare Sites and Paths with another GIS reader, including the M ordinates and number of line parts. Driver registration alone does not qualify a deployment or every geodatabase variant.

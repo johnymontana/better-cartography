@@ -35,6 +35,63 @@ fn all(report: LocalReport) -> LocalSelection {
 }
 
 #[test]
+fn filegdb_keeps_object_ids_and_refuses_curve_loss() {
+    let stop = AtomicBool::new(false);
+    let path = fixture("survey.gdb.zip");
+    let file = LocalFile::inspect(&path, &stop).unwrap();
+    assert_eq!(file.report.layers.len(), 4);
+    let sites = file
+        .report
+        .layers
+        .iter()
+        .find(|l| l.name == "Survey / Sites")
+        .unwrap();
+    assert_eq!(sites.rows, 2);
+    assert_eq!(sites.crs.as_deref(), Some("EPSG:3857"));
+    assert!(sites.warnings.iter().any(|s| s.contains("domain Quality")));
+    assert!(sites.warnings.iter().any(|s| s.contains("alias Site code")));
+    let mut select = all(file.report.clone());
+    assert!(file.verify(&select).is_err());
+    let arcs = file
+        .report
+        .layers
+        .iter()
+        .find(|l| l.name == "Arcs")
+        .unwrap();
+    assert!(arcs.blocked.as_ref().unwrap().contains("Curved"));
+    select.layers.retain(|c| c.index != arcs.index);
+    file.verify(&select).unwrap();
+    let db = Database::open_local_candidate(None).unwrap();
+    let choice = select
+        .layers
+        .iter()
+        .find(|c| c.index == sites.index)
+        .unwrap();
+    file.materialize(&db, "stations", choice, &stop).unwrap();
+    let ok:bool=db.conn().query_row("SELECT min(code)='001' AND max(gdb_objectid)=2 AND count(status)=1 AND min(ST_Z(geom))=8 AND max(ST_M(geom))=300 FROM stations",[],|r|r.get(0)).unwrap();
+    assert!(ok);
+    let mut s = Session::new("FileGDB");
+    let pending = s
+        .capture_local(&path, select)
+        .unwrap()
+        .prepare(Default::default())
+        .unwrap();
+    let group = s.publish_local(pending).unwrap();
+    assert_eq!(
+        s.project()
+            .layer(group.id.parse().unwrap())
+            .unwrap()
+            .children()
+            .unwrap()
+            .len(),
+        3
+    );
+    s.undo().unwrap();
+    assert!(s.list_layers().is_empty());
+    s.redo().unwrap();
+}
+
+#[test]
 fn local_geopackage_is_one_commit_including_the_attribute_table() {
     let mut s = Session::new("Multi table");
     let path = fixture("layers.gpkg");

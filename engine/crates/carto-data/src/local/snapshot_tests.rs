@@ -52,3 +52,55 @@ fn local_sidecar_symlinks_are_refused() {
     std::os::unix::fs::symlink("sites.dbf", d.path().join("sites.shx")).unwrap();
     assert!(Snapshot::capture(&d.path().join("sites.shp"), &AtomicBool::new(false)).is_err());
 }
+
+#[test]
+fn directory_and_zip_have_the_same_immutable_filegdb_snapshot() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/intake/survey.gdb.zip");
+    let stop = AtomicBool::new(false);
+    let zip = Snapshot::capture(&path, &stop).unwrap();
+    let folder = zip.root.path().join("snapshot.gdb");
+    let contents = || {
+        fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = contents();
+    let local = crate::local::LocalFile::inspect(&folder, &stop).unwrap();
+    assert_eq!(local.report.digest, zip.digest);
+    assert_eq!(local.report.layers.len(), 4);
+    assert_eq!(before, contents());
+    let locked = folder.join("survey.lock");
+    fs::write(&locked, "open").unwrap();
+    assert!(Snapshot::capture(&folder, &stop).is_err());
+    fs::remove_file(&locked).unwrap();
+    fs::remove_file(folder.join("a00000001.gdbtablx")).unwrap();
+    assert!(Snapshot::capture(&folder, &stop).is_err());
+}
+
+#[test]
+fn geodatabase_rejects_ambiguous_or_external_paths() {
+    use std::io::Write;
+    for bad in [
+        "survey.gdb/../gdb",
+        "/survey.gdb/gdb",
+        "bad.gdb/other.gdb/gdb",
+        "x.gdb/roads.vrt",
+        "second.gdb/timestamps",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("example.gdb.zip");
+        let mut z = zip::ZipWriter::new(File::create(&path).unwrap());
+        for name in ["survey.gdb/gdb", bad] {
+            z.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(b"x").unwrap();
+        }
+        z.finish().unwrap();
+        assert!(Snapshot::capture(&path, &AtomicBool::new(false)).is_err());
+    }
+}
