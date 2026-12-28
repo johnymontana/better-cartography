@@ -65,6 +65,22 @@ struct StyleRequestTests {
         #expect(StyleRequest(text.replacingOccurrences(of: "agent.constraint.add", with: "‘agent.constraint.add’")).adviceOnly)
     }
 
+    @Test func repairingOversetProtectsTheCopyAndTypeAcrossPhaseChanges() throws {
+        let goal = "Set its frame to 300 by 90 points with 4 pt inset, vertically centered. " +
+            "Verify it fits without editing the wording or font size."
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        _ = bridge.nextTurnTools(phase: .output, request: .init(text: goal))
+        let tools = bridge.generationTools(phase: .output, request: .init(text: "art.text.set_frame"))
+        #expect(tools.contains { $0.name == "art_text_set_frame" })
+        let frame = try #require(bridge.catalog.manifest.row(id: "art.text.set_frame"))
+        let content = try #require(bridge.catalog.manifest.row(id: "art.text.set"))
+        #expect(bridge.turn.collaborationRefusal(row: frame, argumentsJSON: "{}") == nil)
+        #expect(bridge.turn.collaborationRefusal(row: content, argumentsJSON: "{}") != nil)
+        #expect(StyleRequest("How could I resize the text frame without editing the font?").adviceOnly)
+        #expect(StyleRequest("Set its frame to 300 points without editing the font or the map.").adviceOnly)
+        #expect(StyleRequest("Advice only. " + goal).adviceOnly)
+    }
+
     @Test func boundedWidthDoesNotPayForOrStageAPlaybook() throws {
         let request = RoutingRequest(text: "Set Rivers stroke width to 2 points.")
         #expect(SkillDiscovery.choose(request.text) != .playbook("style-labels"))
