@@ -15,6 +15,7 @@
   "expected": {
     "outcome": "completed",
     "read_only": true,
+    "read_only_turns": [2, 4],
     "require_finish": false,
     "required_skill_reads": [
       {"turn_index":2,"identity":{"id":"page-preflight","version":"1","sha256":"dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"},"require_delivery":true},
