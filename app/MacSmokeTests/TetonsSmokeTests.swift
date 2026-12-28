@@ -88,6 +88,32 @@ private struct Journey {
         try data.write(to: evidence.appending(path: "\(name).png"), options: .withoutOverwriting)
     }
 
+    /// Never touch a developer's Keychain or send a key to a network in smoke.
+    private struct SmokeStore: CatalogSecretStore {
+        let profile = CatalogConnectionProfile(profileId: "qa-account", providerProfile: "fixture",
+                                                destinationHost: "127.0.0.1:9")
+        func profiles() throws -> [CatalogConnectionProfile] { [profile] }
+        func secret(profileId: String) throws -> String? { "synthetic-local-fixture" }
+        func save(_ profile: CatalogConnectionProfile, secret: String) throws { throw Failure("Unexpected key write") }
+        func remove(profileId: String) throws { throw Failure("Unexpected key deletion") }
+    }
+
+    private func inspectConnections(_ sample: MapDocument, _ window: NSWindow) async throws {
+        let store = SmokeStore()
+        let connections = CatalogConnections(store: store)
+        await connections.primeOnce(engine: sample.engine)
+        defer { _ = try? sample.engine.removeCatalogCredential(profileId: store.profile.profileId) }
+        try connections.test(store.profile, engine: sample.engine)
+        let root = CatalogConnectionsSheet(engine: sample.engine, plan: nil, connections: connections)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: root))
+        window.beginSheet(sheet, completionHandler: nil)
+        try await wait("Connections sheet was not displayed") { sheet.isVisible }
+        try await Task.sleep(for: .milliseconds(250))
+        try capture(sheet, "catalog-connections")
+        window.endSheet(sheet)
+        try await wait("Connections sheet did not close") { window.attachedSheet == nil }
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -119,6 +145,8 @@ private struct Journey {
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
+
+        try await inspectConnections(sample, window)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]

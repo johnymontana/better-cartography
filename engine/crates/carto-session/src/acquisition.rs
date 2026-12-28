@@ -548,9 +548,17 @@ impl Session {
             self.acquisition_catalog = None;
             return Ok(());
         };
-        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        if !url::Url::parse(base_url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some_and(crate::catalog_service::loopback)
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.path() == "/"
+        }) {
             return Err(SessionError::Other(
-                "the fixture base URL must be http(s)".into(),
+                "the fixture base URL must be a loopback http(s) origin".into(),
             ));
         }
         let bundled = Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
@@ -924,17 +932,27 @@ impl Session {
         else {
             return Ok(None);
         };
+        if !carto_catalog::is_profile_id(profile_id) {
+            return Err(problem(
+                "/credential",
+                "format",
+                "Choose a valid account in Catalog > Connections.",
+            ));
+        }
         let refused = || AcquisitionFailure::AuthRequired {
             credential: credential.clone(),
             reason: AuthReason::NotConnected,
         };
-        if self
-            .connected_profile(profile_id)
-            .is_none_or(|p| p.provider_profile != needed)
-        {
-            return Err(refused().into());
-        }
-        let secret = self.resolve_credential(profile_id).map_err(|_| refused())?;
+        let expected = crate::ConnectionProfile {
+            profile_id: profile_id.clone(),
+            provider_profile: needed.to_owned(),
+        };
+        let secret = self
+            .credential_store
+            .as_ref()
+            .ok_or_else(refused)?
+            .resolve_for(&expected, &descriptor.network.destination_host)
+            .map_err(|_| refused())?;
         Ok(Some(secret))
     }
 
@@ -1042,14 +1060,26 @@ impl Session {
                     keep_partial: i.keep_partial,
                 }),
         };
-        let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
-            return Ok(());
-        };
+        let expected = self
+            .catalog()
+            .plan(&request, plan.area.clone())
+            .map_err(|_| {
+                problem(
+                    "/plan",
+                    "stale",
+                    "the installed catalog cannot reproduce this plan. Review it again in Catalog.",
+                )
+            })?;
         let expected = self.refine_imagery_plan(&request, expected)?;
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
             (expected.licence != plan.licence, "licence"),
+            (expected.rights != plan.rights, "rights"),
+            (
+                expected.connection_scope != plan.connection_scope,
+                "connection scope",
+            ),
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
             (expected.stages != plan.stages, "stages"),

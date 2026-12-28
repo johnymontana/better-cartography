@@ -1206,6 +1206,7 @@ fn licence_text(object: &Object) -> Option<String> {
     }
     for link in links(object, "license") {
         if let Some(href) = text(link.get("href")) {
+            let href = without_query(&href);
             parts.push(match text(link.get("title")) {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1648,6 +1649,7 @@ fn describe_collection(
             )),
         },
         licence: Licence {
+            publication: None,
             status,
             name: None,
             url: None,

@@ -37,6 +37,8 @@ mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+mod rights;
+pub use rights::{EditionRights, PublicationReview, UseDecision};
 mod service;
 mod snapshot;
 mod stac;
@@ -58,7 +60,10 @@ pub use compare::{
     COMPARE_MAX, COMPARE_MIN, CompareRequest, Comparison, ComparisonEntry,
     OBSERVED_COLLECTION_EXTENT, OBSERVED_NOT_IN_DESCRIPTOR, comparison_entry,
 };
-pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
+pub use connection::{
+    CatalogConnections, ConnectionCost, ConnectionProfile, ConnectionScope, ConnectionUse,
+    is_profile_id,
+};
 pub use copernicus::{
     COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
     COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,

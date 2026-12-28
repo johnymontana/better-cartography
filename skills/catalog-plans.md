@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
 version: "1"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.source.describe"]
 ---
 # Catalog plans
 
@@ -24,4 +24,10 @@ Do not call catalog_acquisition_run: only the user adds data, from the
 catalog's Add to Map. In finish, name each candidate, its licence and any
 blocker or unknown estimate as the result states it, and the words in
 unmatched, uncovered and not_searched; say that nothing was downloaded. A blocker is not cleared by asking.
+For an acquired layer use `catalog_source_describe` to check this edition's
+rights. Name the requested use and its exact decision. Give the host action
+from the notice. Treat unknown or conditional permission as unresolved until
+the required review or attribution is in place. A key grants no publication
+rights. For expired access direct the user to Catalog → Connections. Never
+accept charges, request keys or signed links, record terms or reuse consent.
 Use `switch_phase` with reason "read skill catalog-plans" for this read.
