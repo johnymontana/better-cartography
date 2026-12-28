@@ -2096,6 +2096,9 @@ fn source_lines(r: &carto_session::LayerSourceReport) -> Vec<String> {
         ),
         format!("retrieved {}", s.retrieved_on),
     ];
+    if let Some(review) = &r.release_review {
+        out.push(format!("edition review  {}", review.message));
+    }
     for a in &s.resolved_assets {
         out.push(format!(
             "asset {} {} sha256 {}",
@@ -2266,7 +2269,7 @@ fn estimate(value: Option<u64>, reason: Option<&str>, unit: &str) -> String {
     }
 }
 
-/// `2026-09-23.1 (pinned, verified 2026-10-21)`: whether a live check has
+/// `2026-12-16.0 (pinned, verified 2026-12-28)`: whether a live check has
 /// confirmed the release; `none fixed (unpinned)` when the data has no
 /// fixed release (never an invented date).
 fn release_text(r: &Release) -> String {
@@ -2736,11 +2739,11 @@ mod tests {
         assert!(out[7].starts_with("features unknown: Overture publishes no per-area counts"));
         assert!(out[10].starts_with("project disk unknown: "));
         assert!(
-            out[1].starts_with("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            out[1].starts_with("release 2026-12-16.0 (pinned, verified 2026-12-28)"),
             "{}",
             out[1]
         );
-        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-10-21)");
+        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-12-28)");
         assert_eq!(
             out.last().unwrap(),
             "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)"
@@ -4134,7 +4137,7 @@ mod tests {
         let has = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
         assert!(has("source Places (overture.places)"), "{out:?}");
         assert!(
-            has("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            has("release 2026-12-16.0 (pinned, verified 2026-12-28)"),
             "{out:?}"
         );
         assert!(has("destination 127.0.0.1:"), "{out:?}");
@@ -4170,7 +4173,7 @@ mod tests {
         assert_eq!(layers[0].name, "Places");
         let source = lines(action(&["source", p, &layers[0].id]), open).unwrap();
         assert!(
-            source.iter().any(|l| l.starts_with("release 2026-09-23.1")),
+            source.iter().any(|l| l.starts_with("release 2026-12-16.0")),
             "{source:?}"
         );
         assert!(
