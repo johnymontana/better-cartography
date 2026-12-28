@@ -1,9 +1,24 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
 import Foundation
 import Testing
 @testable import CartoAgent
 
 struct GuidedMapExportTests {
+    @Test func pageTrimUsesThePageExporter() throws {
+        let goal = "Export Front to front.png at 144 dpi with trim only."
+        #expect(GuidedMapExport.intent(goal) == nil)
+        #expect(GuidedMapExport.intent("Export Front as PNG with bleed") == nil)
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: goal)
+        try #require(bridge.skillState?.pendingID == "export")
+        bridge.skillState?.completeBoundary()
+        let switcher = try PhaseSwitchPromiseTests.switchTool(bridge)
+        _ = switcher.switchPhase(to: "output", reason: "export.page.run")
+        let tools = bridge.nextTurnTools(phase: .output, request: .init(text: goal)).map(\.name)
+        #expect(tools.contains("export_page_run"))
+    }
+
     @Test func resolvesOnlyUserDimensionsAndMapOutput() throws {
         let text = "Save what I see as an 800 × 1000 PNG"
         #expect(SkillDiscovery.choose(text) == .playbook("export"))
