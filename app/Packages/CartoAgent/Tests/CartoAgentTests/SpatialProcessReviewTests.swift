@@ -4,6 +4,18 @@ import Testing
 @testable import CartoAgent
 
 struct SpatialProcessReviewTests {
+    @Test func groupChoiceAndRatesRequireAnExplicitDecision() throws {
+        #expect(SpatialAnalysis.match("combine counties into regions") == .dissolve)
+        #expect(SpatialAnalysis.match("append the county layers") == .merge)
+        #expect(SpatialAnalysis.match("join the population table to counties") == nil)
+        let whole = try JSONValue.parse(#"{"group_by":[],"aggregates":[]}"#)
+        #expect(SpatialAnalysis.canDissolve(whole, goal: "dissolve all counties as one"))
+        #expect(!SpatialAnalysis.canDissolve(whole, goal: "combine counties into regions"))
+        #expect(!SpatialAnalysis.canDissolve(whole, goal: "show population rate for one region"))
+        let rates = try JSONValue.parse(#"{"group_by":["state"],"aggregates":[{"function":"sum","field":"birth_rate"}]}"#)
+        #expect(!SpatialAnalysis.canDissolve(rates, goal: "combine counties by state"))
+    }
+
     @Test func maskIntentDependsOnTheRequestedOutput() {
         #expect(SpatialAnalysis.match("keep trail segments in parks") == .clip)
         #expect(SpatialAnalysis.match("also keep each park’s name") == .intersect)

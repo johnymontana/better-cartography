@@ -72,5 +72,15 @@ extension SkillCatalog {
             outputRoles: ["overlay-review"],
             inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "aggregate-regions", version: "1",
+                sha256: "fb9db733bf956a4af7d6d0a082e043d80d257e850b5a4743cfa02e3d70568c57"),
+            purpose: "Append compatible vector layers or dissolve internal boundaries by grouping fields and summarizing members.",
+            positiveRequests: ["Combine these counties into their regions", "Append two county layers", "Dissolve the parcels by district"],
+            contrastingRequests: ["Join my table to counties", "List the regions", "Check for gaps between polygons"],
+            inputRoles: ["vector-layer", "stable-key"],
+            outputRoles: ["merged-layer", "dissolved-regions"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
     ]
 }

@@ -65,6 +65,7 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 2
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
              "geometry-coverage", "geometry-repair", "geometry-preview",
              "overlay-clip", "overlay-intersect", "overlay-preview",
+             "regions-merge", "regions-dissolve", "regions-preview",
              "measure-trail", "measure-parcel", "export", "extract", "extract-rerun"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

@@ -128,4 +128,47 @@ extension Journey {
         XCTAssertTrue(try XCTUnwrap(form.preview?.process).fields.contains { $0.name == "park_name" })
         XCTAssertEqual(document.engine.listLayers().count, 2)
     }
+
+    func checkAddedArea(_ document: MapDocument, form: DerivedVectorRecipeModel, squareMetres: Double) async throws {
+        let engine = document.engine
+        let sources = Set(engine.listLayers().map(\.id)), before = engine.revision()
+        let undo = try XCTUnwrap(document.undoManager)
+        undo.beginUndoGrouping()
+        let added = form.apply()
+        undo.endUndoGrouping()
+        XCTAssertTrue(added)
+        let id = try XCTUnwrap(document.state.selectedLayerID)
+        XCTAssertFalse(sources.contains(id))
+        let request = #"{"source":{"type":"feature","layer_id":"\#(id)","feature_id":0},"policy":{"method":"planar","processing_crs":"EPSG:3857","tolerance_m":0.01,"vertical_unit":"unknown"}}"#
+        let record = try JSONValue.parse(engine.inspectMeasurement(requestJson: request))
+        XCTAssertEqual(try XCTUnwrap(record["area_m2"]?.doubleValue), squareMetres, accuracy: 0.01)
+        undo.undo()
+        try await wait("Undo prepared vector layer") { engine.revision() == before + 2 }
+        XCTAssertEqual(Set(engine.listLayers().map(\.id)), sources)
+    }
+
+    func aggregateFeatures() async throws {
+        let counties = #"""
+        {"type":"Feature","properties":{"code":"a","region":"North"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+        {"type":"Feature","properties":{"code":"b","region":"North"},"geometry":{"type":"Polygon","coordinates":[[[5,0],[15,0],[15,10],[5,10],[5,0]]]}}
+        """#
+        let document = try vectorDocument("regions", [("Counties", counties), ("Additional", counties)], epsg: 3857)
+        defer { document.close() }
+        let layers = document.engine.listLayers()
+        let source = try XCTUnwrap(layers.first { $0.name == "Counties" }).id
+        let other = try XCTUnwrap(layers.first { $0.name == "Additional" }).id
+        let merge = try await reviewProcess(document, goal: "Append these two county layers", skill: "aggregate-regions",
+            source: source, other: other, operation: #"{"kind":"merge","other":{"layer":"\#(other)","key_column":"code"}}"#,
+            name: "regions-merge")
+        XCTAssertTrue(merge.title.contains("4 rows"))
+        let op = #"{"kind":"dissolve","group_by":["region"],"aggregates":[{"function":"count","output":"members"}]}"#
+        _ = try await reviewProcess(document, goal: "Combine these counties into their regions", skill: "aggregate-regions",
+            source: source, operation: op, name: "regions-dissolve", open: true)
+        let form = try await nativePreview(document, name: "regions-preview")
+        XCTAssertEqual(form.preview?.rows, 1)
+        let fields = try XCTUnwrap(form.preview?.process?.fields).map(\.name)
+        XCTAssertTrue(fields.contains("members"))
+        XCTAssertFalse(fields.contains("code"))
+        try await checkAddedArea(document, form: form, squareMetres: 150)
+    }
 }
