@@ -89,7 +89,19 @@ pub struct DerivedResult {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DerivedParentSnapshot {
+    pub layer: LayerId,
+    pub saved: String,
+    /// Absent when the source could not be verified.
+    pub current: Option<String>,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DerivedStatus {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<DerivedParentSnapshot>,
     pub layer: LayerId,
     /// Immutable band facts and field names stay inspectable without the input file.
     #[serde(default, skip_serializing_if = "Option::is_none")]

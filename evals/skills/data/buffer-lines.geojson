@@ -1,0 +1,8 @@
+{
+  "type": "FeatureCollection",
+  "crs": {"type":"name","properties":{"name":"EPSG:3857"}},
+  "features": [
+    {"type":"Feature","properties":{"code":"A","radius_ft":1000},"geometry":{"type":"LineString","coordinates":[[50000,100000],[51000,100000]]}},
+    {"type":"Feature","properties":{"code":"B","radius_ft":1000},"geometry":{"type":"LineString","coordinates":[[50000,100250],[51000,100250]]}}
+  ]
+}

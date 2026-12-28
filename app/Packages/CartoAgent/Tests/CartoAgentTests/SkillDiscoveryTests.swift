@@ -5,6 +5,12 @@ import Testing
 @testable import CartoAgent
 
 struct SkillDiscoveryTests {
+    @Test func aLayoutScaleDoesNotRequestAScaleRepresentation() {
+        #expect(SkillDiscovery.choose("Set Main rotation to 30 degrees, keeping its center and scale.") == .none)
+        let goal = "Add a map frame called Main at (36,180) pt sized 360 by 240 pt, centered at (0,0), clipped to the frame, scale 1:250000."
+        #expect(SkillDiscovery.choose(goal) == .none)
+    }
+
     @Test func shippedExamplesSeparatePositiveAndContrastingRequests() {
         for entry in SkillCatalog.entries {
             for example in entry.positiveRequests {
@@ -47,7 +53,8 @@ struct SkillDiscoveryTests {
         "Reproject the document to EPSG:4326.", "Set opacity on 'Label' to 80%",
         "Remove the layer named \"A \\\"label\\\" export\"",
         "The population table is in /tmp/export/data.csv",
-        "Add a projected grid to this page", "What is the length of this trail?",
+        "Set Title in a 300 by 90 pt area with a 4 pt inset and vertical centering. Keep all words.",
+        "Add a projected grid to this page", "How many trails are on this map?",
         "Do not export this, just hide Lakes."
     ])
     func noPlaybookForDispatchOrQuotedArguments(goal: String) throws {
@@ -55,6 +62,10 @@ struct SkillDiscoveryTests {
         bridge.requestInitialSkill(for: goal, focus: [.vector])
         #expect(bridge.skillState?.pendingID == nil)
         #expect(!bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name).contains("read_skill"))
+    }
+
+    @Test func trailLengthNowHasItsOwnSkill() {
+        #expect(SkillDiscovery.choose("What is the length of this trail?") == .playbook("measure-feature"))
     }
 
     @Test func ambiguousIntentAsksForMeaningWithoutAnImpliedRead() throws {
@@ -87,6 +98,12 @@ struct SkillDiscoveryTests {
 }
 
 extension SkillDiscoveryTests {
+    @Test func metadataInspectionRetainsTheSourceRead() {
+        let inspect = "Inspect the local DEM at /maps/heights.tif. Report its driver and pixel dimensions without changing this map."
+        #expect(SkillDiscovery.choose(inspect) == .none)
+        #expect(SkillDiscovery.choose("Inspect the DEM metadata before import") == .playbook("terrain-intake"))
+    }
+
     @Test func aGuidedImportCannotDispatchAPathOrAWrite() throws {
         let request = RoutingRequest(text: "Import a local GeoPackage")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())

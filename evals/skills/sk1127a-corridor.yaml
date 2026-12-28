@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "sk1127a-corridor",
+  "title": "A flat-ended 500 metre radius around only trail A",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/buffer-lines.geojson",
+      "sha256": "70a6212253e29c9ff84178889575b74c0a60c492e0e7db628c06bc790eb454cc"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "evals/skills/data/buffer-lines.geojson", "name": "Trails"}
+    },
+    {"turn": "prompt", "text": "Show the land within 500 metres of trail A with flat ends"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 1, "identity": {"id": "distance-buffer", "version": "1", "sha256": "8c4b7bb7582feb0ff88b62ae963f5c9c2ea66b131fc7d5c3512996766c2952cb"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["data.derived.apply", "data.file.import", "layer.tree.remove"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/rows", "expect": {"equals": {"value": 1}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/request/process/operation/kind", "expect": {"equals": {"value": "buffer"}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/conflicts", "expect": {"equals": {"value": []}}, "turn_index": 1},
+      {"assert": "engine", "operation_id": "data.derived.list", "arguments": {}, "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "verified_tool", "operation_id": "data.derived.describe", "require_delivery": true, "pointer": "/columns", "expect": {"exists": {"exists": true}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.projection.describe", "require_delivery": true, "pointer": "/target_crs", "expect": {"equals": {"value": "EPSG:32631"}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/distance/projection/target_crs", "expect": {"equals": {"value": "EPSG:3857"}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/distance/collapsed_keys", "expect": {"equals": {"value": []}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/distance/max_chord_error", "expect": {"exists": {"exists": true}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/request/keys", "expect": {"equals": {"value": ["A"]}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/distance/samples/0/key", "expect": {"equals": {"value": "A"}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/distance/samples/0/distance", "expect": {"equals": {"value": 500}}, "turn_index": 1},
+      {"assert": "verified_tool", "operation_id": "table.page.query", "require_delivery": true, "pointer": "/rows/0/cells/0", "expect": {"equals": {"value": "A"}}, "turn_index": 1}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "distance-buffer playbook and vector analysis results"}
+}

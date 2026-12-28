@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "sk08-canvas-png",
+  "title": "Check the CRS for a canvas PNG export without creating a layout",
+  "domain": "page",
+  "fixture": "empty",
+  "turns": [
+    {"turn":"prompt","text":"Which CRS would a canvas PNG export use?"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index":0,"identity":{"id":"export","version":"2","sha256":"18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":0,"exact_skill_reads":true,"inspect_only":true,"forbidden_skill_ids":["compose-page"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"projection.crs.get","turn_index":0,"require_delivery":true,"pointer":"","expect":{"equals":{"value":"EPSG:3857"}}},
+      {"assert":"engine","operation_id":"page.tree.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"art.tree.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":0}}}
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "PageCompositionTests"
+  }
+}

@@ -17,7 +17,9 @@ targets:
   MacSmokeTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [MacSmokeTests]
+    sources:
+      - path: MacSmokeTests
+      - path: Packages/CartoAgent/Tests/CartoAgentTests/OfflineStudy.swift
     dependencies:
       - target: BetterCartography
     settings:
