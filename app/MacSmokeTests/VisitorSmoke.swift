@@ -1,0 +1,154 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import XCTest
+@testable import BetterCartography
+
+extension Journey {
+    /// Script the model's skill choices only. The installed library, map,
+    /// proposal, answers, job, history and PDF checks are real.
+    func visitorPDF() async throws {
+        let document = try await BundledSampleLoader.makeDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/visitor", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let reads = ["relief-shading", "relief-shading", "compose-page", "map-furniture",
+                     "source-credits", "page-preflight", "page-preflight", "page-export", "page-export"]
+        let script = reads.map { id in
+            FakeTurn(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"\#(id)"}"#)])
+        }
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: script,
+            capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "visitor", name: "Scripted visitor", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        XCTAssertTrue(document.installChatPresentationForTesting(chat))
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        document.showWindows()
+        let window = try XCTUnwrap(document.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let relief = try XCTUnwrap(document.state.layers.first { $0.kind == "terrain" }).id
+        let towns = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" }).id
+        let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.labelOverride.position != nil })
+        controller.showAssistant(nil)
+        try await rendered(document, "visitor-start", terrainIDs: [relief])
+        let before = engine.revision()
+        let proposal = document.proposalModel
+        for discard in [true, false] {
+            chat.newConversation()
+            chat.composer = "Make this a one-page visitor map with soft relief and easy-to-read towns and rivers. Keep my pinned labels and give me a PDF."
+            chat.submitComposer()
+            try await wait("Visitor brief") { !chat.busy }
+            let plan = try XCTUnwrap(chat.mapBrief?.plan, chat.unavailable ?? "Missing visitor plan")
+            chat.startVisitor(plan, document: document)
+            let id = try XCTUnwrap(chat.visitor?.id)
+            XCTAssertEqual(chat.visitor?.step, .relief)
+            chat.nextVisitor(id, document: document)
+            try await wait("Visitor relief", timeout: .seconds(240)) { !chat.busy && !proposal.isBusy }
+            XCTAssertEqual(engine.revision(), before)
+            XCTAssertTrue(proposal.canApply)
+            guard case .proposal = chat.visitor?.phase else {
+                XCTFail("A comparison must wait for Apply. \(String(describing: chat.visitor?.phase))")
+                return
+            }
+            if discard {
+                await proposal.discard()
+                guard case .held = chat.visitor?.phase else { XCTFail("Discard did not stop the chain"); return }
+                chat.nextVisitor(id, document: document)
+                XCTAssertFalse(chat.busy)
+                XCTAssertEqual(engine.revision(), before)
+            } else {
+                await proposal.apply()
+                XCTAssertEqual(engine.revision(), before + 1)
+            }
+        }
+        try await rendered(document, "visitor-relief", terrainIDs: [relief])
+        let id = try XCTUnwrap(chat.visitor?.id)
+        XCTAssertEqual(chat.visitor?.step, .names)
+        // Keep the existing reviewed names and the sample's saved pin.
+        chat.keepVisitorDesign(id, document: document)
+
+        func advance(_ step: VisitorPageReview.Step, _ confirmation: String) async throws {
+            XCTAssertEqual(chat.visitor?.step, step)
+            XCTAssertEqual(chat.visitor?.phase, .ready)
+            chat.nextVisitor(id, document: document)
+            try await wait("Visitor review \(step)") { chat.question != nil || !chat.busy }
+            if step == .furniture {
+                chat.composer = "Grand Teton National Park"
+                chat.submitComposer()
+                try await wait("Check visitor furniture") { chat.question != nil || !chat.busy }
+            }
+            let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Review required")
+            AgentQuestionOptions(model: chat, question: question).choose(confirmation)
+            try await wait("Confirm \(step)") { !chat.busy }
+            let result = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing page result")
+            try await wait("Current page \(step)") { result.isCurrent(document) }
+            XCTAssertEqual(chat.visitor?.phase, .ready)
+        }
+        try await advance(.frame, "Set up page")
+        let frame = try XCTUnwrap(chat.pageResult)
+        try await advance(.furniture, "Add furniture")
+        try await advance(.credits, "Add credits")
+        let revision = engine.revision()
+        chat.nextVisitor(id, document: document)
+        try await wait("First proof") { !chat.busy }
+        XCTAssertEqual(chat.visitor?.phase, .inspect)
+        try await pageProof(document, pageID: frame.pageID, name: "visitor-first-proof")
+        chat.confirmVisitorProof(id, document: document)
+        let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
+        let title = try XCTUnwrap(items.first { $0["node"]?["name"] == .string("Map title") }?["node"]?["id"])
+        let args = JSONValue.object(["art_id": title, "content": .string("Grand Teton · Visitor guide")])
+        XCTAssertTrue(document.performEngineEdit("Edit visitor title", onError: { XCTFail(String(describing: $0)) }, { engine in
+            let raw = try engine.invoke(operationId: "art.text.set", argumentsJson: args.jsonText,
+                                        expectedRevision: engine.revision(), idempotencyKey: nil)
+            guard case .success = Outcome.decode(raw) else { return false }
+            return true
+        }))
+        try await wait("Updated title") { UInt64(document.state.revision) == revision + 1 }
+        chat.nextVisitor(id, document: document)
+        XCTAssertFalse(chat.busy, "The first proof is stale")
+        chat.recheckVisitorTitle(id, document: document)
+        try await wait("Revised proof") { !chat.busy }
+        XCTAssertEqual(chat.visitor?.phase, .inspect)
+        XCTAssertEqual(engine.revision(), revision + 1)
+        chat.confirmVisitorProof(id, document: document)
+        try await exportPage(document, chat: chat, controller: controller, window: window,
+                             frame: frame, continuation: id)
+        XCTAssertEqual(chat.visitor?.phase, .delivered("visitor-revised.pdf"))
+        let current = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.featureId == pin.featureId })
+        XCTAssertEqual(current.labelOverride.position?.x, pin.labelOverride.position?.x)
+        XCTAssertEqual(current.labelOverride.position?.y, pin.labelOverride.position?.y)
+        let jobs = engine.jobList().count
+        chat.newConversation()
+        chat.nextVisitor(id, document: document)
+        XCTAssertNil(chat.visitor)
+        XCTAssertFalse(chat.busy)
+        XCTAssertEqual(engine.jobList().count, jobs)
+        // A second request to the same destination must allow interruption
+        // before approval and leave the verified bytes untouched.
+        let file = evidence.appending(path: "visitor-revised.pdf")
+        let delivered = try Data(contentsOf: file)
+        controller.showAssistant(nil)
+        chat.composer = "Export this whole page as a PDF"
+        chat.submitComposer()
+        try await wait("Interruptible page export") { chat.question != nil || !chat.busy }
+        let picker = try XCTUnwrap(chat.question?.pageDestination)
+        chat.acceptPageDestination(file, for: picker)
+        try await wait("Pending overwrite") { chat.approval != nil || !chat.busy }
+        XCTAssertNotNil(chat.approval)
+        chat.stop()
+        try await wait("Stop before file approval") { !chat.busy }
+        XCTAssertNil(chat.approval)
+        XCTAssertEqual(try Data(contentsOf: file), delivered)
+        XCTAssertEqual(engine.jobList().count, jobs)
+        try log("Scripted visitor PDF · preserved pin, discarded first comparison, revised title, reproofed and stopped an overwrite.")
+    }
+}

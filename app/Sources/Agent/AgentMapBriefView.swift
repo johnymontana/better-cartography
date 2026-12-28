@@ -53,7 +53,11 @@ struct AgentMapBriefView: View {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
                 }).disabled(stale)
-                if MapWorkflowReview(plan: plan) != nil {
+                if VisitorPageReview(brief: brief, plan: plan) != nil {
+                    Button("Start visitor PDF review") {
+                        if current { model.startVisitor(plan, document: document) }
+                    }.disabled(stale || !model.canResume)
+                } else if MapWorkflowReview(plan: plan) != nil {
                     Button("Prepare design for review") {
                         if current { model.startBriefDesign(plan, document: document) }
                     }.disabled(stale || !model.canResume)

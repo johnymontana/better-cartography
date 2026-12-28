@@ -195,6 +195,7 @@ struct Journey {
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
         try await reviewWorkflow()
+        try await visitorPDF()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
@@ -645,13 +646,17 @@ struct Journey {
     }
 
     func exportPage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
-                    window: NSWindow, frame: AgentPageResult) async throws {
+                    window: NSWindow, frame: AgentPageResult, continuation: UUID? = nil) async throws {
         let revision = document.engine.revision()
-        let destination = evidence.appending(path: "visitor-page.pdf")
+        let destination = evidence.appending(path: continuation == nil ? "visitor-page.pdf" : "visitor-revised.pdf")
         controller.showAssistant(nil)
-        chat.newConversation()
-        chat.composer = "Export this whole page as a PDF"
-        chat.submitComposer()
+        if let continuation {
+            chat.nextVisitor(continuation, document: document)
+        } else {
+            chat.newConversation()
+            chat.composer = "Export this whole page as a PDF"
+            chat.submitComposer()
+        }
         try await wait("Whole-page destination") { chat.question != nil || !chat.busy }
         let picker = try XCTUnwrap(chat.question?.pageDestination, chat.rows.last?.text ?? "No page picker")
         XCTAssertEqual(picker.pageID, frame.pageID)
@@ -676,7 +681,8 @@ struct Journey {
         mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Whole-page export history") { !mounted.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
-        try capture(window, "page-export")
+        let captureName = continuation == nil ? "page-export" : "visitor-delivery"
+        try capture(window, captureName)
 
         // Inspect the artifact independently of the capability's receipt.
         let pdf = try XCTUnwrap(PDFDocument(url: destination))
@@ -690,14 +696,16 @@ struct Journey {
             XCTAssertNotNil(bytes.range(of: Data(key.utf8)), key)
         }
         let content = try XCTUnwrap(sheet.string).filter { !$0.isWhitespace }.lowercased()
-        for line in ["grandtetonnationalpark", "km", "3delevationprogram", "gnis", "nhd"] {
+        if continuation != nil { XCTAssertTrue(content.contains("visitor")) }
+        let expectedTitle = continuation == nil ? "grandtetonnationalpark" : "grandteton"
+        for line in [expectedTitle, "km", "3delevationprogram", "gnis", "nhd"] {
             XCTAssertTrue(content.contains(line), line)
         }
         XCTAssertTrue(["moose", "jackson", "kelly", "moran", "wilson", "grovont", "colterbay"].contains { content.contains($0) })
         let image = sheet.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
         let rendered = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try rendered.write(to: evidence.appending(path: "page-export-proof.png"))
+        try rendered.write(to: evidence.appending(path: captureName + "-proof.png"))
         try log("Confirmed a single A4 PDF with the selected frame, relief image, labels and credits.")
         controller.showLayout()
         try await wait("Layout after page PDF") { controller.isLayoutVisible }
