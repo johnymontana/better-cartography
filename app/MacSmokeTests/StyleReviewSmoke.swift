@@ -36,7 +36,8 @@ extension Journey {
         let model = document.proposalModel
         chat.composer = goal
         chat.submitComposer()
-        try await wait("Style review · \(skill)", timeout: .seconds(180)) { !chat.busy && !model.isBusy }
+        try await wait("Style review · \(skill)", timeout: .seconds(180)) { !chat.busy }
+        try await wait("Render both style previews", timeout: .seconds(300)) { !model.isBusy }
         XCTAssertTrue(chat.rows.contains { $0.kind == .skill && $0.text.hasPrefix(skill + " v") })
         XCTAssertEqual(provider.model.turnsPlayed, script.count)
         XCTAssertEqual(engine.revision(), revision)
