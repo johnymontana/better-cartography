@@ -215,3 +215,58 @@ final class NativeAgentChatBackend: AgentChatBackend {
         }
     }
 }
+
+extension NativeAgentChatBackend: MapBriefProviding {
+    func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format {
+        func checkOwner() throws {
+            try Task.checkCancellation()
+            guard let document, acceptedIdentity?.incarnation == brief.incarnation,
+                  documentID == brief.context.documentId,
+                  UInt64(clamping: document.state.revision) == brief.context.revision else {
+                throw AgentMapBrief.BriefError.changed
+            }
+        }
+        try checkOwner()
+        let profile: ModelProfile
+        if let prepareProfile { profile = try await prepareProfile(coordinator) }
+        else { profile = try await management().prepareSelectedProviders(on: coordinator) }
+        try checkOwner()
+        let suggestion = try await MapFormatAdvisor.suggest(brief.request, profile: profile, coordinator: coordinator)
+        try checkOwner()
+        return suggestion
+    }
+
+    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
+        async throws -> (AgentMapBrief, ConversationStore) {
+        guard let document, let owner = acceptedIdentity,
+              capabilityScope.allows("agent.context.get"), capabilityScope.allows("agent.context.list") else {
+            throw AgentRunnerError.wrongDocument
+        }
+        try await document.synchronizeAgentContext(attachSelection: attachSelection)
+        try Task.checkCancellation()
+        guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }
+        let engine = document.engine
+        let session = session
+        let path = document.fileURL?.path
+        let scope = capabilityScope
+        let result = try await Self.offMain {
+            let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
+            let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
+            let info = engine.documentInfo()
+            let current = engine.documentLifecycleControl()
+            guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
+                  info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
+            guard let store = try session.store(documentID: owner.id, parentDocumentID: info.parentDocumentId,
+                                                currentRevision: context.revision, packagePath: path, create: true)
+            else { throw AgentRunnerError.wrongDocument }
+            let id = try conversationID ?? store.createConversation(title: String(request.original.prefix(160)))
+            let original = try store.record(.init(conversationID: id, kind: .userPrompt,
+                                                  revision: context.revision, text: request.original))
+            let brief = AgentMapBrief(incarnation: owner.incarnation, conversationID: id, originalEventID: original,
+                                      context: context, labels: labels, evidence: evidence, request: request)
+            return (brief, store)
+        }
+        guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }
+        return result
+    }
+}
