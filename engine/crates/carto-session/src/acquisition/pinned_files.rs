@@ -461,18 +461,50 @@ impl Client<'_> {
         let mut total = probe.length;
         let mut etag = probe.etag.clone();
         let mut last_modified = probe.last_modified.clone();
+        let checkpoint = match (cx.checkpoint, strong(etag.as_deref()), total) {
+            (Some(cache), Some(tag), Some(len)) => {
+                let key = cache
+                    .borrow_mut()
+                    .bind(location, tag, len)
+                    .map_err(super::transfer::failure)?;
+                Some((cache, key))
+            }
+            (Some(cache), _, _) if cache.borrow().resuming() => {
+                return Err(AcquisitionFailure::Verify {
+                    reason: "the source no longer provides a strong validator and size, review a new Add".into(),
+                }.into());
+            }
+            _ => None,
+        };
         cx.bytes(0, total)?;
         loop {
             if total.is_some_and(|t| done >= t) {
                 break;
             }
-            let mut last = done + chunk - 1;
+            let mut last = done.saturating_add(chunk - 1);
             if let Some(t) = total {
                 last = last.min(t - 1);
             }
-            // At the start a server that ignores Range answers with the
-            // whole file, up to the cap; later only a chunk is accepted.
-            let limit = if done == 0 {
+            let requested = last - done + 1;
+            if cx.checkpoint.is_some() {
+                super::checkpoint::require_space(cx.staging(), requested)
+                    .map_err(super::transfer::failure)?;
+            }
+            if let Some((cache, key)) = &checkpoint
+                && let Some(bytes) = cache
+                    .borrow_mut()
+                    .reuse(key, done, requested)
+                    .map_err(super::transfer::failure)?
+            {
+                file.write_all(&bytes).map_err(|e| staging_error(path, e))?;
+                done += requested;
+                cx.bytes(done, total)?;
+                continue;
+            }
+            // An unapproved full file is never a fallback on a tracked job.
+            let limit = if cx.checkpoint.is_some() {
+                requested as usize
+            } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
             } else {
                 chunk as usize
@@ -504,7 +536,13 @@ impl Client<'_> {
                         return Err(Fetch::Changed);
                     }
                     let got = response.bytes.len() as u64;
-                    if start != done || got == 0 || end + 1 - start != got || end > last {
+                    if start != done
+                        || got == 0
+                        || end.checked_sub(start).and_then(|n| n.checked_add(1)) != Some(got)
+                        || end > last
+                        || (checkpoint.is_some()
+                            && (end != last || length != total || served_etag != etag))
+                    {
                         return Err(AcquisitionFailure::Transport {
                             status: Some(206),
                             message: format!(
@@ -523,13 +561,19 @@ impl Client<'_> {
                     total = total.or(length);
                     file.write_all(&response.bytes)
                         .map_err(|e| staging_error(path, e))?;
+                    if let Some((cache, key)) = &checkpoint {
+                        cache
+                            .borrow_mut()
+                            .store(key, done, &response.bytes)
+                            .map_err(super::transfer::failure)?;
+                    }
                     done += got;
                     if total.is_none() && got < last + 1 - start {
                         // No length anywhere: a short range is the end.
                         total = Some(done);
                     }
                 }
-                200 if done == 0 => {
+                200 if done == 0 && (cx.checkpoint.is_none() || total == Some(requested)) => {
                     if etag.is_some() && served_etag.is_some() && served_etag != etag {
                         return Err(Fetch::Changed);
                     }
@@ -556,6 +600,14 @@ impl Client<'_> {
                         last_modified.or(response.header("last-modified").map(str::to_owned));
                     file.write_all(&response.bytes)
                         .map_err(|e| staging_error(path, e))?;
+                    if let Some((cache, key)) = &checkpoint
+                        && response.header("etag") == etag.as_deref()
+                    {
+                        cache
+                            .borrow_mut()
+                            .store(key, done, &response.bytes)
+                            .map_err(super::transfer::failure)?;
+                    }
                     done = got;
                     total = Some(got);
                 }

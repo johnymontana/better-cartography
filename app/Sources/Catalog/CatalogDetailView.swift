@@ -248,9 +248,35 @@ enum CatalogAreaPicker {
 @MainActor
 struct CatalogActionBar: View {
     @Bindable var model: CatalogSearchModel
+    @State private var transfer: CatalogTransferStatus?
+    @State private var transferError: String?
+
+    private var transferKey: String {
+        [model.plan?.planId, model.document.catalogJobs.live?.id, model.document.catalogJobs.last?.id]
+            .compactMap { $0 }.joined(separator: "/")
+    }
+
+    private var current: CatalogTransferStatus? {
+        guard transfer?.planId == model.plan?.planId else { return nil }
+        return transfer
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let attempt = current?.attempt, model.document.catalogJobs.live == nil {
+                let usage = attempt.usage
+                Text("\(CatalogText.count(usage.requests)) requests · \(CatalogText.bytes(usage.observedBodyBytes)) received · \(CatalogText.bytes(usage.reusedBytes)) reused")
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                if attempt.state == "paused", usage.checkpointBytes > 0 {
+                    Text("\(CatalogText.bytes(usage.checkpointBytes)) saved locally. Resume checks the source and every saved range before adding the layer.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let until = attempt.retryAfterUnix, Double(until) > Date.now.timeIntervalSince1970 {
+                    Text("Provider busy. Try again after \(Date(timeIntervalSince1970: Double(until)).formatted()).")
+                        .font(.caption)
+                }
+            }
+            if let transferError { Text(transferError).font(.caption).foregroundStyle(.secondary) }
             if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -266,6 +292,30 @@ struct CatalogActionBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+        .task(id: transferKey) {
+            transfer = nil
+            transferError = nil
+            guard let plan = model.plan, plan.transfer?.checkpointBudget != nil,
+                  model.document.catalogJobs.live == nil else { return }
+            let engine = model.document.engine
+            do {
+                let id = plan.planId
+                while !Task.isCancelled {
+                    let text = try await Task.detached(priority: .utility) {
+                        try engine.catalogTransferStatus(planId: id)
+                    }.value
+                    guard !Task.isCancelled, model.plan?.planId == id else { return }
+                    let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: text)
+                    transfer = status
+                    guard let until = status.attempt?.retryAfterUnix else { break }
+                    let delay = Double(until) - Date.now.timeIntervalSince1970
+                    guard delay > 0 else { break }
+                    try await Task.sleep(for: .seconds(min(delay + 1, 3600)))
+                }
+            } catch {
+                if !Task.isCancelled { transferError = CatalogText.message(error) }
+            }
+        }
     }
 
     @ViewBuilder private var areaControls: some View {
@@ -303,15 +353,31 @@ struct CatalogActionBar: View {
                                         datasetTitle: model.plan?.title, engine: model.document.engine,
                                         onConnected: { model.replan() })
                 }
+        } else if let current, let attempt = current.attempt,
+                  attempt.state == "paused", attempt.usage.checkpointBytes > 0 {
+            Button { model.resume(current) } label: { Label("Resume", systemImage: "play.fill") }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(!current.canResume || !model.canAdd || model.document.catalogJobs.live != nil)
+                .accessibilityHint("Checks the source and reuses verified ranges for this plan")
+            Button("Start Over…") { confirmingRestart = current.planId }
+                .disabled(!model.canAdd || model.document.catalogJobs.live != nil)
+                .confirmationDialog("Discard saved ranges and download again?", isPresented: Binding(
+                    get: { confirmingRestart == current.planId }, set: { if !$0 { confirmingRestart = nil } }
+                )) {
+                    Button("Start Over", role: .destructive) {
+                        if model.plan?.planId == current.planId { model.add() }
+                    }
+                }
         } else {
             Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(!model.canAdd)
+                .disabled(!model.canAdd || (model.plan?.transfer?.checkpointBudget != nil && current == nil))
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
         }
     }
 
+    @State private var confirmingRestart: String?
     @State private var connecting = false
     @State private var findingPlace = false
     @State private var choosingArea: CatalogAreaChoice?

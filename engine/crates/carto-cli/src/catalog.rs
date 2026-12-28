@@ -32,6 +32,8 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Inspect a plan's local transfer limits, progress and delivery as JSON.
+    Transfer { package: PathBuf, plan_id: String },
     /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
     Lookouts {
         #[arg(long, requires = "layer")]
@@ -138,6 +140,9 @@ pub(crate) enum CatalogAction {
         package: PathBuf,
         #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         dataset_id: Option<String>,
+        /// Recheck and resume the exact paused job after reviewing the same plan.
+        #[arg(long, requires = "plan", conflicts_with = "service")]
+        resume: Option<String>,
         /// A plan JSON file, or `-` for standard input.
         #[arg(long)]
         plan: Option<String>,
@@ -1120,6 +1125,7 @@ pub(crate) fn add(
 ) -> Result<()> {
     let CatalogAction::Add {
         package,
+        resume,
         dataset_id,
         plan,
         area,
@@ -1225,8 +1231,12 @@ pub(crate) fn add(
     if !json {
         session.set_job_observer(Some(stages.clone()));
     }
-    let result =
-        session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default());
+    let result = match resume {
+        Some(prior) => session
+            .resume_acquisition(plan, &prior, AcquisitionOptions::default())
+            .map(Started::New),
+        None => session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default()),
+    };
     session.set_job_observer(None);
     stages.flush();
     let outcome = match result.context("adding to the map")? {
@@ -1303,6 +1313,10 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Transfer { package, plan_id } => {
+            let status = open(&package)?.catalog_transfer_status(&plan_id)?;
+            Ok(vec![serde_json::to_string(&status)?])
+        }
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
                 Some(path) => open(&path)?,
@@ -2577,6 +2591,45 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_cli_transfer_is_offline_and_requires_review_for_resume() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let id = "a".repeat(64);
+        let lines = lines(action(&["transfer", "map.bcarto", &id]), |_| {
+            Ok(Session::new("Map"))
+        })
+        .unwrap();
+        let status: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(status["plan_id"], id);
+        assert_eq!(status["can_resume"], false);
+        assert!(
+            Cli::try_parse_from([
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "fixture.places",
+                "--resume",
+                "job"
+            ])
+            .is_err()
+        );
+        assert!(matches!(
+            action(&[
+                "add",
+                "map.bcarto",
+                "--plan",
+                "plan.json",
+                "--resume",
+                "job"
+            ]),
+            CatalogAction::Add {
+                resume: Some(_),
+                ..
+            }
+        ));
     }
 
     /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the

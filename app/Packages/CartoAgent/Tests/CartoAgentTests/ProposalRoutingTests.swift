@@ -227,7 +227,7 @@ struct ProposalRoutingTests {
         #expect(bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name) == SkillReadState.toolNames)
         bridge.skillState?.completeBoundary()
         let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
-        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "host_selection_get"])
+        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "host_selection_get", "catalog_transfer_get"])
         // Switching phase keeps the same tools; a later subjective reason does not
         // turn it into a map proposal.
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
@@ -236,6 +236,12 @@ struct ProposalRoutingTests {
         #expect(!bridge.turn.requiresProposal)
         // Refused locally, before the engine: Add is the user's.
         let manifest = try CapabilityManifest.load(from: Engine())
+        let retry = try #require(manifest.row(id: "catalog.transfer.retry"))
+        #expect(!names.contains("catalog_transfer_retry"))
+        guard case .denied? = bridge.turn.collaborationRefusal(row: retry, argumentsJSON: "{}") else {
+            Issue.record("Resume must stay host-only")
+            return
+        }
         let run = try #require(manifest.row(id: "catalog.acquisition.run"))
         guard case .denied(let code, let scope, _)? = bridge.turn.collaborationRefusal(row: run, argumentsJSON: "{}") else {
             Issue.record("catalog.acquisition.run was not refused on the catalog route"); return

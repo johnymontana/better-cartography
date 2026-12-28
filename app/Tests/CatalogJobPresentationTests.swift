@@ -19,6 +19,25 @@ struct CatalogJobPresentationTests {
                   outputs: [], resultJson: nil, diagnostic: diagnostic, recoveryDirectory: nil)
     }
 
+    @Test func transferInspectionRejectsWrongPlanAndNeverStartsAdd() throws {
+        let engine = Engine()
+        let id = String(repeating: "a", count: 64)
+        let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
+        #expect(status.planId == id && !status.canResume)
+        #expect(status.attempt == nil && status.delivery == nil)
+        #expect(throws: (any Error).self) { try engine.catalogTransferStatus(planId: "../unsafe") }
+        #expect(engine.jobList().isEmpty)
+        let usage = CatalogTransferStatus.Usage(requests: 3, observedBodyBytes: 600, reservedBodyBytes: 800,
+                                                 metadataBytes: 12, peakBufferBytes: 300, checkpointBytes: 600,
+                                                 reusedBytes: 0, stagedBytes: 600)
+        var paused = CatalogTransferStatus(planId: id, canResume: true,
+                                           attempt: .init(jobId: "job-1", state: "paused", usage: usage))
+        #expect(paused.pausedJob(for: id) == "job-1")
+        #expect(paused.pausedJob(for: "other-plan") == nil)
+        paused.canResume = false
+        #expect(paused.pausedJob(for: id) == nil)
+    }
+
     @Test func otherJobsAreNotNetworkJobs() {
         #expect(NetworkJobPresentation(record: record(.running, stage: "commit", operation: "export.raster.run"),
                                        stages: stages) == nil)

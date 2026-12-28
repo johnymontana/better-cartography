@@ -1343,3 +1343,169 @@ fn clip_rule_cuts_features_to_the_area() {
     assert!(s.undo().unwrap().is_some());
     assert_eq!(s.list_layers().len(), layers - 1);
 }
+
+#[test]
+fn resume_rechecks_the_exact_plan_and_commits_once() {
+    let server = FaultServer::start();
+    let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
+    server.script(
+        FIXTURE_ASSET_PATH,
+        vec![Fault::Ok(resource.clone()), Fault::Reset],
+    );
+    let (mut s, dir) = session(&server);
+    let journal = dir.path().join("jobs");
+    let package = dir.path().join("map.bcarto");
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let reviewed = plan(&s);
+    let before = s.project_json().unwrap();
+    let options = AcquisitionOptions {
+        limits: AcquisitionLimits {
+            chunk_bytes: 500,
+            max_download_bytes: 2000,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(
+        s.run_acquisition(reviewed.clone(), JobRequest::default(), options.clone())
+            .is_err()
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    let first = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(first.can_resume && first.delivery.is_none());
+    let attempt = first.attempt.unwrap();
+    assert_eq!(attempt.usage.checkpoint_bytes, 500);
+    let prior = attempt.job_id;
+    drop(s);
+
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    reopened
+        .set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let requests = server.requests().len();
+    assert!(
+        reopened
+            .resume_acquisition(reviewed.clone(), "wrong", options.clone())
+            .is_err()
+    );
+    let mut edited = reviewed.clone();
+    edited
+        .transfer
+        .as_mut()
+        .unwrap()
+        .checkpoint_budget
+        .as_mut()
+        .unwrap()
+        .body_bytes = u64::MAX;
+    assert!(
+        reopened
+            .resume_acquisition(edited, &prior, options.clone())
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), requests);
+
+    server.set_resource(FIXTURE_ASSET_PATH, resource);
+    let outcome = reopened
+        .resume_acquisition(reviewed.clone(), &prior, options.clone())
+        .unwrap();
+    let requests = server.requests();
+    let ranges: Vec<_> = requests
+        .iter()
+        .filter_map(|r| r.headers.get("range").map(String::as_str))
+        .collect();
+    assert_eq!(
+        ranges,
+        [
+            "bytes=0-499",
+            "bytes=500-999",
+            "bytes=500-999",
+            "bytes=1000-1229"
+        ]
+    );
+    let status = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(!status.can_resume);
+    let usage = status.attempt.unwrap().usage;
+    assert_eq!(usage.reused_bytes, 500);
+    assert_eq!(usage.requests, 6);
+    assert_eq!(usage.observed_body_bytes, 1230);
+    assert_eq!(usage.reserved_body_bytes, 1730);
+    assert_eq!(usage.peak_buffer_bytes, 500);
+    assert_eq!(usage.staged_bytes, 1230);
+    let receipt = status.delivery.unwrap();
+    assert_eq!(receipt.layer_id, outcome.layer.id);
+    assert_eq!(receipt.job_id, outcome.job_id.as_str());
+    assert!(
+        reopened
+            .resume_acquisition(reviewed.clone(), &prior, options)
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), requests.len());
+    reopened.undo().unwrap();
+    assert!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .delivery
+            .is_none()
+    );
+}
+
+#[test]
+fn resume_rejects_changed_sources_ignored_ranges_and_short_intervals() {
+    let server = FaultServer::start();
+    let (mut s, dir) = session(&server);
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let reviewed = plan(&s);
+    let before = s.project_json().unwrap();
+    let options = AcquisitionOptions {
+        limits: AcquisitionLimits {
+            chunk_bytes: 500,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
+    for fault in [
+        Fault::Status {
+            code: 206,
+            body: vec![0; 100],
+            headers: vec![
+                ("Content-Range".into(), "bytes 500-599/1230".into()),
+                ("ETag".into(), "\"v1\"".into()),
+            ],
+        },
+        Fault::Status {
+            code: 200,
+            body: places(),
+            headers: vec![],
+        },
+        Fault::Reset,
+    ] {
+        server.script(FIXTURE_ASSET_PATH, vec![Fault::Ok(resource.clone()), fault]);
+        assert!(
+            s.run_acquisition(reviewed.clone(), JobRequest::default(), options.clone())
+                .is_err()
+        );
+        let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+        assert_eq!(status.attempt.unwrap().usage.checkpoint_bytes, 500);
+        assert!(status.can_resume);
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+    let prior = s
+        .catalog_transfer_status(&reviewed.plan_id)
+        .unwrap()
+        .attempt
+        .unwrap()
+        .job_id;
+    serve(&server, places(), "\"v2\"");
+    let count = server.requests().len();
+    assert!(s.resume_acquisition(reviewed, &prior, options).is_err());
+    assert_eq!(
+        server.requests().len(),
+        count + 1,
+        "only revalidate the HEAD"
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+}

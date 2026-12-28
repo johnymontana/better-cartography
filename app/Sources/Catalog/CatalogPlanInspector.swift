@@ -125,6 +125,21 @@ struct CatalogPlanForm: View {
             Section("Estimates") {
                 ForEach(Self.estimateRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
             }
+            if let budget = plan.transfer?.checkpointBudget {
+                Section("Transfer limits") {
+                    LabeledContent("Requests", value: CatalogText.count(budget.requests))
+                    LabeledContent("Download", value: CatalogText.bytes(budget.bodyBytes))
+                    LabeledContent("Metadata", value: CatalogText.bytes(budget.metadataBytes))
+                    LabeledContent("Range size", value: CatalogText.bytes(budget.bufferBytes))
+                    LabeledContent("Temporary data", value: CatalogText.bytes(budget.scratchBytes))
+                    if budget.approvedChargeCents == 0 {
+                        Text("No charges authorized. Final disk use is unknown until the working copy is written.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("Stop keeps completed ranges locally when the server confirms a version and size. Review the same plan to resume. Older transfers can expire.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Usage") {
                 CatalogLicenceBadge(plan.licence)
                 LabeledContent("Attribution", value: (attributionRequired ?? (plan.attribution != nil)) ? "Required on the map" : "Not required")

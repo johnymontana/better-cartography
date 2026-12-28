@@ -463,6 +463,16 @@ final class CatalogSearchModel {
         catch { addError = CatalogText.message(error); return nil }
     }
 
+    /// Resume is a new user action bound to the displayed plan and paused
+    /// job. A stale reply must never turn into an ordinary Add.
+    @discardableResult
+    func resume(_ status: CatalogTransferStatus) -> String? {
+        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+              document.catalogJobs.live == nil else { return nil }
+        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
     // MARK: STAC scenes (#347)
 
     /// Find Scenes…: the one call that searches the STAC API, off the main

@@ -66,6 +66,7 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod checkpoint;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
@@ -79,6 +80,7 @@ mod offline_tests;
 mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
+mod transfer;
 // WMS/WMTS imagery (#348).
 mod lookout;
 mod ogc_imagery;
@@ -162,7 +164,7 @@ pub struct AcquisitionLimits {
 impl Default for AcquisitionLimits {
     fn default() -> Self {
         AcquisitionLimits {
-            max_download_bytes: 256 * 1024 * 1024,
+            max_download_bytes: carto_catalog::DEFAULT_TRANSFER_CAP,
             chunk_bytes: carto_catalog::DOWNLOAD_CHUNK_BYTES as usize,
             request_timeout: Duration::from_secs(30),
             max_retries_after_429: 1,
@@ -311,6 +313,7 @@ pub struct AcquisitionSnapshot {
 /// cancel flag, the document basis, the resolved credential and the tile
 /// index. A recipe (#361) captures one per role under one job.
 pub(crate) struct RoleCapture {
+    transfer: Option<checkpoint::Request>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     descriptor: DatasetDescriptor,
@@ -327,6 +330,7 @@ pub(crate) struct RoleCapture {
 /// One role's prepared working copy, not yet published: what
 /// [`prepare_role`] returns.
 pub(crate) struct RolePrepared {
+    checkpoint: Option<checkpoint::Checkpoint>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     working: PreparedWorking,
@@ -372,6 +376,7 @@ impl std::fmt::Debug for AcquisitionSnapshot {
 /// Dropping it publishes nothing, removes its staging and ends the job
 /// (cancelled when a cancel was requested, else failed).
 pub struct PreparedAcquisition {
+    checkpoint: Option<checkpoint::Checkpoint>,
     job: JobHandle,
     publication: Option<Arc<carto_core::command::CommitControl>>,
     cancel: Arc<AtomicBool>,
@@ -756,7 +761,43 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
     ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
-        self.begin_acquisition_job(plan, request, options, false)
+        self.begin_acquisition_job(plan, request, options, false, None)
+    }
+
+    /// Resume a host-reviewed plan and the exact paused attempt the user saw.
+    /// A new key keeps an interrupted prior process from replaying its job.
+    pub fn begin_acquisition_resume(
+        &self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
+        self.begin_acquisition_job(
+            plan,
+            JobRequest::default(),
+            options,
+            false,
+            Some(prior_job_id),
+        )
+    }
+
+    /// Synchronous host counterpart for the CLI.
+    pub fn resume_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<AcquisitionOutcome, SessionError> {
+        let snapshot = self
+            .begin_acquisition_job(
+                plan,
+                JobRequest::default(),
+                options,
+                true,
+                Some(prior_job_id),
+            )?
+            .into_new()?;
+        self.commit_acquisition(snapshot.prepare()?)
     }
 
     fn begin_acquisition_job(
@@ -765,19 +806,23 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
         inline: bool,
+        resume: Option<&str>,
     ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
         if let Some(record) = self.existing_job(&request) {
             return Ok(Started::Existing(record));
         }
-        let capture = self.capture_role(&plan)?;
+        let mut capture = self.capture_role(&plan)?;
+        capture.transfer =
+            self.transfer_request(&plan, &capture.descriptor, &options.limits, resume)?;
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
-        let publication = if plan.dataset_id == carto_catalog::lookout::DATASET {
-            Some(self.agent_document_control().native_commit_control()?)
-        } else {
-            None
-        };
+        let publication =
+            if plan.dataset_id == carto_catalog::lookout::DATASET || capture.transfer.is_some() {
+                Some(self.agent_document_control().native_commit_control()?)
+            } else {
+                None
+            };
         let stop = publication.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))
@@ -836,6 +881,7 @@ impl Session {
             .provider(&plan.provider_id)
             .and_then(|p| p.tile_index());
         Ok(RoleCapture {
+            transfer: None,
             cancel,
             descriptor,
             runner,
@@ -1042,9 +1088,16 @@ impl Session {
                     keep_partial: i.keep_partial,
                 }),
         };
-        let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
-            return Ok(());
-        };
+        let expected = self
+            .catalog()
+            .plan(&request, plan.area.clone())
+            .map_err(|_| {
+                problem(
+                    "/plan",
+                    "mismatch",
+                    "the catalog can no longer produce this plan",
+                )
+            })?;
         let expected = self.refine_imagery_plan(&request, expected)?;
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
@@ -1052,6 +1105,10 @@ impl Session {
             (expected.licence != plan.licence, "licence"),
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
+            (
+                plan.transfer.is_some() && expected.transfer != plan.transfer,
+                "transfer budget",
+            ),
             (expected.stages != plan.stages, "stages"),
             (expected.release != plan.release, "release"),
             (expected.provider_id != plan.provider_id, "provider"),
@@ -1092,6 +1149,7 @@ impl Session {
         prepared: PreparedAcquisition,
     ) -> Result<AcquisitionOutcome, SessionError> {
         let PreparedAcquisition {
+            mut checkpoint,
             job,
             publication,
             cancel,
@@ -1123,10 +1181,16 @@ impl Session {
                 actual: self.revision(),
             }
             .into())
+        } else if let Some(checkpoint) = checkpoint.as_mut() {
+            self.check_plan(&plan).and_then(|(descriptor, _)| {
+                let scope = transfer::scope(self, &plan, &descriptor)?;
+                checkpoint.publishing(&scope).map_err(transfer::failure)
+            })
         } else {
             Ok(())
         };
         if let Err(error) = checked {
+            drop(checkpoint);
             drop(working);
             return job.finish(Err(error), Vec::new(), None);
         }
@@ -1142,9 +1206,13 @@ impl Session {
             },
             // The terrain store holds its own copy of every tile; the staged
             // downloads are dropped only after the commit.
-            PreparedWorking::Terrain(prepared) => {
-                terrain::commit_terrain_acquisition(self, prepared, &snapshot, &plan.layer_name)
-            }
+            PreparedWorking::Terrain(prepared) => terrain::commit_terrain_acquisition(
+                self,
+                prepared,
+                &snapshot,
+                &plan.layer_name,
+                publication.as_deref(),
+            ),
             PreparedWorking::Raster(prepared) => raster_commit::commit_raster_acquisition(
                 self,
                 prepared,
@@ -1155,6 +1223,12 @@ impl Session {
                 raster_commit::commit_raster_link(self, prepared, &snapshot, &plan.layer_name)
             }
         };
+        if result.is_ok()
+            && let Some(checkpoint) = checkpoint.as_mut()
+        {
+            checkpoint.committed();
+        }
+        drop(checkpoint);
         drop(_staging);
         let outcome = result.map(|layer| AcquisitionOutcome {
             job_id: job.id().clone(),
@@ -1183,7 +1257,7 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
     ) -> Result<Started<AcquisitionOutcome>, SessionError> {
-        let snapshot = match self.begin_acquisition_job(plan, request, options, true)? {
+        let snapshot = match self.begin_acquisition_job(plan, request, options, true, None)? {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(Started::Existing(record)),
         };
@@ -1213,6 +1287,7 @@ impl AcquisitionSnapshot {
         }
         match prepare_role(&job, None, capture, &options) {
             Ok(RolePrepared {
+                checkpoint,
                 cancel,
                 plan,
                 working,
@@ -1221,6 +1296,7 @@ impl AcquisitionSnapshot {
                 basis,
                 staging,
             }) => Ok(PreparedAcquisition {
+                checkpoint,
                 job,
                 publication,
                 cancel,
@@ -1248,6 +1324,7 @@ pub(crate) fn prepare_role(
     options: &AcquisitionOptions,
 ) -> Result<RolePrepared, SessionError> {
     let RoleCapture {
+        transfer,
         cancel,
         plan,
         descriptor,
@@ -1268,7 +1345,13 @@ pub(crate) fn prepare_role(
     let staging =
         staging.map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
     let default_sleeper = CancellableSleep(cancel.clone());
+    let checkpoint = transfer
+        .map(|request| request.start(job.id().to_string()))
+        .transpose()
+        .map_err(transfer::failure)?
+        .map(std::cell::RefCell::new);
     let mut cx = StageContext {
+        checkpoint: checkpoint.as_ref(),
         job,
         cancel: &cancel,
         staging: staging.path(),
@@ -1339,6 +1422,7 @@ pub(crate) fn prepare_role(
     drop(cx);
     match result {
         Ok((working, snapshot, duplicate_ids)) => Ok(RolePrepared {
+            checkpoint: checkpoint.map(std::cell::RefCell::into_inner),
             cancel,
             plan,
             working,

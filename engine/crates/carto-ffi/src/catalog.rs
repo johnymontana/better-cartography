@@ -118,6 +118,43 @@ impl Engine {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(record.id.to_string()),
         };
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Redacted, offline status for exactly one plan in the active document.
+    pub fn catalog_transfer_status(&self, plan_id: String) -> Result<String, EngineError> {
+        let status = self.with(|s| s.catalog_transfer_status(&plan_id))?;
+        encoded(serde_json::to_string(&status))
+    }
+
+    /// Host-only: the user reviewed this plan and the paused job it names.
+    pub fn catalog_acquisition_resume(
+        self: Arc<Self>,
+        plan_json: String,
+        prior_job_id: String,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let snapshot = self.with(|s| {
+            s.begin_acquisition_resume(plan, &prior_job_id, AcquisitionOptions::default())?
+                .into_new()
+        })?;
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Debug QA only: add the loopback fixture provider served from `url`
+    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
+    /// (`None`). Kept when another document is opened.
+    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
+    }
+}
+
+impl Engine {
+    fn spawn_catalog_transfer(
+        self: Arc<Self>,
+        snapshot: carto_session::AcquisitionSnapshot,
+    ) -> Result<String, EngineError> {
         let id = snapshot.job_id().to_string();
         // The thread holds the engine weakly: a closed document's engine is
         // not kept alive by its download. Closing cancels the job
@@ -142,13 +179,6 @@ impl Engine {
             )));
         }
         Ok(id)
-    }
-
-    /// Debug QA only: add the loopback fixture provider served from `url`
-    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
-    /// (`None`). Kept when another document is opened.
-    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
-        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
     }
 }
 
@@ -349,6 +379,24 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_transfer_ffi_checks_identity_before_any_request() {
+        let engine = Engine::new();
+        let plan_id = "a".repeat(64);
+        let status: serde_json::Value =
+            serde_json::from_str(&engine.catalog_transfer_status(plan_id.clone()).unwrap())
+                .unwrap();
+        assert_eq!(status["plan_id"], plan_id);
+        assert_eq!(status["can_resume"], false);
+        assert!(status["delivery"].is_null());
+        assert!(engine.catalog_transfer_status("../jobs".into()).is_err());
+        assert!(
+            engine
+                .catalog_acquisition_resume("{}".into(), "other".into())
+                .is_err()
+        );
+    }
 
     #[test]
     fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {
