@@ -149,6 +149,7 @@ mod tests {
             "Catalog fixture pack (synthetic)"
         );
         assert_eq!(result["snapshot"]["dataset_id"], "fixture.places");
+        assert_eq!(result["rights"]["printing"], "allowed");
         assert!(
             summary.starts_with("Fixture Places from Catalog fixture pack v1, retrieved "),
             "{summary}"
