@@ -29,6 +29,7 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var labelOverlapRequired = false
         var catalogLookouts = false
+        var catalogLibrary = false
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -49,6 +50,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
@@ -59,6 +61,7 @@ public final class TurnContext: Sendable {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
             }
         }
     }

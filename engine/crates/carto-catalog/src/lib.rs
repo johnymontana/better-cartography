@@ -109,6 +109,7 @@ pub use stac::*;
 pub use ogc_imagery::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;
+pub mod library;
 pub use fixture::{
     FIXTURE_ASSET_BYTES, FIXTURE_ASSET_PATH, FIXTURE_ASSET_SHA256, FIXTURE_DATASET_ID,
     FIXTURE_FEATURE_COUNT, FIXTURE_KEYED_ASSET_PATH, FIXTURE_KEYED_DATASET_ID, FIXTURE_PROVIDER_ID,
@@ -181,6 +182,8 @@ struct CatalogSchemas {
     area_outline: AreaOutline,
     compare_request: CompareRequest,
     comparison: Comparison,
+    library_page: library::LibraryPage,
+    library_edit: library::LibraryEdit,
     proposal_request: ProposalRequest,
     proposal: CatalogProposal,
 }

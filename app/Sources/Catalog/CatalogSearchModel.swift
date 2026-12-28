@@ -13,6 +13,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
     case imagery
+    case mySources
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -24,6 +25,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
+        case .mySources: "My Sources"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
@@ -39,7 +41,7 @@ enum CatalogCollection: Hashable, Sendable {
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
         case .imagery: CatalogStac.isStac(hit.datasetId)
-        case .projectFolder: false
+        case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
@@ -247,7 +249,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { collection = .suggested } else if let match { collection = match }
@@ -289,10 +291,31 @@ final class CatalogSearchModel {
         self.collection = collection
         query = ""; categoryWords = ""
         resetInterpretation()
+        if collection == .mySources || collection == .projectFolder {
+            select(nil)
+            return
+        }
         track { [weak self] in
             guard let self, await self.performSearch(), self.collection == collection,
                   let first = self.visibleHits.first else { return }
             self.select(first.datasetId)
+        }
+    }
+
+    /// Refresh the results for the saved product, then select its exact
+    /// id. A newer search or selection wins over this asynchronous reply.
+    func reviewSavedSource(_ id: String) {
+        resetInterpretation()
+        categoryWords = ""
+        collection = .suggested
+        let product = String(id.split(separator: ".", maxSplits: 1).last ?? "")
+        query = product
+        select(nil)
+        let selection = selectSequence
+        track { [weak self] in
+            guard let self, await self.performSearch(), self.selectSequence == selection,
+                  self.collection == .suggested, self.query == product else { return }
+            self.select(id)
         }
     }
 

@@ -357,6 +357,12 @@ extension PhaseRouter {
     /// is not one: the ⌘K composer opens the catalog for it (#777) and the
     /// assistant reads it as a question. Quoted names and code spans are
     /// arguments, not intent.
+    static func asksForLibrary(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return terms.isSuperset(of: ["my", "sources"])
+            || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
+    }
+
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
@@ -364,6 +370,7 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if asksForLibrary(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -402,9 +409,10 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    func catalogPlanTools(limit: Int, lookouts: Bool = false) -> [ManifestTool] {
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, library: Bool = false) -> [ManifestTool] {
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
+        if library { ids.insert("catalog.library.query", at: 1) }
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

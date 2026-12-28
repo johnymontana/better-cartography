@@ -153,6 +153,13 @@ private struct Journey {
         guard sample.performEngineEdit("Change Opacity", onError: { XCTFail(String(describing: $0)) }, {
             try $0.setLayerOpacity(id: lakes.id, opacity: 0.5)
         }) else { throw Failure("The Lakes opacity edit failed") }
+        // Save two project references without opening the account library,
+        // contacting a provider, or modifying any imported layer.
+        let beforeSavingSources = sample.state.layers.map(\.id)
+        let sources = try await CatalogLibraryPage.read(engine: sample.engine, scope: "project")
+        let selected = ["overture.buildings", "overture.places"]
+        try await CatalogSourceEdit(operation: "save", datasetIds: selected).apply(to: sample, page: sources)
+        XCTAssertEqual(sample.state.layers.map(\.id), beforeSavingSources)
         let url = root.appending(path: "Smoketest.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             sample.save(to: url, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
@@ -173,6 +180,20 @@ private struct Journey {
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
+        let saved = try await CatalogLibraryPage.read(engine: reopened.engine, scope: "project")
+        XCTAssertEqual(Set(saved.items.compactMap(\.datasetId)), Set(selected))
+        XCTAssertTrue(saved.items.allSatisfy { $0.dependencies == 0 })
+        let savedWindow = try XCTUnwrap(reopened.windowForSheet)
+        let savedController = try XCTUnwrap(savedWindow.windowController as? MapWindowController)
+        savedController.showCatalog()
+        let libraryModel = try XCTUnwrap(savedController.catalogWorkspace?.model)
+        libraryModel.browse(.projectFolder)
+        try await wait("Project library did not mount") {
+            savedController.isCatalogVisible && libraryModel.collection == .projectFolder
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        try capture(savedWindow, "catalog-library")
+        savedController.showMap()
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
