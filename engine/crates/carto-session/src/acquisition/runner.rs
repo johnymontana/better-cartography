@@ -54,6 +54,7 @@ pub(crate) struct Delivered {
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
+    pub(super) provider_id: &'a str,
     pub(super) checkpoint: Option<&'a std::cell::RefCell<super::checkpoint::Checkpoint>>,
     pub(super) job: &'a JobHandle,
     /// Shared, so a provider connection can interrupt DuckDB with it (#340).
@@ -187,8 +188,19 @@ impl StageContext<'_> {
         Ok(reply)
     }
 
+    // Window and row-group reads bind a specific origin even without
+    // a journal (including authenticated sessions). Apply the same rule
+    // to HEAD and to the one-byte fallback as to the later range GETs.
+    fn same_origin_only(&self) -> bool {
+        self.checkpoint.is_some()
+            || matches!(
+                carto_catalog::TransferUnit::for_provider(self.provider_id),
+                carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
+            )
+    }
+
     pub(crate) fn fetch(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
-        if self.checkpoint.is_some() {
+        if self.same_origin_only() {
             return self.fetch_same_origin(request);
         }
         self.bounded(request, carto_data::http::fetch)
@@ -221,8 +233,8 @@ impl StageContext<'_> {
         &self,
         request: HttpRequest<'_>,
     ) -> Result<Option<HttpResponse>, SessionError> {
-        if self.checkpoint.is_some() {
-            return self.fetch(request).map(Some);
+        if self.same_origin_only() {
+            return self.fetch_same_origin(request).map(Some);
         }
         self.check()?;
         match carto_data::http::fetch(&request, self.cancel) {
@@ -233,7 +245,7 @@ impl StageContext<'_> {
     }
 
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
-        if self.checkpoint.is_some() {
+        if self.same_origin_only() {
             return self.follow_same_origin(request, true);
         }
         self.bounded(request, carto_data::http::head)

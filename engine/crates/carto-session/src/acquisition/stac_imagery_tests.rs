@@ -845,6 +845,40 @@ fn licence_replaced_after_untracked_prepare_prevents_publication() {
 }
 
 #[test]
+fn untracked_band_probe_and_head_fallback_stay_on_the_reviewed_origin() {
+    for fallback in [false, true] {
+        let server = FaultServer::start();
+        let other = FaultServer::start();
+        let base = serve_api(&server);
+        let mut s = session();
+        let id = describe(&mut s, &base);
+        let p = plan(&s, &id, scenes(&["s2-32632"]));
+        let redirect = Fault::Redirect {
+            code: 307,
+            location: other.url("/unreviewed"),
+        };
+        let fault = if fallback {
+            Fault::RefuseHead {
+                status: 405,
+                then: Box::new(redirect),
+            }
+        } else {
+            redirect
+        };
+        server.script(SUBJECT_BANDS[0], vec![fault]);
+        refused(&mut s, p, "transport", "another host");
+        let sent = server.requests_for(SUBJECT_BANDS[0]);
+        assert_eq!(sent[0].method, "HEAD");
+        assert_eq!(sent.len(), if fallback { 2 } else { 1 });
+        if fallback {
+            assert_eq!(sent[1].method, "GET");
+            assert_eq!(sent[1].headers["range"], "bytes=0-0");
+        }
+        assert!(other.requests().is_empty());
+    }
+}
+
+#[test]
 fn partial_stac_documents_cannot_authorize_band_reads() {
     let server = FaultServer::start();
     let base = serve_api(&server);

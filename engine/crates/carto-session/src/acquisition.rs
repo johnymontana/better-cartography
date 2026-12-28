@@ -1512,6 +1512,7 @@ pub(crate) fn prepare_role(
         .map_err(transfer::failure)?
         .map(std::cell::RefCell::new);
     let mut cx = StageContext {
+        provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
         job,
         cancel: &cancel,
