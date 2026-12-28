@@ -50,6 +50,8 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
+        var pageWorkflow: PageComposition.Workflow?
+        var arrangement: PageArrangement?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -62,7 +64,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -90,9 +92,27 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        // Only a complete, bounded human setup can select this route. It
+        // cannot relax an existing proposal or catalog restriction.
+        if let setup = PageComposition.request(request.text) {
+            state.withLock {
+                if !$0.proposalRequired && !$0.catalogPlanRequired && $0.pageWorkflow == nil { $0.pageWorkflow = setup.workflow }
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
+        if PageArrangement.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                if $0.proposalRequired && $0.arrangement == nil { $0.arrangement = PageArrangement() }
+            }
+        }
     }
+    func notePageArrangementRead(_ id: String, outcome: Outcome) {
+        guard case let .success(revision, result, _) = outcome else { return }
+        state.withLock { $0.arrangement?.note(id, result: result, at: revision) }
+    }
+    var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
+    var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
@@ -109,7 +129,8 @@ public final class TurnContext: Sendable {
     func requireImportReview() { state.withLock { $0.guidedImport = true } }
     var requiresImportReview: Bool { state.withLock { $0.guidedImport } }
 
-    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
+                              pageEdit: PageComposition.Edit? = nil) -> Outcome? {
         if inspectionOnly, row.kind != "inspect" {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                            diagnostic: "This request permits advice only. Leave any change to explicit user review.")
@@ -129,6 +150,14 @@ public final class TurnContext: Sendable {
                     diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
             }
         }
+        if let pageWorkflow, row.kind != "inspect" {
+            guard let pageEdit, pageEdit.operation == row.id,
+                  pageWorkflow.edits.contains(row.id),
+                  pageEdit.revision == lastKnownRevision,
+                  pageEdit.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
+                return .denied(reasonCode: "page.setup_review_required", scope: row.id)
+            }
+        }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
@@ -136,6 +165,11 @@ public final class TurnContext: Sendable {
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
         guard requiresProposal else { return nil }
+        if row.kind != "inspect", let review = state.withLock({ $0.arrangement }),
+           row.id != "agent.proposal.begin" || !review.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "page.placement_review", scope: row.id,
+                diagnostic: "Inspect both frames, legend, scale, selection, margins and preflight. Propose translations only, clear of all other artwork. Resolve missing links or an unsuitable inset in Layout.")
+        }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
         // A generic dispatcher is still an action. It cannot hide changeset or
         // direct writes behind discovery/phase changes; ordinary inspections

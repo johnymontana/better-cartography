@@ -14,6 +14,10 @@
       "sha256": "8e0c864bf1dab81ec14b8ef3b2e27c6bdbc265d7d929f27e04982e88b5e60319"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/compose-page.md",
+      "sha256": "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/contours.md",
       "sha256": "4e7815d623f02d690414d95155d21d62e2066e0a506019f1e73e716b35d505f5"
     },
@@ -24,6 +28,14 @@
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/local-intake.md",
       "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-furniture.md",
+      "sha256": "928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/page-composition.md",
+      "sha256": "a140835a103a588e8769c74cd73af2b5bc3ab29eec517d35b8230616dd5295f0"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",

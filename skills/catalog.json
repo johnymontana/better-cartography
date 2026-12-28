@@ -78,5 +78,35 @@
     "outputRoles": ["contour-lines"],
     "inspectionTools": ["layer.tree.list", "terrain.layer.get", "terrain.vector_lineage.get"],
     "scope": "full"
+  },
+  {
+    "id": "compose-page",
+    "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
+    "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
+    "contrastingRequests": ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
+    "inputRoles": ["map", "map-view", "page-artwork"],
+    "outputRoles": ["page", "map-frame"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
+    "scope": "full"
+  },
+  {
+    "id": "map-furniture",
+    "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
+    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+    "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
+    "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
+    "outputRoles": ["page-title", "linked-legend", "scale-bar"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
+    "id": "page-composition",
+    "purpose": "Arrange an existing locator and mapped legend in clear space without obscuring the main map.",
+    "positiveRequests": ["Fit this legend and locator on the visitor map without hiding the route", "Balance the overview map and legend on this page", "Move my legend and inset into the side column"],
+    "contrastingRequests": ["Add a title, legend and kilometre scale", "Show the route length", "Zoom to the inset"],
+    "inputRoles": ["page", "page-artwork", "map-frame"],
+    "outputRoles": ["layout-comparison"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "host.selection.get", "art.frame.get", "page.legend.get", "page.scale_bar.get", "page.preflight.run"],
+    "scope": "full"
   }
 ]
