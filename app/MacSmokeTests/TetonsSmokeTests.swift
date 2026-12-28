@@ -3,6 +3,7 @@ import AppKit
 import CartoAgent
 import FoundationModels
 import MetalKit
+import ScreenCaptureKit
 import SwiftUI
 import XCTest
 @testable import BetterCartography
@@ -62,7 +63,8 @@ private struct Journey {
         let item = try XCTUnwrap(submenu.item(withTitle: title))
         let action = try XCTUnwrap(item.action)
         guard item.isEnabled, NSApp.sendAction(action, to: item.target, from: item) else {
-            throw Failure("Menu action unavailable: \(menu) → \(title)")
+            throw Failure("Menu action unavailable: \(menu) → \(title), enabled \(item.isEnabled), "
+                + "active \(NSApp.isActive), document key \(NSApp.keyWindow?.windowController is MapWindowController)")
         }
     }
 
@@ -92,6 +94,69 @@ private struct Journey {
         guard try Data(contentsOf: output).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
             throw Failure("Invalid capture: \(name).png")
         }
+    }
+
+    /// Current-process only. Unlike cacheDisplay, the composited window
+    /// includes the native selected segment, glass and the Metal surface.
+    func captureStudio(_ window: NSWindow, _ name: String) async throws {
+        window.displayIfNeeded()
+        let own = try await SCShareableContent.currentProcess
+        let target = try XCTUnwrap(own.windows.first { Int($0.windowID) == window.windowNumber })
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        let config = SCStreamConfiguration()
+        config.width = Int(window.frame.width * window.backingScaleFactor)
+        config.height = Int(window.frame.height * window.backingScaleFactor)
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try write(NSBitmapImageRep(cgImage: image), name)
+    }
+
+    /// Exercise the real View menu through the responder chain. Capture the
+    /// app's own frame, including the native toolbar, once the engine has
+    /// returned the sample's current image. Never capture another window.
+    func studioRoundTrip(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let revision = document.engine.revision()
+        let selected = document.state.selectedLayerIDs
+        let history = document.undoManager?.undoActionName
+        let center = try XCTUnwrap(controller.catalogWorkspace?.mapCenter)
+        // On a developer desktop Xcode can start the isolated smoke host
+        // in the background. Ask Launch Services to foreground this exact
+        // instance. Do not bypass the menu's native enablement or target.
+        if !NSApp.isActive {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+            guard app.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+                throw Failure("Expected the isolated smoke host")
+            }
+        }
+        window.makeKeyAndOrderFront(nil)
+        try await wait("Studio document must own the View menu", timeout: .seconds(30)) {
+            NSApp.keyWindow === window && window.attachedSheet == nil
+        }
+        try await captureStudio(window, "studio-workbench")
+        try menu("View", "Drawing Board")
+        guard controller.studio.mode == .drawing && !controller.isLayersVisible else {
+            throw Failure("Drawing Board did not focus the existing editor")
+        }
+        try await captureStudio(window, "studio-drawing-board")
+        try menu("View", "Proof Room")
+        try await wait("No current map preview in Proof Room") {
+            guard let review = center.review else { return false }
+            return find(review.view) { (view: NSImageView) in
+                view.accessibilityLabel() == "Current map preview" && view.image != nil
+            } != nil
+        }
+        try await captureStudio(window, "studio-map-review")
+        try menu("View", "Workbench")
+        guard controller.studio.mode == .workbench, center.review == nil, center.workspace == .map,
+              document.engine.revision() == revision, document.state.selectedLayerIDs == selected,
+              document.undoManager?.undoActionName == history else {
+            throw Failure("Studio changed the sample's editor, history or selection")
+        }
+        try log("Studio returned from a real map preview to the same editor.")
     }
 
     func run() async throws {
@@ -125,6 +190,7 @@ private struct Journey {
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
+        try await studioRoundTrip(sample, controller: controller, window: window)
         try await projectionSkill(sample, controller: controller, window: window)
 
         // Run and Add are the bound actions of the visible surface recipe.

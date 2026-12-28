@@ -33,6 +33,7 @@ enum NativeViewReceipt {
 @MainActor
 final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var canvas: MapCanvasViewController?
+    let studio = StudioPresentation()
     private var toolControl: NSSegmentedControl?
     private var activityHost: AgentActivityToolbarHost?
     let composerPresentation = AgentComposerPresentation()
@@ -88,7 +89,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let processing = TerrainWorkspaceController(document: document)
         processingWorkspace = processing
         processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
-        processing.onClose = { [weak self] in self?.showMap() }
+        processing.onClose = { [weak self] in self?.returnFromStudioTask() }
         let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
             .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
             layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.sidebar)
@@ -160,6 +161,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: center.splitView)
         let toolbar = NSToolbar(identifier: "MapToolbar")
         toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
+        toolbar.centeredItemIdentifiers = [Self.studioToolbar]
         window.toolbar = toolbar
         if !savesFrame || !window.setFrameUsingName("MapWindow") {
             window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1280, height: 800)), display: false)
@@ -209,8 +211,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyingLayout = true; defer { applyingLayout = false }
         // The catalog's acquisition plan is the inspector: shown while the
         // catalog is, without touching the saved request (#52).
+        studio.updateToolbar(width: window.frame.width, task: isCatalogVisible || isProcessingVisible)
+        let showsDocks = studio.mode == .workbench
         let state = MapShellLayout.resolve(windowWidth: window.frame.width,
-            inspectorRequested: catalogInspectorRequest ?? layoutInspectorRequest ?? shellPreferences.inspectorRequested, sidebarRequested: shellPreferences.sidebarRequested,
+            inspectorRequested: showsDocks && (catalogInspectorRequest ?? layoutInspectorRequest ?? shellPreferences.inspectorRequested),
+            sidebarRequested: showsDocks && shellPreferences.sidebarRequested,
             pendingInspectorEdit: inspector.hasPendingEdits, pendingSidebarEdit: layersContext?.hasPendingFields == true)
         let size = shell.view.bounds.size
         let reposition = state != layoutState || previousSize != size
@@ -268,15 +273,33 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     @objc private func windowResized(_ notification: Notification) { applyShellLayout() }
     @objc private func dividerMoved(_ notification: Notification) {
-        guard !applyingLayout else { return }
+        guard !applyingLayout, studio.mode == .workbench, !studio.switching else { return }
         if layoutState.sidebarDocked, let width = layersDock?.view.bounds.width, width >= 220 { shellPreferences.sidebarWidth = width }
         if layoutState.inspectorDocked, let width = inspectorDock?.view.bounds.width, width >= 300 { shellPreferences.inspectorWidth = width }
         if let table = attributeTable, !table.isCollapsed { shellPreferences.tableHeight = table.viewController.view.bounds.height }
         savePreferences()
     }
 
+    /// Focus modes temporarily park the existing table. Its height and the
+    /// user's Workbench intent belong to this window, even across a task.
+    func parkStudioTable(_ parked: Bool) {
+        if parked {
+            studio.restoreTable = attributeTable?.isCollapsed == false
+            attributeTable?.isCollapsed = true
+        } else if studio.restoreTable {
+            showAttributeTable()
+        }
+    }
+
+    func updateStudioTools() {
+        updateAddDataItem()
+        toolControl?.isEnabled = studio.mode != .proof && !isLayoutVisible && !isCatalogVisible && !isProcessingVisible
+        studio.updateToolbar(width: window?.frame.width ?? 0, task: isCatalogVisible || isProcessingVisible)
+    }
+
     // MARK: Document-targeted presentation
     func showInspector(tab: MapInspectorTab) {
+        guard switchStudio(to: .workbench) else { return }
         // View › Style/Data/History/Assistant name a map tab: leave the
         // catalog first so the choice is visible.
         showMap()
@@ -315,6 +338,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
     @IBAction func toggleInspector(_ sender: Any?) {
+        if studio.mode != .workbench {
+            guard switchStudio(to: .workbench) else { return }
+            if layoutState.inspectorDocked || overlay == .inspector { return }
+        }
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
         clearRefusal()
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth {
@@ -329,6 +356,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyShellLayout(); savePreferences()
     }
     @IBAction func toggleLayersSidebar(_ sender: Any?) {
+        if studio.mode != .workbench {
+            guard switchStudio(to: .workbench) else { return }
+            if isLayersVisible { return }
+        }
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
         if inspector?.hasPendingEdits == true, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth {
             refuse("inspector"); return
@@ -378,7 +409,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     @IBAction func askAssistant(_ sender: Any?) {
-        guard let document = inspector?.document, window?.attachedSheet == nil,
+        guard studio.mode != .proof, let document = inspector?.document, window?.attachedSheet == nil,
               !document.engine.documentLifecycleControl().isClosed() else { return }
         if let responder = window?.firstResponder {
             let inComposer: Bool
@@ -399,7 +430,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     var acceptsAssistantProposalShortcut: Bool {
         // The catalog hides the Assistant tab and its proposal card: ⌘↩ there
         // must never commit a proposal the user cannot see (#52).
-        guard let window, window.attachedSheet == nil, !isCatalogVisible, !isLayoutVisible, !isProcessingVisible,
+        guard studio.mode != .proof, let window, window.attachedSheet == nil, !isCatalogVisible, !isLayoutVisible, !isProcessingVisible,
               inspector?.hasPendingEdits != true, layersContext?.hasPendingFields != true,
               canvas?.hasActiveLabelGesture != true else { return false }
         if window.firstResponder is NSText { return false }
@@ -422,6 +453,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if sender.selectedSegment == 2 { canvas?.setAnchorsMode() } else { canvas?.setLabelsMode(sender.selectedSegment == 1) }
     }
     @IBAction func toggleAttributeTable(_ sender: Any?) {
+        if studio.mode != .workbench {
+            guard switchStudio(to: .workbench) else { return }
+            if attributeTable?.isCollapsed == false { return }
+        }
         guard let attributeTable else { return }
         attributeTable.isCollapsed.toggle()
         if !attributeTable.isCollapsed { restoreTableHeight() }
@@ -515,6 +550,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     #endif
     var isLayersVisible: Bool { layoutState.sidebarDocked || overlay == .layers }
     func performNativeViewAction(_ operationID: String) -> NativeViewReceipt? {
+        guard studio.mode != .proof else { return nil }
         switch operationID {
         case "host.view.toggle_labels_tool":
             guard let canvas else { return nil }; canvas.toggleLabels(nil); return .labelsTool(active: canvas.labelsMode)
@@ -546,6 +582,16 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas?.presentPlaceSearch()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(chooseStudioMode(_:)), let choice = StudioMode(rawValue: item.tag) {
+            item.state = !isCatalogVisible && !isProcessingVisible && choice == studio.mode ? .on : .off
+            return window?.attachedSheet == nil
+        }
+        if studio.mode == .proof, let action = item.action,
+           ![ #selector(toggleLayout(_:)), #selector(toggleCatalog(_:)), #selector(toggleProcessing(_:)),
+              #selector(toggleInspector(_:)), #selector(toggleLayersSidebar(_:)), #selector(stopAssistant(_:)),
+              #selector(showAssistant(_:)), #selector(exportMap(_:)), #selector(exportPages(_:)) ].contains(action) {
+            return false
+        }
         if item.action == #selector(NSText.copy(_:)) { return clipboardModel?.canCopyArtwork == true }
         if item.action == #selector(NSText.cut(_:)) { return clipboardModel?.canCutArtwork == true }
         if item.action == #selector(NSText.paste(_:)) || item.action == #selector(pasteArtworkInPlace(_:)) {
@@ -596,22 +642,27 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
 extension MapWindowController: NSToolbarDelegate {
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.layersToolbar, Self.addDataToolbar, Self.canvasTools, .flexibleSpace, Self.assistantToolbar, Self.inspectorToolbar]
+        [Self.layersToolbar, Self.addDataToolbar, Self.canvasTools, .flexibleSpace, Self.studioToolbar,
+         .flexibleSpace, Self.assistantToolbar, Self.inspectorToolbar]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarAllowedItemIdentifiers(toolbar) }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if identifier == Self.studioToolbar { return makeStudioToolbarItem() }
         if identifier == Self.addDataToolbar { return makeAddDataToolbarItem() }
         let item = NSToolbarItem(itemIdentifier: identifier)
         if identifier == Self.canvasTools {
             item.label = "Canvas Tool"
-            let control = NSSegmentedControl(labels: ["Pan", "Labels", "Edit Anchors"], trackingMode: .selectOne,
+            item.visibilityPriority = .low
+            let control = NSSegmentedControl(images: [("hand.raised", "Pan"), ("textformat", "Labels"), ("point.topleft.down.to.point.bottomright.curvepath", "Edit Anchors")].map {
+                NSImage(systemSymbolName: $0.0, accessibilityDescription: $0.1) ?? NSImage()
+            }, trackingMode: .selectOne,
                 target: self, action: #selector(chooseCanvasTool(_:)))
             control.selectedSegment = canvas?.anchorsMode == true ? 2 : (canvas?.labelsMode == true ? 1 : 0)
             control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
             control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
             control.setToolTip("Inspect a feature and edit its drawn geometry. Press A on the canvas.", forSegment: 2)
-            control.setAccessibilityLabel("Canvas tool"); item.view = control; toolControl = control
+            control.setAccessibilityLabel("Canvas tool"); item.view = control; toolControl = control; updateStudioTools()
         } else if identifier == Self.assistantToolbar {
             guard let document = inspector?.document else { return nil }
             item.label = "Show Assistant"; item.toolTip = "Show Assistant"

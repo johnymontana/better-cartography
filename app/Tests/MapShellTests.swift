@@ -1005,3 +1005,142 @@ extension MapShellTests {
         #expect(!window.isVisible)
     }
 }
+
+extension MapShellTests {
+    @Test func studioModesArePerWindowPresentation() throws {
+        let (map, river, directory) = try fixture()
+        let blank = MapDocument()
+        defer { map.close(); blank.close(); try? FileManager.default.removeItem(at: directory) }
+        let suite = "studio-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let one = MapWindowController(document: map, preferences: defaults)
+        let two = MapWindowController(document: blank, preferences: defaults)
+        map.addWindowController(one); blank.addWindowController(two)
+        let engine = map.engine, canvas = one.canvas, history = map.undoManager
+        let revision = engine.revision(), before = blank.engine.revision()
+        let undo = history?.undoActionName
+        let menu = try #require(MainMenu.build().item(withTitle: "View")?.submenu)
+        let modes = [("Workbench", "1"), ("Drawing Board", "2"), ("Proof Room", "3")]
+        for (title, key) in modes {
+            let item = try #require(menu.item(withTitle: title))
+            #expect(item.keyEquivalent == key && item.keyEquivalentModifierMask == [.command])
+            #expect(one.validateMenuItem(item))
+            let action = try #require(item.action)
+            NSApp.sendAction(action, to: one, from: item)
+            #expect(one.validateMenuItem(item) && item.state == .on)
+            #expect(two.validateMenuItem(item))
+            #expect(item.state == (key == "1" ? .on : .off))
+            #expect(one.canvas === canvas && map.engine === engine && map.undoManager === history)
+            #expect(map.state.selectedLayerIDs == [river] && blank.state.selectedLayerIDs.isEmpty)
+            #expect(engine.revision() == revision && history?.undoActionName == undo)
+        }
+        let proof = try #require(menu.item(withTitle: "Proof Room"))
+        NSApp.sendAction(try #require(proof.action), to: two, from: proof)
+        #expect(two.canvas?.view.isHiddenOrHasHiddenAncestor == true)
+        #expect(two.layoutWorkspace?.model.pages.isEmpty == true)
+        #expect(blank.engine.revision() == before && !blank.isDocumentEdited)
+        #expect(blank.undoManager?.canUndo == false)
+    }
+}
+
+extension MapShellTests {
+    @Test func studioToolbarNamesTheActiveModeAtCompactWidths() throws {
+        _ = NSApplication.shared
+        let doc = MapDocument()
+        let suite = "studio-selector-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let item = try #require(window.toolbar?.items.first { $0.itemIdentifier == MapWindowController.studioToolbar })
+        for width in [1100, 1099, 800, 1100] {
+            window.setFrame(NSRect(x: 0, y: 0, width: width, height: 500), display: false)
+            host.applyShellLayout()
+            if width >= 1100 {
+                let segments = try #require(item.view as? NSSegmentedControl)
+                #expect(segments.selectedSegment == host.studio.mode.rawValue)
+                #expect(segments.label(forSegment: 2) == "Proof Room")
+            } else {
+                let popup = try #require(item.view as? NSPopUpButton)
+                #expect(popup.title == host.studio.mode.title)
+                let drawing = try #require(popup.itemArray.dropFirst().first { $0.title == "Drawing Board" })
+                NSApp.sendAction(try #require(drawing.action), to: drawing.target, from: drawing)
+                #expect(host.studio.mode == .drawing && popup.title == "Drawing Board")
+            }
+        }
+    }
+
+    @Test func studioTaskReturnsToSamePageAndModeWithoutEditing() throws {
+        _ = NSApplication.shared
+        let doc = MapDocument()
+        let suite = "studio-page-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        host.showLayout()
+        let model = try #require(host.layoutWorkspace?.model)
+        let manager = try #require(doc.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        let sheet = model.addPage(.a4, landscape: false)
+        manager.endUndoGrouping()
+        let page = try #require(sheet)
+        let revision = doc.engine.revision()
+        let before = host.shellPreferences
+        let toolbar = try #require(host.window?.toolbar)
+        let add = try #require(toolbar.items.first { $0.itemIdentifier == MapWindowController.addDataToolbar })
+        #expect(host.switchStudio(to: .drawing))
+        #expect(!host.isLayersVisible && !host.layoutState.inspectorDocked)
+        host.showProcessing()
+        #expect(host.isProcessingVisible && add.label == "Show Layout")
+        let back = try #require(add.view as? NSButton)
+        back.performClick(nil)
+        #expect(host.isLayoutVisible && host.studio.mode == .drawing)
+        #expect(host.switchStudio(to: .proof))
+        let center = try #require(host.catalogWorkspace?.mapCenter)
+        let stage = try #require(center.review as? NSHostingController<StudioReview>)
+        #expect(stage.rootView.pageID == page.id)
+        #expect(!host.acceptsAssistantProposalShortcut)
+        #expect(host.performNativeViewAction("host.view.toggle_labels_tool") == nil)
+        host.showCatalog()
+        #expect(host.isCatalogVisible && add.label == "Show Layout")
+        host.toggleCatalog(nil)
+        #expect(host.isLayoutVisible && host.studio.mode == .proof)
+        #expect(host.switchStudio(to: .workbench) && center.review == nil)
+        #expect(host.shellPreferences == before)
+        #expect(model.selectedPage?.id == page.id && doc.engine.revision() == revision)
+        manager.undo()
+        #expect(model.pages.isEmpty)
+    }
+
+    @Test func studioKeepsUnfinishedFieldsAndRestoresPresentation() throws {
+        let (doc, _, root) = try fixture()
+        let suite = "studio-draft-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let panel = try #require(host.layersContext)
+        let token = UUID()
+        host.toggleAttributeTable(nil)
+        let item = NSMenuItem(title: "Table", action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "")
+        let revision = doc.engine.revision()
+        panel.setPending(token, true)
+        #expect(!host.switchStudio(to: .drawing))
+        #expect(!host.switchStudio(to: .proof))
+        #expect(panel.isPresented && host.studio.mode == .workbench)
+        #expect(host.transitionRefusal?.contains("Layers") == true)
+        #expect(host.validateMenuItem(item) && item.state == .on)
+        panel.setPending(token, false)
+        #expect(host.switchStudio(to: .drawing))
+        #expect(!host.composerPresentation.isPresented)
+        #expect(host.validateMenuItem(item) && item.state == .off)
+        #expect(host.switchStudio(to: .proof))
+        #expect(host.switchStudio(to: .workbench))
+        #expect(host.validateMenuItem(item) && item.state == .on)
+        #expect(host.composerPresentation.isPresented && doc.engine.revision() == revision)
+    }
+}

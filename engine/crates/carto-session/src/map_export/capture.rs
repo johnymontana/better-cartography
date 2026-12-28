@@ -484,6 +484,9 @@ impl MapExportCapture {
     fn prepare_unrecorded(mut self) -> Result<PreparedMapExport, SessionError> {
         let _span = self.cancellation.phase(Phase::Prepare);
         self.control.check_cancelled()?;
+        // An idle canvas may not receive a next draw to collect its last
+        // submission. Poll on this worker before admitting the export scene.
+        carto_render::metal::poll_completed_canvas_work();
         let guard = self.alive.register(&self.control)?;
         if let Some(context) = &self.bounds_context {
             context.verify_raster_bounds(&self.proof, Some(&self.control))?;

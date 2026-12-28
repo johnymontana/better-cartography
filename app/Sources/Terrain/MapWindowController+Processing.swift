@@ -5,11 +5,12 @@ extension MapWindowController {
     var isProcessingVisible: Bool { catalogWorkspace?.mapCenter?.workspace == .processing }
 
     @IBAction func toggleProcessing(_ sender: Any?) {
-        if isProcessingVisible { showMap() } else { showProcessing() }
+        if isProcessingVisible { returnFromStudioTask() } else { showProcessing() }
     }
 
     func showProcessing(_ recipe: TerrainWorkspaceRecipe? = nil, sourceID: String? = nil) {
-        guard let workspace = processingWorkspace else { return }
+        guard let workspace = processingWorkspace, isProcessingVisible || prepareStudioTask() else { return }
+        defer { updateStudioTools() }
         if let editor = workspace.editor, !editor.flush() { refuse("terrain"); return }
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
