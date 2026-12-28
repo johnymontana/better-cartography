@@ -326,6 +326,16 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func savedSourceGoalOffersOnlyInspection() throws {
+        let request = RoutingRequest(text: "Find my saved station collection")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
+        #expect(!tools.contains("catalog_acquisition_run"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+    }
+
     @Test func lookoutGoalExposesSourceInspectionInsideTheCatalogPlan() throws {
         let request = RoutingRequest(text: "Get Montana fire lookouts")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

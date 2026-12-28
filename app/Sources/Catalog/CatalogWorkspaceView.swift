@@ -21,13 +21,18 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            HStack(spacing: 0) {
-                results.frame(width: 320)
+            if model.collection == .mySources || model.collection == .projectFolder {
+                CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
+                    .id(model.collection)
+            } else {
+                header
                 Divider()
-                CatalogDetailView(model: model, preview: preview)
-                    .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                HStack(spacing: 0) {
+                    results.frame(width: 320)
+                    Divider()
+                    CatalogDetailView(model: model, preview: preview)
+                        .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                }
             }
         }
         .onAppear {
@@ -91,11 +96,7 @@ struct CatalogWorkspaceView: View {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
-                    if model.collection == .projectFolder {
-                        Text("Files in the project folder appear here in a later build. Use File › Import Data… meanwhile.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .selectionDisabled()
-                    } else if let error = model.searchError {
+                    if let error = model.searchError {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                             .selectionDisabled()
                     } else if model.page != nil, model.visibleHits.isEmpty {
@@ -441,6 +442,9 @@ struct CatalogCollectionsView: View {
                     .accessibilityHint("Describe a WFS or OGC API Features service by URL")
                 }
                 Section("On This Mac") {
+                    Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
+                }
+                Section("This Project") {
                     Label(CatalogCollection.projectFolder.title, systemImage: "folder").tag(CatalogCollection.projectFolder)
                 }
             }
@@ -450,7 +454,7 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient) { model.servicesDescribed(kind: $0.kind) }
+            CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
         }
     }
 

@@ -12,6 +12,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
     case imagery
+    case mySources
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -23,6 +24,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
+        case .mySources: "My Sources"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
@@ -31,7 +33,7 @@ enum CatalogCollection: Hashable, Sendable {
     func applying(to filters: CatalogSearchFilters) -> CatalogSearchFilters {
         var result = filters
         switch self {
-        case .suggested, .projectFolder: break
+        case .suggested, .mySources, .projectFolder: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
@@ -51,7 +53,7 @@ enum CatalogCollection: Hashable, Sendable {
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
-        case .projectFolder: false
+        case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
@@ -176,9 +178,12 @@ final class CatalogSearchModel {
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { collection == .projectFolder ? [] : page?.hits ?? [] }
+    var visibleHits: [CatalogSearchHit] { showingLibrary ? [] : page?.hits ?? [] }
+
+    private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
 
     func chooseCollection(_ value: CatalogCollection) {
+        if value == .mySources || value == .projectFolder { browse(value); return }
         interpretationState.userEdited = true
         collection = value
         manualCollection = value != .suggested
@@ -283,7 +288,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -327,6 +332,12 @@ final class CatalogSearchModel {
         filters.datasetIds = []; filters.role = nil
         query = ""; categoryWords = ""
         resetInterpretation()
+        if showingLibrary {
+            searchSequence &+= 1
+            isSearching = false
+            select(nil)
+            return
+        }
         startSearch { [weak self] in
             guard let self, self.collection == collection,
                   let first = self.visibleHits.first else { return }
@@ -334,7 +345,34 @@ final class CatalogSearchModel {
         }
     }
 
-    func search() { startSearch() }
+    /// Match the reviewed ID on the engine side, independently of earlier
+    /// facets and pagination. A newer search or selection wins.
+    func reviewSavedSource(_ id: String) {
+        resetInterpretation()
+        collection = .suggested
+        manualCollection = false
+        categoryWords = ""
+        query = id
+        filters = CatalogSearchFilters(datasetIds: [id])
+        select(nil)
+        let selection = selectSequence
+        startSearch { [weak self] in
+            guard let self, self.selectSequence == selection, self.collection == .suggested,
+                  self.visibleHits.contains(where: { $0.datasetId == id }) else { return }
+            self.select(id)
+        }
+    }
+
+    func search() {
+        if showingLibrary {
+            // The library has its own search field. A submitted catalog
+            // query here comes from the command bar.
+            guard !query.isEmpty else { return }
+            collection = .suggested
+            manualCollection = false
+        }
+        startSearch()
+    }
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {

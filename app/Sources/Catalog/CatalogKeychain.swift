@@ -30,6 +30,11 @@ protocol CatalogSecretStore: Sendable {
 /// holds a key in process memory, filled from here.
 struct CatalogKeychain: CatalogSecretStore {
     static let service = "com.betterCartography.catalog"
+    private let namespace: String
+
+    init(namespace: String = CatalogKeychain.service) {
+        self.namespace = namespace
+    }
 
     enum KeychainError: LocalizedError, Equatable {
         case status(OSStatus)
@@ -48,7 +53,7 @@ struct CatalogKeychain: CatalogSecretStore {
 
     private func base(profileId: String? = nil) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: Self.service]
+                                    kSecAttrService as String: namespace]
         if let profileId { query[kSecAttrAccount as String] = profileId }
         return query
     }

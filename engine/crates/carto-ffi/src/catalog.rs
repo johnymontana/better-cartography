@@ -84,6 +84,36 @@ impl Engine {
         encoded(serde_json::to_string(&plan))
     }
 
+    /// Offline library references. No grant, path, URL or credential.
+    pub fn catalog_library_query(
+        &self,
+        scope: String,
+        text: String,
+        offset: u32,
+        include_disabled: bool,
+    ) -> Result<String, EngineError> {
+        let page =
+            self.with(|s| s.catalog_library_query(&scope, &text, offset, include_disabled))?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// The native host has reviewed the selection or reference edit.
+    pub fn catalog_library_edit(
+        &self,
+        scope: String,
+        version: String,
+        edit_json: String,
+    ) -> Result<bool, EngineError> {
+        let edit =
+            serde_json::from_str(&edit_json).map_err(|e| invalid("catalog library edit", e))?;
+        self.with(|s| s.catalog_library_edit(&scope, &version, edit))
+    }
+
+    /// Host only. This token can be resolved only with a matching local grant.
+    pub fn catalog_folder_bookmark(&self, id: String) -> Result<String, EngineError> {
+        self.with(|s| s.catalog_folder_bookmark(&id))
+    }
+
     /// The rectangle in the map CRS that holds `bounds` (lon/lat degrees,
     /// `west < east`): what Go to Place frames and the coverage preview
     /// outlines for a place (#56). `None` when it reaches beyond the map
@@ -490,6 +520,41 @@ mod tests {
         assert!(engine.catalog_search(request.to_string()).is_err());
         assert_eq!(engine.revision(), revision);
         assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_ffi_library_matches_saved_references() {
+        let e = Engine::new();
+        let query = || {
+            let text = e
+                .catalog_library_query("project".into(), "".into(), 0, false)
+                .unwrap();
+            serde_json::from_str::<carto_catalog::library::LibraryPage>(&text).unwrap()
+        };
+        let before = query();
+        let save = json!({"operation":"save","dataset_ids":["overture.places"]}).to_string();
+        assert!(
+            e.catalog_library_edit("project".into(), before.version.clone(), save.clone())
+                .unwrap()
+        );
+        assert!(
+            e.catalog_library_edit("project".into(), before.version, save)
+                .is_err()
+        );
+        let after = query();
+        assert_eq!(
+            after.items[0].dataset_id.as_deref(),
+            Some("overture.places")
+        );
+        assert!(
+            e.catalog_folder_bookmark(after.items[0].id.to_string())
+                .is_err()
+        );
+        assert_eq!(
+            after,
+            e.with(|s| s.catalog_library_query("project", "", 0, false))
+                .unwrap()
+        );
     }
 
     #[test]
