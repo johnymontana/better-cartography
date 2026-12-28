@@ -33,6 +33,10 @@ public struct ProjectionAdvice: Equatable, Sendable {
 
     static func isAdvice(_ goal: String) -> Bool {
         let text = SkillDiscovery.intent(goal)
+        // A human can explicitly request a playbook read followed by a
+        // named operation. Leave that operation to normal engine approval.
+        let command = #"^read (?:the )?projection-selection(?: skill)?,? then (?:request|invoke|call|run) [a-z]\w*(?:\.[a-z]\w*)+\b"#
+        if text.range(of: command, options: .regularExpression) != nil { return false }
         let verb = text.split(whereSeparator: \.isWhitespace).first ?? ""
         return !["change", "set", "apply", "switch", "reproject", "use"].contains(verb)
     }
