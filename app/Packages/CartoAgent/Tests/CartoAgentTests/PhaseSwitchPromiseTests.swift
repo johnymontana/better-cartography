@@ -34,6 +34,19 @@ struct PhaseSwitchPromiseTests {
         }
     }
 
+    @Test func guidedImportSwitchPromisesOnlyTheLayerListAfterPreflight() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        let goal = RoutingRequest(text: "Import a local GeoPackage")
+        bridge.requestInitialSkill(for: goal.text)
+        try #require(bridge.skillState?.pendingID == "local-intake")
+        bridge.skillState?.completeBoundary()
+        let answer = try Self.switchTool(bridge).switchPhase(to: "document_data", reason: "data.local.import")
+        let promised = try Self.promised(answer)
+        #expect(promised == ControlToolName.all + ["layer_tree_list"])
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == promised)
+        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: goal)) == promised)
+    }
+
     @Test func nextTurnToolsConsumesTheSwitchOnce() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let fallback = RoutingRequest(text: "which layers are there?")
