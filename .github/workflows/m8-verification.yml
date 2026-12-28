@@ -1,0 +1,21 @@
+name: Verify M8 catalog changes
+on:
+  push:
+    branches: ['codex/m8-validation-*']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Bounded live row and clip verification
+        run: |
+          python3 -m pip install pyarrow==19.0.1 shapely==2.1.1 requests==2.32.5
+          python3 -u verify.py
