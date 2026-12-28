@@ -52,7 +52,18 @@ fn directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn lock(path: &Path) -> io::Result<File> {
+/// Explicitly unlock before closing. A concurrent child process can briefly
+/// inherit the same open file description between fork and exec. Relying on
+/// its last close alone can make the next job see a phantom owner.
+struct HeldLock(File);
+
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(path: &Path) -> io::Result<HeldLock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -63,7 +74,7 @@ fn lock(path: &Path) -> io::Result<File> {
         .open(path)?;
     file.try_lock()
         .map_err(|_| io::Error::other("a transfer already owns this queue or plan"))?;
-    Ok(file)
+    Ok(HeldLock(file))
 }
 
 fn read(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
@@ -187,6 +198,7 @@ impl Ledger {
             && owner.metadata()?.is_file()
             && owner.try_lock().is_ok()
         {
+            let _owner = HeldLock(owner);
             ledger = Self::load(&dir)?;
             if ledger.attempt.state == TransferState::Running {
                 ledger.attempt.state = TransferState::Paused;
@@ -233,9 +245,12 @@ pub(super) struct Request {
 
 pub(super) struct Checkpoint {
     dir: PathBuf,
-    _owner: File,
+    _owner: HeldLock,
     ledger: Ledger,
     resuming: bool,
+    // GDAL may evict and request the same block again within a job.
+    // Count each interval once in the working set and in resume savings.
+    staged: std::collections::BTreeSet<(String, u64, u64)>,
 }
 
 impl Request {
@@ -386,6 +401,7 @@ impl Request {
             _owner: owner,
             ledger,
             resuming,
+            staged: Default::default(),
         };
         if resuming {
             let mut checkpoint = checkpoint;
@@ -398,7 +414,49 @@ impl Request {
     }
 }
 
+fn process_peak_bytes() -> Option<u64> {
+    let mut stats = std::mem::MaybeUninit::uninit();
+    // SAFETY: getrusage initializes stats on success. Darwin reports bytes,
+    // Linux reports KiB. A missing observation is never represented as zero.
+    let peak = unsafe {
+        if libc::getrusage(libc::RUSAGE_SELF, stats.as_mut_ptr()) != 0 {
+            return None;
+        }
+        u64::try_from(stats.assume_init().ru_maxrss).ok()?
+    };
+    peak.checked_mul(if cfg!(target_vendor = "apple") {
+        1
+    } else {
+        1024
+    })
+}
+
 impl Checkpoint {
+    pub(super) fn request_limit(&self, requested: usize) -> usize {
+        let budget = &self.ledger.budget;
+        let left = budget
+            .body_bytes
+            .saturating_sub(self.ledger.attempt.usage.reserved_body_bytes);
+        (requested as u64).min(left).min(budget.buffer_bytes) as usize
+    }
+
+    /// Search results and Parquet footers occupy part of the response
+    /// allowance too. Their body bytes were already charged at dispatch.
+    pub(super) fn metadata_payload(&mut self, bytes: u64) -> io::Result<()> {
+        let usage = &mut self.ledger.attempt.usage;
+        usage.metadata_bytes = usage.metadata_bytes.saturating_add(bytes);
+        self.save()?;
+        if self.ledger.attempt.usage.metadata_bytes > self.ledger.budget.metadata_bytes {
+            return Err(io::Error::other("metadata budget exhausted"));
+        }
+        Ok(())
+    }
+
+    fn sample_memory(&mut self) {
+        let usage = &mut self.ledger.attempt.usage;
+        usage.process_peak_bytes = usage.process_peak_bytes.max(process_peak_bytes());
+    }
+
     fn save(&self) -> io::Result<()> {
         let bytes = serde_json::to_vec(&self.ledger)?;
         if bytes.len() as u64 > MAX_LEDGER {
@@ -452,6 +510,7 @@ impl Checkpoint {
         reserved: u64,
         body: u64,
         metadata: u64,
+        sent: u64,
         retry: Option<u64>,
     ) -> io::Result<()> {
         let usage = &mut self.ledger.attempt.usage;
@@ -460,17 +519,18 @@ impl Checkpoint {
         }
         usage.reserved_body_bytes -= reserved - body;
         usage.observed_body_bytes = usage.observed_body_bytes.saturating_add(body);
+        usage.observed_wire_bytes = usage
+            .observed_wire_bytes
+            .saturating_add(body)
+            .saturating_add(metadata)
+            .saturating_add(sent);
         usage.peak_buffer_bytes = usage.peak_buffer_bytes.max(body);
-        usage.metadata_bytes = usage.metadata_bytes.saturating_add(metadata);
+        self.sample_memory();
         self.ledger.attempt.retry_after_unix = retry.map(|delay| now().saturating_add(delay));
         if let Some(until) = self.ledger.attempt.retry_after_unix {
             write(&self.throttle_path(host), &until.to_be_bytes(), None)?;
         }
-        self.save()?;
-        if self.ledger.attempt.usage.metadata_bytes > self.ledger.budget.metadata_bytes {
-            return Err(io::Error::other("metadata budget exhausted"));
-        }
-        Ok(())
+        self.metadata_payload(metadata)
     }
 
     pub(super) fn resuming(&self) -> bool {
@@ -484,18 +544,37 @@ impl Checkpoint {
     /// A server without a strong validator can still supply fresh bytes.
     /// They consume staging space but are never available for reuse.
     pub(super) fn staged(&mut self, bytes: u64) -> io::Result<()> {
-        let usage = &mut self.ledger.attempt.usage;
-        if bytes
-            > self
-                .ledger
-                .budget
-                .body_bytes
-                .saturating_sub(usage.staged_bytes)
-        {
-            return Err(io::Error::other("staging budget exhausted"));
-        }
-        usage.staged_bytes += bytes;
+        self.check_scratch(bytes, 0)?;
+        self.ledger.attempt.usage.staged_bytes += bytes;
         self.save()
+    }
+
+    fn check_scratch(&self, staged: u64, checkpoint: u64) -> io::Result<()> {
+        let usage = &self.ledger.attempt.usage;
+        let budget = &self.ledger.budget;
+        let total = usage
+            .checkpoint_bytes
+            .checked_add(checkpoint)
+            .filter(|size| *size <= budget.body_bytes)
+            .and_then(|size| size.checked_add(usage.staged_bytes))
+            .and_then(|size| size.checked_add(staged));
+        if total.is_none_or(|size| size > budget.scratch_bytes) {
+            return Err(io::Error::other("checkpoint or staging budget exhausted"));
+        }
+        Ok(())
+    }
+
+    fn interval(&self, asset: &str, start: u64, len: u64) -> io::Result<(String, u64, u64)> {
+        if len == 0
+            || len > self.ledger.budget.buffer_bytes
+            || len > self.ledger.budget.body_bytes
+            || len.checked_add(33).is_none()
+            || start.checked_add(len).is_none()
+            || !self.ledger.assets.contains_key(asset)
+        {
+            return Err(io::Error::other("invalid checkpoint interval"));
+        }
+        Ok((asset.to_owned(), start, len))
     }
 
     pub(super) fn bind(&mut self, url: &str, etag: &str, length: u64) -> io::Result<String> {
@@ -562,18 +641,7 @@ impl Checkpoint {
         start: u64,
         len: u64,
     ) -> io::Result<Option<Vec<u8>>> {
-        if !self.resuming {
-            return Ok(None);
-        }
-        if len
-            > self
-                .ledger
-                .budget
-                .body_bytes
-                .saturating_sub(self.ledger.attempt.usage.staged_bytes)
-        {
-            return Err(io::Error::other("staging budget exhausted"));
-        }
+        let interval = self.interval(asset, start, len)?;
         let path = self.block(asset, start, len);
         let mut bytes = match read(&path, len + 32) {
             Ok(bytes) => bytes,
@@ -590,36 +658,31 @@ impl Checkpoint {
             return Ok(None);
         }
         bytes.drain(..32);
-        self.ledger.attempt.usage.reused_bytes += len;
-        self.ledger.attempt.usage.staged_bytes += len;
-        self.save()?;
+        if !self.staged.contains(&interval) {
+            self.check_scratch(len, 0)?;
+            self.staged.insert(interval);
+            let usage = &mut self.ledger.attempt.usage;
+            usage.reused_bytes = usage.reused_bytes.saturating_add(len);
+            usage.staged_bytes += len;
+            self.save()?;
+        }
         Ok(Some(bytes))
     }
 
     pub(super) fn store(&mut self, asset: &str, start: u64, bytes: &[u8]) -> io::Result<()> {
         let len = bytes.len() as u64;
-        let usage = &mut self.ledger.attempt.usage;
-        if len
-            > self
-                .ledger
-                .budget
-                .body_bytes
-                .saturating_sub(usage.checkpoint_bytes)
-            || len
-                > self
-                    .ledger
-                    .budget
-                    .body_bytes
-                    .saturating_sub(usage.staged_bytes)
-        {
-            return Err(io::Error::other("checkpoint or staging budget exhausted"));
+        let interval = self.interval(asset, start, len)?;
+        if self.staged.contains(&interval) || self.block(asset, start, len).try_exists()? {
+            return Err(io::Error::other("duplicate checkpoint interval"));
         }
+        self.check_scratch(len, len)?;
         require_space(&self.dir, len + 32)?;
         write(
             &self.block(asset, start, len),
             bytes,
             Some(&self.checksum(asset, start, bytes)),
         )?;
+        self.staged.insert(interval);
         self.ledger.attempt.usage.checkpoint_bytes += len;
         self.ledger.attempt.usage.staged_bytes += len;
         self.save()
@@ -646,6 +709,7 @@ impl Checkpoint {
     }
 
     pub(super) fn committed(&mut self, final_disk_bytes: Option<u64>) {
+        self.sample_memory();
         self.ledger.attempt.usage.final_disk_bytes = final_disk_bytes;
         self.ledger.attempt.state = TransferState::Committed;
         if fs::remove_dir_all(self.dir.join("blocks")).is_ok() {
@@ -660,6 +724,7 @@ impl Checkpoint {
 impl Drop for Checkpoint {
     fn drop(&mut self) {
         if self.ledger.attempt.state == TransferState::Running {
+            self.sample_memory();
             self.ledger.attempt.state = TransferState::Paused;
             let _ = self.save();
         }
@@ -694,7 +759,9 @@ mod tests {
         let mut transfer = request(root, None).start(first.clone()).unwrap();
         let key = transfer.bind(url, "\"v1\"", 16).unwrap();
         transfer.begin_request("example.test", 8).unwrap();
-        transfer.response("example.test", 8, 8, 4, None).unwrap();
+        transfer
+            .response("example.test", 8, 8, 4, 12, None)
+            .unwrap();
         transfer.store(&key, 0, b"abcdefgh").unwrap();
         assert!(request(root, Some(&first)).start(id()).is_err());
         let read_status = || Ledger::inspect(root, &digest("plan")).unwrap().unwrap();
@@ -876,7 +943,7 @@ mod tests {
         assert!(require_space(root, u64::MAX).is_err());
         assert!(transfer.begin_request("one", 9).is_err());
         transfer.begin_request("one", 8).unwrap();
-        transfer.response("one", 8, 2, 21, Some(3600)).unwrap();
+        transfer.response("one", 8, 2, 21, 14, Some(3600)).unwrap();
         assert_eq!(transfer.ledger.attempt.usage.observed_body_bytes, 2);
         let mut restart = request(root, None);
         restart.review = Some(Review::Restart(transfer.ledger.attempt.job_id.clone()));
@@ -893,6 +960,74 @@ mod tests {
         let usage = &transfer.ledger.attempt.usage;
         assert_eq!(usage.reserved_body_bytes, 32);
         assert_eq!(usage.observed_body_bytes, 0);
+    }
+
+    #[test]
+    fn observed_totals_revisits_and_shared_scratch_have_separate_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut r = request(temp.path(), None);
+        r.budget.scratch_bytes = 24;
+        r.budget.metadata_bytes = 8;
+        let mut c = r.start(id()).unwrap();
+        assert_eq!(c.request_limit(128), 8);
+        c.begin_request("a", 8).unwrap();
+        c.response("a", 8, 8, 4, 20, None).unwrap();
+        c.metadata_payload(3).unwrap();
+        let key = c.bind("a", "version", 16).unwrap();
+        c.store(&key, 0, b"abcdefgh").unwrap();
+        for _ in 0..2 {
+            assert_eq!(c.reuse(&key, 0, 8).unwrap().unwrap(), b"abcdefgh");
+        }
+        assert!(c.store(&key, 0, b"abcdefgh").is_err());
+        assert!(c.reuse("../bad", 0, 8).is_err());
+        assert!(c.reuse(&key, u64::MAX, 8).is_err());
+        assert!(c.store(&key, 8, b"abcdefgh").is_err());
+        let u = &c.ledger.attempt.usage;
+        assert_eq!(
+            (
+                u.observed_body_bytes,
+                u.observed_wire_bytes,
+                u.metadata_bytes
+            ),
+            (8, 32, 7)
+        );
+        assert!(u.process_peak_bytes.is_some_and(|n| n > 0));
+        assert_eq!(
+            (u.reused_bytes, u.staged_bytes, u.checkpoint_bytes),
+            (0, 8, 8)
+        );
+        c.staged(8).unwrap();
+        assert!(c.staged(1).is_err());
+        assert!(c.metadata_payload(2).is_err());
+        assert!(c.begin_request("a", 1).is_err());
+    }
+
+    #[test]
+    fn page_and_merged_copy_may_share_all_remaining_scratch() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut c = request(temp.path(), None).start(id()).unwrap();
+        c.staged(30).unwrap();
+        c.staged(34).unwrap();
+        assert!(c.staged(1).is_err());
+        for _ in 0..4 {
+            c.begin_request("a", 7).unwrap();
+        }
+        assert_eq!(c.request_limit(100), 4);
+    }
+
+    #[test]
+    fn releasing_a_lock_does_not_wait_for_inherited_file_handles() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("owner");
+        let owner = lock(&path).unwrap();
+        let inherited = owner.0.try_clone().unwrap();
+        assert!(lock(&path).is_err());
+        drop(owner);
+        let next = lock(&path).unwrap();
+        drop(inherited);
+        assert!(lock(&path).is_err());
+        drop(next);
+        assert!(lock(&path).is_ok());
     }
 
     #[test]

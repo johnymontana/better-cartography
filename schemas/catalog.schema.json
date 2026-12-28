@@ -2792,7 +2792,7 @@
       ]
     },
     "TransferPlan": {
-      "description": "A file-range transfer can checkpoint only after the host has enabled local\njob storage and the source proves both a strong validator and a size.\nOther units remain subject to the existing adapter's bounds and checks.",
+      "description": "A tracked transfer records usage and progress when local job storage\nis enabled. Only immutable, strongly validated ranges can be reused.\nMutable pages require an explicitly reviewed traversal from page one.",
       "type": "object",
       "properties": {
         "unit": {
@@ -3353,6 +3353,22 @@
           "format": "uint64",
           "minimum": 0
         },
+        "observed_wire_bytes": {
+          "description": "Completed HTTP exchanges, including outbound and inbound headers.\nExcludes TCP/TLS framing and interrupted exchanges.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "process_peak_bytes": {
+          "description": "Process high-water mark, not private memory attributed to one job.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "reserved_body_bytes": {
           "type": "integer",
           "format": "uint64",
@@ -3428,6 +3444,13 @@
         "dataset_id": {
           "type": "string"
         },
+        "provider_id": {
+          "type": "string"
+        },
+        "role_id": {
+          "description": "For a single Add the reviewed dataset identifies the requested role.",
+          "type": "string"
+        },
         "layer_id": {
           "type": "string"
         },
@@ -3443,6 +3466,8 @@
         "job_id",
         "snapshot_id",
         "dataset_id",
+        "provider_id",
+        "role_id",
         "layer_id",
         "revision"
       ]

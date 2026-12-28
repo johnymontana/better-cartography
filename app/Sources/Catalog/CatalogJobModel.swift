@@ -69,8 +69,10 @@ final class CatalogJobModel {
         let status = await Task.detached(priority: .utility) {
             try? CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
         }.value
-        guard status?.delivery?.jobId == job.id, status?.attempt?.jobId == job.id,
-              status?.planId == id, !Task.isCancelled else { return nil }
+        guard let status,
+              status.verifiedDelivery(plan: id, job: job.id, role: result.snapshot.datasetId,
+                                      revision: engine.revision(), acceptedJobs: []) != nil,
+              !Task.isCancelled else { return nil }
         return status
     }
 

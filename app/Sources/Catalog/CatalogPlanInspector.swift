@@ -130,14 +130,19 @@ struct CatalogPlanForm: View {
                     LabeledContent("Requests", value: CatalogText.count(budget.requests))
                     LabeledContent("Download", value: CatalogText.bytes(budget.bodyBytes))
                     LabeledContent("Metadata", value: CatalogText.bytes(budget.metadataBytes))
-                    LabeledContent("Range size", value: CatalogText.bytes(budget.bufferBytes))
+                    LabeledContent("Largest response", value: CatalogText.bytes(budget.bufferBytes))
                     LabeledContent("Temporary data", value: CatalogText.bytes(budget.scratchBytes))
                     if budget.approvedChargeCents == 0 {
                         Text("No charges authorized. Final disk use is unknown until the working copy is written.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Limits cover HTTP response bodies and saved transfer data. Decoding and final storage are separate. Stop keeps verified ranges or tiles when the server confirms a version and size. Resume rechecks each source. Older transfers can expire.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if plan.transfer?.unit == "service_page" {
+                        Text("Pages can change during a break. After Stop, review the plan and choose Start Over to read from the first page.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Stop saves verified ranges when the server confirms a version and size. Resume rechecks each source. Older transfers can expire.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             } else if plan.transfer != nil {
                 Section("Transfer") {

@@ -841,7 +841,7 @@ impl Session {
 
     fn begin_acquisition_job(
         &self,
-        plan: AcquisitionPlan,
+        mut plan: AcquisitionPlan,
         request: JobRequest,
         mut options: AcquisitionOptions,
         inline: bool,
@@ -850,6 +850,10 @@ impl Session {
         if let Some(record) = self.existing_job(&request) {
             return Ok(Started::Existing(record));
         }
+        // Service discovery and the user's licence entry may be newer than
+        // the reviewed plan. Reconcile only their generated dates before
+        // running the normal catalog, revision and transfer checks.
+        transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
         if self.job_journal_root.is_some()
             && let Some(budget) = plan
@@ -1278,7 +1282,8 @@ impl Session {
                 .managed_files
                 .iter()
                 .try_fold(0u64, |n, file| n.checked_add(file.bytes)),
-            _ => None,
+            PreparedWorking::Raster(prepared) => Some(prepared.file.bytes),
+            PreparedWorking::RasterLink(_) => None,
         });
         // The layer carries its source record (#57) in the same Undo step.
         let result = match working {
@@ -1304,6 +1309,7 @@ impl Session {
                 prepared,
                 &snapshot,
                 &plan.layer_name,
+                publication.as_deref(),
             ),
             PreparedWorking::RasterLink(prepared) => {
                 raster_commit::commit_raster_link(self, prepared, &snapshot, &plan.layer_name)

@@ -141,11 +141,16 @@ pub(crate) enum CatalogAction {
         #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         dataset_id: Option<String>,
         /// Recheck and resume the exact paused job after reviewing the same plan.
-        #[arg(long, requires = "plan", conflicts_with = "service")]
+        #[arg(long, requires = "plan")]
         resume: Option<String>,
         /// Discard the exact paused job's ranges and download again. Check the
         /// job ID and provider cooldown with `catalog transfer` before retrying.
-        #[arg(long, requires = "plan", conflicts_with_all = ["service", "resume"], value_name = "JOB_ID")]
+        #[arg(
+            long,
+            requires = "plan",
+            conflicts_with = "resume",
+            value_name = "JOB_ID"
+        )]
         restart: Option<String>,
         /// A plan JSON file, or `-` for standard input.
         #[arg(long)]
@@ -631,9 +636,8 @@ pub(crate) struct ServiceLicenceArgs {
     /// Where the terms are published.
     #[arg(long, requires = "licence_name")]
     licence_url: Option<String>,
-    /// The terms permit storing copies of a WMS/WMTS layer's images in the
-    /// map (#348); without it a layer whose capabilities advertise terms
-    /// stays a live link.
+    /// The terms permit stored WMS/WMTS copies or local STAC range
+    /// checkpoints. Record this only after reviewing the licence.
     #[arg(long, requires = "licence_name")]
     licence_permits_storage: bool,
 }
@@ -727,7 +731,7 @@ fn describe_into(
     };
     let description = session
         .catalog_describe_service(url)
-        .with_context(|| format!("describing {url}"))?;
+        .context("describing the requested service")?;
     if let (Some(name), Some(attribution)) = (&licence.licence_name, &licence.licence_attribution) {
         let Some(dataset_id) = dataset_id else {
             bail!("--licence-name needs a dataset id");
@@ -1183,12 +1187,6 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
-    describe_into(
-        &mut session,
-        service.as_deref(),
-        dataset_id.as_deref(),
-        &licence,
-    )?;
     if plan.is_some() && choice.given() {
         bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
     }
@@ -1199,9 +1197,24 @@ pub(crate) fn add(
             } else {
                 std::fs::read_to_string(&file).with_context(|| format!("reading {file}"))?
             };
-            serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?
+            let plan: AcquisitionPlan =
+                serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
+            // The saved plan never supplies a URL or authorizes discovery.
+            describe_into(
+                &mut session,
+                service.as_deref(),
+                Some(&plan.dataset_id),
+                &licence,
+            )?;
+            plan
         }
         (None, Some(dataset_id)) => {
+            describe_into(
+                &mut session,
+                service.as_deref(),
+                Some(&dataset_id),
+                &licence,
+            )?;
             let plan = session
                 .catalog_plan(PlanRequest {
                     dataset_id,
@@ -2519,6 +2532,21 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             i.storage.basis
         ));
     }
+    if let Some(budget) = p
+        .transfer
+        .as_ref()
+        .and_then(|t| t.checkpoint_budget.as_ref())
+    {
+        out.push(format!(
+            "transfer limits {} requests, {} body bytes, {} metadata bytes, {} bytes per response, {} temporary bytes, {} cents authorized",
+            budget.requests, budget.body_bytes, budget.metadata_bytes, budget.buffer_bytes, budget.scratch_bytes, budget.approved_charge_cents
+        ));
+        if matches!(p.provider_id.as_str(), "ogc-features" | "wfs") {
+            out.push(
+                "mutable service pages require --restart from the first page after review".into(),
+            );
+        }
+    }
     // A tiled plan's zoom and what its pixels measure there.
     if let Some(zoom) = p.zoom {
         out.push(format!("zoom {zoom}"));
@@ -2706,6 +2734,28 @@ mod tests {
     #[test]
     fn catalog_cli_transfer_is_offline_and_requires_review_for_resume() {
         let _denied = carto_data::http::NetworkDenied::enter();
+        for mode in ["--resume", "--restart"] {
+            assert!(
+                Cli::try_parse_from([
+                    "carto",
+                    "catalog",
+                    "add",
+                    "map.bcarto",
+                    "--plan",
+                    "plan.json",
+                    mode,
+                    "job",
+                    "--service",
+                    "https://example.test/catalog",
+                    "--licence-name",
+                    "Public domain",
+                    "--licence-attribution",
+                    "Provider",
+                    "--licence-permits-storage"
+                ])
+                .is_ok()
+            );
+        }
         let id = "a".repeat(64);
         let lines = lines(action(&["transfer", "map.bcarto", &id]), |_| {
             Ok(Session::new("Map"))

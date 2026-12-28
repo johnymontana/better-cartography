@@ -61,9 +61,9 @@ impl TransferBudget {
     }
 }
 
-/// A file-range transfer can checkpoint only after the host has enabled local
-/// job storage and the source proves both a strong validator and a size.
-/// Other units remain subject to the existing adapter's bounds and checks.
+/// A tracked transfer records usage and progress when local job storage
+/// is enabled. Only immutable, strongly validated ranges can be reused.
+/// Mutable pages require an explicitly reviewed traversal from page one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferPlan {
@@ -72,14 +72,31 @@ pub struct TransferPlan {
 }
 
 impl TransferPlan {
-    pub fn new(provider: &str, credential: &crate::CredentialRef, tiles: Option<u64>) -> Self {
+    pub fn new(
+        descriptor: &crate::DatasetDescriptor,
+        credential: &crate::CredentialRef,
+        tiles: Option<u64>,
+    ) -> Self {
+        let provider = descriptor.provider_id.as_str();
         let unit = TransferUnit::for_provider(provider);
-        let eligible = unit == TransferUnit::FileRange
+        let eligible = matches!(
+            unit,
+            TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
+        ) || (unit == TransferUnit::CogWindow
+            && descriptor
+                .licence
+                .restrictions
+                .iter()
+                .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
             || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
         // Scale the synthetic 1,230-byte QA pack to three requests so Stop
         // can exercise a real range boundary with no external provider.
         let buffer = if provider == crate::FIXTURE_PROVIDER_ID {
             512
+        } else if matches!(unit, TransferUnit::ServicePage | TransferUnit::CogWindow) {
+            // A page or search result must fit in one bounded response.
+            // The range readers still cap each data interval separately.
+            4 * 1024 * 1024
         } else {
             crate::DOWNLOAD_CHUNK_BYTES
         };
@@ -99,6 +116,12 @@ impl TransferPlan {
 pub struct TransferUsage {
     pub requests: u64,
     pub observed_body_bytes: u64,
+    /// Completed HTTP exchanges, including outbound and inbound headers.
+    /// Excludes TCP/TLS framing and interrupted exchanges.
+    #[serde(default)]
+    pub observed_wire_bytes: u64,
+    /// Process high-water mark, not private memory attributed to one job.
+    pub process_peak_bytes: Option<u64>,
     pub reserved_body_bytes: u64,
     pub metadata_bytes: u64,
     pub peak_buffer_bytes: u64,
@@ -128,6 +151,9 @@ pub struct CatalogDelivery {
     pub job_id: String,
     pub snapshot_id: String,
     pub dataset_id: String,
+    pub provider_id: String,
+    /// For a single Add the reviewed dataset identifies the requested role.
+    pub role_id: String,
     pub layer_id: String,
     pub revision: u64,
 }

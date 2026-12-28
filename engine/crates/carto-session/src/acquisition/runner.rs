@@ -143,45 +143,54 @@ impl StageContext<'_> {
     /// invented measurement. One count per HTTP client call, not TCP frames.
     fn bounded(
         &self,
-        request: HttpRequest<'_>,
+        mut request: HttpRequest<'_>,
         fetch: impl FnOnce(&HttpRequest<'_>, &AtomicBool) -> Result<HttpResponse, HttpError>,
     ) -> Result<HttpResponse, SessionError> {
         self.check()?;
+        let Some(cache) = self.checkpoint else {
+            return fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e));
+        };
+        let url = url::Url::parse(request.url)
+            .map_err(|_| SessionError::Other("invalid transfer address".into()))?;
+        let host = &url[url::Position::BeforeHost..url::Position::AfterPort];
+        if request.range.is_none() && request.limit != 0 {
+            request.limit = cache.borrow().request_limit(request.limit);
+            if request.limit == 0 {
+                return Err(super::transfer::failure(std::io::Error::other(
+                    "response body budget exhausted",
+                )));
+            }
+        }
         let reserved = request.limit as u64;
-        let host = self.credential_host;
-        if let Some(cache) = self.checkpoint {
-            cache
-                .borrow_mut()
-                .begin_request(host, reserved)
-                .map_err(super::transfer::failure)?;
-        }
+        cache
+            .borrow_mut()
+            .begin_request(host, reserved)
+            .map_err(super::transfer::failure)?;
         let reply = fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
-        if let Some(cache) = self.checkpoint {
-            let metadata = reply
-                .headers
-                .iter()
-                .map(|(name, values)| {
-                    values
-                        .iter()
-                        .map(|value| (name.len() + value.len()) as u64)
-                        .sum::<u64>()
-                })
-                .sum();
-            let retry = (reply.status == 429).then(|| {
-                reply
-                    .header("retry-after")
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .unwrap_or(60)
-            });
-            cache
-                .borrow_mut()
-                .response(host, reserved, reply.bytes.len() as u64, metadata, retry)
-                .map_err(super::transfer::failure)?;
-        }
+        let retry = (reply.status == 429).then(|| {
+            reply
+                .header("retry-after")
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(60)
+        });
+        cache
+            .borrow_mut()
+            .response(
+                host,
+                reserved,
+                reply.bytes.len() as u64,
+                reply.header_bytes,
+                reply.request_bytes,
+                retry,
+            )
+            .map_err(super::transfer::failure)?;
         Ok(reply)
     }
 
     pub(crate) fn fetch(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
+        if self.checkpoint.is_some() {
+            return self.fetch_same_origin(request);
+        }
         self.bounded(request, carto_data::http::fetch)
     }
 
@@ -190,7 +199,20 @@ impl StageContext<'_> {
         &self,
         request: HttpRequest<'_>,
     ) -> Result<HttpResponse, SessionError> {
-        self.bounded(request, carto_data::http::fetch_same_origin)
+        self.follow_same_origin(request, false)
+    }
+
+    fn follow_same_origin(
+        &self,
+        request: HttpRequest<'_>,
+        head_only: bool,
+    ) -> Result<HttpResponse, SessionError> {
+        carto_data::http::fetch_same_origin_with(
+            request,
+            head_only,
+            |hop, send| self.bounded(hop, send),
+            |error| self.http_error(&request, error),
+        )
     }
 
     /// A one-byte probe that ignored Range is inconclusive. Tracked
@@ -211,6 +233,9 @@ impl StageContext<'_> {
     }
 
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
+        if self.checkpoint.is_some() {
+            return self.follow_same_origin(request, true);
+        }
         self.bounded(request, carto_data::http::head)
     }
 

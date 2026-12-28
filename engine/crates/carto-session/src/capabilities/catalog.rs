@@ -147,7 +147,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Read this document's file or tile transfer budget, progress and matching committed delivery by plan ID. No network or changes. A paused job or missing delivery never satisfies a workflow.",
+        summary: "Read this document's transfer budget, progress and committed layer by plan ID. No network or changes. Only matching, complete job and role evidence can satisfy a workflow.",
         arguments: &[arg(
             "plan_id",
             ValueType::String,

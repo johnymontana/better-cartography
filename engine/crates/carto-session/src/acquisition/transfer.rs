@@ -1,8 +1,10 @@
 //! The host owns Start/Resume. The assistant may inspect only by plan ID.
-//! Reuse is restricted to anonymous files and bounded AWS tile sets. An authenticated
-//! service, a mutable listing or an incomplete preview cannot opt itself in.
+//! Anonymous transfers may retain strongly validated byte ranges. Mutable
+//! pages only retain accounting, never a reusable partial traversal.
 
-use carto_catalog::{CatalogDelivery, TransferState, TransferStatus};
+use carto_catalog::{
+    CatalogDelivery, Licence, LicenceStatus, Release, ServiceKind, TransferState, TransferStatus,
+};
 
 use super::{
     AcquisitionLimits, AcquisitionPlan, CredentialRef, DatasetDescriptor, Session, SessionError,
@@ -20,15 +22,119 @@ fn limits(limits: &AcquisitionLimits) -> carto_catalog::TransferBudget {
     )
 }
 
+/// Live descriptors date their discovery and the user's terms entry. Strip
+/// only those generated stamps for comparison. In particular the digest in
+/// the release ID, HTTP validators, custom notes and storage grant remain.
+fn live_identity(
+    kind: ServiceKind,
+    release: &Release,
+    licence: &Licence,
+) -> Option<(Release, Licence)> {
+    let day = release.date.as_deref()?;
+    let checked = licence.checked_on.as_deref()?;
+    if release.pinned
+        || release.verified_on.as_deref() != Some(day)
+        || licence.status != LicenceStatus::Known
+        || [day, checked].iter().any(|d| {
+            d.len() != 10
+                || !d.is_ascii()
+                || carto_catalog::rfc3339_seconds(&format!("{d}T00:00:00Z")).is_none()
+        })
+    {
+        return None;
+    }
+    let prefix = match kind {
+        ServiceKind::Stac => "a live catalog has no release: the collection document read on ",
+        ServiceKind::OgcFeatures | ServiceKind::Wfs => {
+            "a live service has no release: the capabilities read on "
+        }
+        _ => return None,
+    };
+    let suffix = release
+        .note
+        .as_deref()?
+        .strip_prefix(prefix)?
+        .strip_prefix(day)?;
+    let user_note = licence
+        .note
+        .as_deref()?
+        .strip_suffix(&format!("entered by the user on {checked}"))?;
+    if !user_note.is_empty() && !user_note.ends_with("; ") {
+        return None;
+    }
+    let mut release = release.clone();
+    release.date = None;
+    release.verified_on = None;
+    release.note = Some(format!("{prefix}{suffix}"));
+    let mut licence = licence.clone();
+    licence.checked_on = None;
+    licence.note = Some(user_note.to_string());
+    Some((release, licence))
+}
+
+/// A CLI re-description can cross midnight. Use the current recorded terms
+/// for provenance only when the same grant was entered again and the service
+/// identity agrees. No comparison is relaxed for other plan fields.
+pub(super) fn refresh_service_dates(session: &Session, plan: &mut AcquisitionPlan) {
+    if plan
+        .transfer
+        .as_ref()
+        .is_none_or(|t| t.checkpoint_budget.is_none())
+    {
+        return;
+    }
+    let Some(current) = session.catalog().describe(&plan.dataset_id) else {
+        return;
+    };
+    let Some(service) = &current.service else {
+        return;
+    };
+    if plan.release.date > current.release.date
+        || plan.licence.checked_on > current.licence.checked_on
+        || (plan.release == current.release && plan.licence == current.licence)
+    {
+        return;
+    }
+    if let Some(identity) = live_identity(service.kind, &current.release, &current.licence)
+        && live_identity(service.kind, &plan.release, &plan.licence) == Some(identity)
+    {
+        plan.release.clone_from(&current.release);
+        plan.licence.clone_from(&current.licence);
+        if let Some(day) = &current.release.date {
+            plan.cached_on.clone_from(day);
+        }
+    }
+}
+
 pub(super) fn scope(
     session: &Session,
     plan: &AcquisitionPlan,
     descriptor: &DatasetDescriptor,
 ) -> Result<String, SessionError> {
+    let mut identity = std::borrow::Cow::Borrowed(descriptor);
+    if let Some(service) = &descriptor.service
+        && let Some((release, licence)) =
+            live_identity(service.kind, &descriptor.release, &descriptor.licence)
+    {
+        let normalized = identity.to_mut();
+        normalized.release = release;
+        normalized.licence = licence;
+        // This diagnostic includes the description day too. Keep the
+        // count itself, which is part of the service descriptor.
+        if matches!(service.kind, ServiceKind::OgcFeatures | ServiceKind::Wfs)
+            && let (Some(n), Some(day)) = (service.number_matched, &descriptor.release.date)
+            && descriptor.estimate_basis
+                == format!(
+                    "numberMatched: the service counted {n} features in the whole collection on {day}; the area's share is counted by the job"
+                )
+        {
+            normalized.estimate_basis = format!("numberMatched: {n}");
+        }
+    }
     Ok(checkpoint::digest(serde_json::to_vec(&(
         session.document_id(),
         &plan.plan_id,
-        descriptor,
+        identity.as_ref(),
     ))?))
 }
 
@@ -67,13 +173,23 @@ impl Session {
             };
         };
         let scope = scope(self, plan, descriptor)?;
+        let mut budget = limits(bounds);
+        if let Some(t) = &plan.transfer
+            && matches!(
+                t.unit,
+                carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ServicePage
+            )
+            && let Some(reviewed) = &t.checkpoint_budget
+        {
+            budget.buffer_bytes = reviewed.buffer_bytes.min(budget.body_bytes);
+        }
         Ok(Some(
             checkpoint::Request {
                 root,
                 scope,
                 revision: self.revision(),
                 plan_id: plan.plan_id.clone(),
-                budget: limits(bounds),
+                budget,
                 review,
             }
             .preflight()
@@ -139,6 +255,8 @@ impl Session {
             job_id: job_id.to_owned(),
             snapshot_id: checkpoint::digest(serde_json::to_vec(snapshot).ok()?),
             dataset_id: snapshot.dataset_id.clone(),
+            provider_id: snapshot.provider_id.clone(),
+            role_id: snapshot.dataset_id.clone(),
             layer_id: layer_id.to_owned(),
             revision: self.revision(),
         })

@@ -1520,6 +1520,11 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
     let receipt = status.delivery.unwrap();
     assert_eq!(receipt.layer_id, outcome.layer.id);
     assert_eq!(receipt.job_id, outcome.job_id.as_str());
+    assert_eq!(receipt.role_id, reviewed.dataset_id);
+    assert_eq!(receipt.provider_id, reviewed.provider_id);
+    assert_eq!(receipt.snapshot_id.len(), 64);
+    assert!(usage.observed_wire_bytes > usage.observed_body_bytes);
+    assert!(usage.process_peak_bytes.is_some_and(|bytes| bytes > 0));
     assert!(
         reopened
             .resume_acquisition(reviewed.clone(), &prior, options)

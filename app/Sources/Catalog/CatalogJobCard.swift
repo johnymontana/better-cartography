@@ -75,7 +75,7 @@ struct CatalogJobCard: View {
                         .foregroundStyle(job.state == .completed ? Color.secondary : Color.red)
                 }
                 if let attempt = completed?.attempt, attempt.jobId == record.id {
-                    CatalogTransferMeasurements(usage: attempt.usage, datasetId: completed?.delivery?.datasetId)
+                    CatalogTransferMeasurements(usage: attempt.usage, providerId: completed?.delivery?.providerId)
                 }
                 HStack {
                     Text("Nothing is added to the map until every check passes.")
@@ -103,7 +103,7 @@ struct CatalogJobCard: View {
 @MainActor
 struct CatalogTransferMeasurements: View {
     let usage: CatalogTransferStatus.Usage
-    let datasetId: String?
+    let providerId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -111,11 +111,21 @@ struct CatalogTransferMeasurements: View {
             if usage.reservedBodyBytes > usage.observedBodyBytes {
                 Text("\(CatalogText.bytes(usage.reservedBodyBytes - usage.observedBodyBytes)) reserved for unfinished requests")
             }
-            Text("\(CatalogText.bytes(usage.metadataBytes)) in headers · \(CatalogText.bytes(usage.peakBufferBytes)) peak response · \(CatalogText.bytes(usage.stagedBytes)) staged")
+            if let wire = usage.observedWireBytes {
+                Text("\(CatalogText.bytes(wire)) in completed HTTP exchanges · \(CatalogText.bytes(usage.metadataBytes)) metadata")
+            }
+            Text("\(CatalogText.bytes(usage.peakBufferBytes)) peak response · \(CatalogText.bytes(usage.stagedBytes)) staged")
+            if let peak = usage.processPeakBytes {
+                Text("Peak memory for the whole app · \(CatalogText.bytes(peak))")
+            }
             if let bytes = usage.finalDiskBytes {
-                let terrain = ["aws.", "copernicus.", "usgs."].contains { datasetId?.hasPrefix($0) == true }
-                Text(terrain ? "Managed terrain files · \(CatalogText.bytes(bytes))"
-                             : "Whole working database including journal · \(CatalogText.bytes(bytes))")
+                if providerId == "stac" {
+                    Text("Managed image · \(CatalogText.bytes(bytes))")
+                } else if ["aws", "copernicus", "usgs"].contains(providerId ?? "") {
+                    Text("Managed terrain files · \(CatalogText.bytes(bytes))")
+                } else {
+                    Text("Whole working database including journal · \(CatalogText.bytes(bytes))")
+                }
             }
             if let charge = usage.chargeCents {
                 Text("Provider charge · \(charge) cents")

@@ -417,6 +417,8 @@ impl Client<'_> {
         };
         let Some(response) = cx.fetch_within(request)? else {
             let ok = HttpResponse {
+                request_bytes: 0,
+                header_bytes: 0,
                 status: 200,
                 headers: Default::default(),
                 bytes: Vec::new(),

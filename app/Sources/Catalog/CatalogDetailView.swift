@@ -273,9 +273,12 @@ struct CatalogActionBar: View {
             if let attempt = current?.attempt, attempt.state != "committed",
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
-                CatalogTransferMeasurements(usage: usage, datasetId: model.plan?.datasetId)
+                CatalogTransferMeasurements(usage: usage, providerId: model.plan?.providerId)
                 if attempt.state == "paused" {
-                    if usage.checkpointBytes == 0 {
+                    if model.plan?.transfer?.unit == "service_page" {
+                        Text("Pages may have changed. Start Over reads the service from the first page.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if usage.checkpointBytes == 0 {
                         Text("No verified ranges were saved. Choose Start Over to try again.")
                             .font(.caption).foregroundStyle(.secondary)
                     } else if current?.canResume == true {

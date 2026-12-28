@@ -804,6 +804,8 @@ struct CatalogTransferStatus: Decodable, Sendable {
     struct Usage: Decodable, Sendable {
         var requests: UInt64
         var observedBodyBytes: UInt64
+        var observedWireBytes: UInt64?
+        var processPeakBytes: UInt64?
         var reservedBodyBytes: UInt64
         var metadataBytes: UInt64
         var peakBufferBytes: UInt64
@@ -825,6 +827,8 @@ struct CatalogTransferStatus: Decodable, Sendable {
         var jobId: String
         var planId: String
         var datasetId: String
+        var providerId: String
+        var roleId: String
         var snapshotId: String
         var layerId: String
         var revision: UInt64
@@ -834,6 +838,18 @@ struct CatalogTransferStatus: Decodable, Sendable {
     var canResume: Bool
     var attempt: Attempt?
     var delivery: Delivery?
+
+    /// Offline receipt check for a host waiting on a reviewed single-source
+    /// Add. The caller owns the set of job IDs it has already accepted.
+    func verifiedDelivery(plan: String, job: String, role: String, revision: UInt64,
+                          acceptedJobs: Set<String>) -> Delivery? {
+        guard planId == plan, attempt?.jobId == job, attempt?.state == "committed",
+              !acceptedJobs.contains(job), let delivery,
+              delivery.planId == plan, delivery.jobId == job, delivery.roleId == role,
+              delivery.datasetId == role, delivery.revision == revision,
+              !delivery.layerId.isEmpty, !delivery.snapshotId.isEmpty else { return nil }
+        return delivery
+    }
 
     func restartJob(for plan: String?, at date: Date = .now) -> String? {
         guard planId == plan, let attempt, attempt.state == "paused" else { return nil }

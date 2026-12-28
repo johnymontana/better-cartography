@@ -46,6 +46,38 @@ struct CatalogJobPresentationTests {
         #expect(paused.restartJob(for: id) == nil)
     }
 
+    @Test func transferEvidenceMatchesOnlyOneReviewedCommittedRole() {
+        let usage = CatalogTransferStatus.Usage(requests: 2, observedBodyBytes: 120,
+                                                observedWireBytes: 420, processPeakBytes: 64_000,
+                                                reservedBodyBytes: 120, metadataBytes: 90,
+                                                peakBufferBytes: 120, checkpointBytes: 0,
+                                                reusedBytes: 0, stagedBytes: 120)
+        var status = CatalogTransferStatus(planId: "p", canResume: false,
+                                           attempt: .init(jobId: "j", state: "committed", usage: usage),
+                                           delivery: .init(jobId: "j", planId: "p", datasetId: "places",
+                                                           providerId: "fixture", roleId: "places",
+                                                           snapshotId: "s", layerId: "l", revision: 7))
+        func accept(_ seen: Set<String> = []) -> String? {
+            status.verifiedDelivery(plan: "p", job: "j", role: "places", revision: 7,
+                                    acceptedJobs: seen)?.layerId
+        }
+        #expect(accept() == "l")
+        #expect(accept(["j"]) == nil)
+        status.attempt?.state = "paused"
+        #expect(accept() == nil)
+        status.attempt?.state = "committed"
+        status.delivery?.roleId = "roads"
+        #expect(accept() == nil)
+        status.delivery?.roleId = "places"
+        status.delivery?.revision = 6
+        #expect(accept() == nil)
+        status.delivery?.revision = 7
+        status.delivery?.jobId = "unrelated"
+        #expect(accept() == nil)
+        status.delivery = nil
+        #expect(accept() == nil)
+    }
+
     @Test func firstStopRefreshesTheSelectedPlansTransferStatus() {
         let document = MapDocument()
         defer { document.close() }
