@@ -131,6 +131,7 @@ struct Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
         try await measureFeatures()
+        try await checkFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 

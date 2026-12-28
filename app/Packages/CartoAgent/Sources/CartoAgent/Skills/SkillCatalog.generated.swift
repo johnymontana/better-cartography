@@ -52,5 +52,15 @@ extension SkillCatalog {
             outputRoles: ["horizontal-measurement", "measured-copy"],
             inspectionTools: ["host.selection.get", "projection.measurement_policy.get", "projection.measurement.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "geometry-check", version: "1",
+                sha256: "fc115548b96ab53b88a88a6bb6fe498c23f4a79616b3a95d691f1095da4d5eac"),
+            purpose: "Inspect invalid geometry by stable key, distinguish shared edge problems and review a repaired copy.",
+            positiveRequests: ["Why do these parcels overlap?", "Check these polygons for gaps", "Repair invalid geometry in a copy"],
+            contrastingRequests: ["Move labels that overlap", "Merge the parcel layers", "Measure this polygon"],
+            inputRoles: ["vector-layer", "stable-key"],
+            outputRoles: ["geometry-diagnostics", "repair-review"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.geometry.check", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
     ]
 }
