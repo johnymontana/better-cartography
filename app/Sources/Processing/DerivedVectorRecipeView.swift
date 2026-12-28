@@ -193,7 +193,7 @@ struct DerivedVectorRecipeResults: View {
                 if let sample = report.sample { RasterSampleReview(report: sample) }
                 if let details = report.process {
                     LabeledContent("Source revision", value: report.revision.formatted())
-                    SpatialReview(details: details)
+                    SpatialReviewView(details: details)
                     if let matches = details.location {
                         LocationPreview(details: matches)
                         Button("Select Matched Features on Map") { model.selectMatches() }
