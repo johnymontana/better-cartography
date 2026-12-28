@@ -36,7 +36,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -311,6 +311,7 @@ private struct Journey {
         }
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         try await composePage(document, chat: chat, controller: controller, window: window)
+        try await pageTypography(document, controller: controller, window: window)
         controller.showStyle(nil)
     }
 

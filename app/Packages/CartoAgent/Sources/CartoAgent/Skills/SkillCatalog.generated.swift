@@ -52,5 +52,15 @@ extension SkillCatalog {
             outputRoles: ["page", "map-frame"],
             inspectionTools: ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "page-typography", version: "1",
+                sha256: "bcf684b357441019b3dd35b48e2d38bf3afca6220b3d4918d9db146a1894d252"),
+            purpose: "Compare two treatments for an existing page title against subtitles, legend, captions, sources and map labels.",
+            positiveRequests: ["Try two title treatments without moving the map", "Compare page title styles at print size", "Show me two type sizes for the selected title"],
+            contrastingRequests: ["List the page titles", "Change the town label size", "Place the map on A4"],
+            inputRoles: ["page-artwork", "page"],
+            outputRoles: ["title-comparison"],
+            inspectionTools: ["page.tree.list", "art.tree.list", "host.selection.get", "art.text.get", "art.text_layout.get", "art.font_report.get", "page.preflight.run"],
+            scope: .full),
     ]
 }

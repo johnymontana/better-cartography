@@ -67,6 +67,7 @@ enum SkillDiscovery {
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
         if PageComposition.request(goal) != nil { return .playbook(PageComposition.skill) }
         let text = intent(goal)
+        if PageTypography.matches(text) { return .playbook(PageTypography.skill) }
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
         func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
@@ -98,7 +99,7 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && item.entry.id != PageComposition.skill {
+        for item in index where item.entry.id != "catalog-plans" && item.entry.id != PageComposition.skill && item.entry.id != PageTypography.skill {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)

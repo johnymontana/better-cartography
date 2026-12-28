@@ -64,12 +64,14 @@ targets:
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
           - $(SRCROOT)/../skills/compose-page.md
+          - $(SRCROOT)/../skills/page-typography.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
           - $(TARGET_BUILD_DIR)/skills/compose-page.md
+          - $(TARGET_BUILD_DIR)/skills/page-typography.md
         # End generated skills
     dependencies:
       - package: CartoEngine
