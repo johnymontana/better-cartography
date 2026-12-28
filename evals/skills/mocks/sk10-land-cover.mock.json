@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-color"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.get"}}],
+    [{"tool": "style_thematic_get", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.list"}}],
+    [{"tool": "style_thematic_list", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.preview"}}],
+    [
+      {"tool": "style_thematic_preview", "arguments": {"layer_id": "$layer:Districts", "spec": {"value_sql": "\"land_cover\"", "classes": 3, "method": "categorical", "breaks": [], "units": "", "low": "#176291", "high": "#d8b43d", "null_color": "#d6d6d6", "invalid_color": "#aa2489", "palette": {"name": "Trail Signs", "kind": "qualitative", "source": "Better Cartography", "stops": ["#176291", "#db7628", "#367a63", "#a74675", "#7560a4", "#d8b43d"]}}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"summary": "Separate unordered categories with distinct hues. Preview only.", "outcome": "done"}}
+    ]
+  ]
+}

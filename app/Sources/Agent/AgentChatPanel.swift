@@ -76,6 +76,10 @@ struct AgentChatPanel: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.kind.rawValue).font(.caption).bold().foregroundStyle(row.kind == .verified ? .primary : .secondary)
                                 Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+                                if row.kind == .skill, row.skillID == "color-accessibility" {
+                                    AgentColorProofButton(document: document).disabled(model.busy)
+                                }
                                 if let key = row.operationKey {
                                     Text(key).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
@@ -100,6 +104,14 @@ struct AgentChatPanel: View {
                 Button("Use current view for " + request.roles.map(\.rawValue).joined(separator: " and ")) {
                     model.useCurrentArea()
                 }.disabled(!model.canResume)
+            }
+            if let result = model.pageResult, result.runID == model.rows.last?.runID,
+               !model.busy, !model.loadingHistory, result.isCurrent(document) {
+                Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
+            }
+            if let review = model.joinReview, model.canReviewJoin(review) {
+                JoinTableOffer(document: document, model: model, review: review)
+                    .id(review.id)
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
