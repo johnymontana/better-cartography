@@ -3,6 +3,7 @@ import AppKit
 import CartoAgent
 import FoundationModels
 import MetalKit
+import PDFKit
 import SwiftUI
 import XCTest
 @testable import BetterCartography
@@ -186,6 +187,7 @@ private struct Journey {
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewRouteProfile()
         try await reviewContours()
         try await reviewScaleRepresentations()
         try await reviewDisplayProjection()
@@ -401,6 +403,10 @@ private struct Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         window.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        if controller.layoutWorkspace?.model.selectedPage != nil {
+            controller.showLayout()
+            XCTAssertTrue(controller.isLayoutVisible)
+        }
         controller.showAssistant(nil)
         try await wait("Assistant review history") { !chat.loadingHistory }
         let revision = engine.revision()
@@ -451,6 +457,87 @@ private struct Journey {
         let request = try XCTUnwrap(chat.toolReview, chat.unavailable ?? chat.activity)
         XCTAssertEqual(request.kind.rawValue, skill)
         return (chat, window, request)
+    }
+
+    func reviewRouteProfile() async throws {
+        let document = MapDocument()
+        defer { if document.windowForSheet != nil { document.close() } }
+        let route = root.appending(path: "Walk.geojson")
+        try Data(#"""
+        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"walk"},
+        "geometry":{"type":"LineString","coordinates":[[10.015,50.075],[10.065,50.075]]}}]}
+        """#.utf8).write(to: route)
+        let dem = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
+        for file in [route, dem] {
+            XCTAssertTrue(document.performEngineEdit("Import", changesSchema: true, onError: { XCTFail("\($0)") }) { engine in
+                if file == route { _ = try engine.importVector(path: file.path, name: "Walk") }
+                else { _ = try engine.importRaster(path: file.path, name: "Elevation") }
+                return true
+            })
+        }
+        let line = try XCTUnwrap(document.state.layers.first { $0.kind == "vector" })
+        document.state.selectedLayerIDs = [line.id]
+        let page = try XCTUnwrap(LayoutWorkspaceModel(document: document).addPage(.a4, landscape: false))
+        let (chat, window, request) = try await prepareMapTool(document,
+            goal: "Add a height profile for this route", skill: "route-profile")
+        let profile = try XCTUnwrap(document.reviewProfile(request, chat: chat))
+        XCTAssertEqual(profile.request.page, page.id)
+        XCTAssertEqual(profile.request.source.route, line.id)
+        XCTAssertFalse(profile.canPreview)
+        profile.request.source.keyColumn = "code"
+        profile.request.source.key = "walk"
+        profile.request.source.missingUnit = "metres"
+        profile.request.chart.showTotals = true
+        await profile.preview()
+        let sample = try XCTUnwrap(profile.review, profile.errorMessage ?? "No profile")
+        XCTAssertEqual(sample.positions.first?.elevationM, 101)
+        XCTAssertEqual(sample.report.metrics.lengthM, 3580, accuracy: 20)
+        XCTAssertEqual(sample.report.metrics.missing, 0)
+        profile.request.chart.title = "Valley walk"
+        XCTAssertFalse(profile.canApply)
+        await profile.preview()
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(try XCTUnwrap(window.attachedSheet), "route-profile")
+        XCTAssertTrue(profile.apply(), profile.errorMessage ?? "Profile refused")
+        profile.host?.dismiss(nil)
+        try await wait("Route profile inserted") { window.attachedSheet == nil }
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
+        let group = try XCTUnwrap(layout.selection.items.first)
+        XCTAssertEqual(group.kind, .group)
+        XCTAssertTrue(layout.pageItems.contains { $0.parentID == group.id && $0.kind == .text })
+        XCTAssertTrue(layout.pageItems.contains { $0.parentID == group.id && $0.kind == .path })
+        document.undoManager?.undo()
+        XCTAssertTrue(layout.pageItems.isEmpty)
+        document.undoManager?.redo()
+        XCTAssertTrue(layout.pageItems.contains { $0.id == group.id })
+        let destination = evidence.appending(path: "route-profile.pdf")
+        let export = PageExportRunner(engine: document.engine, documentName: "Walk", directory: evidence, preflight: {})
+        export.run(to: destination)
+        try await wait("PDF profile proof") { !export.isRunning }
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertEqual(pdf.pageCount, 1)
+        let proof = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertEqual(proof.bounds(for: .mediaBox).width, page.width, accuracy: 0.02)
+        XCTAssertTrue(try XCTUnwrap(proof.string).filter { !$0.isWhitespace }.lowercased().contains("valleywalk"))
+        let package = root.appending(path: "Walk.bcarto", directoryHint: .isDirectory)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        document.close()
+        let (opened, existing) = try await NSDocumentController.shared.openDocument(withContentsOf: package, display: true)
+        let copy = try XCTUnwrap(opened as? MapDocument)
+        defer { copy.close() }
+        XCTAssertFalse(existing)
+        let saved = try CatalogJSON.decode(RouteProfileModel.Saved.self,
+                                            from: copy.engine.describeRouteProfile(artId: group.id))
+        XCTAssertEqual(saved.request.source, profile.request.source)
+        XCTAssertEqual(saved.metrics.lengthM, sample.report.metrics.lengthM)
+        XCTAssertEqual(saved.request.chart.units, "metric")
+        try log("Verified the 50 m walk trace, editable text, Undo, PDF title and reopened linked profile.")
     }
 
     func reviewContours() async throws {

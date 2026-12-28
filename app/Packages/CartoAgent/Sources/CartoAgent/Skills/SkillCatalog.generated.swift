@@ -82,5 +82,15 @@ extension SkillCatalog {
             outputRoles: ["contour-lines"],
             inspectionTools: ["layer.tree.list", "terrain.layer.get", "terrain.vector_lineage.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "route-profile", version: "1",
+                sha256: "7a49ceba9dabfe9d2b504c904cf66533d8b6f4143ec91469b4d8b22a024ddcc9"),
+            purpose: "Review a keyed route and DEM before placing an editable elevation profile on a page.",
+            positiveRequests: ["Add a height profile for this route.", "Create an elevation profile for my walk.", "Refresh a route profile."],
+            contrastingRequests: ["Hide the Profile layer.", "Import a local elevation GeoTIFF."],
+            inputRoles: ["vector-layer", "route-key", "raster-layer", "page"],
+            outputRoles: ["route-profile-group"],
+            inspectionTools: ["layer.tree.list", "data.layer.describe", "page.tree.list", "art.tree.list", "art.route_profile.describe"],
+            scope: .full),
     ]
 }

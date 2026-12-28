@@ -29,6 +29,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+- Ask Assistant for [the documented walk](route-profile.md#native-verification)
+  from an A4 Layout page. Inspect `route-profile.png` and `route-profile.pdf`.
+  The script checks the first height, distance, preview invalidation, editable
+  paths and text, Undo/Redo, PDFKit title and page width and the reopened recipe.
+  Inspect the plotted trace and typography at final size separately.
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
   document stays clean with the same revision and Undo availability.

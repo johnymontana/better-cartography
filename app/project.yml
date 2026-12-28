@@ -67,6 +67,7 @@ targets:
           - $(SRCROOT)/../skills/terrain-intake.md
           - $(SRCROOT)/../skills/scale-representation.md
           - $(SRCROOT)/../skills/contours.md
+          - $(SRCROOT)/../skills/route-profile.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -76,6 +77,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
           - $(TARGET_BUILD_DIR)/skills/scale-representation.md
           - $(TARGET_BUILD_DIR)/skills/contours.md
+          - $(TARGET_BUILD_DIR)/skills/route-profile.md
         # End generated skills
     dependencies:
       - package: CartoEngine
