@@ -39,8 +39,6 @@ final class TetonsSmokeTests: XCTestCase {
             try await journey.colorProof()
             try await journey.mapSymbols()
             try await journey.namePlacement()
-            try await journey.districtClassification()
-            try await journey.visitorCircles()
             try await journey.visitorPage()
         }
     }
@@ -65,12 +63,28 @@ final class TetonsSmokeTests: XCTestCase {
     }
 
     @MainActor
-    func testWorkflowJourneys() async throws {
-        try await exercise("Finished maps") { journey in
-            try await journey.visitorPDF()
-            try await journey.vacancyMap()
-            try await journey.hikingPage()
-        }
+    func testDistrictClassification() async throws {
+        try await exercise("District classification") { try await $0.districtClassification() }
+    }
+
+    @MainActor
+    func testProportionalCircles() async throws {
+        try await exercise("Proportional circles") { try await $0.visitorCircles() }
+    }
+
+    @MainActor
+    func testVisitorDelivery() async throws {
+        try await exercise("Visitor PDF") { try await $0.visitorPDF() }
+    }
+
+    @MainActor
+    func testDistrictDelivery() async throws {
+        try await exercise("District PNG") { try await $0.vacancyMap() }
+    }
+
+    @MainActor
+    func testHikingDelivery() async throws {
+        try await exercise("Hiking PDF") { try await $0.hikingPage() }
     }
 
     @MainActor
@@ -1001,6 +1015,37 @@ struct Journey {
         controller.showStyle(nil)
     }
 
+    // These fixture documents have no windows. Report a failed import
+    // directly to XCTest instead of waiting for a modal error to be closed.
+    private func importThematicLayer(_ file: URL, in document: MapDocument) throws -> String {
+        try log("Importing \(file.lastPathComponent)")
+        let imported = document.performEngineEdit("Import", changesSchema: true, onError: { XCTFail(String(describing: $0)) }) {
+            _ = try $0.importVector(path: file.path, name: file.deletingPathExtension().lastPathComponent)
+            return true
+        }
+        guard imported, document.state.layers.count == 1, let layer = document.state.layers.first else {
+            throw Failure("Expected one imported layer in \(file.lastPathComponent)")
+        }
+        return layer.id
+    }
+
+    /// Init starts loading the catalog. Observe that request instead of
+    /// replacing it and racing a second read against the cancelled worker.
+    func waitForFields(_ model: ThematicInspectorModel, _ key: String) async throws {
+        try log("\(key) loading fields")
+        try await wait("\(key) fields") { !model.catalogRequest.isLoading }
+        guard model.catalog != nil else { throw Failure(model.message ?? "Missing field catalog") }
+        try log("\(key) verified fields")
+    }
+
+    func runClassificationPreview(_ model: ThematicInspectorModel, _ key: String) async throws {
+        try log("\(key) starting preview")
+        guard model.preview() != nil else { throw Failure(model.message ?? "Preview refused") }
+        try await wait("\(key) preview") { !model.request.isLoading }
+        guard model.report != nil else { throw Failure(model.message ?? "Missing preview") }
+        try log("\(key) ready for native review")
+    }
+
     func classification(_ document: MapDocument, layer: String, prompt: String,
                         skill: String, key: String) async throws -> (AgentChatModel, ThematicInspectorModel) {
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
@@ -1019,14 +1064,16 @@ struct Journey {
             return ModelProfile(id: "thematic", name: "Scripted thematic", text: identity.reference, vision: nil)
         }, skillLibrary: library)
         let chat = AgentChatModel(backend: backend)
+        try log("\(key) submitting the inspection")
         chat.composer = prompt
         chat.submitComposer()
         try await wait(key) { !chat.busy }
+        try log("\(key) inspection ended at \(chat.stage)")
         let goal = try XCTUnwrap(chat.thematicReview, chat.unavailable ?? "No current thematic inspection")
         let guide = ThematicGuide(goal: goal, chat: chat)
         XCTAssertTrue(guide.available(document))
         let model = ThematicInspectorModel(document: document, guide: guide)
-        await model.loadFields().value
+        try await waitForFields(model, key)
         return (chat, model)
     }
 
@@ -1035,8 +1082,7 @@ struct Journey {
         defer { document.close() }
         let source = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../evals/skills/data/visitor-points.geojson").standardized
-        document.importFile(at: source)
-        let layer = try XCTUnwrap(document.state.layers.first?.id)
+        let layer = try importThematicLayer(source, in: document)
         let engine = document.engine
         let page = try JSONValue.parse(engine.pageAdd(specJson: #"{"name":"Key","size_pt":[612,792]}"#))
         let pageID = try XCTUnwrap(page["id"]?.stringValue)
@@ -1060,7 +1106,7 @@ struct Journey {
         model.draft.cuts = "4"
         model.draft.recipe.units = "visitors"
         model.draft.magnitude.samples = "1,4"
-        await model.preview()?.value
+        try await runClassificationPreview(model, "Visitor totals")
         let sizes = try XCTUnwrap(model.report?.sizes, model.message ?? "Missing size samples")
         XCTAssertEqual(sizes.omitted, 3)
         XCTAssertEqual(sizes.capped, 1)
@@ -1074,6 +1120,7 @@ struct Journey {
             scroll.documentView?.scrollToEndOfDocument(nil)
         }
         try await Task.sleep(for: .milliseconds(300))
+        try log("Capturing visitor-circles")
         try capture(sheet, "visitor-circles")
         XCTAssertTrue(model.commit())
         XCTAssertTrue(model.verifiedBinding)
@@ -1092,8 +1139,7 @@ struct Journey {
         defer { document.close() }
         let url = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../evals/skills/data/district-rates.geojson").standardized
-        document.importFile(at: url)
-        let layer = try XCTUnwrap(document.state.layers.first?.id)
+        let layer = try importThematicLayer(url, in: document)
         document.state.selectedLayerIDs = [layer]
         let (chat, model) = try await classification(document, layer: layer,
             prompt: "Shade these districts by vacancy rate", skill: "thematic-fill", key: "District rates")
@@ -1107,7 +1153,7 @@ struct Journey {
         XCTAssertNil(model.preview())
         XCTAssertFalse(model.commit())
         model.draft.denominator = #""units""#
-        await model.preview()?.value
+        try await runClassificationPreview(model, "District rates")
         let actual = try XCTUnwrap(model.report, model.message ?? "Missing histogram")
         XCTAssertEqual(actual.summary.counts, [2, 2, 2])
         XCTAssertEqual(actual.zeroValues, 1)
@@ -1122,6 +1168,7 @@ struct Journey {
             scroll.documentView?.scrollToEndOfDocument(nil)
         }
         try await Task.sleep(for: .milliseconds(300))
+        try log("Capturing district-preview")
         try capture(sheet, "district-preview")
         XCTAssertTrue(model.commit())
         XCTAssertTrue(model.verifiedBinding)

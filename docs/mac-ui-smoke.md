@@ -86,6 +86,12 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
+Eleven XCTest cases run serially in the application. District classification,
+proportional circles, the vacancy PNG, the visitor PDF and the hiking PDF each
+use a separate test and document. A stopped or failed case cannot count as
+a pass. The complete test step has two hours, including Xcode compilation.
+Each XCTest retains its 1,500-second limit.
+
 Reopening rebuilds both relief surfaces. Both the original and the new shaded
 relief must have reached Final quality. Each checked render and export has a
 five-minute deadline. While waiting for a frame, the test logs the terrain state,

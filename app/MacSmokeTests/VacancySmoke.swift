@@ -203,7 +203,7 @@ extension Journey {
 
     private func vacancyClasses(_ document: MapDocument, guide: ThematicGuide?) async throws {
         let inspector = ThematicInspectorModel(document: document, guide: guide)
-        await inspector.loadFields().value
+        try await waitForFields(inspector, "Vacancy map")
         inspector.draft.recipe.valueSql = #""vacant""#
         inspector.draft.recipe.method = "manual"
         inspector.draft.recipe.classes = 3
@@ -220,7 +220,7 @@ extension Journey {
             inspector.draft.recipe.units = "vacant units"
             inspector.draft.denominator = ""
         }
-        await inspector.preview()?.value
+        try await runClassificationPreview(inspector, guide == nil ? "Count control" : "Vacancy rates")
         let report = try XCTUnwrap(inspector.report, inspector.message ?? "Missing classification preview")
         XCTAssertEqual(report.summary.rows, 6)
         XCTAssertEqual(report.summary.counts, guide == nil ? [1, 0, 4] : [2, 1, 1])
