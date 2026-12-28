@@ -93,6 +93,9 @@ struct AgentChatPanel: View {
             if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
+            if let review = model.importReview, !model.busy {
+                AgentImportReviewView(review: review, chat: model, document: document)
+            }
             if let request = model.areaQuestion {
                 Button("Use current view for " + request.roles.map(\.rawValue).joined(separator: " and ")) {
                     model.useCurrentArea()

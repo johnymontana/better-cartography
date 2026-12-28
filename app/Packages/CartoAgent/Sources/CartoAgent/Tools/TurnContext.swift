@@ -53,6 +53,7 @@ public final class TurnContext: Sendable {
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
+        var guidedImport = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
     }
@@ -101,7 +102,14 @@ public final class TurnContext: Sendable {
         }
     }
 
+    func requireImportReview() { state.withLock { $0.guidedImport = true } }
+    var requiresImportReview: Bool { state.withLock { $0.guidedImport } }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if requiresImportReview, row.id != "layer.tree.list" {
+            return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                diagnostic: "Choose the local file and confirm the import in native review.")
+        }
         if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
             guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
                   state.withLock({ state in
