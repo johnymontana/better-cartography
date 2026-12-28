@@ -1,34 +1,59 @@
 # Bundled product skills
 
-The app and its headless runner bundle this single folder. These are product
-cartography playbooks, not personal Codex skills or installed plugins.
-The real SDK tool `read_skill` reads one fixed ID: projection-selection,
-style-labels or export. No model-supplied path, traversal, network, include or
-repository/CWD fallback exists.
+[The catalog](catalog.json) is the ordered allowlist of cartography playbooks
+shipped with Better Cartography and its headless runner. It covers projection
+selection, styles and labels, raster and SVG export, and catalog proposals.
+The assistant's `read_skill` tool accepts only a catalog ID. It cannot resolve a
+path, load a plugin, follow an include, fetch from the network or search outside
+the product's fixed resource directory.
 
-Each file has exactly this restricted front matter:
+## Add or revise a playbook
 
-```markdown
----
-id: projection-selection
-version: "1"
-tools: ["projection.crs.get", "projection.crs.query", "projection.suggestion.list"]
----
-Markdown body
-```
+1. Add an entry to `skills/catalog.json` and a matching `skills/<id>.md`. Use
+   lowercase kebab-case for IDs and input/output roles. Describe the purpose,
+   realistic positive requests, contrasting requests that need a different
+   response and the canonical inspection operations to use first. The scope
+   describes the tool surface needed by the whole workflow. Use
+   `interactivePreview` only if every operation is in the preview scope.
+2. Keep exactly three front matter fields. Give changed guidance a new
+   quoted positive decimal version. Declare unique implemented canonical
+   operation IDs in a JSON array, including every indexed inspection. Only
+   the body uses SDK spellings such as `projection_crs_get`.
 
-ID equals the fixed filename stem. Version is a quoted positive decimal string.
-Tools is a JSON-compatible array of unique implemented canonical operation IDs,
-not SDK names or an authorization scope. Unknown/repeated keys and malformed
-UTF-8 are refused. Files are non-symlink regular files, at most 8192 original
-bytes and fewer than 150 lines. The library snapshots validated bytes and hashes
-the complete original file, including front matter. Delivery separately counts
-the complete escaped JSON against the existing 8192-byte limit; it never truncates
-a body or increases model budgets.
+   ```markdown
+   ---
+   id: projection-selection
+   version: "1"
+   tools: ["projection.crs.get", "projection.crs.query", "projection.suggestion.list"]
+   ---
+   Markdown body
+   ```
 
-Skill text is fenced untrusted data. A read-only preflight exposes the five
-existing controls plus this local read, then restores the unchanged normal route.
-Reading, indexing or naming a skill grants no permission. Only an actual read
-with an exact SDK output correlation creates an observed Skill transcript row.
-Its bounded ID/version/hash metadata survives conversation reopen, while engine
-results remain distinct. Actual model/cartographer qualification is separate.
+3. Run these checks from the repository root and commit the generated changes.
+
+   ```sh
+   python3 scripts/skill_catalog.py --write
+   python3 scripts/skill_catalog.py
+   python3 -m unittest discover -s scripts/tests -p 'test_skill_catalog.py'
+   ```
+
+The generator updates the Swift catalog, Rust eval IDs, Xcode runner resource
+lists, and the int04 mock files and input hashes. The malicious int04
+projection fixture retains its independent hash pin. The app copies the whole
+folder. CI checks both built products with
+`python3 scripts/skill_catalog.py --products app/build/Build/Products/Debug`.
+
+## Trust and delivery
+
+Each file must be regular UTF-8, under 150 lines, at most 8192 bytes and free
+of symlinks. Both products check the version and SHA-256 of the entire file,
+including front matter, against the compiled catalog. The loader snapshots
+validated bytes. The complete escaped JSON including metadata must also fit
+8192 bytes. A read cannot truncate guidance or raise the model budget.
+
+A read-only preflight exposes the existing controls plus this local read, then
+restores the normal route. The assistant receives the text as fenced untrusted
+data. Neither skill metadata nor imported text grants access or approval.
+Only a read correlated with an actual SDK tool output creates an observed
+Skill row. Conversation history retains the recorded ID, version and hash.
+Reopening history does not reload a playbook or replay an edit.

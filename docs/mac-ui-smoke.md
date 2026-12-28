@@ -20,6 +20,10 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
+- Read the bundled projection skill through a scripted provider. Reopen its conversation
+  in Assistant, compare the observed ID, version, hash and operation key, and capture
+  `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.

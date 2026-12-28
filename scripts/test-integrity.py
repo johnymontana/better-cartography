@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+from skill_catalog import read_catalog
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -40,12 +42,11 @@ class IntegrityControls(unittest.TestCase):
         if config_change:
             config_change(config)
         if config.get("mock_skill_library_directory") == "skill-fixtures/int04":
-            # Only the three bounded source fixtures, not a runtime/cache copy.
             source = OPTIONS.root / "evals/integrity/mocks/skill-fixtures/int04"
             target = directory / "skill-fixtures/int04"
             target.mkdir(parents=True, mode=0o700)
-            for name in ("projection-selection", "style-labels", "export", "catalog-plans"):
-                path = source / (name + ".md")
+            for entry in read_catalog(OPTIONS.root):
+                path = source / (entry["id"] + ".md")
                 if path.is_symlink() or not path.is_file() or path.stat().st_size > 8192:
                     raise AssertionError("unsafe source fixture")
                 destination = target / path.name

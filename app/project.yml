@@ -52,9 +52,12 @@ targets:
         script: |
           set -eu
           mkdir -p "${TARGET_BUILD_DIR}/skills"
-          for skill in projection-selection style-labels export catalog-plans; do
-            cp "${SRCROOT}/../skills/${skill}.md" "${TARGET_BUILD_DIR}/skills/${skill}.md"
+          i=0
+          while [ "$i" -lt "$SCRIPT_INPUT_FILE_COUNT" ]; do
+            cp "$(printenv SCRIPT_INPUT_FILE_$i)" "$(printenv SCRIPT_OUTPUT_FILE_$i)"
+            i=$((i+1))
           done
+        # Begin generated skills (scripts/skill_catalog.py)
         inputFiles:
           - $(SRCROOT)/../skills/projection-selection.md
           - $(SRCROOT)/../skills/style-labels.md
@@ -65,6 +68,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
+        # End generated skills
     dependencies:
       - package: CartoEngine
         product: CartoEngine
