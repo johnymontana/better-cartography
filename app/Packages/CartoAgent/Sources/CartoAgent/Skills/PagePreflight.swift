@@ -11,6 +11,13 @@ public struct LayoutTarget: Equatable, Sendable {
         self.pageID = pageID
         self.outputIntent = outputIntent.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Preflight can resolve a single page without a Layout selection. If
+    /// the user did select a page, clearing or changing it invalidates review.
+    public func stillTargets(_ reviewedPageID: String, selection: String?) -> Bool {
+        guard pageID == nil || pageID == reviewedPageID else { return false }
+        return selection == reviewedPageID || (selection == nil && pageID == nil)
+    }
 }
 
 struct PagePreflight: Sendable {
