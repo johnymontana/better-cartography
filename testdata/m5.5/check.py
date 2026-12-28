@@ -197,9 +197,18 @@ def check_study(case, gdal, tolerance):
     if gdal:
         for sample in expected["raster_samples"]:
             path = str(ROOT / sample["path"])
-            value = float(subprocess.check_output(
-                ["gdallocationinfo", "-valonly", "-geoloc", path, *map(str, sample["xy"])], text=True
-            ).strip())
+            # gdallocationinfo can suppress nodata pixels. Read the raw cell and
+            # independently check the pixel center against the frozen map location.
+            col, row = sample["pixel_col_row"]
+            fields = subprocess.check_output(
+                ["gdal_translate", "-q", "-of", "XYZ", "-b", "1", "-epo", "-srcwin",
+                 str(col), str(row), "1", "1", path, "/vsistdout/"], text=True
+            ).split()
+            require(len(fields) == 3, f"Expected one XYZ cell in {path}")
+            x, y, value = map(float, fields)
+            require(math.isclose(x, sample["xy"][0], rel_tol=0, abs_tol=1e-9) and
+                    math.isclose(y, sample["xy"][1], rel_tol=0, abs_tol=1e-9),
+                    f"Unexpected raster cell center in {path}")
             if sample["height_m"] is None:
                 band = json.loads(subprocess.check_output(["gdalinfo", "-json", path]))["bands"][0]
                 require(value == band["noDataValue"] == sample["source_nodata"], "Nodata sample")
