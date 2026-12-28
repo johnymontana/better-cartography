@@ -79,6 +79,10 @@ struct AgentChatPanel: View {
                 }.accessibilityLabel("Conversation text and actual engine results")
                     .onChange(of: model.rows) { _, rows in if let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
+            if let result = model.pageResult, result.runID == model.rows.last?.runID,
+               !model.busy, !model.loadingHistory, result.isCurrent(document) {
+                Button("Open in Layout") { result.open(document) }
+            }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
             }

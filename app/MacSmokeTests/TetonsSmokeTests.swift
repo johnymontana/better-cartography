@@ -217,7 +217,11 @@ struct Journey {
             .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"I inspected Iceland candidates and the current projection. The map is unchanged.","outcome":"done"}"#)]),
             .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
-            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)])
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -311,6 +315,7 @@ struct Journey {
             document.engine.revision() == revision + 2 && document.state.layers.contains { $0.id == lakes.id && $0.visible }
         }
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
+        try await composePage(document, chat: chat, controller: controller, window: window)
         controller.showStyle(nil)
     }
 
@@ -366,6 +371,135 @@ struct Journey {
         XCTAssertEqual(try engine.getStyle(layerId: rivers), before)
         try log("Scripted river proposal applied once, retained the town pin and restored the original style on Undo.")
         controller.showStyle(nil)
+    }
+
+    /// Inspect actual page data and render a page proof, independently of
+    /// the Assistant transcript and the Metal surface in the window capture.
+    func composePage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                     window: NSWindow) async throws {
+        let engine = document.engine
+        let before = engine.revision()
+        let prompt = "Fit this map on an A4 portrait page"
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Page review") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing page review")
+        XCTAssertTrue(question.question.contains("210 × 297 mm"))
+        XCTAssertEqual(engine.revision(), before)
+        AgentQuestionOptions(model: chat, question: question).choose("Set up page")
+        try await wait("Confirmed page") { !chat.busy }
+        let first = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "No verified frame")
+        XCTAssertEqual(engine.revision(), before + 2)
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Page history") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix("compose-page v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "compose-page")
+
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Reuse existing page") { !chat.busy || chat.question != nil }
+        XCTAssertNil(chat.question)
+        let second = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Frame was not reused")
+        XCTAssertEqual(second.pageID, first.pageID)
+        XCTAssertEqual(second.frameID, first.frameID)
+        XCTAssertEqual(engine.revision(), before + 2)
+        try await wait("Native page refresh") { second.isCurrent(document) }
+        second.open(document)
+        try await wait("Selected frame in Layout") {
+            controller.isLayoutVisible && controller.layoutWorkspace?.model.selectedFrameItem?.id == first.frameID
+        }
+        let model = try XCTUnwrap(controller.layoutWorkspace?.model)
+        let page = try XCTUnwrap(model.selectedPage)
+        XCTAssertEqual(model.pages.count, 1)
+        XCTAssertEqual(model.pageItems.count, 1)
+        XCTAssertEqual(page.id, first.pageID)
+        XCTAssertEqual(page.width / LayoutUnits.pointsPerMillimetre, 210, accuracy: 0.01)
+        XCTAssertEqual(page.height / LayoutUnits.pointsPerMillimetre, 297, accuracy: 0.01)
+        let frame = try XCTUnwrap(model.frameRecord(first.frameID))
+        XCTAssertEqual(frame.crs, document.state.crs)
+        XCTAssertGreaterThan(frame.scaleDenominator, 0)
+        XCTAssertTrue(document.state.layers.contains { $0.name == "Relief" && $0.visible })
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "compose-layout")
+        try log("Verified A4 page \(page.id), frame \(frame.id), 1:\(frame.scaleDenominator), \(frame.crs).")
+        try await pageProof(document, pageID: page.id, name: "compose-proof")
+        try await furniture(document, chat: chat, controller: controller, window: window, frame: second)
+    }
+
+    func furniture(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                   window: NSWindow, frame: AgentPageResult) async throws {
+        let engine = document.engine
+        let revision = engine.revision()
+        let prompt = "Add a title, legend and kilometre scale"
+        controller.showAssistant(nil)
+        XCTAssertEqual(document.state.selectedArtIDs, [frame.frameID])
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Reader-facing title") { chat.question != nil || !chat.busy }
+        let title = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing title question")
+        XCTAssertTrue(title.question.contains(frame.frameID))
+        chat.composer = "Grand Teton National Park"
+        chat.submitComposer()
+        try await wait("Furniture review") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing additions review")
+        XCTAssertTrue(question.question.contains("Grand Teton National Park"))
+        XCTAssertEqual(engine.revision(), revision)
+        AgentQuestionOptions(model: chat, question: question).choose("Add furniture")
+        try await wait("Furniture verification") { !chat.busy }
+        let result = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing furniture")
+        XCTAssertEqual(result.frameID, frame.frameID)
+        let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
+        XCTAssertEqual(items.count, 4)
+        for kind in ["legend", "scale_bar"] {
+            let item = try XCTUnwrap(items.first { $0["node"]?["kind"]?["type"] == .string(kind) })
+            XCTAssertEqual(item["node"]?["kind"]?["frame"], .string(frame.frameID))
+        }
+        XCTAssertTrue(items.contains { $0["node"]?["kind"]?["content"] == .string("Grand Teton National Park") })
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Furniture history") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix("map-furniture v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "map-furniture")
+
+        try await wait("Furniture refresh") { result.isCurrent(document) }
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Recheck furniture") { !chat.busy || chat.question != nil }
+        XCTAssertNil(chat.question)
+        let reuse = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Furniture was not reused")
+        XCTAssertEqual(engine.revision(), result.revision)
+        reuse.open(document)
+        try await wait("Linked items in Layout") {
+            controller.isLayoutVisible && controller.layoutWorkspace?.model.pageItems.count == 4
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "furniture-layout")
+        try await pageProof(document, pageID: frame.pageID, name: "furniture-proof")
+        guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
+    }
+
+    func pageProof(_ document: MapDocument, pageID: String, name: String) async throws {
+        let engine = document.engine
+        let proof = evidence.appending(path: "\(name).png")
+        let result = try await Task.detached {
+            let job = try engine.preparePageExport(pageId: pageID, svg: false, dpi: 144, includeBleed: false, svgUnit: .mm)
+            return try job.run(path: proof.path, listener: nil)
+        }.value
+        let receipt = try JSONValue.parse(result)
+        XCTAssertEqual(receipt["page_id"], .string(pageID))
+        let warnings = try XCTUnwrap(receipt["warnings"]?.arrayValue)
+        XCTAssertFalse(warnings.contains { $0.jsonText.lowercased().contains("terrain") }, "\(warnings)")
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
+        XCTAssertGreaterThan(image.pixelsWide, 1100)
+        XCTAssertGreaterThan(image.pixelsHigh, 1600)
+        try log("\(name) for \(pageID) · \(image.pixelsWide) × \(image.pixelsHigh).")
     }
 
     /// A ready job alone can describe a newer image than the one on screen.

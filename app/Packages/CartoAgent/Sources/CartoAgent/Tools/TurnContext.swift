@@ -31,6 +31,7 @@ public final class TurnContext: Sendable {
         var paintOnly = false
         var typography: MapTypography?
         var hierarchy: VisualHierarchy?
+        var pageWorkflow: PageComposition.Workflow?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -77,6 +78,13 @@ public final class TurnContext: Sendable {
             if style.typography && $0.typography == nil { $0.typography = MapTypography() }
             $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
+        // Only a complete, bounded human setup can select this route. It
+        // cannot relax an existing proposal or catalog restriction.
+        if let setup = PageComposition.request(request.text) {
+            state.withLock {
+                if !$0.proposalRequired && !$0.catalogPlanRequired && $0.pageWorkflow == nil { $0.pageWorkflow = setup.workflow }
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
@@ -89,10 +97,21 @@ public final class TurnContext: Sendable {
             $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
         }
     }
+    var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
+    var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
-    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
+                              pageEdit: PageComposition.Edit? = nil) -> Outcome? {
+        if let pageWorkflow, row.kind != "inspect" {
+            guard let pageEdit, pageEdit.operation == row.id,
+                  pageWorkflow.edits.contains(row.id),
+                  pageEdit.revision == lastKnownRevision,
+                  pageEdit.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
+                return .denied(reasonCode: "page.setup_review_required", scope: row.id)
+            }
+        }
         if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
            row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {
             return .denied(reasonCode: "style.hierarchy", scope: row.id,
