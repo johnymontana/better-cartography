@@ -1199,6 +1199,12 @@ extension AgentChatModel {
 
     private func clearWorkflow() {
         visitor = nil
+        // A brief has no runner of its own. Retire the previous run's
+        // actions even when the document and selection haven't changed.
+        spatialReview = nil
+        joinReview = nil
+        thematicReview = nil
+        pageResult = nil
         contourReview?.discard()
         contourReview = nil
         toolReview = nil
