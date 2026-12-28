@@ -1807,6 +1807,16 @@ fn overture_descriptors_pin_parts_with_bboxes() {
         assert!(d.network.can_reveal_area, "{id}");
         assert_eq!(d.credential, CredentialNeed::None);
         assert_eq!(d.feature_key.as_ref().unwrap().column, "id");
+        // The pinned GeoParquet files omit `crs`. DuckDB reads their source
+        // geometry as longitude-first CRS84 before any project reprojection.
+        assert_eq!(
+            d.columns
+                .iter()
+                .find(|c| c.name == "geometry")
+                .map(|c| c.data_type.as_str()),
+            Some("GEOMETRY('OGC:CRS84')"),
+            "{id}"
+        );
         let prefix = format!("{OVERTURE_HTTPS_BASE}/release/{OVERTURE_RELEASE}/{theme}/part-");
         let mut seen = BTreeSet::new();
         for asset in &d.part_index {
