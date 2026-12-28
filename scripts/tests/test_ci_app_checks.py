@@ -80,7 +80,8 @@ class AppChecks(unittest.TestCase):
         self.assertEqual([name for name, _ in commands], [
             "skill_catalog.py", "carto", "test-headless-runner.py", "test-headless-assertions.py", "carto", "carto",
             "test-fast-feedback.py", "test-m5-evals.py", "carto", "test-integrity.py", "launch.py"])
-        self.assertEqual(commands[0][1], ["--products", str(self.root / "app/build/Build/Products/Debug")])
+        # The driver resolves its own directory. macOS aliases /var to /private/var.
+        self.assertEqual(commands[0][1], ["--products", str(self.root.resolve() / "app/build/Build/Products/Debug")])
         self.assertIn("--execute", commands[-1][1])
         self.assertIn("--mock-config-dir", commands[-1][1])
         (self.root / "swift-done").unlink()
