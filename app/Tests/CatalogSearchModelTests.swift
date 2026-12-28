@@ -233,6 +233,24 @@ struct CatalogSearchModelTests {
         #expect(model.page?.offset == 0)
     }
 
+    @Test func pagingNeverAppendsAcrossDocumentRevisions() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client,
+                                       launcher: NotInThisBuildLauncher(), pageSize: 2)
+        model.chooseCollection(.naturalEarth)
+        await model.settle()
+        let first = try #require(model.page)
+        #expect(model.canLoadNextPage)
+        model.nextPage()
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        document.changed()
+        await model.settle()
+        #expect(model.page == first)
+        #expect(!model.canLoadNextPage && model.searchError == nil)
+    }
+
     @Test func explicitCollectionSurvivesAnInterpretedQuery() async {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
@@ -278,11 +296,20 @@ struct CatalogSearchModelTests {
         #expect(chips.last?.editable == false)
         chips[0].value = "Natural Earth"
         chips[1].value = "countries"
+        let before = client.calls.count
         model.chips = chips
         await model.settle()
         #expect(model.collection == .naturalEarth)
-        if case .search(let json) = client.calls.last { #expect(json.contains(#""text":"countries""#)) }
-        else { Issue.record("expected a search for the category words") }
+        let searches = client.calls.dropFirst(before)
+        #expect(searches.count == 1)
+        if case .search(let json) = searches.last {
+            let request = try CatalogJSON.decode(CatalogSearchRequest.self, from: json)
+            #expect(request.text == "countries")
+            #expect(request.filters == CatalogSearchFilters(role: "natural_earth"))
+        } else { Issue.record("expected a search for the category words") }
+        #expect(model.page?.text == "countries")
+        #expect(model.visibleHits.contains { $0.datasetId == "natural-earth.ne_110m_admin_0_countries" })
+        #expect(model.visibleHits.allSatisfy(CatalogCollection.naturalEarth.contains))
         #expect(client.calls.allSatisfy { if case .describe = $0 { false } else { true } })
 
         // A sidebar collection browses all of it, whatever was searched.
