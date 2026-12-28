@@ -1,0 +1,85 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+@testable import CartoAgent
+
+struct SkillDiscoveryTests {
+    @Test func shippedExamplesSeparatePositiveAndContrastingRequests() {
+        for entry in SkillCatalog.entries {
+            for example in entry.positiveRequests {
+                if entry.id == "catalog-plans" {
+                    #expect(PhaseRouter.isCatalogDataRequest(.init(text: example)))
+                } else {
+                    #expect(SkillDiscovery.choose(example) == .playbook(entry.id), "\(example)")
+                }
+            }
+            for other in entry.contrastingRequests {
+                #expect(SkillDiscovery.choose(other) != .playbook(entry.id), "\(other)")
+            }
+        }
+    }
+
+    @Test(arguments: [
+        "Which coordinate system would minimize distortion in Iceland?",
+        "How do I keep the relative sizes of countries true to scale?",
+        "Which projection fits this map?"
+    ])
+    func plainLanguageProjectionStartsWithAnAvailableRead(goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        let request = RoutingRequest(text: goal)
+        let phase = bridge.router.initialPhase(for: request)
+        bridge.requestInitialSkill(for: goal)
+        #expect(bridge.skillState?.pendingID == "projection-selection")
+        #expect(bridge.nextTurnTools(phase: phase, request: request).map(\.name) == SkillReadState.toolNames)
+        bridge.skillState?.completeBoundary()
+        let names = bridge.nextTurnTools(phase: phase, request: request).map(\.name)
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(Array(names.prefix(5)) == ControlToolName.all)
+        #expect(names.dropFirst().first == "projection_crs_get")
+        #expect(!names.contains("read_skill"))
+        #expect(bridge.skillHint.isEmpty)
+    }
+
+    @Test(arguments: [
+        "Hide Lakes", "Please hide the layer called ‘Export’", "Zoom to a park",
+        "Rename \"Projection\" to “Color”", "Pan to `projection-selection`",
+        "Reproject the document to EPSG:4326.", "Set opacity on 'Label' to 80%",
+        "Remove the layer named \"A \\\"label\\\" export\"",
+        "The population table is in /tmp/export/data.csv",
+        "Add a projected grid to this page", "What is the length of this trail?",
+        "Do not export this, just hide Lakes."
+    ])
+    func noPlaybookForDispatchOrQuotedArguments(goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: goal, focus: [.vector])
+        #expect(bridge.skillState?.pendingID == nil)
+        #expect(!bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name).contains("read_skill"))
+    }
+
+    @Test func ambiguousIntentAsksForMeaningWithoutAnImpliedRead() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: "Map population")
+        #expect(bridge.skillState?.pendingID == nil)
+        #expect(bridge.skillHint.contains("ask_user"))
+    }
+
+    @Test func planningCannotBypassScopeOrConsumeTheOnlyRemainingCall() throws {
+        let library = try SkillTestFixtures.library()
+        for (scope, limits) in [
+            (AgentCapabilityScope.interactivePreview, AgentRunLimits()),
+            (.full, .init(toolCalls: 1)), (.full, .init(contextTokens: 600, reservedOutputTokens: 500))
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library, scope: scope, limits: limits)
+            bridge.requestInitialSkill(for: "Which projection fits?")
+            #expect(bridge.skillState?.pendingID == nil)
+            let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls,
+                                            turn: bridge.turn, skillState: bridge.skillState)
+            _ = switcher.switchPhase(to: "document_data", reason: "read skill projection-selection")
+            let promised = try #require(bridge.controls.pendingPhaseSwitch)
+            #expect(!promised.toolNames.contains(SkillToolName.read))
+            #expect(bridge.nextTurnTools(phase: .documentData, request: .init(text: "Which projection?")).map(\.name)
+                    == promised.toolNames)
+        }
+    }
+}

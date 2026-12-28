@@ -151,15 +151,16 @@ public actor AgentRunner {
 
     @discardableResult
     public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
-                      limits: AgentRunLimits? = nil, history: Transcript? = nil) async throws -> UUID {
+                      limits: AgentRunLimits? = nil, history: Transcript? = nil,
+                      skillFocus: Set<SkillFocus> = []) async throws -> UUID {
         let generation = stopGeneration.withLock { $0 }
         return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
-                               userAuthoredGoal: true, expectedStopGeneration: generation)
+                               userAuthoredGoal: true, expectedStopGeneration: generation, skillFocus: skillFocus)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
-                       expectedStopGeneration: UInt64) async throws -> UUID {
+                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = []) async throws -> UUID {
         guard stopGeneration.withLock({ $0 == expectedStopGeneration }) else { throw CancellationError() }
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
@@ -267,9 +268,10 @@ public actor AgentRunner {
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
                         try monitor.prepareMetadata()
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
-                        let bridge = try ToolBridge(invoker: monitor, runID: id, skillLibrary: skillLibrary)
+                        let bridge = try ToolBridge(invoker: monitor, runID: id, skillLibrary: skillLibrary,
+                                                    scope: effectiveScope, limits: limits)
                         bridge.turn.requireRoute(forGoal: RoutingRequest(text: goal), ranking: bridge.router.ranking)
-                        bridge.requestInitialSkill(for: goal)
+                        bridge.requestInitialSkill(for: goal, focus: skillFocus)
                         if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
                         }

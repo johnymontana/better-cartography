@@ -49,6 +49,21 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    var skillFocus: Set<SkillFocus> {
+        guard let state = document?.state else { return [] }
+        var focus: Set<SkillFocus> = []
+        for layer in state.layers where state.selectedLayerIDs.contains(layer.id) {
+            switch layer.kind {
+            case "vector": focus.insert(.vector)
+            case "terrain": focus.insert(.terrain)
+            case "raster": focus.insert(.raster)
+            default: break
+            }
+        }
+        if state.selectedLabel != nil { focus.insert(.label) }
+        if !state.selectedArtIDs.isEmpty { focus.insert(.artwork) }
+        return focus
+    }
 
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard let document else { throw AgentRunnerError.wrongDocument }
