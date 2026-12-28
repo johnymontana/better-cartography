@@ -57,6 +57,21 @@ struct AgentMapBriefView: View {
             summary
             Divider()
             pins
+            if brief.request.planTarget == nil && brief.question == nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Which file should we plan first?").font(.subheadline.bold())
+                    if let suggestion = brief.suggestedFormat {
+                        Text("Local model suggests \(suggestion.rawValue).").font(.callout)
+                    }
+                    HStack {
+                        ForEach(MapBriefRequest.Format.allCases, id: \.self) { format in
+                            Button(format.rawValue) { if current { model.chooseBriefFormat(format) } }
+                        }
+                        Button("Suggest…") { if current { model.suggestBriefFormat() } }
+                            .help("Ask the selected local model for a format suggestion")
+                    }
+                }.disabled(stale)
+            }
             sources
             if !brief.corrections.isEmpty {
                 DisclosureGroup("Corrections (\(brief.corrections.count))") {

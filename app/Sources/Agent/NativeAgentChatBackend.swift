@@ -206,6 +206,25 @@ final class NativeAgentChatBackend: AgentChatBackend {
 }
 
 extension NativeAgentChatBackend: MapBriefProviding {
+    func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format {
+        func checkOwner() throws {
+            try Task.checkCancellation()
+            guard let document, acceptedIdentity?.incarnation == brief.incarnation,
+                  documentID == brief.context.documentId,
+                  UInt64(clamping: document.state.revision) == brief.context.revision else {
+                throw AgentMapBrief.BriefError.changed
+            }
+        }
+        try checkOwner()
+        let profile: ModelProfile
+        if let prepareProfile { profile = try await prepareProfile(coordinator) }
+        else { profile = try await management().prepareSelectedProviders(on: coordinator) }
+        try checkOwner()
+        let suggestion = try await MapFormatAdvisor.suggest(brief.request, profile: profile, coordinator: coordinator)
+        try checkOwner()
+        return suggestion
+    }
+
     func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
         async throws -> (AgentMapBrief, ConversationStore) {
         guard let document, let owner = acceptedIdentity,

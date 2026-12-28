@@ -72,6 +72,7 @@ struct AgentMapBrief: Sendable {
     let labels: [Label]
     let evidence: PlanEvidence
     var request: MapBriefRequest
+    var suggestedFormat: MapBriefRequest.Format?
     var manualSteps: Set<MapWorkflowPlan.Role> = []
     var pins: [Label] = []
     var corrections: [String] = []
@@ -111,6 +112,7 @@ struct AgentMapBrief: Sendable {
 /// transaction, flush pending inspector edits or create an engine constraint.
 @MainActor
 protocol MapBriefProviding: AnyObject, Sendable {
+    func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format
     func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
         async throws -> (AgentMapBrief, ConversationStore)
 }

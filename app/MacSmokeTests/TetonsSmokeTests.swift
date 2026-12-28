@@ -303,11 +303,59 @@ private struct Journey {
         XCTAssertEqual(controller.inspector?.selectedTab, .assistant)
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "map-brief")
+        try await compareVisitorPlans(document, window: window)
         XCTAssertEqual(document.engine.revision(), revision)
         XCTAssertEqual(document.engine.canUndo(), canUndo)
         XCTAssertFalse(document.isDocumentEdited)
         try log("Reviewed the visitor map brief, switched to landscape and pinned a label without editing the package.")
         controller.showStyle(nil)
+    }
+
+    func compareVisitorPlans(_ document: MapDocument, window: NSWindow) async throws {
+        let prompt = "Make an A4 visitor PDF for families"
+        let chat = document.chatModel
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Visitor PDF plan") { !chat.busy }
+        let plan = try XCTUnwrap(chat.mapBrief?.plan, chat.unavailable ?? "Expected a visitor PDF plan")
+        XCTAssertNil(plan.stop)
+        XCTAssertNotNil(plan.steps.first { $0.id == .elevation }?.binding)
+        XCTAssertEqual(plan.steps.last?.operationID, "export.page.run")
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "visitor-plan")
+
+        // Only the new, disposable sample changes during fixture setup.
+        let copy = try await BundledSampleLoader.makeDocument()
+        defer { copy.close(); window.makeKeyAndOrderFront(nil) }
+        let relief = try XCTUnwrap(copy.state.layers.first { $0.kind == "terrain" })
+        guard copy.performEngineEdit("Remove sample terrain", onError: { XCTFail(String(describing: $0)) }, {
+            try $0.removeLayer(id: relief.id)
+            return true
+        }) else { throw Failure("Could not prepare the sample without terrain") }
+        let revision = copy.engine.revision()
+        let undo = copy.undoManager?.undoActionName
+        NSDocumentController.shared.addDocument(copy)
+        copy.makeWindowControllers()
+        copy.showWindows()
+        let otherWindow = try XCTUnwrap(copy.windowForSheet)
+        otherWindow.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(otherWindow.windowController as? MapWindowController)
+        controller.showAssistant(nil)
+        let other = copy.chatModel
+        other.reload()
+        try await wait("Second sample history") { !other.loadingHistory }
+        other.composer = prompt
+        other.submitComposer()
+        try await wait("Missing terrain plan") { !other.busy }
+        let blocked = try XCTUnwrap(other.mapBrief?.plan, other.unavailable ?? "Expected an elevation request")
+        XCTAssertNotEqual(plan.origin.documentID, blocked.origin.documentID)
+        XCTAssertEqual(blocked.stop, .missing(.elevation))
+        XCTAssertEqual(blocked.steps.last?.id, .catalogProposal)
+        XCTAssertEqual(copy.engine.revision(), revision)
+        XCTAssertEqual(copy.undoManager?.undoActionName, undo)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(otherWindow, "visitor-plan-needs-elevation")
+        try log("A verified elevation source was reused. Only the copy without terrain requested elevation.")
     }
 
     /// Queue the copy behind Skia's writes, before the drawable is presented.
