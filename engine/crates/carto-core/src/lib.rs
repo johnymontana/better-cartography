@@ -14,6 +14,7 @@ pub mod command;
 pub mod derived;
 pub mod derived_terrain;
 pub mod display_list;
+pub mod editable;
 pub mod eval;
 pub mod feature_override;
 pub mod geo;

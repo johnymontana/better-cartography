@@ -1,6 +1,7 @@
 //! Finite, materialized vector results. Capture is cheap and can be moved to
 //! a worker. A preview owns a private database transaction, never a public
 //! layer. All clients publish through the same history and cancellation gates.
+pub mod editable;
 mod geometry;
 pub use geometry::GeometryCapture;
 mod publication;
@@ -158,6 +159,11 @@ impl DerivedRequest {
                 .as_ref()
                 .ok_or_else(|| invalid("Only a saved extract can be rerun"))?;
             descriptor.validate_for(layer).map_err(invalid)?;
+            if matches!(descriptor.recipe, DerivedRecipe::EditableV1 { .. }) {
+                return Err(invalid(
+                    "Editable forks are changed only by reviewed geographic edits.",
+                ));
+            }
             if *self != Self::saved(layer, descriptor) {
                 return Err(invalid(
                     "Rerun the saved recipe unchanged or create a separate result",
@@ -285,7 +291,9 @@ impl DerivedCapture {
 fn results(project: &Project) -> Vec<(&Layer, &DerivedDescriptor)> {
     fn visit<'a>(layers: &'a [Layer], out: &mut Vec<(&'a Layer, &'a DerivedDescriptor)>) {
         for layer in layers {
-            if let Some(descriptor) = &layer.derived_result {
+            if let Some(descriptor) = &layer.derived_result
+                && !matches!(descriptor.recipe, DerivedRecipe::EditableV1 { .. })
+            {
                 out.push((layer, descriptor));
             }
             if let Some(children) = layer.children() {

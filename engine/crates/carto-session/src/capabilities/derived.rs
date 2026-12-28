@@ -23,6 +23,119 @@ const REQUEST: &[Parameter] = &[arg(
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "data.editable.get",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Inspect local features in native XY, their stable identities, attribute schema, parent and source keys, base snapshot and differences from refreshed source data.",
+        arguments: &[LAYER],
+        result: ValueType::Json {
+            schema: "editable.schema.json#/$defs/EditInspection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#446",
+        tests: &[
+            "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+            "geographic_edits_preserve_all_versions_and_validate_shapes",
+        ],
+        bindings: Bindings {
+            session: &["Session.capture_editable", "Session.editable_get"],
+            ffi: &[
+                "Engine.prepare_editable",
+                "EditableJob.run",
+                "EditableJob.cancel",
+            ],
+            cli: &["capability invoke"],
+            native: &[
+                "MapDocument.showGeographicFeatures",
+                "GeographicEditInspector",
+                "GeographicEditModel",
+            ],
+        },
+    },
+    Capability {
+        id: "data.editable.preview",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Review a local fork, create, delete, split, merge, attribute, vertex, ring or multipart edit on one layer. Geometry uses native XY only. Review the changed features before Apply.",
+        arguments: &[
+            LAYER,
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "editable.schema.json#/$defs/EditRequest",
+                },
+                Unit::None,
+                "Expected document revision and one typed edit. Fork uses a stable source key. All other edits use the local feature UUID.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "editable.schema.json#/$defs/EditPreview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#446",
+        tests: &[
+            "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+            "geographic_edits_preserve_all_versions_and_validate_shapes",
+        ],
+        bindings: Bindings {
+            session: &["Session.editable_preview"],
+            ffi: &[
+                "Engine.prepare_editable",
+                "EditableJob.run",
+                "EditableJob.cancel",
+            ],
+            cli: &["capability invoke"],
+            native: &["GeographicEditInspector", "GeographicEditModel"],
+        },
+    },
+    Capability {
+        id: "data.editable.apply",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Action,
+        summary: "Apply the unchanged geographic edit review as a single undo step on an editable local copy. No changes are written to the original provider.",
+        arguments: &[
+            LAYER,
+            arg(
+                "review",
+                ValueType::Json {
+                    schema: "editable.schema.json#/$defs/EditReview",
+                },
+                Unit::None,
+                "Exact review from data.editable.preview for this layer, document and revision.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "editable.schema.json#/$defs/EditResult",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: true,
+        owner: "#446",
+        tests: &[
+            "geographic_edit_review_uses_stable_ids_across_history_and_refresh",
+            "geographic_edits_preserve_all_versions_and_validate_shapes",
+        ],
+        bindings: Bindings {
+            session: &["Session.editable_apply", "Session.insert_editable"],
+            ffi: &["Engine.commit_editable_native"],
+            cli: &["capability invoke"],
+            native: &["GeographicEditInspector", "GeographicEditModel"],
+        },
+    },
+    Capability {
         id: "data.projection.describe",
         version: 1,
         domain: Domain::Data,
