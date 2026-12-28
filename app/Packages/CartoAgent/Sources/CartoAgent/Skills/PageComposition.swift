@@ -103,7 +103,7 @@ struct PageComposition: Sendable {
             guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, (tool.row.kind == "inspect") == (edit == nil),
                   monitor.currentRevision() == revision else { throw Block("The map changed or the operation is unavailable.") }
-            guard monitor.reservePageCall() else { throw Block("Stopped or out of time or tool calls.") }
+            guard monitor.reserveWorkflowCall() else { throw Block("Stopped or out of time or tool calls.") }
             let response = tool.run(argumentsJSON: arguments.jsonText, expectedRevision: edit?.revision, pageEdit: edit)
             guard case .success(let actual, let result, _) = response.outcome else {
                 throw Block("\(id) returned \(response.outcome.tag).")
@@ -203,7 +203,7 @@ struct PageComposition: Sendable {
         // Reserve room for both additions and the five independent read-backs
         // before the first write. A later Stop never triggers an automatic undo.
         let count = review.pageID == nil ? 7 : 6
-        guard session.monitor.remainingPageCalls >= count else { throw Block("Not enough tool calls to set up and verify a page.") }
+        guard session.monitor.remainingWorkflowCalls >= count else { throw Block("Not enough tool calls to set up and verify a page.") }
         let target: String
         if let pageID = review.pageID { target = pageID }
         else {
