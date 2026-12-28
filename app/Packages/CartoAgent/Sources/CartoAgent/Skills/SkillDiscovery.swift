@@ -93,6 +93,7 @@ enum SkillDiscovery {
            !words.isDisjoint(with: ["png", "svg", "jpeg", "jpg", "tiff", "image", "drawing"]) {
             words.insert("export")
         }
+        if NamePlacement.matches(text) { return .playbook("name-placement") }
         if asksForLabelEvidence(text) { return .playbook("label-review") }
         if words == ["population"] || words == ["rate"] { return .clarify }
         let roles = Set(focus.map(\.rawValue))

@@ -28,6 +28,7 @@ public final class TurnContext: Sendable {
         var lastKnownRevision: UInt64
         var proposalRequired = false
         var adviceOnly = false
+        var names: NamePlacement?
         var labelEvidence = false
         var paintOnly = false
         var labelOverlapRequired = false
@@ -73,8 +74,10 @@ public final class TurnContext: Sendable {
         let overlap = PhaseRouter.isLabelOverlapRequest(request)
         let keepPins = overlap && ["keep", "preserve", "leave", "without moving", "don't move"].contains(where: intent.contains)
             && ["pins", "pinned", "manual", "hand-placed", "positions"].contains(where: intent.contains)
-        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap
+        let placement = NamePlacement.matches(intent)
+        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap && !placement
         state.withLock {
+            if placement && $0.names == nil { $0.names = NamePlacement() }
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
@@ -82,12 +85,22 @@ public final class TurnContext: Sendable {
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    func observePlacement(_ operation: String, arguments: String, outcome: Outcome) {
+        guard ["label.override.list", "layer.style.get", "style.sql.check"].contains(operation),
+              case .success(let revision, let result, _) = outcome else { return }
+        state.withLock { $0.names?.observe(operation, arguments: arguments, result: result, at: revision) }
+    }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if row.kind != "inspect", let names = state.withLock({ $0.names }),
+           row.id != "agent.proposal.begin" || !names.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "labels.scale_rules", scope: row.id,
+                diagnostic: "Inspect unlabelled rules and overrides. Check both name expressions. Stage only two disjoint label rules for each layer.")
+        }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
                 diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
