@@ -47,6 +47,7 @@ extension Journey {
         read("page-export")
         read("page-preflight")
         read("page-export")
+        inspect("projection-selection", operation: "projection.crs.get")
 
         let resolver: FakeToolArgumentsResolver = { operation, json in
             guard ["layer_style_get", "agent_proposal_begin"].contains(operation) else { return json }
@@ -115,6 +116,8 @@ extension Journey {
         XCTAssertFalse(engine.jobList().contains { $0.operationId == "catalog.acquisition.run" })
         controller.showAssistant(nil)
         chat.dismissWorkflow(review.id)
+        XCTAssertTrue(chat.hike === guide)
+        XCTAssertNil(chat.workflow)
         XCTAssertTrue(engine.listLayers().isEmpty)
         let destination = evidence.appending(path: "hiking.pdf")
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
@@ -196,8 +199,12 @@ extension Journey {
         try await wait("Trail and landmark comparison") { !proposal.isBusy }
         XCTAssertTrue(proposal.canApply, proposal.message ?? chat.rows.last?.text ?? "Missing style review")
         XCTAssertEqual(proposal.record?.targets, [trail, sites])
+        XCTAssertTrue(chat.hike === guide)
+        XCTAssertNil(chat.workflow, "The hiking design must not also offer a separate PNG workflow")
         try capture(window, "hiking-design")
         await proposal.apply()
+        XCTAssertTrue(chat.hike === guide)
+        XCTAssertNil(chat.workflow)
         try await confirm(.trails, trail)
         try await confirm(.sites, sites)
         let independent = guide.inputs[.contours]
@@ -225,6 +232,19 @@ extension Journey {
         try await wait("Selected hiking frame") { layout.selectedFrameItem?.id == frame.frameID }
         try await hikingProof(document, guide: guide, chat: chat, frame: frame, controller: controller,
                                window: window, destination: destination)
+        // A fresh composer request in the same conversation is independent,
+        // even when it asks for precisely the same advice as a guide button.
+        XCTAssertTrue(chat.hike === guide)
+        let revision = engine.revision()
+        chat.composer = "Which projection fits this map?"
+        chat.submitComposer()
+        try await wait("Independent projection advice") { !chat.busy }
+        XCTAssertNotNil(chat.projectionReview)
+        XCTAssertEqual(chat.conversationID, guide.origin.conversationID)
+        XCTAssertNil(chat.hike)
+        await chat.hikingStep(.local, guide: guide, document: document)
+        XCTAssertFalse(chat.busy)
+        XCTAssertEqual(engine.revision(), revision)
         let file = root.appending(path: "Hiking.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             document.save(to: file, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in

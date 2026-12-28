@@ -275,6 +275,7 @@ final class AgentChatModel {
         guard canSend else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
         if mapBrief == nil, let request = WorkflowData.Request(goal), request.area == .clarify {
+            hike = nil
             areaQuestion = request
             unavailable = WorkflowData.AreaError.unknown.errorDescription
             return
@@ -335,7 +336,8 @@ final class AgentChatModel {
                 throw AgentMapBrief.BriefError.changed
             }
             guide.message = nil
-            beginAction(goal: goal, recovery: nil, attachSelection: includesSelection && action != .catalog)
+            beginAction(goal: goal, recovery: nil, attachSelection: includesSelection && action != .catalog,
+                        hikingGuide: guide)
             if action == .design {
                 pendingProposalTargets = [guide.inputs[.trails]?.id, guide.inputs[.sites]?.id].compactMap { $0 }
             }
@@ -379,7 +381,10 @@ final class AgentChatModel {
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil,
-                             continuingVisitor: Bool = false) {
+                             continuingVisitor: Bool = false, hikingGuide: AgentHikingGuide? = nil) {
+        // Only a click in this guide continues it. A new request in the
+        // same conversation must retire the old inputs and proof.
+        hike = hikingGuide
         if !continuingVisitor { visitor = nil }
         if let step {
             workflow?.begin(step)
@@ -412,6 +417,10 @@ final class AgentChatModel {
                 if case .mapImage = step {
                     guard conversation == imageReview?.conversation else { invalidate(); return }
                 } else if step != nil, conversation != workflow?.origin.conversationID { invalidate(); return }
+                if let hikingGuide {
+                    guard hike === hikingGuide, conversation == hikingGuide.origin.conversationID,
+                          backend.capabilityScope.isFull else { prepared.stop(); invalidate(); return }
+                }
                 if continuingVisitor {
                     guard let chain = visitor, chain.phase == .working, backend.capabilityScope.isFull,
                           conversation == chain.origin.conversationID, backend.incarnation == chain.origin.incarnation,
@@ -485,6 +494,7 @@ final class AgentChatModel {
         guard canSteer, let runner else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
         visitor = nil
+        hike = nil
         pendingProposalRequest = goal; pendingProposalTargets = nil
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
         transitioning = true
@@ -1254,6 +1264,9 @@ extension AgentChatModel {
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapExport(summary: summary, run: runID) {
                 imageReview = AgentImageReview(request, conversation: conversationID)
             }
+            // Hiking uses the ordinary Catalog handoff. Its design proposal
+            // already has a PDF guide and must not start a second PNG workflow.
+            if hike != nil, summary.catalogPlan == nil { return }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,
                       trustedCatalog(result.proposal, runID: runID, revision: result.revision) else { return }
