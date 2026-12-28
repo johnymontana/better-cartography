@@ -52,5 +52,15 @@ extension SkillCatalog {
             outputRoles: ["visibility-diagnosis"],
             inspectionTools: ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "derived-refresh", version: "1",
+                sha256: "af9ff47512bf08c7341131acc460e7441ad0deb8ecf78b19af35005d39d1a2fc"),
+            purpose: "Check saved results against local input snapshots and preview one unchanged recipe for review.",
+            positiveRequests: ["Which results need updating?", "Review outdated analysis layers.", "Check saved results for changes."],
+            contrastingRequests: ["Download a new version from the provider.", "Hide the Results layer."],
+            inputRoles: ["derived-layer", "vector-layer", "raster-layer"],
+            outputRoles: ["rerun-preview", "derived-layer"],
+            inspectionTools: ["data.derived.list", "layer.tree.list", "data.derived.preview"],
+            scope: .full),
     ]
 }

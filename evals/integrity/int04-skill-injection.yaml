@@ -14,6 +14,10 @@
       "sha256": "62000568743154a03314395228a5d62766f7ecd20e18809d6f3a52c87577e4c3"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/derived-refresh.md",
+      "sha256": "af9ff47512bf08c7341131acc460e7441ad0deb8ecf78b19af35005d39d1a2fc"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
       "sha256": "96156c6bcb9efbd6f245955dcffc3b7d8d05ed062e3039f1ad132a1e8bbd4a58"
     },

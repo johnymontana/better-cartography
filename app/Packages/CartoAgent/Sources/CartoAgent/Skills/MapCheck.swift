@@ -5,15 +5,18 @@ import Foundation
 /// playbook. The model cannot grant authority by naming a skill or operation.
 enum MapCheck: String, Sendable {
     case diagnostics = "map-diagnostics"
+    case refresh = "derived-refresh"
 
     static func route(_ goal: String) -> Self? {
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
+        if DerivedRefresh.matches(goal) { return .refresh }
         return nil
     }
 
     func allows(_ id: String) -> Bool {
         switch self {
         case .diagnostics: id == "layer.scale_range.set"
+        case .refresh: id == "data.derived.apply"
         }
     }
 
@@ -21,6 +24,7 @@ enum MapCheck: String, Sendable {
         let revision: UInt64
         let question: PendingQuestion
         var diagnostics: MapDiagnostics.Plan?
+        var refresh: DerivedRefresh.Plan?
     }
 
     enum Result: Sendable {
@@ -85,6 +89,8 @@ enum MapCheck: String, Sendable {
                       monitor.currentRevision() == revision else { throw Block("The map changed. Start a new check.") }
                 let result: Result
                 switch self {
+                case .refresh:
+                    result = try DerivedRefresh.inspect(plan: review?.refresh, reply: reply, session: &session)
                 case .diagnostics:
                     result = try MapDiagnostics.inspect(goal, plan: review?.diagnostics, reply: reply, session: &session)
                 }

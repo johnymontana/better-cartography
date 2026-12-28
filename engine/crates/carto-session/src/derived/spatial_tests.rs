@@ -132,7 +132,19 @@ fn projected_overlays_preserve_parent_keys_and_exact_attributes() {
         .unwrap()
         .execute_batch("UPDATE masks SET pop=22")
         .unwrap();
-    assert!(s.derived_list().unwrap().iter().all(|r| r.stale));
+    for result in s.derived_list().unwrap() {
+        assert!(result.stale);
+        let [left, mask] = result.parents.as_slice() else {
+            panic!("Each overlay has two parents");
+        };
+        assert_eq!(left.layer, source);
+        assert_eq!(left.saved, result.snapshot);
+        assert_eq!(left.current.as_ref(), Some(&left.saved));
+        assert!(!left.changed);
+        assert_eq!(mask.layer, second.layer);
+        assert_ne!(mask.current.as_ref().unwrap(), &mask.saved);
+        assert!(mask.changed);
+    }
 }
 
 #[test]
