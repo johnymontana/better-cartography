@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "page-typography"}}],
+    [{"tool": "page_tree_list", "arguments": {}}],
+    [{"tool": "art_tree_list", "arguments": {}}],
+    [{"tool": "art_text_get", "arguments": {"art_id": "$art:Title"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "control", "reason": "host.selection.get"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.text_layout.get"}}],
+    [{"tool": "art_text_layout_get", "arguments": {"art_id": "$art:Title"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.font_report.get"}}],
+    [{"tool": "art_font_report_get", "arguments": {}}],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "The current title is overset. Adjust its text frame in Layout and recheck before comparing sizes."}}
+    ]
+  ]
+}

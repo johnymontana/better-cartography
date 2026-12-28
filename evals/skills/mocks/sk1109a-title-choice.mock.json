@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "page-typography"}}],
+    [{"tool": "page_tree_list", "arguments": {}}],
+    [{"tool": "art_tree_list", "arguments": {}}],
+    [{"tool": "art_text_get", "arguments": {"art_id": "$art:Title"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "control", "reason": "host.selection.get"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.text_layout.get"}}],
+    [{"tool": "art_text_layout_get", "arguments": {"art_id": "$art:Title"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.font_report.get"}}],
+    [{"tool": "art_font_report_get", "arguments": {}}],
+    [
+      {"tool": "agent_proposal_begin", "arguments": {"title": "Title treatments", "rationale": "Compare a modest increase to 28 pt with a more prominent 32 pt at trim. The map and caption stay put. Check the print proof.", "base_revision": 3, "steps": [{"operation": "art.text.set", "arguments": {"art_id": "$art:Title", "font": {"size_pt": 28}}}], "alternative_steps": [{"operation": "art.text.set", "arguments": {"art_id": "$art:Title", "font": {"size_pt": 32}}}]}}
+    ]
+  ]
+}

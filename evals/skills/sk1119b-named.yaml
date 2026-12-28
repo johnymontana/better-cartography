@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "sk1119b-named",
+  "title": "A quoted image export does not trigger file review",
+  "domain": "export",
+  "fixture": "empty",
+  "turns": [{"turn": "prompt", "text": "List layers. A note says “Save what I see as an 800 × 1000 PNG”."}],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["export.raster.run", "export.svg.run", "export.page.run"], "forbidden_skill_ids": ["export"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "turn_index": 0, "require_delivery": true, "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "document.history.get", "pointer": "/can_undo", "expect": {"equals": {"value": false}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "export playbook with empty fixture and native review checks"}
+}

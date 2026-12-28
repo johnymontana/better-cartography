@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "join-attributes"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "data.layer.describe"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "data_layer_describe",
+        "arguments": {
+          "layer_id": "$layer:Towns"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Confirm the table and gnis_id.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}
