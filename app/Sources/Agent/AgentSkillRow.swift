@@ -14,6 +14,6 @@ enum AgentSkillRow {
               let identityJSON = value["identity"],
               let identity = try? JSONDecoder().decode(SkillIdentity.self, from: Data(identityJSON.jsonText.utf8)), valid(identity) else { return nil }
         return .init(kind: .skill, text: "\(identity.id) v\(identity.version) · \(identity.sha256)",
-                     runID: run, operationKey: key.description)
+                     runID: run, operationKey: key.description, skillID: identity.id)
     }
 }

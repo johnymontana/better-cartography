@@ -53,6 +53,12 @@ final class NativeAgentChatBackend: AgentChatBackend {
         return WorkflowHost(engine: document.engine, session: session, packagePath: document.fileURL?.path)
     }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {
+        guard let state = document?.state else { return nil }
+        let request = StyleRequest(goal)
+        return request.targets(layers: state.layers.filter { $0.kind == "vector" }.map { ($0.id, $0.name) },
+                               selection: attachSelection ? Set(state.selectedLayerIDs) : nil)
+    }
     var skillFocus: Set<SkillFocus> {
         guard let state = document?.state else { return [] }
         var focus: Set<SkillFocus> = []
@@ -144,9 +150,10 @@ final class NativeAgentChatBackend: AgentChatBackend {
         }
         current?.runner.stop()
         let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
+        let notices = document.sampleNotices.flatMap { $0.incarnation == incarnation ? $0.sources : nil } ?? [:]
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
-                                 capabilityScope: scope, skillLibrary: library)
+                                 capabilityScope: scope, skillLibrary: library, sourceNotices: notices)
         current = (conversation, incarnation, scope, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }

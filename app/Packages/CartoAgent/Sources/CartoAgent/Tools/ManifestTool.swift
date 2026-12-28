@@ -63,7 +63,7 @@ public struct ManifestTool: Tool, Sendable {
     }
 
     /// One call inside the slot: the next key, normalisation, `invoke`, `observe`.
-    func run(argumentsJSON: String, expectedRevision: UInt64?) -> OutcomeRepresentation {
+    func run(argumentsJSON: String, expectedRevision: UInt64?, pageEdit: PageComposition.Edit? = nil) -> OutcomeRepresentation {
         let key = turn.nextKey(operationID: row.id)
         let observer = invoker as? any ToolInvocationObserver
         var normalizedJSON = argumentsJSON
@@ -78,7 +78,7 @@ public struct ManifestTool: Tool, Sendable {
             if let refusal = observer?.beforeInvocation(operationID: row.id, argumentsJSON: json,
                                                         expectedRevision: expectedRevision, key: key) {
                 outcome = refusal
-            } else if let refusal = turn.collaborationRefusal(row: row, argumentsJSON: json) {
+            } else if let refusal = turn.collaborationRefusal(row: row, argumentsJSON: json, pageEdit: pageEdit) {
                 outcome = refusal
             } else {
                 do {
@@ -94,6 +94,9 @@ public struct ManifestTool: Tool, Sendable {
         observer?.resolved(operationID: row.id, argumentsJSON: normalizedJSON,
                            expectedRevision: expectedRevision, key: key, outcome: outcome)
         let representation = OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
+        if representation.delivery.status == .complete {
+            turn.noteStyleRead(row.id, arguments: normalizedJSON, outcome: outcome)
+        }
         observer?.preparedPresentation(representation)
         return representation
     }
