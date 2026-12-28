@@ -90,8 +90,8 @@ struct AgentChatPanel: View {
                         if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
-            if let review = model.workflow, !model.busy {
-                MapWorkflowReviewView(review: review, model: model, document: document)
+            if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
+                MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)

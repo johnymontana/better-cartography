@@ -236,7 +236,7 @@ public actor AgentRunner {
             // preparation, so a Stop or failure during preparation still leaves the
             // turn visible after the document is reopened (#540).
             userEvent = try store.record(ConversationEvent(conversationID: conversationID, runID: id,
-                kind: userAuthoredGoal ? .userPrompt : .agentResponse, revision: revision,
+                kind: userAuthoredGoal ? .userPrompt : (workflowStep == nil ? .agentResponse : .workflowStep), revision: revision,
                 text: userAuthoredGoal ? goal : (workflowStep == nil ? "Resumed existing goal: " : "Workflow step: ") + goal))
         } catch {
             _ = try? store.endRun(id, state: .failed, finalRevision: revision, transcript: nil,
@@ -661,7 +661,7 @@ public actor AgentRunner {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
-        guard !store.effects(runID: interruptedRunID).contains(where: {
+        guard !store.isWorkflowStep(interruptedRunID), !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
