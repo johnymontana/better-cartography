@@ -1,9 +1,13 @@
 //! Versioned, bounded Extract receipts shared by native, CLI and agent.
 pub use carto_core::derived::process::{
-    Aggregate, Comparison, FieldFilter, Reduction, SecondaryLayer, SpatialOperation, SpatialProcess,
+    Aggregate, BufferJoin, BufferSettings, Comparison, DistanceUnit, EndCap, FieldFilter, Radius,
+    Reduction, SecondaryLayer, SpatialOperation, SpatialProcess,
 };
 use carto_core::{DocumentId, LayerId};
-pub use carto_data::derived_vector::extract::process::SpatialReview;
+pub use carto_data::derived_vector::extract::process::{
+    SpatialReview,
+    distance::{DistanceReview, DistanceSample, SpatialProjection},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -115,6 +119,7 @@ pub struct GeometryCheckReport {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct DerivedSchemas {
+    projection: SpatialProjection,
     geometry_request: GeometryCheckRequest,
     geometry_report: GeometryCheckReport,
     request: DerivedRequest,

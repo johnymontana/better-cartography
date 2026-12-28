@@ -299,6 +299,24 @@ fn results(project: &Project) -> Vec<(&Layer, &DerivedDescriptor)> {
 }
 
 impl Session {
+    /// Suggest a local CRS for the full source extent.
+    pub fn suggest_spatial_crs(
+        &self,
+        id: LayerId,
+        key_column: &str,
+    ) -> Result<SpatialProjection, SessionError> {
+        validate_key(key_column, false).map_err(invalid)?;
+        let layer = source_layer(&self.project, id)?;
+        let input = extract_input(layer, key_column)?;
+        Ok(
+            carto_data::derived_vector::extract::process::distance::suggest(
+                self.database().ok_or(SessionError::NoDatabase)?,
+                &input,
+                &source_crs(layer)?,
+            )?,
+        )
+    }
+
     /// Check schema and cardinality without materializing a feature or index.
     pub fn derived_estimate(
         &self,
@@ -319,6 +337,17 @@ impl Session {
         let mut crs = source_crs(layer)?;
         if let Some(spec) = &request.process {
             validate_crs(spec)?;
+            if matches!(
+                spec.operation,
+                SpatialOperation::Buffer { .. }
+                    | SpatialOperation::Measure { .. }
+                    | SpatialOperation::Nearest { .. }
+            ) && maximum_rows > 256
+            {
+                return Err(invalid(
+                    "Select at most 256 primary features for measurement or buffering",
+                ));
+            }
             crs = spec.crs().to_auth_string();
             if let Some(other) = spec.operation.other() {
                 let layer = source_layer(&self.project, other.layer)?;

@@ -99,6 +99,7 @@ final class DerivedVectorRecipeModel {
     private(set) var processMode = false
     var spatial = SpatialOptions() { didSet { if oldValue != spatial { inputsChanged() } } }
     private(set) var inspection: GeometryInspection?
+    private(set) var projection: LocalProjection?
     var coverage = false { didSet { if oldValue != coverage { inputsChanged() } } }
     var tolerance = "0" { didSet { if oldValue != tolerance { inputsChanged() } } }
     var saved: [DerivedVectorStatus] {
@@ -121,13 +122,18 @@ final class DerivedVectorRecipeModel {
     var sourceID = "" {
         didSet {
             if oldValue != sourceID {
+                projection = nil
                 keyColumn = ""
                 keys = ""
                 inputsChanged()
             }
         }
     }
-    var keyColumn = "" { didSet { if !oldValue.utf8.elementsEqual(keyColumn.utf8) { inputsChanged() } } }
+    var keyColumn = "" {
+        didSet {
+            if !oldValue.utf8.elementsEqual(keyColumn.utf8) { projection = nil; inputsChanged() }
+        }
+    }
     var useKeys = false { didSet { if oldValue != useKeys { inputsChanged() } } }
     // Swift String equality folds canonically equivalent keys. The engine keeps them distinct.
     var keys = "" { didSet { if !oldValue.utf8.elementsEqual(keys.utf8) { inputsChanged() } } }
@@ -221,6 +227,7 @@ final class DerivedVectorRecipeModel {
     }
 
     func mapChanged() {
+        projection = nil
         listingOwner = nil
         listing.cancel()
         discard()
@@ -315,6 +322,35 @@ final class DerivedVectorRecipeModel {
               inspection.findings.diagnostics.contains(issue), resultID.isEmpty else { mapChanged(); return }
         useKeys = true
         keys = issue.key
+    }
+
+    var canSuggestProjection: Bool {
+        processMode && resultID.isEmpty && !request.isLoading && !listing.isLoading && !document.isLocked
+            && !document.terrainRequests.isClosed && !sourceID.isEmpty && !keyColumn.isEmpty
+    }
+
+    @discardableResult
+    func suggestProjection() -> Task<Void, Never>? {
+        guard canSuggestProjection, document.terrainRequests.register(request) else { return nil }
+        discard()
+        projection = nil
+        let engine = document.engine
+        let owner = engine.documentLifecycleControl()
+        let revision = engine.revision()
+        let id = sourceID
+        let key = keyColumn
+        return request.start(prepare: {
+            let json = try engine.suggestSpatialCrs(layerId: id, keyColumn: key)
+            return try CatalogJSON.decode(LocalProjection.self, from: json)
+        }, apply: { suggestion in
+            guard !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
+                  revision == engine.revision(), self.sourceID == id,
+                  self.keyColumn.utf8.elementsEqual(key.utf8) else {
+                self.mapChanged()
+                return
+            }
+            self.projection = suggestion
+        }, failure: { self.discard(tableErrorMessage($0)) })
     }
 
     @discardableResult

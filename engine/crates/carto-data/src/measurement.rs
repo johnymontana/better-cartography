@@ -430,62 +430,112 @@ pub fn measure(wkt: &str, source: &str, policy: MeasurementPolicy) -> Result<Mea
     measure_geometry(geom, source, policy)
 }
 pub fn measure_wkb(wkb: &[u8], source: &str, policy: MeasurementPolicy) -> Result<Measurement> {
+    measure_geometry(decode_wkb(wkb)?, source, policy)
+}
+
+fn decode_wkb(wkb: &[u8]) -> Result<Geometry> {
     if wkb.len() > 4 * 1024 * 1024 {
         return Err(error(
             "geometry_limit",
             "inspection accepts one geometry of up to 4 MiB",
         ));
     }
-    let geom = Geometry::from_wkb(wkb).map_err(|e| error("invalid_geometry", e))?;
-    measure_geometry(geom, source, policy)
+    Geometry::from_wkb(wkb).map_err(|e| error("invalid_geometry", e))
 }
+/// Resolve and pin a single horizontal operation for the complete extent.
+/// A materialization worker reuses this operation across all selected rows.
+pub(crate) struct MeasurementBatch {
+    transform: Projection,
+    source_projected: bool,
+    operation: CoordinateOperation,
+    pub(crate) planar: Option<ProcessingCrsInspection>,
+}
+
+impl MeasurementBatch {
+    pub(crate) fn new(source: &str, aoi: Bbox, policy: &MeasurementPolicy) -> Result<Self> {
+        policy.validate().map_err(|m| error("invalid_policy", m))?;
+        if !valid_aoi(aoi) {
+            return Err(error("coordinate_domain", "invalid measurement extent"));
+        }
+        let source_projected = spatial_ref(source)?.is_projected();
+        let (transform, operation, planar) = match policy.method {
+            MeasurementMethod::Ellipsoidal => {
+                let (t, op) = operation(source, "EPSG:4326", aoi, policy.max_accuracy_m)?;
+                (t, op, None)
+            }
+            MeasurementMethod::Planar => {
+                let (t, info) = inspect_processing(
+                    source,
+                    aoi,
+                    policy.processing_crs.as_deref(),
+                    policy.max_accuracy_m,
+                )?;
+                (t, info.operation.clone(), Some(info))
+            }
+        };
+
+        Ok(Self {
+            source_projected,
+            transform,
+            operation,
+            planar,
+        })
+    }
+
+    fn values(&self, geom: &Geometry) -> Result<(f64, f64)> {
+        let metric = Metric {
+            transform: &self.transform,
+            geoid: self.planar.is_none().then(Geodesic::wgs84),
+            units: self.planar.as_ref().map_or(1., |p| p.metres_per_unit),
+        };
+        topology::measured_polygons(geom, &metric)?;
+        let (length_m, area_m2) = metric.measure(geom)?;
+        if !length_m.is_finite() || !area_m2.is_finite() {
+            return Err(error("nonfinite_result", "measured value is not finite"));
+        }
+
+        Ok((length_m, area_m2))
+    }
+
+    pub(crate) fn measure_wkb(&self, wkb: &[u8]) -> Result<(f64, f64)> {
+        let geom = decode_wkb(wkb)?;
+        validate_geometry(&geom, self.source_projected)?;
+        self.values(&geom)
+    }
+}
+
+fn validate_geometry(geom: &Geometry, projected: bool) -> Result<()> {
+    topology::positions(geom)?;
+    if projected
+        && matches!(
+            geometry_type_flatten(geom.geometry_type()),
+            Ty::wkbPolygon | Ty::wkbMultiPolygon
+        )
+    {
+        topology::valid_polygon(geom)?;
+    }
+    Ok(())
+}
+
 fn measure_geometry(
     geom: Geometry,
     source: &str,
     policy: MeasurementPolicy,
 ) -> Result<Measurement> {
     policy.validate().map_err(|m| error("invalid_policy", m))?;
-    topology::positions(&geom)?;
     let sr = spatial_ref(source)?;
-    if sr.is_projected()
-        && matches!(
-            geometry_type_flatten(geom.geometry_type()),
-            Ty::wkbPolygon | Ty::wkbMultiPolygon
-        )
-    {
-        topology::valid_polygon(&geom)?;
-    }
+    validate_geometry(&geom, sr.is_projected())?;
     // A geometry's Z/M values and compound vertical datum are metadata only.
     // In particular, even the preliminary AOI transform must never request a
     // vertical geoid grid that horizontal measurement does not use.
     let horizontal = projection::horizontal(&Crs::parse_auth_string(source))
         .map_err(|e| error("invalid_horizontal_crs", e))?;
     let aoi = geographic_extent(&geom, &horizontal)?;
-    let (transform, operation, planar) = match policy.method {
-        MeasurementMethod::Ellipsoidal => {
-            let (t, op) = operation(source, "EPSG:4326", aoi, policy.max_accuracy_m)?;
-            (t, op, None)
-        }
-        MeasurementMethod::Planar => {
-            let (t, info) = inspect_processing(
-                source,
-                aoi,
-                policy.processing_crs.as_deref(),
-                policy.max_accuracy_m,
-            )?;
-            (t, info.operation.clone(), Some(info))
-        }
-    };
-    let metric = Metric {
-        transform: &transform,
-        geoid: (policy.method == MeasurementMethod::Ellipsoidal).then(Geodesic::wgs84),
-        units: planar.as_ref().map_or(1., |p| p.metres_per_unit),
-    };
-    topology::measured_polygons(&geom, &metric)?;
-    let (length_m, area_m2) = metric.measure(&geom)?;
-    if !length_m.is_finite() || !area_m2.is_finite() {
-        return Err(error("nonfinite_result", "measured value is not finite"));
-    }
+    let batch = MeasurementBatch::new(source, aoi, &policy)?;
+    let (length_m, area_m2) = batch.values(&geom)?;
+    let MeasurementBatch {
+        operation, planar, ..
+    } = batch;
     let dims = geom.geometry_type();
     let (source_horizontal_unit, metres_per_source_unit, radians_per_source_unit) =
         if sr.is_geographic() {
@@ -500,7 +550,7 @@ fn measure_geometry(
             "projected X, Y".into()
         },
         source_crs: source.into(),
-        ellipsoid: metric.geoid.is_some().then(|| "WGS 84".into()),
+        ellipsoid: planar.is_none().then(|| "WGS 84".into()),
         dimensions: MeasurementDimensions {
             has_z: geometry_type_has_z(dims),
             has_m: geometry_type_has_m(dims),

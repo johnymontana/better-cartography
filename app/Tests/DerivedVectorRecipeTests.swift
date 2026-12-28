@@ -312,4 +312,44 @@ struct DerivedVectorRecipeTests {
         undo.undo()
         #expect(document.engine.listLayers().map(\.id) == [layer])
     }
+
+    @Test func projectionSuggestionAndBufferReviewUseTheSelectedSource() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        let model = try await fixture(document, manager: undo)
+        let layer = model.sourceID
+        model.setRepairMode(false, process: true)
+        let refresh = try #require(model.refresh(selecting: layer))
+        await refresh.value
+        model.keyColumn = "code"
+        model.useKeys = true
+        model.keys = "B"
+        model.spatial.kind = "buffer"
+        let suggestion = try #require(model.suggestProjection())
+        await suggestion.value
+        #expect(model.projection?.targetCrs == "EPSG:32631")
+        #expect(!model.canEstimate)
+        model.spatial.epsg = "32631"
+        model.spatial.distance.segments = 64
+        model.spatial.distance.radius = "10"
+        model.spatial.distance.unit = "feet"
+        let estimate = try #require(model.estimate())
+        await estimate.value
+        let run = try #require(model.run())
+        await run.value
+        let review = try #require(model.preview?.process?.distance, "\(model.notice ?? "No measurement")")
+        #expect(review.samples.first?.distance == 10)
+        #expect(review.unit == "feet" && review.method == "planar")
+        #expect((review.maxChordError ?? 1) < 0.000754)
+        let added = step(undo) { model.apply() }
+        try #require(added)
+        let result = try #require(document.state.selectedLayerID)
+        let list = try #require(model.refresh(selecting: result))
+        await list.value
+        #expect(model.selected?.request.process?.operation.settings?.segments == 64)
+        undo.undo()
+        #expect(document.engine.listLayers().map(\.id) == [layer])
+    }
 }

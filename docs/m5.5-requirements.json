@@ -461,14 +461,18 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-session/src/projection.rs",
-          "engine/crates/carto-data/src/domain.rs"
+          "engine/crates/carto-core/src/derived/process/distance.rs",
+          "engine/crates/carto-data/src/derived_vector/extract/process/distance.rs",
+          "engine/crates/carto-data/src/measurement.rs",
+          "engine/crates/carto-session/src/derived/spatial_tests/distance_tests.rs",
+          "app/Sources/Processing/DistanceOptions.swift",
+          "docs/vector-processing.md"
         ],
-        "outstanding": "Known lengths, polygon holes, zero/negative inputs and bounded curve error at actual tolerance."
+        "outstanding": "Archive target-hardware measurements and the same keyed buffer, distance and measurement results from native, CLI and agent runs. Verify declared approximation bounds against independent fixtures."
       }
     },
     {

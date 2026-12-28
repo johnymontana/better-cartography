@@ -3332,6 +3332,76 @@
         {
           "type": "object",
           "properties": {
+            "settings": {
+              "$ref": "#/$defs/BufferSettings"
+            },
+            "kind": {
+              "type": "string",
+              "const": "buffer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "settings"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            },
+            "kind": {
+              "type": "string",
+              "const": "measure"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "method",
+            "unit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "$ref": "#/$defs/SecondaryLayer"
+            },
+            "method": {
+              "$ref": "#/$defs/MeasurementMethod"
+            },
+            "unit": {
+              "$ref": "#/$defs/DistanceUnit"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "nearest"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "other",
+            "method",
+            "unit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "filter": {
               "anyOf": [
                 {
@@ -3453,6 +3523,156 @@
         }
       ]
     },
+    "BufferSettings": {
+      "type": "object",
+      "properties": {
+        "radius": {
+          "$ref": "#/$defs/Radius"
+        },
+        "unit": {
+          "$ref": "#/$defs/DistanceUnit"
+        },
+        "cap": {
+          "$ref": "#/$defs/EndCap"
+        },
+        "join": {
+          "$ref": "#/$defs/BufferJoin"
+        },
+        "mitre_limit": {
+          "description": "Maximum ratio of mitre length to buffer radius before beveling.",
+          "type": "number",
+          "format": "double"
+        },
+        "segments": {
+          "description": "Straight segments per quadrant in a round cap or join.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "dissolve": {
+          "type": "boolean"
+        },
+        "allow_erosion": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "radius",
+        "unit",
+        "cap",
+        "join",
+        "mitre_limit",
+        "segments",
+        "dissolve",
+        "allow_erosion"
+      ]
+    },
+    "Radius": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "fixed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "field"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "field"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "expression": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "expression"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "expression"
+          ]
+        }
+      ]
+    },
+    "DistanceUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "feet",
+        "us_survey_feet"
+      ]
+    },
+    "EndCap": {
+      "type": "string",
+      "enum": [
+        "round",
+        "flat",
+        "square"
+      ]
+    },
+    "BufferJoin": {
+      "type": "string",
+      "enum": [
+        "round",
+        "mitre",
+        "bevel"
+      ]
+    },
+    "MeasurementMethod": {
+      "type": "string",
+      "enum": [
+        "ellipsoidal",
+        "planar"
+      ]
+    },
+    "SecondaryLayer": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "key_column"
+      ]
+    },
     "FieldFilter": {
       "type": "object",
       "properties": {
@@ -3487,23 +3707,6 @@
         "at_least",
         "is_null",
         "is_not_null"
-      ]
-    },
-    "SecondaryLayer": {
-      "type": "object",
-      "properties": {
-        "layer": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "key_column": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer",
-        "key_column"
       ]
     },
     "Aggregate": {
@@ -3644,13 +3847,6 @@
         "method",
         "tolerance_m",
         "vertical_unit"
-      ]
-    },
-    "MeasurementMethod": {
-      "type": "string",
-      "enum": [
-        "ellipsoidal",
-        "planar"
       ]
     },
     "VerticalUnit": {

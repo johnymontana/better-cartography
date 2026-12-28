@@ -5,6 +5,7 @@ const TESTS: &[&str] = &[
     "derived_extract_round_trip_through_the_registry",
     "repair_preview_preserves_attributes_and_originals",
     "vector_tools_through_the_registry",
+    "measurement_tools_through_the_registry",
     "projected_overlays_preserve_parent_keys_and_exact_attributes",
     "extraction_retries_reopens_and_undoes",
     "cancelled_or_stale_preparation_keeps_the_project",
@@ -16,10 +17,42 @@ const REQUEST: &[Parameter] = &[arg(
         schema: "derived.schema.json#/$defs/DerivedRequest",
     },
     Unit::None,
-    "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference or dissolve with named aggregates), and optional result UUID to replace.",
+    "Source layer UUID, unique non-null text or integer key column, selected keys (null for all), output name optional repair flag (MakeValid Linework) or typed process (extract with field comparison, same-schema merge, clip, intersect, difference, dissolve with named aggregates, planar buffer with fixed, field or arithmetic radius and curve settings, planar or ellipsoidal length and area, or planar nearest distance with optional maximum. Specify distance units, projected EPSG code and full precision for measurement and buffer operations), and optional result UUID to replace.",
 )];
 
 pub(super) const ROWS: &[Capability] = &[
+    Capability {
+        id: "data.projection.describe",
+        version: 1,
+        domain: Domain::Data,
+        kind: Kind::Inspect,
+        summary: "Suggest a local projected CRS for the complete source extent, including the sampled scale error. Review and set processing_epsg explicitly before processing.",
+        arguments: &[
+            LAYER,
+            arg(
+                "key_column",
+                ValueType::String,
+                Unit::None,
+                "Unique non-null text or integer key column on the source.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "derived.schema.json#/$defs/SpatialProjection",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#444",
+        tests: &["measurement_tools_through_the_registry"],
+        bindings: Bindings {
+            session: &["Session.suggest_spatial_crs"],
+            ffi: &["Engine.suggest_spatial_crs"],
+            cli: &["derived projection"],
+            native: &["DerivedVectorRecipeModel.suggestProjection"],
+        },
+    },
     Capability {
         id: "data.geometry.check",
         version: 1,

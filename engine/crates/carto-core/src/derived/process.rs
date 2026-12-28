@@ -1,6 +1,9 @@
 //! Closed, versioned spatial operations. Field names are identifiers, never
 //! query fragments. Feature selections and this recipe travel together.
 use super::*;
+mod distance;
+use crate::measurement::MeasurementMethod;
+pub use distance::*;
 
 pub const RESULT_KEY: &str = "bc_id";
 pub const LEFT_KEYS: &str = "bc_left_ids";
@@ -68,6 +71,19 @@ pub enum Reduction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpatialOperation {
+    Buffer {
+        settings: BufferSettings,
+    },
+    Measure {
+        method: MeasurementMethod,
+        unit: DistanceUnit,
+    },
+    Nearest {
+        other: SecondaryLayer,
+        method: MeasurementMethod,
+        unit: DistanceUnit,
+        maximum: Option<f64>,
+    },
     Extract {
         filter: Option<FieldFilter>,
     },
@@ -93,11 +109,15 @@ pub enum SpatialOperation {
 impl SpatialOperation {
     pub fn other(&self) -> Option<&SecondaryLayer> {
         match self {
-            Self::Merge { other }
+            Self::Nearest { other, .. }
+            | Self::Merge { other }
             | Self::Clip { other }
             | Self::Intersect { other, .. }
             | Self::Difference { other } => Some(other),
-            Self::Extract { .. } | Self::Dissolve { .. } => None,
+            Self::Measure { .. }
+            | Self::Buffer { .. }
+            | Self::Extract { .. }
+            | Self::Dissolve { .. } => None,
         }
     }
     pub fn lineage(&self) -> DerivedLineage {
@@ -106,7 +126,10 @@ impl SpatialOperation {
                 key_column: RESULT_KEY.into(),
                 part_column: RIGHT_KEYS.into(),
             },
-            Self::Dissolve { .. } => DerivedLineage::Aggregate {
+            Self::Buffer {
+                settings: BufferSettings { dissolve: true, .. },
+            }
+            | Self::Dissolve { .. } => DerivedLineage::Aggregate {
                 key_column: RESULT_KEY.into(),
                 members_column: LEFT_KEYS.into(),
             },
@@ -135,7 +158,27 @@ impl SpatialProcess {
             }
             validate_key(&other.key_column, false)?;
         }
+        if matches!(
+            self.operation,
+            SpatialOperation::Buffer { .. }
+                | SpatialOperation::Measure { .. }
+                | SpatialOperation::Nearest { .. }
+        ) && self.decimal_places.is_some()
+        {
+            return Err("choose full precision for buffers, distances and measurements".into());
+        }
         match &self.operation {
+            SpatialOperation::Buffer { settings } => settings.validate()?,
+            SpatialOperation::Nearest {
+                method, maximum, ..
+            } => {
+                if *method != MeasurementMethod::Planar {
+                    return Err("nearest distance requires an explicit local planar method".into());
+                }
+                if maximum.is_some_and(|v| !v.is_finite() || v < 0.) {
+                    return Err("a maximum distance must be finite and non-negative".into());
+                }
+            }
             SpatialOperation::Extract {
                 filter: Some(filter),
             } => {

@@ -1,6 +1,7 @@
 //! Bounded spatial operators on two captured database inputs. Working tables
 //! are connection-local, typed in the requested coordinate system and indexed.
 //! Only the immutable output table survives the owning worker connection.
+pub mod distance;
 use super::*;
 use carto_core::Crs;
 use carto_core::derived::process::*;
@@ -35,6 +36,8 @@ pub struct SpatialReview {
     pub fields: Vec<DerivedColumn>,
     pub empty_omitted: u64,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<distance::DistanceReview>,
 }
 
 #[derive(Clone)]
@@ -49,6 +52,7 @@ struct Working {
     dimension: Option<i32>,
     fields: Vec<DerivedColumn>,
     bytes: u64,
+    coverage: Option<carto_core::Bbox>,
 }
 
 fn numeric(data: &str) -> bool {
@@ -204,6 +208,7 @@ fn working(
             "Choose an input with a declared EPSG coordinate system",
         ));
     };
+    let coverage = distance::validate_extent(db, spec, &qualified, &geom, &filter, crs, count)?;
     let target = spec.processing_epsg;
     let projected = if code == target {
         geom
@@ -234,6 +239,7 @@ fn working(
         dimension,
         fields,
         bytes: snapshot.bytes,
+        coverage,
     })
 }
 
@@ -455,7 +461,11 @@ pub(super) fn materialize(
             "The spatial pairing exceeds 100,000 candidates or the 64 MiB working budget. Select a smaller area.",
         ));
     }
-    let sql = query(spec, &left, right.as_ref())?;
+    let (sql, distance) =
+        match distance::prepare(&stage, spec, &sources.primary_crs, &left, right.as_ref())? {
+            Some((sql, details)) => (sql, Some(details)),
+            None => (query(spec, &left, right.as_ref())?, None),
+        };
     let raw = quote_ident(&format!("{}_computed", stage.target));
     let target = quote_ident(stage.target);
     let epsg = spec.processing_epsg;
@@ -474,7 +484,7 @@ pub(super) fn materialize(
         "CREATE TEMP TABLE {raw} AS SELECT system.main.sha256({identity}) AS bc_id, * EXCLUDE(bc_result),
          {shape}::GEOMETRY('EPSG:{epsg}') AS bc_geometry FROM ({sql})"
     ))?;
-    let empty_omitted=db.conn().query_row(&format!(
+    let mut empty_omitted:u64=db.conn().query_row(&format!(
         "SELECT system.main.count(*) FROM {raw} WHERE bc_geometry IS NULL OR system.main.ST_IsEmpty(bc_geometry)"
     ),[],|r|r.get(0))?;
     cancelled()?;
@@ -487,10 +497,22 @@ pub(super) fn materialize(
     if matches!(spec.operation, SpatialOperation::Dissolve { .. }) {
         warnings.push("Null grouping values form one group per combination. Aggregates skip nulls. Sum and mean use ordered double precision.".into());
     }
+    if let Some(details) = &distance {
+        empty_omitted += details.collapsed_keys.len() as u64;
+        warnings.push("Measurements use original horizontal coordinates. Display offsets, scale and generalization are ignored.".into());
+        if details.max_chord_error.is_some() {
+            warnings.push("Planar buffer approximation excludes projection distortion. Flat caps produce empty buffers for points.".into());
+        }
+    }
     Ok(ProcessComparison {
         other,
         review: SpatialReview {
-            dimension: dimension.or(left.dimension),
+            dimension: if matches!(spec.operation, SpatialOperation::Buffer { .. }) {
+                Some(2)
+            } else {
+                dimension.or(left.dimension)
+            },
+            distance,
             left_rows: left.count,
             right_rows,
             fields: vec![],

@@ -56,6 +56,16 @@ impl DerivedResultJob {
 
 #[uniffi::export]
 impl Engine {
+    pub fn suggest_spatial_crs(
+        &self,
+        layer_id: String,
+        key_column: String,
+    ) -> Result<String, EngineError> {
+        let id = layer_id.parse().map_err(failed)?;
+        let suggestion = self.with(|s| s.suggest_spatial_crs(id, &key_column))?;
+        serde_json::to_string(&suggestion).map_err(failed)
+    }
+
     pub fn derived_results(&self) -> Result<String, EngineError> {
         let results = self.with(|session| session.derived_list())?;
         serde_json::to_string(&results).map_err(failed)
