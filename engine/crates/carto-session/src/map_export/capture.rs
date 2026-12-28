@@ -34,7 +34,24 @@ impl SceneMemory {
         let fixed = if incremental {
             None
         } else {
-            Some(control.reserve_bytes(64 << 20)?)
+            const GRANT: u64 = 64 << 20;
+            // A sheet can trigger a final Retina frame during snapshot
+            // preparation. Give Skia a bounded opportunity to deliver its
+            // finished callback on this worker. Never refund work in flight.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            while control.max_bytes().saturating_sub(control.used_bytes()) < GRANT
+                && carto_render::metal::terrain_submission_stats().used_bytes > 0
+            {
+                control.check_cancelled()?;
+                carto_render::metal::poll_completed_canvas_work();
+                if control.max_bytes().saturating_sub(control.used_bytes()) >= GRANT
+                    || std::time::Instant::now() >= deadline
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            Some(control.reserve_bytes(GRANT)?)
         };
         let admission = Arc::new(if incremental {
             ExportSceneAdmission::with_retained_memory(control.clone(), 32 << 20)?
@@ -484,9 +501,6 @@ impl MapExportCapture {
     fn prepare_unrecorded(mut self) -> Result<PreparedMapExport, SessionError> {
         let _span = self.cancellation.phase(Phase::Prepare);
         self.control.check_cancelled()?;
-        // An idle canvas may not receive a next draw to collect its last
-        // submission. Poll on this worker before admitting the export scene.
-        carto_render::metal::poll_completed_canvas_work();
         let guard = self.alive.register(&self.control)?;
         if let Some(context) = &self.bounds_context {
             context.verify_raster_bounds(&self.proof, Some(&self.control))?;

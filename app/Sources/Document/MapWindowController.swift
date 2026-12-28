@@ -89,7 +89,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let processing = TerrainWorkspaceController(document: document)
         processingWorkspace = processing
         processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
-        processing.onClose = { [weak self] in self?.returnFromStudioTask() }
+        processing.onClose = { [weak self] in
+            guard let self, isProcessingVisible else { return }
+            returnFromStudioTask()
+            if !isProcessingVisible { processingWorkspace?.retire() }
+        }
         let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
             .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
             layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.sidebar)

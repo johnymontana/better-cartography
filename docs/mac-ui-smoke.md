@@ -14,7 +14,9 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 ## What it checks
 
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
-  cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
+  cancel a run, then run again with two selected keys. Switch to Drawing Board while
+  it runs, return to Geoprocessing and check the same preview after a second round trip.
+  Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**

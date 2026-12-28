@@ -1339,9 +1339,6 @@ fn menu_actions_have_rows() {
         // #841: likewise the Layout workspace switch; its page edits are the
         // page.* rows, which cite the Layout views.
         .filter(|s| s != "MapWindowController.toggleLayout")
-        // #1220 switches the human's presentation of an existing editor.
-        // This grants no new engine operation or model authority.
-        .filter(|s| s != "MapWindowController.chooseStudioMode")
         .collect();
     assert!(
         missing.is_empty(),

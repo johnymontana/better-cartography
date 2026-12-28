@@ -30,6 +30,9 @@ final class StudioPresentation {
     var switching = false
     var restoreTable = false
     var restoreComposer = false
+    var restoreOverlay: MapShellOverlay?
+    var restoreLayout = false
+    weak var restoreFocus: NSView?
     var taskOrigin: (layout: Bool, mode: StudioMode)?
     weak var item: NSToolbarItem?
     let segments = NSSegmentedControl(labels: StudioMode.allCases.map(\.title), trackingMode: .selectOne,
@@ -96,8 +99,8 @@ extension MapWindowController {
         if document.terrainEdits.hasPendingEdits { refuse("terrain"); return false }
         if canvas?.hasActiveCanvasGesture == true { refuse("canvas"); return false }
         if isLayoutVisible, let page = layoutWorkspace?.model,
-           page.textDraft != nil || page.typographyDraftPending || page.drag != nil || page.guideDrag != nil ||
-           page.shapeDrag != nil || page.penDraft != nil || page.activeFrameAnchorEditor?.hasDrag == true {
+           page.hasPreflightGesture || page.textDraft != nil || page.typographyDraftPending ||
+           page.guideDrag != nil || page.activeFrameAnchorEditor?.hasDrag == true {
             refuse("Layout"); return false
         }
         return true
@@ -117,11 +120,24 @@ extension MapWindowController {
             if layout { showLayout() }
         }
         clearRefusal()
+        let old = studio.mode
+        if old == .workbench && destination != .workbench {
+            studio.restoreOverlay = overlay
+            studio.restoreLayout = isLayoutVisible
+            let focus = window?.firstResponder as? NSView
+            // The window's field editor can be borrowed by another control.
+            // Restore only the actual control or a retained view in our window.
+            if let editor = focus as? NSTextView, editor.isFieldEditor {
+                studio.restoreFocus = editor.delegate as? NSView
+            } else {
+                studio.restoreFocus = focus
+            }
+        }
         preparePanelFocusMove()
         studio.switching = true
         defer { studio.switching = false }
-        setOverlay(nil)
-        let old = studio.mode
+        let restoring = old != .workbench && destination == .workbench && studio.restoreLayout == isLayoutVisible
+        setOverlay(restoring ? studio.restoreOverlay : nil)
         studio.mode = destination
         if old == .workbench && destination != .workbench {
             parkStudioTable(true)
@@ -140,6 +156,10 @@ extension MapWindowController {
             center.showReview(nil)
         }
         applyShellLayout()
+        if restoring, let window, let prior = studio.restoreFocus, prior.window === window,
+           !prior.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(prior) {
+            return true
+        }
         if destination != .proof {
             if isLayoutVisible { model.focusPageCanvas?() }
             else if let view = canvas?.view, !view.isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(view) }

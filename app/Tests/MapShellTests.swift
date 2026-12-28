@@ -1090,6 +1090,11 @@ extension MapShellTests {
         let page = try #require(sheet)
         let revision = doc.engine.revision()
         let before = host.shellPreferences
+        model.textPress = LayoutTextPress(owner: doc.engine.documentLifecycleControl(), pageID: page.id,
+                                          start: .zero, end: .zero)
+        #expect(!host.switchStudio(to: .proof))
+        #expect(model.textPress != nil && host.isLayoutVisible && host.studio.mode == .workbench)
+        model.textPress = nil
         let toolbar = try #require(host.window?.toolbar)
         let add = try #require(toolbar.items.first { $0.itemIdentifier == MapWindowController.addDataToolbar })
         #expect(host.switchStudio(to: .drawing))
@@ -1142,5 +1147,11 @@ extension MapShellTests {
         #expect(host.switchStudio(to: .workbench))
         #expect(host.validateMenuItem(item) && item.state == .on)
         #expect(host.composerPresentation.isPresented && doc.engine.revision() == revision)
+        host.window?.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        host.applyShellLayout()
+        host.toggleLayersSidebar(nil)
+        #expect(host.overlay == .layers)
+        #expect(host.switchStudio(to: .drawing) && host.overlay == nil)
+        #expect(host.switchStudio(to: .workbench) && host.overlay == .layers)
     }
 }

@@ -19,13 +19,8 @@ struct StudioReview: View {
                 Color(white: 0.26)
                 if let pageID {
                     if let request = model.drawRequest, request.page.id == pageID {
-                        Canvas { context, size in
-                            if let geometry = LayoutPasteboard.fit.geometry(request.page, in: size) {
-                                LayoutPageCanvas.drawPaper(&context, geometry: geometry)
-                            }
-                        }
-                        StudioPageArtwork(engine: document.engine, request: request)
-                            .accessibilityLabel("Page preview, \(request.page.name)")
+                        StudioPagePreview(engine: document.engine, request: request)
+                            .id(request.sceneKey)
                     } else {
                         ContentUnavailableView("Page unavailable", systemImage: "doc.badge.ellipsis",
                             description: Text("Return to Workbench to choose a page."))
@@ -134,13 +129,45 @@ private struct StudioMapImage: NSViewRepresentable {
     func updateNSView(_ view: NSImageView, context: Context) { view.image = image }
 }
 
+private struct StudioPagePreview: View {
+    let engine: Engine
+    let request: LayoutPageDrawRequest
+    @State private var problem: String?
+
+    var body: some View {
+        if let problem {
+            ContentUnavailableView {
+                Label("Page preview unavailable", systemImage: "doc.badge.ellipsis")
+            } description: {
+                Text(problem)
+            } actions: {
+                Button("Try Again") { self.problem = nil }
+            }
+        } else {
+            Canvas { context, size in
+                if let geometry = LayoutPasteboard.fit.geometry(request.page, in: size) {
+                    LayoutPageCanvas.drawPaper(&context, geometry: geometry)
+                }
+            }
+            StudioPageArtwork(engine: engine, request: request) { problem = $0 }
+                .accessibilityLabel("Page preview, \(request.page.name)")
+        }
+    }
+}
+
 /// Use the existing display-list renderer without installing the editor's
 /// drops, gestures, selection handles, focus callback or live pasteboard.
 private struct StudioPageArtwork: NSViewRepresentable {
     let engine: Engine
     let request: LayoutPageDrawRequest
 
-    func makeCoordinator() -> LayoutPageRenderer { LayoutPageRenderer(engine: engine) }
+    let onFailure: (String) -> Void
+
+    func makeCoordinator() -> LayoutPageRenderer {
+        let renderer = LayoutPageRenderer(engine: engine)
+        renderer.onRenderFailure = onFailure
+        return renderer
+    }
 
     func makeNSView(context: Context) -> MTKView {
         let view = MTKView(frame: .zero, device: CanvasGPU.device)

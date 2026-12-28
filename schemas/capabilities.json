@@ -16857,7 +16857,8 @@
         "cli": [],
         "native": [
           "MapCanvasRenderer",
-          "MapCanvasViewController"
+          "MapCanvasViewController",
+          "MapWindowController.chooseStudioMode"
         ]
       }
     },
@@ -17332,7 +17333,9 @@
         "cli": [],
         "native": [
           "LayoutPageRenderer",
-          "LayoutPageScene"
+          "LayoutPageScene",
+          "MapWindowController.chooseStudioMode",
+          "StudioReview"
         ]
       }
     },
@@ -22533,7 +22536,10 @@
         "cli": [
           "render"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.chooseStudioMode",
+          "StudioReview"
+        ]
       }
     },
     {
