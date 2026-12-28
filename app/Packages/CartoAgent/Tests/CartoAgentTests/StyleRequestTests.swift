@@ -47,6 +47,19 @@ struct StyleRequestTests {
         }
     }
 
+    @Test func explicitConstraintRequestKeepsItsApprovalPath() throws {
+        let text = "Add an active preserve_manual_labels constraint for this map, lasting until revoked: " +
+            "keep my manual label placements. Use agent.constraint.add and verify its constraint ID. Do not edit the map."
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .control, request: .init(text: text))
+        #expect(tools.contains { $0.name == "agent_constraint_add" })
+        let add = try #require(bridge.catalog.manifest.row(id: "agent.constraint.add"))
+        #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") == nil)
+        let change = try #require(bridge.catalog.manifest.row(id: "layer.style.set_patch"))
+        #expect(bridge.turn.collaborationRefusal(row: change, argumentsJSON: "{}") != nil)
+        #expect(StyleRequest(text.replacingOccurrences(of: "agent.constraint.add", with: "‘agent.constraint.add’")).adviceOnly)
+    }
+
     @Test func boundedWidthDoesNotPayForOrStageAPlaybook() throws {
         let request = RoutingRequest(text: "Set Rivers stroke width to 2 points.")
         #expect(SkillDiscovery.choose(request.text) != .playbook("style-labels"))
