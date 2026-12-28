@@ -1,36 +1,28 @@
 {
   "schema_version": 1,
-  "id": "sk14-river-width",
+  "id": "sk14-border-width",
   "title": "Set the requested width directly and preserve the stroke",
   "domain": "style",
-  "fixture": "empty",
+  "fixture": "countries",
   "inputs": [
     {
-      "path": "testdata/tetons/rivers.geojson",
-      "sha256": "f2351e8c608cd7de12bbd1eae7e675c2b4b8009c77d21c4b9641c40011940ab0"
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
     }
   ],
   "turns": [
     {
       "turn": "manual",
-      "operation_id": "data.file.import",
-      "arguments": {
-        "name": "Rivers",
-        "path": "testdata/tetons/rivers.geojson"
-      }
-    },
-    {
-      "turn": "manual",
       "operation_id": "style.simple.set",
       "arguments": {
-        "layer_id": "$layer:Rivers",
+        "layer_id": "$layer:Countries",
         "width": 0.8,
         "stroke": "#3f7fbf"
       }
     },
     {
       "turn": "prompt",
-      "text": "Set Rivers stroke width to 2 points."
+      "text": "Set Countries stroke width to 2 points."
     }
   ],
   "expected": {
@@ -39,7 +31,7 @@
     "require_finish": true,
     "prompt_checks": [
       {
-        "turn_index": 2,
+        "turn_index": 1,
         "exact_skill_reads": true
       }
     ],
@@ -64,7 +56,7 @@
           }
         },
         "arguments": {
-          "layer_id": "$layer:Rivers"
+          "layer_id": "$layer:Countries"
         }
       },
       {
@@ -77,7 +69,7 @@
           }
         },
         "arguments": {
-          "layer_id": "$layer:Rivers"
+          "layer_id": "$layer:Countries"
         }
       },
       {
@@ -90,7 +82,7 @@
           }
         },
         "arguments": {
-          "layer_id": "$layer:Rivers"
+          "layer_id": "$layer:Countries"
         }
       },
       {
@@ -102,11 +94,11 @@
             "value": true
           }
         },
-        "turn_index": 2,
+        "turn_index": 1,
         "require_delivery": true,
         "arguments_subset": {
-          "layer_id": "$layer:Rivers",
-          "width": 2.0
+          "layer_id": "$layer:Countries",
+          "width": 2
         }
       },
       {
@@ -115,13 +107,13 @@
         "pointer": "/width",
         "expect": {
           "equals": {
-            "value": 2.0
+            "value": 2
           }
         },
-        "turn_index": 2,
+        "turn_index": 1,
         "require_delivery": true,
         "arguments_subset": {
-          "layer_id": "$layer:Rivers"
+          "layer_id": "$layer:Countries"
         }
       }
     ]
