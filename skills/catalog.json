@@ -58,5 +58,15 @@
     "outputRoles": ["page-title", "linked-legend", "scale-bar"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
     "scope": "full"
+  },
+  {
+    "id": "source-credits",
+    "purpose": "Review source notices and place verified attribution and courtesy credits for the visible map.",
+    "positiveRequests": ["Which sources should I credit?", "What attribution does this map need?", "Review the page credits", "Add source credits on this page"],
+    "contrastingRequests": ["Get data for this valley", "Hide the layer named Credits", "Change the title font"],
+    "inputRoles": ["map-frame", "page-artwork", "source-notice"],
+    "outputRoles": ["credit-review", "attribution-block"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
+    "scope": "full"
   }
 ]

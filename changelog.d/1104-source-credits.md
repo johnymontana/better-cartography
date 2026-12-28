@@ -1,0 +1,1 @@
+Review visible sources with the Assistant, distinguish required attribution from courtesy lines, and approve linked or static credits for a page. Unresolved licences and stale notices are flagged (#1104).
