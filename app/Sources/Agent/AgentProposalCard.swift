@@ -51,6 +51,10 @@ struct AgentProposalOverlay: View {
                             ScrollView {
                                 if model.hasAppliedCard, let status = model.status {
                                     VStack(alignment: .leading, spacing: 8) {
+                                        if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                            Button("Check relief") { Task { await model.checkRelief() } }
+                                                .disabled(model.isBusy)
+                                        }
                                         ForEach(status.rows) { row in
                                             VStack(alignment: .leading, spacing: 4) {
                                                 CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,

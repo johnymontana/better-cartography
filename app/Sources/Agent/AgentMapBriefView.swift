@@ -64,7 +64,11 @@ struct AgentMapBriefView: View {
                         if current { model.requestBriefData(brief) }
                     }.disabled(stale || !model.canResume)
                 }
-                if MapWorkflowReview(plan: plan) != nil {
+                if VisitorPageReview(brief: brief, plan: plan) != nil {
+                    Button("Start visitor PDF review") {
+                        if current { model.startVisitor(plan, document: document) }
+                    }.disabled(stale || !model.canResume)
+                } else if MapWorkflowReview(plan: plan) != nil {
                     Button("Prepare design for review") {
                         if current { model.startBriefDesign(plan, document: document) }
                     }.disabled(stale || !model.canResume)

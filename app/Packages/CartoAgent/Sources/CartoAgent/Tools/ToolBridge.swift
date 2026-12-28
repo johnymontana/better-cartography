@@ -49,11 +49,16 @@ public struct ToolBridge: Sendable {
         // The latched overlap route has fixed engine-enforced tools; the whole
         // style skill would push its 4096-token request over budget (#47).
         guard let skillState, !turn.requiresLabelOverlap else { return }
+        // The export handoff already delivered the playbook. This run
+        // submits only the exact reviewed request for ordinary approval.
+        if case .mapImage = turn.workflowStep { return }
         if turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
         case .playbook(let id):
             skillState.request(id)
-            if skillState.pendingID == id, id == "projection-selection", ProjectionAdvice.isAdvice(trustedGoal) {
+            if skillState.pendingID == id, turn.workflowStep == nil,
+               (id == "projection-selection" && ProjectionAdvice.isAdvice(trustedGoal)) ||
+               (id == "export" && GuidedMapExport.intent(trustedGoal) != nil) {
                 turn.requireInspectionOnly()
             }
             if skillState.pendingID == id, GuidedMapTool.Kind(rawValue: id) != nil { turn.requireInspectionOnly() }
@@ -104,6 +109,9 @@ public struct ToolBridge: Sendable {
         }
         if turn.requiresCatalogPlan {
             return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts).map { $0 as any Tool }
+        }
+        if let analysis = turn.spatialAnalysis {
+            return router.controlTools + router.ranking.analysisTools(analysis, request: request).map { $0 as any Tool }
         }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,

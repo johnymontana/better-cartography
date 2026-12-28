@@ -1,0 +1,30 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"local_name": "Río del Sol", "abbr": "R. Sol", "name": "Sun River"},
+      "geometry": {"type": "LineString", "coordinates": [[-0.008, 0.004], [0.008, 0.004]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"local_name": "   ", "abbr": "N. Pass", "name": "North Pass"},
+      "geometry": {"type": "LineString", "coordinates": [[-0.008, 0.001], [0.008, 0.001]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"local_name": "Crête Est", "abbr": "Est", "name": "East Ridge"},
+      "geometry": {"type": "LineString", "coordinates": [[-0.008, -0.002], [0.008, -0.002]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"local_name": "Long name on a short segment", "abbr": "Spur", "name": "Short path"},
+      "geometry": {"type": "LineString", "coordinates": [[0.003, -0.004], [0.0031, -0.004]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"local_name": "Do not draw", "abbr": "Hidden", "name": "Do not draw"},
+      "geometry": {"type": "LineString", "coordinates": [[-0.008, -0.006], [0.008, -0.006]]}
+    }
+  ]
+}

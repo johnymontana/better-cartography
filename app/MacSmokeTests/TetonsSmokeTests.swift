@@ -5,6 +5,7 @@ import FoundationModels
 import MetalKit
 import PDFKit
 import SwiftUI
+import Synchronization
 import XCTest
 @testable import BetterCartography
 
@@ -20,12 +21,71 @@ final class TetonsSmokeTests: XCTestCase {
             let parents = try XCTUnwrap(type["UTTypeConformsTo"] as? [String], identifier)
             XCTAssertTrue(parents.contains("public.data"), identifier)
         }
+        try await exercise("Welcome and export") { try await $0.run() }
+    }
+
+    // Each group owns its documents. Run serially, in any order, with a
+    // separate XCTest time allowance and the same private evidence folder.
+    @MainActor
+    func testWorkflowMapDesign() async throws {
+        try await exercise("Map design") { try await $0.reviewMapDesign() }
+    }
+
+    @MainActor
+    func testWorkflowColorAndLayout() async throws {
+        try await exercise("Color and layout") { journey in
+            try await journey.pageTypography()
+            try await journey.colorKeys()
+            try await journey.colorProof()
+            try await journey.mapSymbols()
+            try await journey.namePlacement()
+            try await journey.districtClassification()
+            try await journey.visitorCircles()
+            try await journey.visitorPage()
+        }
+    }
+
+    @MainActor
+    func testWorkflowSpatialAnalysis() async throws {
+        try await exercise("Spatial analysis") { journey in
+            try await journey.refreshClip()
+            try await journey.checkOffline()
+            try await journey.measureFeatures()
+            try await journey.checkFeatures()
+            try await journey.overlayFeatures()
+            try await journey.aggregateFeatures()
+            try await journey.bufferFeatures()
+            try await journey.relateFeatures()
+        }
+    }
+
+    @MainActor
+    func testWorkflowIntakeAndDelivery() async throws {
+        try await exercise("Intake and delivery") { try await $0.reviewInputsAndDelivery() }
+    }
+
+    @MainActor
+    func testWorkflowJourneys() async throws {
+        try await exercise("Finished maps") { journey in
+            try await journey.visitorPDF()
+            try await journey.hikingPage()
+        }
+    }
+
+    @MainActor
+    private func exercise(_ name: String, _ body: @MainActor (Journey) async throws -> Void) async throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              NSApp.delegate is AppDelegate else { throw Failure("Expected the isolated smoke app") }
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
         let journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+        let start = ContinuousClock.now
+        NSApp.activate()
+        try journey.log("Starting \(name)")
         do {
-            try await journey.run()
+            try await body(journey)
+            try journey.log("Completed \(name) in \(ContinuousClock.now - start)")
         } catch {
-            try journey.log("Failed: \(error)")
+            try journey.log("Failed \(name): \(error)")
             throw error
         }
     }
@@ -101,7 +161,6 @@ struct Journey {
             throw Failure("Expected a clean, isolated application host")
         }
         guard CanvasGPU.queue != nil else { throw Failure("No Metal device or command queue") }
-        NSApp.activate()
         try log("Application launched. Opening the bundled sample.")
         try menu("Window", "Welcome")
         let welcome = try XCTUnwrap(NSApp.windows.first { $0.windowController is WelcomeWindowController })
@@ -130,14 +189,8 @@ struct Journey {
         // inspector room for the question, Skill receipt and engine result.
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
         window.setContentSize(NSSize(width: 1320, height: 1260))
+        try await soften(sample, layer: relief.id, controller: controller, window: window)
         try await projectionSkill(sample, controller: controller, window: window)
-        try await visitorPage()
-        window.makeKeyAndOrderFront(nil)
-        try await riverWeight(sample, controller: controller, window: window)
-        try await missingTown(sample, controller: controller, window: window)
-        try await mapTypography(sample, controller: controller, window: window)
-        try await visualHierarchy(sample, controller: controller, window: window)
-        try await mapSymbols()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 
@@ -195,22 +248,117 @@ struct Journey {
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
-        try await reviewContours()
-        try await reviewScaleRepresentations()
-        try await reviewDisplayProjection()
-        try await reviewLocalIntake()
-        try await reviewElevation()
-        try await hikingPage()
-        try await reviewMissingSources()
-        try await reviewWorkflow()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
 
+    func reviewInputsAndDelivery() async throws {
+        try await reviewRouteProfile()
+        try await reviewContours()
+        try await reviewScaleRepresentations()
+        try await reviewImageExport()
+        try await reviewDisplayProjection()
+        try await reviewLocalIntake()
+        try await reviewElevation()
+        try await reviewMissingSources()
+        try await reviewWorkflow()
+    }
+
+    func reviewMapDesign() async throws {
+        // A fresh sample avoids carrying any print-frame overrides or
+        // selected artwork from the export and typography exercises.
+        let sample = try await BundledSampleLoader.makeDocument()
+        defer { sample.close() }
+        NSDocumentController.shared.addDocument(sample)
+        sample.makeWindowControllers()
+        let window = try XCTUnwrap(sample.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        sample.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" })
+        try await rendered(sample, "design-sample", terrainIDs: [relief.id])
+        try await diagnoseRivers(sample, controller: controller, window: window)
+        try await riverWeight(sample, controller: controller, window: window)
+        try await missingTown(sample, controller: controller, window: window)
+        try await mapTypography(sample, controller: controller, window: window)
+        try await visualHierarchy(sample, controller: controller, window: window)
+        try await joinFigures(sample, controller: controller, window: window)
+    }
+
     /// Exercise the signed app resources and native history through a scripted
     /// SDK provider. The mounted inspector then reads the same stored receipt
     /// using its regular backend, without a second generation or model install.
+    func soften(_ document: MapDocument, layer: String, controller: MapWindowController, window: NSWindow) async throws {
+        let engine = document.engine
+        let revision = engine.revision()
+        let town = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" }).id
+        let river = try XCTUnwrap(document.state.layers.first { $0.name == "Rivers" }).id
+        func read(_ id: String, _ target: String) throws -> JSONValue {
+            let args: JSONValue = .object(["layer_id": .string(target)])
+            let raw = try engine.invoke(operationId: id, argumentsJson: args.jsonText, expectedRevision: nil, idempotencyKey: nil)
+            guard case .success(_, let result, _) = Outcome.decode(raw) else { throw Failure("No \(id) result") }
+            return result
+        }
+        let old = try read("terrain.layer.get", layer)
+        let overrides = try read("label.override.list", town)
+        let style = try read("layer.style.get", river)
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/relief", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"relief-shading"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"relief-shading"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        let model = document.proposalModel
+        for discard in [true, false] {
+            chat.newConversation()
+            chat.composer = "Soften the mountains so the towns stand out"
+            chat.submitComposer()
+            try await wait("Compare active shading branches", timeout: .seconds(240)) { !chat.busy && !model.isBusy }
+            XCTAssertEqual(chat.stage, .completed)
+            XCTAssertEqual(engine.revision(), revision)
+            guard model.canApply, model.record?.targets == [layer] else { throw Failure("No relief comparison") }
+            if discard {
+                await model.discard()
+                XCTAssertEqual(try read("terrain.layer.get", layer)["document"], old["document"])
+                XCTAssertEqual(engine.revision(), revision)
+            } else {
+                controller.showAssistant(nil)
+                document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
+                try await wait("Display relief comparison") { !document.chatModel.loadingHistory }
+                try await Task.sleep(for: .milliseconds(350))
+                try capture(window, "relief-review")
+                await model.apply()
+            }
+        }
+        XCTAssertEqual(engine.revision(), revision + 1)
+        let new = try read("terrain.layer.get", layer)
+        for key in ["sources", "preprocessing", "processing", "map_scale_denominator"] {
+            XCTAssertEqual(new["document"]?[key], old["document"]?[key])
+        }
+        XCTAssertNotEqual(new["document"]?["pipeline"], old["document"]?["pipeline"])
+        XCTAssertEqual(try read("label.override.list", town), overrides)
+        XCTAssertEqual(try read("layer.style.get", river), style)
+        try await rendered(document, "softened", terrainIDs: [layer])
+        await model.checkRelief()
+        XCTAssertTrue(model.message?.contains("Final relief matches") == true)
+        document.undoManager?.undo()
+        try await wait("Undo relief") { engine.revision() == revision + 2 }
+        XCTAssertEqual(try read("terrain.layer.get", layer)["document"], old["document"])
+        controller.showStyle(nil)
+        try log("Discard kept elevations and overlays intact. Verified Final shading, then undid the single pipeline edit.")
+    }
+
     func projectionSkill(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()
@@ -583,13 +731,17 @@ struct Journey {
     }
 
     func exportPage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
-                    window: NSWindow, frame: AgentPageResult) async throws {
+                    window: NSWindow, frame: AgentPageResult, continuation: UUID? = nil) async throws {
         let revision = document.engine.revision()
-        let destination = evidence.appending(path: "visitor-page.pdf")
+        let destination = evidence.appending(path: continuation == nil ? "visitor-page.pdf" : "visitor-revised.pdf")
         controller.showAssistant(nil)
-        chat.newConversation()
-        chat.composer = "Export this whole page as a PDF"
-        chat.submitComposer()
+        if let continuation {
+            chat.nextVisitor(continuation, document: document)
+        } else {
+            chat.newConversation()
+            chat.composer = "Export this whole page as a PDF"
+            chat.submitComposer()
+        }
         try await wait("Whole-page destination") { chat.question != nil || !chat.busy }
         let picker = try XCTUnwrap(chat.question?.pageDestination, chat.rows.last?.text ?? "No page picker")
         XCTAssertEqual(picker.pageID, frame.pageID)
@@ -614,7 +766,8 @@ struct Journey {
         mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Whole-page export history") { !mounted.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
-        try capture(window, "page-export")
+        let captureName = continuation == nil ? "page-export" : "visitor-delivery"
+        try capture(window, captureName)
 
         // Inspect the artifact independently of the capability's receipt.
         let pdf = try XCTUnwrap(PDFDocument(url: destination))
@@ -628,14 +781,16 @@ struct Journey {
             XCTAssertNotNil(bytes.range(of: Data(key.utf8)), key)
         }
         let content = try XCTUnwrap(sheet.string).filter { !$0.isWhitespace }.lowercased()
-        for line in ["grandtetonnationalpark", "km", "3delevationprogram", "gnis", "nhd"] {
+        if continuation != nil { XCTAssertTrue(content.contains("visitor")) }
+        let expectedTitle = continuation == nil ? "grandtetonnationalpark" : "grandteton"
+        for line in [expectedTitle, "km", "3delevationprogram", "gnis", "nhd"] {
             XCTAssertTrue(content.contains(line), line)
         }
         XCTAssertTrue(["moose", "jackson", "kelly", "moran", "wilson", "grovont", "colterbay"].contains { content.contains($0) })
         let image = sheet.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
         let rendered = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try rendered.write(to: evidence.appending(path: "page-export-proof.png"))
+        try rendered.write(to: evidence.appending(path: captureName + "-proof.png"))
         try log("Confirmed a single A4 PDF with the selected frame, relief image, labels and credits.")
         controller.showLayout()
         try await wait("Layout after page PDF") { controller.isLayoutVisible }
@@ -653,8 +808,12 @@ struct Journey {
         let warnings = try XCTUnwrap(receipt["warnings"]?.arrayValue)
         XCTAssertFalse(warnings.contains { $0.jsonText.lowercased().contains("terrain") }, "\(warnings)")
         let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
-        XCTAssertGreaterThan(image.pixelsWide, 1100)
-        XCTAssertGreaterThan(image.pixelsHigh, 1600)
+        // Both Letter symbol keys and A4 visitor maps are exported at
+        // 144 dpi without bleed. Compare each proof to its actual trim.
+        let pages = LayoutPageSummary.decodeList(engine.pageList())
+        let page = try XCTUnwrap(pages.pages.first { $0.id == pageID }, pages.error ?? "Missing proof page")
+        XCTAssertEqual(Double(image.pixelsWide), page.width * 2, accuracy: 1)
+        XCTAssertEqual(Double(image.pixelsHigh), page.height * 2, accuracy: 1)
         try log("\(name) for \(pageID) · \(image.pixelsWide) × \(image.pixelsHigh).")
     }
 
@@ -738,10 +897,21 @@ struct Journey {
         let model = document.proposalModel
         chat.composer = "Give rivers more presence and leave the town names where I put them"
         chat.submitComposer()
-        try await wait("River comparison") { !chat.busy && !model.isBusy }
+        try await wait("River proposal from the scripted model", timeout: .seconds(180)) {
+            if chat.question != nil || chat.approval != nil {
+                throw Failure("The scripted river request unexpectedly needs input at \(chat.stage).")
+            }
+            return !chat.busy
+        }
+        try log("River proposal at \(chat.stage) after \(provider.model.turnsPlayed) model turns. Waiting for both previews.")
+        // Each full comparison renders two relief images on the Mac runner.
+        try await wait("River comparison", timeout: .seconds(300)) { !model.isBusy }
+        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "Missing river proposal")
         XCTAssertTrue(chat.rows.contains { $0.kind == .skill && $0.text.contains("style-labels v4") })
         XCTAssertEqual(engine.revision(), revision)
-        guard model.canApply, model.record?.targets == [rivers] else { throw Failure("No river-only comparison") }
+        guard model.canApply, model.record?.targets == [rivers] else {
+            throw Failure(model.message ?? "No river-only comparison")
+        }
         controller.showAssistant(nil)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Show river request") { !document.chatModel.loadingHistory }
@@ -758,6 +928,210 @@ struct Journey {
         XCTAssertEqual(try engine.getStyle(layerId: rivers), before)
         try log("Scripted river proposal applied once, retained the town pin and restored the original style on Undo.")
         controller.showStyle(nil)
+    }
+
+    func joinFigures(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let towns = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" })
+        let old = document.state.selectedLayerIDs
+        document.state.selectedLayerIDs = [towns.id]
+        defer { document.state.selectedLayerIDs = old }
+        let revision = document.engine.revision()
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/join", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"join-attributes"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"data.layer.describe"}"#)]),
+            .init(steps: [.toolCall(name: "data_layer_describe", argumentsJSON: #"{"layer_id":"\#(towns.id)"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Choose a table and confirm the gnis_id field.","outcome":"done"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "join", name: "Scripted join", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        controller.showAssistant(nil)
+        chat.composer = "Join these figures by gnis_id"
+        chat.submitComposer()
+        try await wait("Town key") { !chat.busy }
+        let review = try XCTUnwrap(chat.joinReview, chat.unavailable ?? "Missing schema")
+        XCTAssertEqual(review.rows, 11)
+        XCTAssertEqual(review.key, "gnis_id")
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen key inspection") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "join-inspection")
+        XCTAssertNil(mounted.joinReview)
+        XCTAssertEqual(revision, document.engine.revision())
+
+        let csv = root.appending(path: "editorial.csv")
+        let values = ["numerator", "denominator"]
+        let duplicate = JoinTableApproval(model: chat, review: review, snapshot: try ReviewedCSV(csv), displayName: "editorial.csv")
+        var refused = false
+        XCTAssertNil(duplicate.apply(document, key: review.key, fileKey: review.key, columns: values, prefix: nil) { _ in refused = true })
+        XCTAssertTrue(refused)
+        XCTAssertEqual(document.engine.revision(), revision)
+        let subset = root.appending(path: "five.csv")
+        let lines = try String(contentsOf: csv, encoding: .utf8).split(separator: "\n")
+        try lines.prefix(6).joined(separator: "\n").write(to: subset, atomically: true, encoding: .utf8)
+        let approved = JoinTableApproval(model: chat, review: review, snapshot: try ReviewedCSV(subset), displayName: "five.csv")
+        let native = JoinTableSheet(document: document, layerID: towns.id, file: approved.snapshot.url, approval: approved)
+        let panel = NSWindow(contentViewController: NSHostingController(rootView: native))
+        panel.setContentSize(NSSize(width: 540, height: 520))
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .seconds(1))
+        try capture(panel, "join-review")
+        let result = try XCTUnwrap(approved.apply(document, key: review.key, fileKey: review.key,
+                                                columns: values, prefix: nil) { XCTFail(String(describing: $0)) })
+        XCTAssertEqual(result.matched, 5)
+        XCTAssertEqual(result.unmatchedLayerRows, 6)
+        XCTAssertEqual(result.unconvertibleKeys, 0)
+        XCTAssertFalse(approved.current(document))
+        document.undoManager?.undo()
+        try await wait("Remove joined attributes") {
+            try !document.engine.describeLayer(layerId: towns.id).columns.contains { values.contains($0.name) }
+        }
+        try log("Conflicting keys refused, five matched, six unmatched, no conversion failures. Joined columns removed by Undo.")
+        controller.showStyle(nil)
+    }
+
+    func classification(_ document: MapDocument, layer: String, prompt: String,
+                        skill: String, key: String) async throws -> (AgentChatModel, ThematicInspectorModel) {
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/thematic", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"\#(skill)"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"data.layer.describe"}"#)]),
+            .init(steps: [.toolCall(name: "data_layer_describe", argumentsJSON: #"{"layer_id":"\#(layer)"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Check the measure and class counts in Review Classification.","outcome":"done"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "thematic", name: "Scripted thematic", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait(key) { !chat.busy }
+        let goal = try XCTUnwrap(chat.thematicReview, chat.unavailable ?? "No current thematic inspection")
+        let guide = ThematicGuide(goal: goal, chat: chat)
+        XCTAssertTrue(guide.available(document))
+        let model = ThematicInspectorModel(document: document, guide: guide)
+        await model.loadFields().value
+        return (chat, model)
+    }
+
+    func visitorCircles() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let source = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../evals/skills/data/visitor-points.geojson").standardized
+        document.importFile(at: source)
+        let layer = try XCTUnwrap(document.state.layers.first?.id)
+        let engine = document.engine
+        let page = try JSONValue.parse(engine.pageAdd(specJson: #"{"name":"Key","size_pt":[612,792]}"#))
+        let pageID = try XCTUnwrap(page["id"]?.stringValue)
+        let frame = try JSONValue.parse(engine.artAddFrame(pageId: pageID,
+            specJson: #"{"name":"Main","at_pt":[46,36],"size_pt":[520,495],"center":[260,260],"scale_denominator":6000}"#))
+        let frameID = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
+        let legend = try JSONValue.parse(engine.pageLegendAdd(pageId: pageID,
+            specJson: #"{"name":"Visitors","frame":"\#(frameID)","at_pt":[46,555],"heading":"Fictional visitor counts"}"#))
+        let key = try XCTUnwrap(legend["node"]?["id"]?.stringValue)
+        document.state.refresh(from: engine)
+        document.state.activePageID = pageID
+        document.state.selectedLayerIDs = [layer]
+        let (chat, model) = try await classification(document, layer: layer,
+            prompt: "Size the town circles by the number of visitors", skill: "proportional-symbols", key: "Visitor totals")
+        defer { chat.invalidate(closing: true) }
+        XCTAssertTrue(model.draft.magnitude.enabled)
+        XCTAssertEqual(model.draft.magnitude.mapping, "area")
+        model.draft.recipe.valueSql = #""visitors""#
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "4"
+        model.draft.recipe.units = "visitors"
+        model.draft.magnitude.samples = "1,4"
+        await model.preview()?.value
+        let sizes = try XCTUnwrap(model.report?.sizes, model.message ?? "Missing size samples")
+        XCTAssertEqual(sizes.omitted, 3)
+        XCTAssertEqual(sizes.capped, 1)
+        XCTAssertEqual(sizes.zero, 1)
+        XCTAssertEqual(sizes.entries.prefix(2).map(\.diameterPt), [6,12])
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: model)))
+        defer { sheet.orderOut(nil) }
+        sheet.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(450))
+        if let scroll = sheet.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
+            scroll.documentView?.scrollToEndOfDocument(nil)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(sheet, "visitor-circles")
+        XCTAssertTrue(model.commit())
+        XCTAssertTrue(model.verifiedBinding)
+        XCTAssertEqual(model.measured.prefix(2).map(\.diameterPt), [6,12])
+        let linked = try JSONValue.parse(engine.pageLegendGet(artId: key))
+        let entries = try XCTUnwrap(linked["entries"]?.arrayValue)
+        XCTAssertEqual(entries.prefix(2).compactMap { $0["label"]?.stringValue }, sizes.entries.prefix(2).map(\.label))
+        XCTAssertEqual(linked["overflow"], .array([]))
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(sheet, "visitor-size-check")
+        try log("Area scaling verified at 1 and 4 visitors with linked key, three omissions and one cap.")
+    }
+
+    func districtClassification() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let url = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../evals/skills/data/district-rates.geojson").standardized
+        document.importFile(at: url)
+        let layer = try XCTUnwrap(document.state.layers.first?.id)
+        document.state.selectedLayerIDs = [layer]
+        let (chat, model) = try await classification(document, layer: layer,
+            prompt: "Shade these districts by vacancy rate", skill: "thematic-fill", key: "District rates")
+        defer { chat.invalidate(closing: true) }
+        let revision = document.engine.revision()
+        model.draft.recipe.valueSql = #""vacant""#
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 3
+        model.draft.cuts = "0.2, 0.4"
+        model.draft.recipe.units = "ratio"
+        XCTAssertNil(model.preview())
+        XCTAssertFalse(model.commit())
+        model.draft.denominator = #""units""#
+        await model.preview()?.value
+        let actual = try XCTUnwrap(model.report, model.message ?? "Missing histogram")
+        XCTAssertEqual(actual.summary.counts, [2, 2, 2])
+        XCTAssertEqual(actual.zeroValues, 1)
+        XCTAssertEqual(actual.summary.nulls, 1)
+        XCTAssertEqual(actual.summary.zeroDenominators, 1)
+        XCTAssertEqual(document.engine.revision(), revision)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: model)))
+        defer { sheet.orderOut(nil) }
+        sheet.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(400))
+        if let scroll = sheet.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
+            scroll.documentView?.scrollToEndOfDocument(nil)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(sheet, "district-preview")
+        XCTAssertTrue(model.commit())
+        XCTAssertTrue(model.verifiedBinding)
+        let reopened = ThematicInspectorModel(document: document)
+        XCTAssertEqual(reopened.saved?.counts, [2, 2, 2])
+        XCTAssertEqual(reopened.draft.denominator, #""units""#)
+        let preset = try SavedThematicPreset.read(reopened.savedPresetData())
+        XCTAssertEqual(preset.thematic.fixedDomain?.cuts, [0.2, 0.4])
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(sheet, "district-binding")
+        try log("Vacancy fractions have two features per class. Zero, NULL and zero divisor distinguished. Reopened binding matches.")
     }
 
     /// A ready job alone can describe a newer image than the one on screen.
@@ -842,6 +1216,10 @@ struct Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         window.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        if controller.layoutWorkspace?.model.selectedPage != nil {
+            controller.showLayout()
+            XCTAssertTrue(controller.isLayoutVisible)
+        }
         controller.showAssistant(nil)
         try await wait("Assistant review history") { !chat.loadingHistory }
         let revision = engine.revision()
@@ -892,6 +1270,87 @@ struct Journey {
         let request = try XCTUnwrap(chat.toolReview, chat.unavailable ?? chat.activity)
         XCTAssertEqual(request.kind.rawValue, skill)
         return (chat, window, request)
+    }
+
+    func reviewRouteProfile() async throws {
+        let document = MapDocument()
+        defer { if document.windowForSheet != nil { document.close() } }
+        let route = root.appending(path: "Walk.geojson")
+        try Data(#"""
+        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"walk"},
+        "geometry":{"type":"LineString","coordinates":[[10.015,50.075],[10.065,50.075]]}}]}
+        """#.utf8).write(to: route)
+        let dem = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
+        for file in [route, dem] {
+            XCTAssertTrue(document.performEngineEdit("Import", changesSchema: true, onError: { XCTFail("\($0)") }) { engine in
+                if file == route { _ = try engine.importVector(path: file.path, name: "Walk") }
+                else { _ = try engine.importRaster(path: file.path, name: "Elevation") }
+                return true
+            })
+        }
+        let line = try XCTUnwrap(document.state.layers.first { $0.kind == "vector" })
+        document.state.selectedLayerIDs = [line.id]
+        let page = try XCTUnwrap(LayoutWorkspaceModel(document: document).addPage(.a4, landscape: false))
+        let (chat, window, request) = try await prepareMapTool(document,
+            goal: "Add a height profile for this route", skill: "route-profile")
+        let profile = try XCTUnwrap(document.reviewProfile(request, chat: chat))
+        XCTAssertEqual(profile.request.page, page.id)
+        XCTAssertEqual(profile.request.source.route, line.id)
+        XCTAssertFalse(profile.canPreview)
+        profile.request.source.keyColumn = "code"
+        profile.request.source.key = "walk"
+        profile.request.source.missingUnit = "metres"
+        profile.request.chart.showTotals = true
+        await profile.preview()
+        let sample = try XCTUnwrap(profile.review, profile.errorMessage ?? "No profile")
+        XCTAssertEqual(sample.positions.first?.elevationM, 101)
+        XCTAssertEqual(sample.report.metrics.lengthM, 3580, accuracy: 20)
+        XCTAssertEqual(sample.report.metrics.missing, 0)
+        profile.request.chart.title = "Valley walk"
+        XCTAssertFalse(profile.canApply)
+        await profile.preview()
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(try XCTUnwrap(window.attachedSheet), "route-profile")
+        XCTAssertTrue(profile.apply(), profile.errorMessage ?? "Profile refused")
+        profile.host?.dismiss(nil)
+        try await wait("Route profile inserted") { window.attachedSheet == nil }
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
+        let group = try XCTUnwrap(layout.selection.items.first)
+        XCTAssertEqual(group.kind, .group)
+        XCTAssertTrue(layout.pageItems.contains { $0.parentID == group.id && $0.kind == .text })
+        XCTAssertTrue(layout.pageItems.contains { $0.parentID == group.id && $0.kind == .path })
+        document.undoManager?.undo()
+        XCTAssertTrue(layout.pageItems.isEmpty)
+        document.undoManager?.redo()
+        XCTAssertTrue(layout.pageItems.contains { $0.id == group.id })
+        let destination = evidence.appending(path: "route-profile.pdf")
+        let export = PageExportRunner(engine: document.engine, documentName: "Walk", directory: evidence, preflight: {})
+        export.run(to: destination)
+        try await wait("PDF profile proof") { !export.isRunning }
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertEqual(pdf.pageCount, 1)
+        let proof = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertEqual(proof.bounds(for: .mediaBox).width, page.width, accuracy: 0.02)
+        XCTAssertTrue(try XCTUnwrap(proof.string).filter { !$0.isWhitespace }.lowercased().contains("valleywalk"))
+        let package = root.appending(path: "Walk.bcarto", directoryHint: .isDirectory)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        document.close()
+        let (opened, existing) = try await NSDocumentController.shared.openDocument(withContentsOf: package, display: true)
+        let copy = try XCTUnwrap(opened as? MapDocument)
+        defer { copy.close() }
+        XCTAssertFalse(existing)
+        let saved = try CatalogJSON.decode(RouteProfileModel.Saved.self,
+                                            from: copy.engine.describeRouteProfile(artId: group.id))
+        XCTAssertEqual(saved.request.source, profile.request.source)
+        XCTAssertEqual(saved.metrics.lengthM, sample.report.metrics.lengthM)
+        XCTAssertEqual(saved.request.chart.units, "metric")
+        try log("Verified the 50 m walk trace, editable text, Undo, PDF title and reopened linked profile.")
     }
 
     func reviewContours() async throws {
@@ -1008,6 +1467,102 @@ struct Journey {
         let wkt = try String(contentsOf: output, encoding: .utf8)
         XCTAssertTrue(wkt.contains("west") && wkt.contains("east") && wkt.contains("11 2") && wkt.contains("9 4"))
         try log("Compared 18 and 10 coverage vertices, protected the west seam and verified original geographic export.")
+    }
+
+    func reviewImageExport() async throws {
+        let document = try await BundledSampleLoader.makeDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let data = try XCTUnwrap(engine.dataExtent())
+        let dx = (data.maxX - data.minX) * 0.35, dy = (data.maxY - data.minY) * 0.35
+        try engine.setViewExtent(extent: .init(minX: data.minX + dx, minY: data.minY + dy,
+                                               maxX: data.maxX - dx, maxY: data.maxY - dy))
+        document.state.refresh(from: engine)
+        let before = try engine.projectJson(), revision = engine.revision(), undo = document.undoManager?.undoActionName
+        let goal = "Save what I see as an 800 × 1000 PNG"
+        let reviewTurns: [FakeTurn] = [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"export"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export.terrain.check"}"#)]),
+            .init(steps: [.toolCall(name: "export_terrain_check", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Check the view and terrain before choosing the PNG destination.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export.raster.run"}"#)]),
+            .init(steps: [.toolCall(name: "export_raster_run", argumentsJSON: "{}")])
+        ]
+        let finish = FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Check the job receipt.","outcome":"done"}"#)])
+        let arguments = Mutex("{}")
+        let (chat, window) = try await prepareReview(document, goal: goal,
+            script: reviewTurns + reviewTurns + [finish] + reviewTurns + [finish], resolve: { tool, other in
+                tool == "export_raster_run" ? arguments.withLock { $0 } : other
+            })
+        let url = root.appending(path: "Reviewed.png")
+        let original = Data("Do not replace without approval.".utf8)
+        try original.write(to: url)
+        var exports: [Data] = []
+        for index in 0...2 {
+            if index > 0 {
+                chat.composer = index == 1 ? goal : "Export all data as an 800 × 1000 PNG"
+                chat.submitComposer()
+                try await wait("Fresh export review") { !chat.busy }
+            }
+            let card = try XCTUnwrap(chat.imageReview, chat.unavailable ?? chat.activity)
+            XCTAssertEqual(card.draft.mode, index == 2 ? .all : .view)
+            await card.prepare(document: document, chat: chat)
+            let checked = try XCTUnwrap(card.prepared, card.message ?? "Missing export plan")
+            XCTAssertFalse(checked.terrain.isEmpty)
+            XCTAssertEqual((checked.fit.maxX - checked.fit.minX) / (checked.fit.maxY - checked.fit.minY), 0.8, accuracy: 0.00001)
+            if index < 2 {
+                XCTAssertLessThan(checked.source.maxX - checked.source.minX, data.maxX - data.minX)
+                let view = engine.viewExtent()
+                XCTAssertLessThanOrEqual(checked.source.minX, view.minX + 0.00001)
+                XCTAssertGreaterThanOrEqual(checked.source.maxY, view.maxY - 0.00001)
+            } else {
+                XCTAssertEqual(checked.source.minX, data.minX, accuracy: 0.00001)
+            }
+            if index == 0 {
+                card.destination(nil, document: document, chat: chat)
+                XCTAssertFalse(card.submitted)
+                XCTAssertEqual(try Data(contentsOf: url), original)
+            }
+            if index == 1 {
+                try await Task.sleep(for: .milliseconds(350))
+                try capture(window, "visible-map-export")
+            }
+            let target = index == 2 ? root.appending(path: "AllLayers.png") : url
+            let args = try XCTUnwrap(card.arguments(target))
+            arguments.withLock { $0 = args.jsonText }
+            card.destination(target, document: document, chat: chat)
+            try await wait("Exact export approval") { chat.approval != nil || !chat.busy }
+            let approval = try XCTUnwrap(chat.approval, chat.unavailable ?? chat.activity)
+            XCTAssertEqual(approval.arguments.jsonText, args.jsonText)
+            if index == 0 { chat.deny() } else { chat.allow() }
+            try await wait("Terminal export receipt", timeout: .seconds(300)) { !chat.busy }
+            if index == 0 {
+                XCTAssertEqual(try Data(contentsOf: url), original)
+                XCTAssertNil(card.jobID)
+                continue
+            }
+            let job = try XCTUnwrap(card.jobID, card.message ?? "No job")
+            XCTAssertEqual(engine.jobRecord(jobId: job)?.state, .completed)
+            let bytes = try Data(contentsOf: target)
+            let image = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+            XCTAssertEqual(image.pixelsWide, 800)
+            XCTAssertEqual(image.pixelsHigh, 1000)
+            var colors = Set<Int>()
+            for y in stride(from: 0, to: 1000, by: 20) {
+                for x in stride(from: 0, to: 800, by: 20) {
+                    if let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) {
+                        colors.insert(Int(color.redComponent * 255))
+                    }
+                }
+            }
+            XCTAssertGreaterThan(colors.count, 16, "Expected varied relief tones")
+            exports.append(bytes)
+        }
+        XCTAssertFalse(exports[0] == exports[1])
+        XCTAssertEqual(try engine.projectJson(), before)
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(document.undoManager?.undoActionName, undo)
+        try log("Declined a replacement, then approved distinct visible and all-data 800 × 1000 PNG jobs with relief.")
     }
 
     func reviewDisplayProjection() async throws {
@@ -1402,7 +1957,7 @@ struct Journey {
     }
 
     /// Queue the copy behind Skia's writes, before the drawable is presented.
-    /// This runs twice, only on the smoke-test host. No desktop capture API.
+    /// Only on the smoke-test host. No desktop capture API.
     func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
@@ -1480,5 +2035,172 @@ struct Journey {
             }
             try log("Verified \(format.rawValue) export (\(data.count) bytes).")
         }
+    }
+}
+
+private extension Journey {
+    /// The scripted model may only request its bundled playbook. All
+    /// diagnostics and changes use the live document's native backend.
+    func checkChat(_ document: MapDocument, skill: String) throws -> AgentChatModel {
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/\(skill)", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let args = JSONValue.object(["id": .string(skill)]).jsonText
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: args)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        return AgentChatModel(backend: backend)
+    }
+
+    func captureCheck(_ chat: AgentChatModel, document: MapDocument, window: NSWindow, name: String) async throws {
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reload \(name)") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix(name + " v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, name)
+    }
+
+    func diagnoseRivers(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let engine = document.engine
+        let id = try XCTUnwrap(engine.listLayers().first { $0.name == "Rivers" }?.id)
+        controller.showAssistant(nil)
+        try await Task.sleep(for: .milliseconds(250))
+        let size = document.state.canvasSize
+        let scale = engine.viewScaleDenominator(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded()))
+        let maxScale = (scale * 1.25).rounded()
+        guard document.performEngineEdit("Limit river scale", onError: { XCTFail(String(describing: $0)) }, { engine in
+            try engine.setLayerScaleRange(id: id, minScale: nil, maxScale: maxScale)
+        }) else { throw Failure("Could not set a test river scale") }
+        let canvas = try XCTUnwrap(controller.canvas)
+        try await Task.sleep(for: .milliseconds(250))
+        let before = engine.revision()
+        canvas.zoomOut(nil)
+        try await wait("Zoom beyond the visible river scale") { UInt64(document.state.revision) == before + 1 }
+        let original = try engine.projectJson()
+        let chat = try checkChat(document, skill: "map-diagnostics")
+        defer { chat.invalidate(closing: true) }
+        chat.composer = "Where did the rivers go?"
+        chat.submitComposer()
+        try await wait("Explain the scale range") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "No diagnosis")
+        XCTAssertTrue(question.question.contains(id))
+        XCTAssertTrue(question.question.contains("maximum 1:\(Int(maxScale))"), question.question)
+        XCTAssertEqual(try engine.projectJson(), original)
+        AgentQuestionOptions(model: chat, question: question).choose("Keep unchanged")
+        try await wait("Decline the scale adjustment") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(try engine.projectJson(), original)
+        try await captureCheck(chat, document: document, window: window, name: "map-diagnostics")
+        document.undoManager?.undo()
+        try await wait("Undo test zoom") { engine.revision() == before + 2 }
+        document.undoManager?.undo()
+        try await wait("Restore visible river range") { UInt64(document.state.revision) == before + 3 }
+    }
+}
+
+fileprivate extension Journey {
+    func refreshClip() async throws {
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        let engine = document.engine
+        func edit(_ name: String, _ action: () throws -> Void) throws {
+            guard document.performEngineEdit(name, changesSchema: true, onError: { XCTFail(String(describing: $0)) }, { _ in
+                try action()
+                return true
+            }) else { throw Failure(name) }
+        }
+        func add(_ name: String, _ coordinates: String) throws -> String {
+            let path = root.appending(path: name + ".geojson")
+            let data = #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"A"},"geometry":{"type":"Polygon","coordinates":\#(coordinates)}}]}"#
+            try data.write(to: path, atomically: true, encoding: .utf8)
+            try edit("Add \(name)") { _ = try engine.importVector(path: path.path, name: name) }
+            return try XCTUnwrap(engine.listLayers().first { $0.name == name }?.id)
+        }
+        func invoke(_ id: String, _ args: JSONValue) throws -> JSONValue {
+            let raw = try engine.invoke(operationId: id, argumentsJson: args.jsonText,
+                                        expectedRevision: engine.revision(), idempotencyKey: nil)
+            guard case .success(_, let value, _) = Outcome.decode(raw) else { throw Failure("\(id) — \(raw.prefix(240))") }
+            return value
+        }
+        let study = try add("Study area", "[[[0,0],[3,0],[3,2],[0,2],[0,0]]]")
+        let mask = try add("Boundary mask", "[[[1,0],[4,1],[4,3],[1,3],[1,0]]]")
+        let request = try JSONValue.parse(#"""
+            {"source":"\#(study)","name":"Clipped study area","key_column":"code","keys":null,"replace":null,
+             "process":{"processing_epsg":3857,"decimal_places":3,"operation":{"kind":"clip","other":{"layer":"\#(mask)","key_column":"code"}}}}
+            """#)
+        let report = try invoke("data.derived.preview", .object(["request": request]))
+        try edit("Create clipped study area") { _ = try invoke("data.derived.apply", .object(["report": report])) }
+        try edit("Update mask code") { try engine.setColumn(layerId: mask, name: "code", expr: "'B'") }
+        let before = try JSONValue.parse(engine.derivedResults())
+        XCTAssertEqual(before.arrayValue?.first?["stale"], .bool(true))
+        document.state.selectedLayerIDs = [try XCTUnwrap(before.arrayValue?.first?["layer"]?.stringValue)]
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        controller.showAssistant(nil)
+        let chat = try checkChat(document, skill: "derived-refresh")
+        defer { chat.invalidate(closing: true) }
+        let revision = engine.revision()
+        chat.composer = "Which results need updating?"
+        chat.submitComposer()
+        try await wait("Review saved clip") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing rerun")
+        XCTAssertTrue(question.question.contains("Boundary mask") && question.question.contains("1 changed"), question.question)
+        XCTAssertEqual(engine.revision(), revision)
+        AgentQuestionOptions(model: chat, question: question).choose("Replace result")
+        try await wait("Apply the reviewed clip") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "")
+        XCTAssertEqual(engine.revision(), revision + 1)
+        XCTAssertEqual(try JSONValue.parse(engine.derivedResults()).arrayValue?.first?["stale"], .bool(false))
+        try await captureCheck(chat, document: document, window: window, name: "derived-refresh")
+        document.undoManager?.undo()
+        try await wait("Undo reviewed clip") { engine.revision() == revision + 2 }
+        XCTAssertEqual(try JSONValue.parse(engine.derivedResults()), before)
+    }
+}
+
+fileprivate extension Journey {
+    func checkOffline() async throws {
+        let study = try OfflineStudy(directory: root)
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        try document.read(from: study.package, ofType: "com.bettercartography.bcarto.project")
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        controller.showAssistant(nil)
+        let chat = try checkChat(document, skill: "offline-review")
+        defer { chat.invalidate(closing: true) }
+        let original = try document.engine.projectJson()
+        chat.composer = "Can I take this map offline?"
+        chat.submitComposer()
+        try await wait("Audit the reopened map") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        let text = chat.rows.map(\.text).joined(separator: "\n")
+        XCTAssertTrue(text.contains("Missing link linked-elevation.tif") && text.contains("Pinned source files 1"), text)
+        XCTAssertTrue(text.contains("Limited coverage") && text.contains("visited tiles"))
+        XCTAssertEqual(try document.engine.projectJson(), original)
+        try await captureCheck(chat, document: document, window: window, name: "offline-review")
+        let args = JSONValue.object(["width": .integer(192), "height": .integer(128)])
+        let rendered = try document.engine.invoke(operationId: "render.png.render", argumentsJson: args.jsonText,
+                                                   expectedRevision: nil, idempotencyKey: nil)
+        guard case .success(_, let image, _) = Outcome.decode(rendered),
+              image.stringValue?.hasPrefix("iVBORw0KGgo") == true else { throw Failure("Local-only preview failed") }
+        try log("Verified local-only PNG with the pinned features visible and the missing elevation link hidden.")
     }
 }

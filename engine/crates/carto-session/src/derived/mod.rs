@@ -590,6 +590,7 @@ impl Session {
         for (layer, descriptor) in results(&self.project) {
             let request = DerivedRequest::saved(layer, descriptor);
             let mut warnings = descriptor.warnings.clone();
+            let mut parents = Vec::new();
             let mut changed = |id: LayerId, key: &str, expected: &str| {
                 let current = inspected
                     .entry((id.to_string(), key.to_owned()))
@@ -600,13 +601,20 @@ impl Session {
                             .snapshot(self.database().ok_or(SessionError::NoDatabase)?, &read)?;
                         receipt::source_snapshot(source, &snapshot)
                     });
-                match current {
+                let different = match &*current {
                     Ok(snapshot) => snapshot != expected,
                     Err(e) => {
                         warnings.push(format!("Cannot verify source {id}. {e}"));
                         true
                     }
-                }
+                };
+                parents.push(DerivedParentSnapshot {
+                    layer: id,
+                    saved: expected.to_owned(),
+                    current: current.as_ref().ok().cloned(),
+                    changed: different,
+                });
+                different
             };
             let mut stale = changed(
                 request.source,
@@ -630,15 +638,23 @@ impl Session {
                     let (hash, _) = input.identify(read.cancellation_token())?;
                     Ok::<_, SessionError>((facts, hash))
                 });
-                stale |= match current {
+                let different = match &*current {
                     Ok((facts, hash)) => *facts != sample.input || *hash != sample.raster_sha256,
                     Err(error) => {
                         warnings.push(format!("Cannot verify raster. {error}"));
                         true
                     }
                 };
+                parents.push(DerivedParentSnapshot {
+                    layer: id,
+                    saved: sample.raster_sha256.clone(),
+                    current: current.as_ref().ok().map(|(_, hash)| hash.clone()),
+                    changed: different,
+                });
+                stale |= different;
             }
             statuses.push(DerivedStatus {
+                parents,
                 layer: layer.id,
                 sample: descriptor.recipe.sample().cloned(),
                 request,

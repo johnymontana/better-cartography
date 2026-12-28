@@ -7,6 +7,12 @@ Add a route and a local elevation GeoTIFF to the map, open **Layout**, and add o
 3. Choose nearest or bilinear interpolation, a title, metric or imperial labels, chart size and line and fill appearance. Use **Raw ascent and descent** to include those totals.
 4. Choose **Preview**. Check the sampled trace, elevation range, distance, missing values and source metadata. **Stop** discards a running preview. Changing any control discards the review. **Add Profile** inserts one editable group 24 points from the top and left. Move it with the selection tool. Undo and Redo cover the whole change.
 
+## From Assistant
+
+Select the route layer, open Layout on the intended page, then use **View → Assistant** and ask “Add a height profile for this route”. After the Assistant reads the bundled guide and checks the layers, choose **Review route profile…**. The native inspector returns to that page. Choose a line and DEM if there are several. Enter the exact field and value yourself. Check the footprint, endpoint heights, sampling warnings and chart label units before approving. A chart must fit at its 24 pt inset. Check any overlap warning and move the group after adding if necessary.
+
+To update an existing profile, select its group in Layout and ask “Refresh a route profile”. An add request creates a new chart even with a group selected. A refresh requires an existing linked group. Missing sources or a changed document require fresh inspection. The model cannot confirm the native edit.
+
 ## Measurement policy
 
 The tool transforms the line vertices to WGS84 offline. Distance follows the shortest ellipsoidal geodesic between successive vertices in each part, in stored order. Each part restarts the interval and retains both endpoints. Adjacent parts meet at the same cumulative distance without including a line or distance between them. A regular sample within one micrometre of the final endpoint is merged with that endpoint.

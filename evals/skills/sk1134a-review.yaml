@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "sk1134a-review",
+  "title": "Check the existing map without acquiring files or inferring coverage",
+  "domain": "catalog",
+  "fixture": "countries",
+  "inputs": [
+    {
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    }
+  ],
+  "turns": [
+    {"turn":"prompt","text":"Can I take this map offline?"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":0,"identity":{"id":"offline-review","version":"1","sha256":"76218015d4890a3b28969cf6d351a83218a5d7e6df1eac42c690f6ee89a81738"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":0,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["catalog.offline.run","terrain.offline.run","catalog.refresh.preview"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"catalog.offline.describe","turn_index":0,"require_delivery":false,"pointer":"/layers/0/layer_name","expect":{"equals":{"value":"Countries"}}},
+      {"assert":"verified_tool","operation_id":"catalog.offline.describe","turn_index":0,"require_delivery":false,"pointer":"/layers/0/state/state","expect":{"equals":{"value":"offline"}}},
+      {"assert":"verified_tool","operation_id":"catalog.offline.describe","turn_index":0,"require_delivery":false,"pointer":"/layers/0/source_pinning/state","expect":{"equals":{"value":"not_applicable"}}},
+      {"assert":"verified_tool","operation_id":"catalog.source.list","turn_index":0,"require_delivery":false,"pointer":"/sources","expect":{"count":{"count":0}}},
+      {"assert":"verified_tool","operation_id":"data.derived.list","turn_index":0,"require_delivery":false,"pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"catalog.offline.describe","pointer":"/ready","expect":{"equals":{"value":true}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":1}}}
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "OfflineReviewTests"
+  }
+}

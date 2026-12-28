@@ -16,10 +16,23 @@ struct AgentMapToolView: View {
             } else {
                 switch request.kind {
                 case .coverage: coverage
+                case .profile: profile
                 case .contours: EmptyView()
                 }
             }
         }.font(.caption)
+    }
+
+    @State private var profileProblem: String?
+
+    @ViewBuilder private var profile: some View {
+        Label("Route profile", systemImage: "chart.xyaxis.line").font(.headline)
+        Text("Select a route layer or a linked profile on a Layout page. Check the exact route key, DEM band, spacing and gaps before adding artwork.")
+        if let profileProblem { Text(profileProblem).foregroundStyle(.secondary) }
+        Button("Review route profile…") {
+            profileProblem = nil
+            _ = document.reviewProfile(request, chat: chat) { profileProblem = $0 }
+        }.disabled(!chat.canReviewTool(request, document: document))
     }
 
     @ViewBuilder private var coverage: some View {
@@ -38,6 +51,43 @@ struct AgentMapToolView: View {
 }
 
 extension MapDocument {
+    func reviewProfile(_ request: GuidedMapTool, chat: AgentChatModel,
+                       problem: (String) -> Void = { _ in }) -> RouteProfileModel? {
+        guard request.kind == .profile, chat.canReviewTool(request, document: self),
+              let window = windowForSheet, window.attachedSheet == nil,
+              let controller = window.windowController as? MapWindowController,
+              let presenter = window.contentViewController,
+              let layout = controller.layoutWorkspace?.model, let page = layout.selectedPage else {
+            problem("Add or select a Layout page, then inspect the inputs again.")
+            return nil
+        }
+        guard layout.textDraft == nil, !layout.typographyDraftPending, layout.penDraft == nil else {
+            problem("Finish the current Layout edit first.")
+            return nil
+        }
+        let refresh = request.goal.hasPrefix("refresh ") || request.goal.hasPrefix("update ")
+        let model = RouteProfileModel(layout: layout, pageID: page.id,
+                                      reviewedLayers: request.layerIDs, refresh: refresh)
+        guard !refresh || model.saved != nil else {
+            problem("In Layout, select one linked profile group to refresh.")
+            return nil
+        }
+        guard !model.routes.isEmpty, !model.rasters.isEmpty else {
+            problem("Import a line layer and a local elevation raster, then inspect the inputs again.")
+            return nil
+        }
+        controller.showLayout()
+        guard controller.isLayoutVisible else {
+            problem("Enable Layout and finish any pending edits before continuing.")
+            return nil
+        }
+        let sheet = NSHostingController(rootView: RouteProfileSheet(model: model))
+        sheet.sizingOptions = .preferredContentSize
+        model.host = sheet
+        presenter.presentAsSheet(sheet)
+        return model
+    }
+
     @discardableResult
     func reviewCoverage(_ request: GuidedMapTool, chat: AgentChatModel) -> ScaleRepresentationModel? {
         guard request.kind == .coverage, let plan = CoverageScalePlan(request.goal),

@@ -8,6 +8,11 @@ struct StyleRequestTests {
     private let goal = "Give rivers more presence and leave the town names where I put them"
     private let layers = [(id: "1", name: "Rivers"), (id: "2", name: "Towns")]
 
+    @Test func aReliefComparisonDoesNotBindTheTownsItIsMeantToEmphasize() {
+        let request = StyleRequest("Soften the mountains so the towns stand out")
+        #expect(request.targets(layers: layers, selection: ["2"]) == nil)
+    }
+
     @Test func onlyNamedOrAttachedTargetsAreReused() {
         let request = StyleRequest(goal)
         #expect(request.targets(layers: layers, selection: ["2"]) == ["1"])
@@ -45,6 +50,19 @@ struct StyleRequestTests {
             let row = try #require(bridge.catalog.manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
         }
+    }
+
+    @Test func explicitConstraintRequestKeepsItsApprovalPath() throws {
+        let text = "Add an active preserve_manual_labels constraint for this map, lasting until revoked: " +
+            "keep my manual label placements. Use agent.constraint.add and verify its constraint ID. Do not edit the map."
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .control, request: .init(text: text))
+        #expect(tools.contains { $0.name == "agent_constraint_add" })
+        let add = try #require(bridge.catalog.manifest.row(id: "agent.constraint.add"))
+        #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") == nil)
+        let change = try #require(bridge.catalog.manifest.row(id: "layer.style.set_patch"))
+        #expect(bridge.turn.collaborationRefusal(row: change, argumentsJSON: "{}") != nil)
+        #expect(StyleRequest(text.replacingOccurrences(of: "agent.constraint.add", with: "‘agent.constraint.add’")).adviceOnly)
     }
 
     @Test func boundedWidthDoesNotPayForOrStageAPlaybook() throws {

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "sk1128f-list",
+  "title": "Looking up a layer does not request a spatial join",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "testdata/m5.5/join-zones.geojson",
+      "sha256": "eada5ae80bd76c50038bfd9d9f622879ed4ec7a4e9d092117c1264243e13d881"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "testdata/m5.5/join-zones.geojson", "name": "Zones"}
+    },
+    {"turn": "prompt", "text": "List the Zones layer"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": [], "forbidden_skill_ids": ["spatial-relationships"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Zones"}}, "turn_index": 1},
+      {"assert": "engine", "operation_id": "layer.tree.list", "arguments": {}, "pointer": "/0/name", "expect": {"equals": {"value": "Zones"}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "spatial-relationships playbook and vector analysis results"}
+}

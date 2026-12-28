@@ -76,6 +76,10 @@ struct AgentChatPanel: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.kind.rawValue).font(.caption).bold().foregroundStyle(row.kind == .verified ? .primary : .secondary)
                                 Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+                                if row.kind == .skill, row.skillID == "color-accessibility" {
+                                    AgentColorProofButton(document: document).disabled(model.busy)
+                                }
                                 if let key = row.operationKey {
                                     Text(key).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
@@ -94,11 +98,17 @@ struct AgentChatPanel: View {
                 AgentHikingGuideView(guide: guide, document: document, chat: model)
                     .id(guide.origin.originalEventID)
             }
+            if let chain = model.visitor, !model.busy {
+                VisitorPageProgress(chain: chain, model: model, document: document)
+            }
             if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
             if let request = model.toolReview, !model.busy {
                 AgentMapToolView(request: request, document: document, chat: model).id(request.id)
+            }
+            if let review = model.imageReview, !model.busy {
+                AgentImageReviewView(review: review, document: document, chat: model)
             }
             if let review = model.projectionReview, !model.busy {
                 AgentProjectionReviewView(review: review, chat: model, document: document)
@@ -114,6 +124,22 @@ struct AgentChatPanel: View {
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
                 Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
+            }
+            if let review = model.thematicReview, model.canReviewMeasure(review) {
+                let guide = ThematicGuide(goal: review, chat: model)
+                if guide.available(document) {
+                    Button("Review Classification…") { document.reviewMeasure(guide) }
+                } else {
+                    Text("Select the inspected, unlocked layer and check its fields again.")
+                }
+            }
+            if let review = model.joinReview, model.canReviewJoin(review) {
+                JoinTableOffer(document: document, model: model, review: review)
+                    .id(review.id)
+            }
+            if let review = model.spatialReview, model.canReviewSpatial(review) {
+                AgentSpatialReview(document: document, model: model, review: review)
+                    .id(review.id)
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
