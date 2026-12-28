@@ -417,10 +417,21 @@ private struct Journey {
         let model = document.proposalModel
         chat.composer = "Give rivers more presence and leave the town names where I put them"
         chat.submitComposer()
-        try await wait("River comparison") { !chat.busy && !model.isBusy }
+        try await wait("River proposal from the scripted model", timeout: .seconds(180)) {
+            if chat.question != nil || chat.approval != nil {
+                throw Failure("The scripted river request unexpectedly needs input at \(chat.stage).")
+            }
+            return !chat.busy
+        }
+        try log("River proposal at \(chat.stage) after \(provider.model.turnsPlayed) model turns. Waiting for both previews.")
+        // Each full comparison renders two relief images on the Mac runner.
+        try await wait("River comparison", timeout: .seconds(300)) { !model.isBusy }
+        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "Missing river proposal")
         XCTAssertTrue(chat.rows.contains { $0.kind == .skill && $0.text.contains("style-labels v4") })
         XCTAssertEqual(engine.revision(), revision)
-        guard model.canApply, model.record?.targets == [rivers] else { throw Failure("No river-only comparison") }
+        guard model.canApply, model.record?.targets == [rivers] else {
+            throw Failure(model.message ?? "No river-only comparison")
+        }
         controller.showAssistant(nil)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Show river request") { !document.chatModel.loadingHistory }
