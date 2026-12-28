@@ -976,6 +976,7 @@ impl RefreshSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            checkpoint: None,
             job: &job,
             cancel: &cancel,
             staging: staging.path(),

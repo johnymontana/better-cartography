@@ -17,6 +17,10 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Start a transfer from the local Catalog fixture. Stop after the first verified range,
+  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
+  Resume the exact job, verify range reuse and measured storage, then prepare the layer
+  offline and reopen the saved copy.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.

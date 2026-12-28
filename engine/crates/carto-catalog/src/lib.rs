@@ -41,6 +41,7 @@ pub mod registry;
 mod service;
 mod snapshot;
 mod stac;
+mod transfer;
 mod usgs;
 mod xyz;
 
@@ -99,6 +100,7 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
 pub use usgs::*;
@@ -155,6 +157,7 @@ struct CatalogSchemas {
     area_kind: AreaKind,
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
+    transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,
