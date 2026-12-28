@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "sk1110b-presets",
+  "title": "List available presets without choosing a palette",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/districts.geojson",
+      "sha256": "36b8ba228870036c70546140cb5cd47c37af9b18ff6d830c92f1816a17dd1924"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "evals/skills/data/districts.geojson", "name": "Districts"}
+    },
+    {"turn": "prompt", "text": "Which choropleth presets fit Districts?"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 1, "identity": {"id": "style-labels", "version": "4", "sha256": "856e52a7e138af1b143d31c462be0a4592958ce297299e9c3ec04f8009b6ca7c"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["style.thematic.apply", "style.thematic.remove_binding"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "turn_index": 1, "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.get", "turn_index": 1, "require_delivery": true, "pointer": "/revision", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.list", "turn_index": 1, "require_delivery": true, "pointer": "/starters/0/id", "expect": {"equals": {"value": "watershed-area"}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "/0/visible", "expect": {"equals": {"value": true}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "docs/thematic-classification.md and the fixed fictional Districts fixture"
+  }
+}
