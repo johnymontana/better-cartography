@@ -237,9 +237,18 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let request = RoutingRequest(text: reason)
         turn.requireProposal(for: request, ranking: ranking)
         if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
-        let domain = turn.requiresAdviceOnly ? ranking.adviceTools(for: phase, request: request)
-            : turn.requiresCatalogPlan ? ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts)
-            : turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap) : ranking.domainTools(for: phase, request: request)
+        let domain: [ManifestTool]
+        if turn.requiresImportReview {
+            domain = ranking.catalog.tool(named: "layer_tree_list").map { [$0] } ?? []
+        } else if turn.requiresAdviceOnly {
+            domain = ranking.adviceTools(for: phase, request: request)
+        } else if turn.requiresCatalogPlan {
+            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts)
+        } else if turn.requiresProposal {
+            domain = ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap)
+        } else {
+            domain = ranking.domainTools(for: phase, request: request)
+        }
         let names = skillState?.pendingID != nil ? SkillReadState.toolNames : ControlToolName.all + domain.map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         // A pending skill read lists only read_skill beside the controls (#731): say so,

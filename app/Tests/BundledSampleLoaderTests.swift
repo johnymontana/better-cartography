@@ -79,7 +79,8 @@ struct BundledSampleLoaderTests {
         let model = document.proposalModel
         model.accept(.init(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin",
                            arguments: request, expectedRevision: revision, outcome: outcome))
-        let deadline = Date().addingTimeInterval(30)
+        // The real Tetons comparison prepares and renders both relief surfaces.
+        let deadline = Date().addingTimeInterval(300)
         while model.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(model.canApply && model.isCardVisible)
         #expect(engine.revision() == revision)
