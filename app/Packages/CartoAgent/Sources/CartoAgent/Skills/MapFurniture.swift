@@ -26,9 +26,17 @@ extension PageComposition {
         }
 
         static func read(_ session: inout Dispatch) throws -> Self {
+            guard let target = try readIfFramed(&session) else {
+                throw Block("Select one map frame in Layout. If needed, set up a page first.")
+            }
+            return target
+        }
+
+        static func readIfFramed(_ session: inout Dispatch) throws -> Self? {
             let selection: Selection = try session.call("host.selection.get")
             let pages: [Page] = try session.call("page.tree.list")
             let items: [Art] = try session.call("art.tree.list")
+            guard items.contains(where: { $0.node.kind.type == "frame" }) else { return nil }
             let candidates = items.filter {
                 $0.node.kind.type == "frame" && (selection.activePageId == nil || selection.activePageId == $0.pageId)
                 && (selection.selectedArtIds.isEmpty || selection.selectedArtIds == [$0.node.id])

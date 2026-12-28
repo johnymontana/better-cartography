@@ -109,7 +109,7 @@ struct AgentChatPanel: View {
             }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
-                Button("Open in Layout") { result.open(document) }
+                Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
@@ -139,6 +139,10 @@ struct AgentChatPanel: View {
                                                        onKeepProtected: model.keepProtected)
                     } else {
                         Text(AgentChatModel.outcomeText(approval)).font(.callout)
+                        if approval.operationID == "export.page.run", let path = approval.arguments["path"]?.stringValue {
+                            Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+                            Text("Allowing this request can replace the file. Undo cannot restore it.").font(.caption)
+                        }
                     }
                     DisclosureGroup("Exact request details") {
                         Text(AgentChatModel.bounded(approval.arguments.jsonText)).font(.caption.monospaced()).textSelection(.enabled)
@@ -166,10 +170,12 @@ struct AgentChatPanel: View {
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
-            sharedComposer
+            if model.question?.pageDestination == nil { sharedComposer }
             HStack {
                 if model.question != nil {
-                    Button("Answer") { model.submitComposer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if model.question?.pageDestination == nil {
+                        Button("Answer") { model.submitComposer() }.disabled(!model.canSubmitComposer)
+                    }
                 } else {
                     Button("Send") { model.submitComposer() }.disabled(!model.canSend)
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }

@@ -48,9 +48,12 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var pageWorkflow: PageComposition.Workflow?
+        var adviceOnly = false
+        var labelEvidence = false
+        var paintOnly = false
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
-        var pageWorkflow: PageComposition.Workflow?
         var arrangement: PageArrangement?
         var labelOverlapRequired = false
         var catalogLookouts = false
@@ -99,6 +102,17 @@ public final class TurnContext: Sendable {
                 if !$0.proposalRequired && !$0.catalogPlanRequired && $0.pageWorkflow == nil { $0.pageWorkflow = setup.workflow }
             }
         }
+        let style = StyleRequest(request.text)
+        let intent = SkillDiscovery.intent(request.text)
+        let overlap = PhaseRouter.isLabelOverlapRequest(request)
+        let keepPins = overlap && ["keep", "preserve", "leave", "without moving", "don't move"].contains(where: intent.contains)
+            && ["pins", "pinned", "manual", "hand-placed", "positions"].contains(where: intent.contains)
+        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap
+        state.withLock {
+            $0.labelEvidence = $0.labelEvidence || diagnostics
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
+            $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
         if PageArrangement.matches(SkillDiscovery.intent(request.text)) {
@@ -111,6 +125,8 @@ public final class TurnContext: Sendable {
         guard case let .success(revision, result, _) = outcome else { return }
         state.withLock { $0.arrangement?.note(id, result: result, at: revision) }
     }
+    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
@@ -138,6 +154,15 @@ public final class TurnContext: Sendable {
         if requiresImportReview, row.id != "layer.tree.list" {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
+        }
+        if requiresAdviceOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "style.advice_only", scope: row.id,
+                diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
+        }
+        if state.withLock({ $0.paintOnly }), row.kind != "inspect",
+           row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
+            return .denied(reasonCode: "style.preserve_labels", scope: row.id,
+                diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
         if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
             guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
