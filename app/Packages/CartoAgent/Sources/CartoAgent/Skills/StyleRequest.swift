@@ -7,6 +7,9 @@ public struct StyleRequest: Sendable {
     let adviceOnly: Bool
     let preserveLabels: Bool
     let emphasis: Bool
+    let typography: Bool
+    let hierarchy: Bool
+    var usesSelection: Bool { selected }
     private let subject: String
     private let selected: Bool
 
@@ -14,8 +17,10 @@ public struct StyleRequest: Sendable {
         let text = SkillDiscovery.intent(goal)
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         let emphasisPhrases = ["more presence", "more prominent", "stand out", "more emphasis"]
-        emphasis = emphasisPhrases.contains(where: text.contains)
-        let appearance = emphasis || !words.isDisjoint(with: [
+        hierarchy = VisualHierarchy.matches(text)
+        emphasis = hierarchy || emphasisPhrases.contains(where: text.contains)
+        typography = MapTypography.matches(text)
+        let appearance = emphasis || typography || !words.isDisjoint(with: [
             "style", "styles", "restyle", "stroke", "fill", "color", "colour", "colors", "colours",
             "label", "labels", "halo", "font", "contrast", "legibility", "palette", "symbology"
         ])
@@ -28,7 +33,7 @@ public struct StyleRequest: Sendable {
             && !words.isDisjoint(with: ["preserve", "keep", "leave", "retain", "untouched", "unchanged"])
         // Exclude the protected object from positive target matching. Do not
         // feed layer names to the router, even for a layer with a hostile name.
-        let boundary = [" and leave ", " and keep ", " and preserve ", " without ", ", keep ", ", leave "]
+        let boundary = [" and leave ", " and keep ", " and preserve ", " but retain ", " but keep ", " while keeping ", " while retaining ", " without ", ", keep ", ", leave "]
             .compactMap { text.range(of: $0)?.lowerBound }.min() ?? text.endIndex
         subject = String(text[..<boundary])
         selected = subject.split { !$0.isLetter }.contains("selected")
@@ -38,7 +43,7 @@ public struct StyleRequest: Sendable {
     /// empty submitted selection cannot be replaced by a later one. For named
     /// emphasis requests, bind only complete, unique layer names.
     public func targets(layers: [(id: String, name: String)], selection: Set<String>?) -> [String]? {
-        guard emphasis || preserveLabels else { return nil }
+        guard emphasis || preserveLabels || typography else { return nil }
         if selected { return selection?.sorted() ?? [] }
         let matches = layers.filter { layer in
             let name = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -46,7 +51,7 @@ public struct StyleRequest: Sendable {
             let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{N}])"#
             return subject.range(of: pattern, options: .regularExpression) != nil
         }
-        guard !matches.isEmpty else { return nil }
+        guard !matches.isEmpty else { return hierarchy ? [] : nil }
         guard Set(matches.map { $0.name.lowercased() }).count == matches.count else { return [] }
         return matches.map(\.id).sorted()
     }

@@ -56,6 +56,8 @@ public final class TurnContext: Sendable {
         var issuedWorkflowAction = false
         var reliefRequired = false
         var reliefCandidate: String?
+        var typography: MapTypography?
+        var hierarchy: VisualHierarchy?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -111,6 +113,9 @@ public final class TurnContext: Sendable {
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if style.hierarchy && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
+            if style.typography && $0.typography == nil { $0.typography = MapTypography() }
+            $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
         if ReliefShading.matches(SkillDiscovery.intent(request.text)) {
             state.withLock {
@@ -122,6 +127,14 @@ public final class TurnContext: Sendable {
         requireProposal(for: request, ranking: ranking)
     }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe"].contains(id),
+              case let .success(revision, result, _) = outcome else { return }
+        state.withLock {
+            $0.typography?.note(id, arguments: arguments, result: result, at: revision)
+            $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
+        }
+    }
     var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
@@ -156,6 +169,16 @@ public final class TurnContext: Sendable {
                   pageEdit.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
                 return .denied(reasonCode: "page.setup_review_required", scope: row.id)
             }
+        }
+        if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
+           row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.hierarchy", scope: row.id,
+                diagnostic: "Inspect the visible, unlocked subjects and propose paint, nonzero opacity or blend only. Confirm any missing target.")
+        }
+        if row.kind != "inspect", let typography = state.withLock({ $0.typography }),
+           row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.typography", scope: row.id,
+                diagnostic: "Read current label styles and overrides. Propose one supported type patch per layer. Preserve the family, guide, names and pins.")
         }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
