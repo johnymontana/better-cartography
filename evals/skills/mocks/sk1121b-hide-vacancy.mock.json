@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.visibility.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_visibility_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "visible": false
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Vacancy rate is hidden.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}
