@@ -27,7 +27,7 @@ struct AgentSkillNativeTests {
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
         let profile = ModelProfile(id: "skills-native", name: "Scripted skill transport", text: identity.reference, vision: nil)
-        let library = try BundledSkillLibrary(directory: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../skills").standardized,
+        let library = try BundledSkillLibrary.packaged(directory: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../skills").standardized,
             manifest: CapabilityManifest(json: engine.capabilitiesJson()))
         let session = DocumentConversationSession(service: ConversationService(rootDirectory: root.appending(path: "conversations")), jobs: EngineJobOutcomeSource(engine: engine))
         let defaultsName = "SkillScope-\(UUID())"; let defaults = try #require(UserDefaults(suiteName: defaultsName))
@@ -45,6 +45,8 @@ struct AgentSkillNativeTests {
         let runner = try #require(tracked.runner)
         let summary = try #require(await runner.lastSummary)
         let receipt = try #require(summary.skillReads.first)
+        let expected = try #require(SkillCatalog.entries.first { $0.id == "projection-selection" })
+        #expect(receipt.identity == expected.identity)
         #expect(summary.skillReads.count == 1 && receipt.observedByModel && receipt.delivery.status == .complete)
         #expect(summary.toolCompletions.map(\.operationID) == ["projection.crs.query", "projection.crs.get"])
         #expect(chat.rows.filter { $0.kind == .skill }.count == 1)

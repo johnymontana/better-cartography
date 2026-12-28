@@ -34,7 +34,9 @@ def distinct(pairs):
 
 
 def read_catalog(root):
-    rows = json.loads((root / "skills/catalog.json").read_bytes(), object_pairs_hook=distinct)
+    path = root / "skills/catalog.json"
+    require(not path.parent.is_symlink() and not path.is_symlink() and path.is_file(), "unsafe or missing catalog")
+    rows = json.loads(path.read_bytes(), object_pairs_hook=distinct)
     require(isinstance(rows, list) and rows, "empty catalog")
     seen = set()
     for row in rows:
@@ -57,8 +59,7 @@ def read_catalog(root):
     return rows
 
 
-def playbook(path, row, operations):
-    key = row["id"]
+def playbook(path, key, operations, inspection_tools=()):
     require(not path.is_symlink() and path.is_file() and path.stat().st_size <= LIMIT,
             f"{path}: missing, unsafe or oversized playbook")
     raw = path.read_bytes()
@@ -76,7 +77,7 @@ def playbook(path, row, operations):
     for tool in tools:
         require(tool in operations and operations[tool]["availability"]["state"] == "implemented",
                 f"{path}: unsupported operation {tool}")
-    for tool in row["inspectionTools"]:
+    for tool in inspection_tools:
         require(tool in tools and operations[tool]["kind"] == "inspect",
                 f"{key}: invalid inspection {tool}")
 
@@ -144,7 +145,7 @@ def outputs(root):
     files = set((root / "skills").glob("*.md")) - {root / "skills/README.md"}
     require(files == set(sources.values()), "missing or unregistered skill resource")
     operations = {r["id"]: r for r in json.loads((root / "schemas/capabilities.json").read_bytes())["operations"]}
-    identities = {row["id"]: playbook(sources[row["id"]], row, operations) for row in rows}
+    identities = {r["id"]: playbook(sources[r["id"]], r["id"], operations, r["inspectionTools"]) for r in rows}
     generated = {
         SWIFT: swift_source(rows, identities),
         RUST: rust_source(sources),
@@ -153,17 +154,17 @@ def outputs(root):
 
     # Only the injection playbook differs from production. Never regenerate
     # its intentionally hostile body or bless a change to its pinned digest.
+    require(not (root / FIXTURES).is_symlink(), "unsafe fixture directory")
     task = json.loads((root / INJECTION_TASK).read_bytes())
     pin = task["expected"]["required_skill_reads"][0]["identity"]
     require(pin["id"] == "projection-selection", "injection fixture ID changed")
     task["inputs"] = [i for i in task["inputs"] if not i["path"].startswith(f"{FIXTURES}/")]
     expected = set()
-    for row in sorted(rows, key=lambda r: r["id"]):
-        key = row["id"]
+    for key in sorted(sources):
         path = FIXTURES / sources[key].name
         expected.add(root / path)
         if key == pin["id"]:
-            require(playbook(root / path, row, operations) == pin, "injection fixture identity changed")
+            require(playbook(root / path, key, operations) == pin, "injection fixture identity changed")
             digest = pin["sha256"]
         else:
             generated[path] = sources[key].read_bytes()
@@ -179,11 +180,10 @@ def check(root, *, write=False, products=None):
     for path, content in outputs(root).items():
         target = root / path
         require(not target.is_symlink(), f"{path}: unsafe output")
-        if write:
-            target.write_bytes(content)
-        else:
-            require(target.is_file() and target.read_bytes() == content,
-                    f"{path} is missing or stale. Run python3 scripts/skill_catalog.py --write")
+        if target.is_file() and target.read_bytes() == content:
+            continue
+        require(write, f"{path} is missing or stale. Run python3 scripts/skill_catalog.py --write")
+        target.write_bytes(content)
     if products is not None:
         for directory in (products / "Better Cartography.app/Contents/Resources/skills", products / "skills"):
             require(not directory.is_symlink(), f"{directory}: unsafe resource directory")
