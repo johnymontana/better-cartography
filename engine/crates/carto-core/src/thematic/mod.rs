@@ -432,6 +432,9 @@ pub struct Preview {
     pub summary: Summary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sizes: Option<magnitude::SizeReport>,
+    /// Valid numeric zeros are classified observations, distinct from zero divisors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zero_values: Option<usize>,
     pub previous: Option<Summary>,
     /// Count where the fixed and proposed classes differ over today's
     /// rows, only meaningful when expression and normalization agree.

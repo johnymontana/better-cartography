@@ -1,0 +1,11 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"town":"Test 1","visitors":0},"geometry":{"type":"Point","coordinates":[0.0,0.0]}},
+    {"type":"Feature","properties":{"town":"Test 2","visitors":1},"geometry":{"type":"Point","coordinates":[0.001,0.001]}},
+    {"type":"Feature","properties":{"town":"Test 3","visitors":4},"geometry":{"type":"Point","coordinates":[0.002,0.002]}},
+    {"type":"Feature","properties":{"town":"Test 4","visitors":100},"geometry":{"type":"Point","coordinates":[0.003,0.003]}},
+    {"type":"Feature","properties":{"town":"Test 5","visitors":-1},"geometry":{"type":"Point","coordinates":[0.004,0.004]}},
+    {"type":"Feature","properties":{"town":"Test 6","visitors":null},"geometry":{"type":"Point","coordinates":[0.005,0.005]}}
+  ]
+}

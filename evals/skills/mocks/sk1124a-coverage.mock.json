@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "geometry-check"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Parcels"}}],
+    [
+      {"tool": "data_geometry_check", "arguments": {"request": {"source": "$layer:Parcels", "key_column": "code", "coverage_tolerance": 0.1}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "Each feature is valid. Keys a and b overlap. The gap between b and c is within 0.1 degrees. Repairing individual features will not resolve these issues."}}
+    ]
+  ]
+}

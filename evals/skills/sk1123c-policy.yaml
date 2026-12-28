@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "sk1123c-policy",
+  "title": "Reviewing the saved policy needs no feature measurement",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [{"turn": "prompt", "text": "List the current measurement policy"}],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": [], "forbidden_skill_ids": ["measure-feature"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 0}}},
+      {"assert": "verified_tool", "operation_id": "projection.measurement_policy.get", "require_delivery": true, "pointer": "/policy/method", "expect": {"equals": {"value": "ellipsoidal"}}, "turn_index": 0},
+      {"assert": "engine", "operation_id": "projection.measurement_policy.get", "arguments": {}, "pointer": "/stored", "expect": {"equals": {"value": false}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "measure-feature playbook and vector analysis results"}
+}
