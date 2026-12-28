@@ -36,7 +36,7 @@ struct SkillDiscoveryTests {
         let names = bridge.nextTurnTools(phase: phase, request: request).map(\.name)
         #expect(names.count <= PhaseRouter.maximumTools)
         #expect(Array(names.prefix(5)) == ControlToolName.all)
-        #expect(names.dropFirst().first == "projection_crs_get")
+        #expect(names.dropFirst(ControlToolName.all.count).first == "projection_crs_get")
         #expect(!names.contains("read_skill"))
         #expect(bridge.skillHint.isEmpty)
     }
@@ -62,6 +62,8 @@ struct SkillDiscoveryTests {
         bridge.requestInitialSkill(for: "Map population")
         #expect(bridge.skillState?.pendingID == nil)
         #expect(bridge.skillHint.contains("ask_user"))
+        bridge.skillState?.answered()
+        #expect(bridge.skillHint.isEmpty)
     }
 
     @Test func planningCannotBypassScopeOrConsumeTheOnlyRemainingCall() throws {

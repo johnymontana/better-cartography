@@ -436,6 +436,7 @@ public actor AgentRunner {
         let event = try store.record(ConversationEvent(conversationID: conversationID, runID: current.id,
                                                        kind: .userPrompt, text: text))
         if let question = current.questionID { try store.answerQuestion(question, eventID: event) }
+        current.bridge.skillState?.answered()
         current.questionID = nil
         current.userEventID = event
         current.monitor.clearPending()
