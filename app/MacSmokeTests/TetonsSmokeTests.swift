@@ -129,6 +129,9 @@ private struct Journey {
 
         // Inspect a real bundled product with no live provider contact.
         let beforeRegistry = sample.engine.revision()
+        // Leave room for the sidebar, detail and plan in the capture.
+        let healthFrame = window.frame
+        window.setContentSize(NSSize(width: 1440, height: 960))
         controller.showCatalog()
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         let product = "overture.buildings"
@@ -140,6 +143,7 @@ private struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-health")
         controller.showMap()
+        window.setFrame(healthFrame, display: true)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
