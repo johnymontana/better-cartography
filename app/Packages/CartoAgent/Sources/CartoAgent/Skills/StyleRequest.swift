@@ -6,6 +6,7 @@ import Foundation
 public struct StyleRequest: Sendable {
     let adviceOnly: Bool
     let constraintOnly: Bool
+    let textFrameOnly: Bool
     let preserveLabels: Bool
     let emphasis: Bool
     let typography: Bool
@@ -35,8 +36,17 @@ public struct StyleRequest: Sendable {
         constraintOnly = text.hasPrefix("add ") && words.contains("constraint")
             && PhaseRanking.literalTokens(of: text).contains("agent.constraint.add")
             && text.contains("do not edit the map")
+        // A specific frame resize can protect the existing copy and type.
+        // Treat "without editing" as scoped only for those named properties.
+        let parts = text.components(separatedBy: " without editing ")
+        let property = #"(?:the )?(?:wording|text|font(?: size)?)"#
+        textFrameOnly = parts.count == 2
+            && parts[0].range(of: #"^(?:set|resize|adjust) (?:the |its |this )?(?:text )?frame to \d"#,
+                              options: .regularExpression) != nil
+            && parts[1].range(of: "^\(property)(?: (?:or|and) \(property))?[.!]?$", options: .regularExpression) != nil
         adviceOnly = appearance && (asks.contains(where: text.hasPrefix)
-            || ["advice only", "without editing", "don't change anything"].contains(where: text.contains)
+            || ["advice only", "don't change anything"].contains(where: text.contains)
+            || (text.contains("without editing") && !textFrameOnly)
             || (text.contains("do not edit") && !constraintOnly))
         preserveLabels = appearance && !words.isDisjoint(with: ["names", "labels", "positions", "pins"])
             && !words.isDisjoint(with: ["preserve", "keep", "leave", "retain", "untouched", "unchanged"])
