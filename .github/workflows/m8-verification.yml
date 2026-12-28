@@ -1,0 +1,27 @@
+name: Verify M8 catalog changes
+on:
+  push:
+    branches: ['codex/m8-validation-*']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify pinned release metadata
+        run: |
+          python3 -m pip install pyarrow==27.0.0
+          python3 verify_remote.py
+          gzip -c overture-additional.json | base64 -w 4000 | sed 's/^/OVERTURE_INDEX /'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: overture-metadata
+          path: overture-additional.json
+          retention-days: 1
