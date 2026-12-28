@@ -11,6 +11,8 @@ import SwiftUI
 final class AgentComposerPresentation {
     var isPresented = true
     var focusRequest: UInt64 = 0
+    var expandedInSmallCanvas = false
+    @ObservationIgnored var onAsk: (() -> Void)?
     /// Go to Place… among the suggestions (#56): the window opens the place
     /// search. It never reads or sends the composer's text.
     @ObservationIgnored var onGoToPlace: (() -> Void)?
@@ -31,10 +33,11 @@ final class AgentComposerPresentation {
 
     func showAndFocus() {
         isPresented = true
+        expandedInSmallCanvas = true
         focusRequest &+= 1
     }
 
-    func hide() { isPresented = false }
+    func hide() { isPresented = false; expandedInSmallCanvas = false }
 
     /// The catalog query of a "Find …"/"Add data …" draft, only while no
     /// assistant question is pending and the window can open the catalog.
@@ -76,8 +79,12 @@ struct AgentCanvasOverlay: View {
         let _ = document.state.refreshGeneration
         let incarnation = document.engine.documentLifecycleControl().incarnationId()
         GeometryReader { geometry in
+            let compact = geometry.size.height < 290 && !focused && !presentation.expandedInSmallCanvas
+                && document.chatModel.composer.isEmpty && document.chatModel.question == nil
+                && !document.chatModel.busy && !document.chatModel.hasInFlightEffect
+            let inset: CGFloat = presentation.isPresented ? (compact ? 48 : 94) : 0
             ZStack(alignment: .bottom) {
-                AgentProposalOverlay(model: document.proposalModel, bottomInset: presentation.isPresented ? 94 : 0)
+                AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
                 if document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
                     CatalogProposalCard(model: document.catalogPlanProposal) {
                         guard isCurrent(incarnation) else { return }
@@ -86,7 +93,7 @@ struct AgentCanvasOverlay: View {
                     .background(GeometryReader { proxy in
                         Color.clear.preference(key: CatalogPlanCardBounds.self, value: proxy.frame(in: .named("assistantCanvas")))
                     })
-                    .padding(12).padding(.bottom, presentation.isPresented ? 94 : 0)
+                    .padding(12).padding(.bottom, inset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }
                 VStack(spacing: 8) {
@@ -121,17 +128,28 @@ struct AgentCanvasOverlay: View {
                             }
                         }.background(boundsReader)
                     }
-                    composer
-                        .opacity(presentation.isPresented ? 1 : 0)
-                        .allowsHitTesting(presentation.isPresented)
-                        .accessibilityHidden(!presentation.isPresented)
-                        .background(boundsReader)
+                    composer(compact: compact)
+                        .opacity(presentation.isPresented && !compact ? 1 : 0)
+                        .allowsHitTesting(presentation.isPresented && !compact)
+                        .accessibilityHidden(!presentation.isPresented || compact)
+                        .frame(height: compact ? 0 : nil)
+                        .background { if !compact { boundsReader } }
+                    if compact && presentation.isPresented {
+                        Button("Ask", systemImage: "sparkles") { presentation.onAsk?() }
+                            .buttonStyle(.glass)
+                            .help("Ask about this map (⌘K)")
+                            .accessibilityLabel("Ask Assistant")
+                            .background(boundsReader)
+                    }
                 }
                 .frame(maxWidth: min(600, max(0, geometry.size.width - 24)))
                 .padding(12)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .coordinateSpace(name: "assistantCanvas")
+            .onChange(of: focused) { _, editing in
+                if !editing { presentation.expandedInSmallCanvas = false }
+            }
             .onPreferenceChange(AgentComposerBounds.self) { bounds in
                 if presentation.controlBounds != bounds { presentation.controlBounds = bounds }
             }
@@ -153,7 +171,7 @@ struct AgentCanvasOverlay: View {
         }
     }
 
-    private var composer: some View {
+    private func composer(compact: Bool) -> some View {
         let model = document.chatModel
         let incarnation = document.engine.documentLifecycleControl().incarnationId()
         // A new incarnation mounts a new native field. Retained old delegates
@@ -180,7 +198,7 @@ struct AgentCanvasOverlay: View {
                 },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
-                isInputEnabled: true, isFocusable: presentation.isPresented,
+                isInputEnabled: true, isFocusable: presentation.isPresented && !compact,
                 isStopEnabled: model.canStop)
             Text(activity)
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)

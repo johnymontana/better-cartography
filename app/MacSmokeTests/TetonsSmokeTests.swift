@@ -3,7 +3,6 @@ import AppKit
 import CartoAgent
 import FoundationModels
 import MetalKit
-import ScreenCaptureKit
 import SwiftUI
 import XCTest
 @testable import BetterCartography
@@ -371,29 +370,8 @@ private struct Journey {
 }
 
 private extension Journey {
-    /// Current-process only. Unlike cacheDisplay, the composited window
-    /// includes the native selected segment, glass and the Metal surface.
     func captureStudio(_ window: NSWindow, _ name: String) async throws {
-        window.displayIfNeeded()
-        let own = try await SCShareableContent.currentProcess
-        let target = try XCTUnwrap(own.windows.first { Int($0.windowID) == window.windowNumber })
-        let filter = SCContentFilter(desktopIndependentWindow: target)
-        let config = SCStreamConfiguration()
-        config.width = Int(window.frame.width * window.backingScaleFactor)
-        config.height = Int(window.frame.height * window.backingScaleFactor)
-        config.showsCursor = false
-        config.ignoreShadowsSingleWindow = true
-        let image: CGImage
-        do {
-            image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        } catch let error as SCStreamError where error.code == .internalError {
-            // The compositor can fail to start just after activation. Keep
-            // exactly the same window filter and propagate any second error.
-            try log("Retrying \(name) after ScreenCaptureKit failed to start (\(error.code.rawValue)).")
-            try await Task.sleep(for: .milliseconds(500))
-            image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        }
-        try write(NSBitmapImageRep(cgImage: image), name)
+        try await write(StudioWindowCapture.capture(window), name)
     }
 
     /// Exercise the real View menu through the responder chain. Capture the
