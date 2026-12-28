@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "local-intake"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Which source CRS and units have you confirmed?", "options": ["Inspect source metadata", "Cancel"]}}
+    ]
+  ]
+}
