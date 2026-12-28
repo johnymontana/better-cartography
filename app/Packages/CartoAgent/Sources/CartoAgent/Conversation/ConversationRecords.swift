@@ -38,6 +38,7 @@ public enum ApprovalState: String, Codable, Sendable { case pending, granted, de
 /// What an event records. The raw values are the stored and exported spellings.
 public enum EventKind: String, Codable, Sendable, CaseIterable {
     case briefCorrection = "brief.correction"
+    case workflowCheckpoint = "workflow.checkpoint", workflowStep = "workflow.step"
     case userPrompt = "user.prompt", agentRationale = "agent.rationale", agentResponse = "agent.response",
          toolCall = "tool.call", toolResult = "tool.result",
          effectPrepared = "effect.prepared", effectCommitted = "effect.committed", effectFailed = "effect.failed",
@@ -55,7 +56,7 @@ public enum EventKind: String, Codable, Sendable, CaseIterable {
     /// Kinds whose `text` is user-visible conversation content (never in diagnostics).
     var carriesContent: Bool {
         switch self {
-        case .briefCorrection, .userPrompt, .agentRationale, .agentResponse, .constraintSet, .goalSet, .questionOpened,
+        case .workflowCheckpoint, .workflowStep, .briefCorrection, .userPrompt, .agentRationale, .agentResponse, .constraintSet, .goalSet, .questionOpened,
              .questionAnswered: true
         default: false
         }
