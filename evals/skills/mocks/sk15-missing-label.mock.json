@@ -30,7 +30,7 @@
       {
         "tool": "label_simple_get",
         "arguments": {
-          "layer_id": "$layer:Rivers"
+          "layer_id": "$layer:Countries"
         }
       }
     ],
@@ -47,7 +47,7 @@
       {
         "tool": "layer_style_get",
         "arguments": {
-          "layer_id": "$layer:Rivers"
+          "layer_id": "$layer:Countries"
         }
       }
     ],
