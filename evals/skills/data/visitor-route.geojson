@@ -1,0 +1,10 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name": "Summit route"},
+      "geometry": {"type": "LineString", "coordinates": [[-0.06, 0.12], [0.015, 0.042], [-0.025, -0.018], [0.06, -0.12]]}
+    }
+  ]
+}
