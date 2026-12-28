@@ -11,12 +11,14 @@ use crate::{Session, SessionError};
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let text = a.str("text")?;
     let dataset_ids: Vec<String> = a.opt("dataset_ids")?.unwrap_or_default();
+    let filters = a.opt("filters")?.unwrap_or_default();
     let area = a.str("area")?;
     // The area arguments of catalog.acquisition.preview (#778), refused at
     // the same argument paths; last, so every argument is read first.
     let area = plan_area_kind(a, area)?;
     let proposal = s
         .catalog_propose(ProposalRequest {
+            filters,
             text,
             area,
             dataset_ids,
@@ -81,6 +83,7 @@ mod tests {
         let mut s = Session::new("Propose");
         let direct = s
             .catalog_propose(ProposalRequest {
+                filters: Default::default(),
                 text: TEXT.into(),
                 area: AreaKind::MapExtent,
                 dataset_ids: vec![],
@@ -95,6 +98,7 @@ mod tests {
         let view = Bbox::new(-12_340_000.0, 5_410_000.0, -12_320_000.0, 5_430_000.0);
         let direct = s
             .catalog_propose(ProposalRequest {
+                filters: Default::default(),
                 text: TEXT.into(),
                 area: AreaKind::CurrentView { extent: view },
                 dataset_ids: vec!["overture.places".into()],
@@ -112,6 +116,7 @@ mod tests {
             &mut s,
             GET,
             json!({"text": TEXT, "area": "current_view", "view_extent": view,
+                "filters": {"provider":"overture"},
                 "bounds": {"west": 0, "south": 0, "east": 1, "north": 1},
                 "line": [[0, 0], [1, 1]], "distance_m": 500.0,
                 "feature": {"layer_id": "x", "feature_id": 0},
