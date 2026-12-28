@@ -127,6 +127,87 @@ fn service_urls_are_canonical_and_refuse_secrets() {
 }
 
 #[test]
+fn service_fees_must_be_unambiguously_free_when_advertised() {
+    let blocked = |fees: &str| {
+        let doc = format!("<Capabilities><Service>{fees}</Service></Capabilities>");
+        fee_notice(parse_xml(&doc).unwrap().root_element()).is_some()
+    };
+    assert!(!blocked(""));
+    for free in [
+        "",
+        "None",
+        "N/A",
+        "0",
+        "0.00",
+        "Free",
+        "Free of   charge",
+        "NO FEES.",
+        "No charge",
+    ] {
+        assert!(!blocked(&format!("<Fees>{free}</Fees>")), "{free}");
+    }
+    for unknown_or_paid in [
+        "<Fees>unknown</Fees>",
+        "<Fees>Free for non-commercial use</Fees>",
+        "<Fees>free<!--introductory--> for 100 requests</Fees>",
+        "<Fees>None</Fees><Fees>USD 1 per tile</Fees>",
+        "<Fees><Link>Review billing terms</Link></Fees>",
+        "<Fees href='https://example.org/prices'/>",
+    ] {
+        assert!(blocked(unknown_or_paid), "{unknown_or_paid}");
+    }
+}
+
+#[test]
+fn paid_wfs_preserves_metadata_without_schema_hits_or_sample_requests() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let mut s = Session::new("Fees");
+    let previous = s.catalog_describe_service(&base).unwrap();
+    let id = &previous.datasets[0].id;
+    let before = server.requests().len();
+    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+        .unwrap()
+        .replace(
+            "<ows:Fees>none",
+            "<ows:Fees>See https://example.org/billing?token=private",
+        );
+    server.set_resource(
+        &route(&wfs_capabilities_url(&base)),
+        ok(caps.into_bytes(), "application/xml"),
+    );
+    let metadata = s.catalog_describe_service(&base).unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Fixture WFS"));
+    assert!(metadata.datasets.is_empty());
+    assert_eq!(metadata.unsupported[0].name, "fx:places");
+    assert!(
+        metadata.unsupported[0]
+            .reason
+            .contains("cannot authorize charges")
+    );
+    assert!(
+        !serde_json::to_string(&metadata)
+            .unwrap()
+            .contains("private")
+    );
+    assert!(
+        server.requests()[before..]
+            .iter()
+            .all(|r| !r.route.contains("DescribeFeatureType") && !r.route.contains("GetFeature"))
+    );
+    assert!(s.catalog().describe(id).is_none(), "the old grant is stale");
+    let licence = ServiceLicence {
+        publication: None,
+        name: "CC0".into(),
+        attribution: "Fixture".into(),
+        url: None,
+        note: None,
+        permits_storage: true,
+    };
+    assert!(s.set_service_licence(id, licence).is_err());
+}
+
+#[test]
 fn service_wfs_describe_lists_the_feature_type_with_licence_check() {
     let server = FaultServer::start();
     let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");

@@ -20,6 +20,7 @@
 //!   `DescribeFeatureType` (columns and the GML geometry property) and
 //!   `GetFeature resultType=hits` (`numberMatched`); a GeoJSON-output
 //!   service also gets a one-feature sample to see whether it sends ids.
+//!   A paid or unresolved Fees declaration stops at GetCapabilities.
 //!
 //! Every body is capped (capabilities and service JSON 4 MiB,
 //! DescribeFeatureType and samples 1 MiB). XML is parsed by roxmltree,
@@ -800,11 +801,77 @@ pub(crate) struct WfsFeatureType {
 pub(crate) struct WfsCapabilities {
     pub title: Option<String>,
     pub licence_text: Option<String>,
+    pub fee_notice: Option<&'static str>,
     pub output_formats: Vec<String>,
     pub paging: bool,
     pub count_default: Option<u32>,
     pub constraints: Vec<String>,
     pub feature_types: Vec<WfsFeatureType>,
+}
+
+/// WFS, WMS and WMTS publish Fees in the service metadata. An absent
+/// declaration carries no fee requirement. Accept only complete no-charge
+/// statements, so "free for the first 100" or a second conflicting Fees
+/// element cannot authorize a paid request. Never echo a billing URL.
+pub(crate) fn fee_notice(root: roxmltree::Node<'_, '_>) -> Option<&'static str> {
+    let blocked = root
+        .children()
+        .filter(|n| {
+            n.is_element() && matches!(n.tag_name().name(), "Service" | "ServiceIdentification")
+        })
+        .flat_map(|n| n.children())
+        .filter(|n| n.is_element() && n.tag_name().name() == "Fees")
+        .any(|fees| {
+            if fees.children().any(|n| n.is_element())
+                || fees.attributes().any(|a| a.name() == "href")
+            {
+                return true;
+            }
+            let mut text = String::new();
+            for part in fees
+                .children()
+                .filter(|n| n.is_text())
+                .filter_map(|n| n.text())
+            {
+                if text.len() + part.len() > 128 {
+                    return true;
+                }
+                text.push_str(part);
+            }
+            let text = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if text.is_empty() {
+                return false;
+            }
+            !matches!(
+                text.strip_suffix('.').unwrap_or(&text),
+                "none"
+                    | "no"
+                    | "n/a"
+                    | "not applicable"
+                    | "free"
+                    | "gratis"
+                    | "free of charge"
+                    | "no cost"
+                    | "no fee"
+                    | "no fees"
+                    | "no fees apply"
+                    | "no charge"
+                    | "no charges"
+                    | "no charges apply"
+                    | "0"
+                    | "0.0"
+                    | "0.00"
+                    | "$0"
+                    | "$0.00"
+            )
+        });
+    blocked.then_some(
+        "Fees apply or need verification. This build cannot authorize charges. Choose a service with no fees.",
+    )
 }
 
 fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
@@ -961,9 +1028,13 @@ pub(crate) fn wfs_capabilities(bytes: &[u8]) -> Result<WfsCapabilities, String> 
             });
         }
     }
+    let fee_notice = fee_notice(root);
     Ok(WfsCapabilities {
         title,
-        licence_text: (!terms.is_empty()).then(|| terms.join("; ")),
+        fee_notice,
+        licence_text: fee_notice
+            .map(str::to_owned)
+            .or_else(|| (!terms.is_empty()).then(|| terms.join("; "))),
         output_formats,
         paging,
         count_default,
@@ -1585,6 +1656,10 @@ fn describe_wfs(
             name: ft.name.clone(),
             reason,
         };
+        if let Some(notice) = caps.fee_notice {
+            unsupported.push(skip(notice.into()));
+            continue;
+        }
         if i >= MAX_COLLECTIONS {
             unsupported.push(skip(format!(
                 "not described: this build describes the first {MAX_COLLECTIONS} feature \
