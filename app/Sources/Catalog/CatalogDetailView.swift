@@ -251,8 +251,16 @@ struct CatalogActionBar: View {
     @State private var transfer: CatalogTransferStatus?
     @State private var transferError: String?
 
-    private var transferKey: CatalogJobModel.TransferKey {
-        model.document.catalogJobs.transferKey(for: model.plan?.planId)
+    // An attempt owned by another process can change while a confirmation
+    // is open. A synchronously refused action emits no local job event.
+    @State private var refresh = 0
+    private struct StatusRequest: Equatable {
+        let jobs: CatalogJobModel.TransferKey
+        let refresh: Int
+    }
+
+    private var transferKey: StatusRequest {
+        StatusRequest(jobs: model.document.catalogJobs.transferKey(for: model.plan?.planId), refresh: refresh)
     }
 
     private var current: CatalogTransferStatus? {
@@ -266,9 +274,17 @@ struct CatalogActionBar: View {
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
                 CatalogTransferMeasurements(usage: usage, datasetId: model.plan?.datasetId)
-                if attempt.state == "paused", usage.checkpointBytes > 0 {
-                    Text("\(CatalogText.bytes(usage.checkpointBytes)) saved locally. Resume checks the source and every saved range before adding the layer.")
-                        .font(.caption).foregroundStyle(.secondary)
+                if attempt.state == "paused" {
+                    if usage.checkpointBytes == 0 {
+                        Text("No verified ranges were saved. Choose Start Over to try again.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if current?.canResume == true {
+                        Text("\(CatalogText.bytes(usage.checkpointBytes)) saved locally. Resume checks the source and every saved range before adding the layer.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if current?.restartJob(for: model.plan?.planId) != nil {
+                        Text("Resume is unavailable for this attempt. Review the plan before starting over.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if let until = attempt.retryAfterUnix, Double(until) > Date.now.timeIntervalSince1970 {
                     Text("Provider busy. Try again after \(Date(timeIntervalSince1970: Double(until)).formatted()).")
@@ -279,6 +295,11 @@ struct CatalogActionBar: View {
             if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.plan?.transfer?.checkpointBudget != nil,
+               transferError != nil || model.addError != nil || current?.attempt?.state == "publishing" {
+                Button("Refresh Transfer Status") { refresh &+= 1 }
+                    .controlSize(.small)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { areaControls; Spacer(); addButton }
@@ -362,28 +383,35 @@ struct CatalogActionBar: View {
                 }
         } else if let current, let attempt = current.attempt, attempt.state == "paused" {
             if attempt.usage.checkpointBytes > 0 {
-                Button { model.resume(current) } label: { Label("Resume", systemImage: "play.fill") }
+                Button {
+                    if model.resume(current) == nil { refresh &+= 1 }
+                } label: { Label("Resume", systemImage: "play.fill") }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(!current.canResume || !model.canAdd || model.document.catalogJobs.live != nil)
                     .accessibilityHint("Checks the source and reuses verified ranges for this plan")
             }
             Button("Start Over…") { confirmingRestart = attempt.jobId }
-                .disabled(!model.canAdd || model.document.catalogJobs.live != nil)
-                .confirmationDialog("Discard saved ranges and download again?", isPresented: Binding(
+                .disabled(current.restartJob(for: model.plan?.planId) == nil || !model.canAdd || model.document.catalogJobs.live != nil)
+                .confirmationDialog("Start the download again?", isPresented: Binding(
                     get: { confirmingRestart == attempt.jobId }, set: { if !$0 { confirmingRestart = nil } }
                 )) {
                     Button("Start Over", role: .destructive) {
-                        model.restart(current)
+                        if model.restart(current) == nil { refresh &+= 1 }
                     }
+                } message: {
+                    Text("This discards any saved ranges and starts a new transfer. The provider may charge again.")
                 }
         } else if current?.attempt?.state == "publishing" {
-            Text("The last transfer may have added a layer. Check the map before reviewing a new plan.")
-                .font(.caption)
+            Text(model.document.catalogJobs.live?.id == current?.attempt?.jobId
+                 ? "Adding the layer…" : "The last transfer may have added a layer. Check the map first. To review a different plan, change New layer in the inspector.")
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
         } else if current?.attempt?.state == "running" {
             Text(model.document.catalogJobs.live?.id == current?.attempt?.jobId
                  ? "Transfer in progress" : "Another transfer is using this plan.").font(.caption)
         } else {
-            Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
+            Button {
+                if model.add() == nil { refresh &+= 1 }
+            } label: { Label("Add to Map", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(!model.canAdd || model.document.catalogJobs.live != nil ||
                           (model.plan?.transfer?.checkpointBudget != nil && current == nil))

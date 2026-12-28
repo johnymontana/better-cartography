@@ -1,4 +1,4 @@
-//! `carto catalog search|describe|plan|add|connect|connections|disconnect|refresh|compare|propose`
+//! `carto catalog search|describe|plan|transfer|add|connect|connections|disconnect|refresh|compare|propose`
 //! (#51, #336, #338, ADR 0014): the data
 //! catalog over the descriptors bundled with the engine. Search, describe
 //! and plan are offline inspections: nothing is sent, nothing is saved, and
@@ -143,6 +143,10 @@ pub(crate) enum CatalogAction {
         /// Recheck and resume the exact paused job after reviewing the same plan.
         #[arg(long, requires = "plan", conflicts_with = "service")]
         resume: Option<String>,
+        /// Discard the exact paused job's ranges and download again. Check the
+        /// job ID and provider cooldown with `catalog transfer` before retrying.
+        #[arg(long, requires = "plan", conflicts_with_all = ["service", "resume"], value_name = "JOB_ID")]
+        restart: Option<String>,
         /// A plan JSON file, or `-` for standard input.
         #[arg(long)]
         plan: Option<String>,
@@ -1126,6 +1130,7 @@ pub(crate) fn add(
     let CatalogAction::Add {
         package,
         resume,
+        restart,
         dataset_id,
         plan,
         area,
@@ -1231,15 +1236,29 @@ pub(crate) fn add(
     if !json {
         session.set_job_observer(Some(stages.clone()));
     }
-    let result = match resume {
-        Some(prior) => session
+    let transfer_plan_id = plan
+        .transfer
+        .as_ref()
+        .and_then(|t| t.checkpoint_budget.as_ref())
+        .map(|_| plan.plan_id.clone());
+    let result = match (resume, restart) {
+        (Some(prior), None) => session
             .resume_acquisition(plan, &prior, AcquisitionOptions::default())
             .map(Started::New),
-        None => session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default()),
+        (None, Some(prior)) => session
+            .restart_acquisition(plan, &prior, AcquisitionOptions::default())
+            .map(Started::New),
+        (None, None) => {
+            session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+        }
+        (Some(_), Some(_)) => bail!("choose either --resume or --restart"),
     };
     session.set_job_observer(None);
     stages.flush();
-    let outcome = match result.context("adding to the map")? {
+    let outcome = match result.with_context(|| match transfer_plan_id {
+        Some(id) => format!("adding to the map (inspect with `carto catalog transfer <PACKAGE> {id}`, then review --plan and choose --resume <JOB_ID> or --restart <JOB_ID> for a paused job)"),
+        None => "adding to the map".to_owned(),
+    })? {
         Started::New(outcome) => outcome,
         Started::Existing(record) => bail!("job {} already ran", record.id),
     };
@@ -2647,12 +2666,30 @@ mod tests {
         assert!(paused.can_resume);
         let prior = paused.attempt.unwrap();
         assert_eq!(prior.usage.checkpoint_bytes, 512);
-        server.set_resource(route, resource);
         let count = server.requests().len();
-        args.extend(["--resume", "other"]);
+        let error = lines(action(&args), open).unwrap_err();
+        assert!(error.to_string().contains("--restart"));
+        args.extend(["--restart", "other"]);
         assert!(lines(action(&args), open).is_err());
         assert_eq!(server.requests().len(), count);
+        assert_eq!(inspect().attempt.unwrap().job_id, prior.job_id);
+
+        // A reviewed restart spends a new budget, even when interrupted.
+        server.script(route, vec![Fault::Ok(resource.clone()), Fault::Reset]);
         *args.last_mut().unwrap() = &prior.job_id;
+        assert!(lines(action(&args), open).is_err());
+        let restarted = inspect().attempt.unwrap();
+        assert_ne!(restarted.job_id, prior.job_id);
+        assert_eq!(restarted.usage.checkpoint_bytes, 512);
+        assert_eq!(restarted.usage.reused_bytes, 0);
+        server.set_resource(route, resource);
+        let count = server.requests().len();
+        args.pop();
+        args.pop();
+        args.extend(["--resume", &prior.job_id]);
+        assert!(lines(action(&args), open).is_err());
+        assert_eq!(server.requests().len(), count);
+        *args.last_mut().unwrap() = &restarted.job_id;
         let added = lines(action(&args), open).unwrap();
         let out: serde_json::Value = serde_json::from_str(&added[0]).unwrap();
         let done = inspect();
@@ -2685,6 +2722,33 @@ mod tests {
                 "map.bcarto",
                 "fixture.places",
                 "--resume",
+                "job"
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "fixture.places",
+                "--restart",
+                "job"
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "--plan",
+                "plan.json",
+                "--resume",
+                "job",
+                "--restart",
                 "job"
             ])
             .is_err()

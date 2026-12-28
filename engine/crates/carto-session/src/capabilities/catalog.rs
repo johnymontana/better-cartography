@@ -218,6 +218,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.begin_acquisition_restart",
                 "Session.begin_acquisition_resume",
+                "Session.restart_acquisition",
                 "Session.resume_acquisition",
             ],
             ffi: &[

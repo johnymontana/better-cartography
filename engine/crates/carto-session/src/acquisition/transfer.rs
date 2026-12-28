@@ -51,7 +51,7 @@ impl Session {
             problem(
                 "/job_id",
                 "stale",
-                "no matching paused transfer to resume, review a fresh plan",
+                "no matching paused transfer to retry, review a fresh plan",
             )
         };
         let Some(root) = self.transfer_root().filter(|_| {
@@ -66,25 +66,19 @@ impl Session {
                 Ok(None)
             };
         };
-        if let Some(ref prior) = review {
-            let status = self.catalog_transfer_status(&plan.plan_id)?;
-            if status
-                .attempt
-                .as_ref()
-                .is_none_or(|a| !prior.matches(&a.job_id, a.state, status.can_resume))
-            {
-                return Err(unavailable());
-            }
-        }
         let scope = scope(self, plan, descriptor)?;
-        Ok(Some(checkpoint::Request {
-            root,
-            scope,
-            revision: self.revision(),
-            plan_id: plan.plan_id.clone(),
-            budget: limits(bounds),
-            review,
-        }))
+        Ok(Some(
+            checkpoint::Request {
+                root,
+                scope,
+                revision: self.revision(),
+                plan_id: plan.plan_id.clone(),
+                budget: limits(bounds),
+                review,
+            }
+            .preflight()
+            .map_err(failure)?,
+        ))
     }
 
     /// Read bounded transfer facts without sending anything, granting a

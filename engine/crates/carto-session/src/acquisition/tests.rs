@@ -1286,6 +1286,72 @@ fn fixture_acquisition_conforms_to_the_harness() {
     conformance::assert_conforms(&reports);
 }
 
+#[test]
+fn revalidate_a_feature_bound_corridor_from_the_layer_at_add_and_commit() {
+    let server = FaultServer::start();
+    serve(&server, places(), "\"v1\"");
+    let (mut s, dir) = session(&server);
+    let route = dir.path().join("route.geojson");
+    std::fs::write(
+        &route,
+        r#"{"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"n":1},"geometry":{"type":"LineString",
+        "coordinates":[[10,50],[10.1,50.08]]}}]}"#,
+    )
+    .unwrap();
+    let layer = s.import_vector(&route, None).unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let reviewed = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "fixture.places".into(),
+            area: AreaKind::RouteCorridor {
+                line: vec![],
+                distance_m: 500.0,
+                feature: Some(carto_catalog::FeatureBinding {
+                    feature_id: 0,
+                    layer_id: layer.id.to_string(),
+                    layer_revision: None,
+                }),
+            },
+            clip: true,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(
+        reviewed
+            .transfer
+            .as_ref()
+            .unwrap()
+            .checkpoint_budget
+            .is_some()
+    );
+    let mut changed = reviewed.clone();
+    let AreaKind::RouteCorridor {
+        line,
+        feature: Some(_),
+        ..
+    } = &mut changed.area.kind
+    else {
+        panic!("frozen route missing its layer binding")
+    };
+    assert_eq!(line.len(), 2);
+    line[0][0] += 0.01;
+    changed.plan_id = changed.expected_id();
+    assert!(s.check_plan(&changed).is_err());
+    assert!(server.requests().is_empty());
+    let added = s
+        .run_acquisition(reviewed.clone(), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(added.snapshot.requested_area, reviewed.area);
+}
+
 /// #778 on the loopback fixture: a route corridor of a typed line keeps only
 /// the places within 500 m of it (two of the eight), records the corridor
 /// as the requested area and the delivered envelope apart; area_rule clip
@@ -1485,6 +1551,7 @@ fn resume_rejects_changed_sources_ignored_ranges_and_short_intervals() {
         ..Default::default()
     };
     let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
+    let mut previous: Option<String> = None;
     for fault in [
         Fault::Status {
             code: 206,
@@ -1502,21 +1569,24 @@ fn resume_rejects_changed_sources_ignored_ranges_and_short_intervals() {
         Fault::Reset,
     ] {
         server.script(FIXTURE_ASSET_PATH, vec![Fault::Ok(resource.clone()), fault]);
-        assert!(
-            s.run_acquisition(reviewed.clone(), JobRequest::default(), options.clone())
-                .is_err()
-        );
+        let result = match &previous {
+            Some(job_id) => s
+                .restart_acquisition(reviewed.clone(), job_id, options.clone())
+                .map(|_| ()),
+            None => s
+                .run_acquisition(reviewed.clone(), JobRequest::default(), options.clone())
+                .map(|_| ()),
+        };
+        assert!(result.is_err());
         let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
-        assert_eq!(status.attempt.unwrap().usage.checkpoint_bytes, 500);
+        let attempt = status.attempt.unwrap();
+        assert_ne!(Some(&attempt.job_id), previous.as_ref());
+        assert_eq!(attempt.usage.checkpoint_bytes, 500);
+        previous = Some(attempt.job_id);
         assert!(status.can_resume);
         assert_eq!(s.project_json().unwrap(), before);
     }
-    let prior = s
-        .catalog_transfer_status(&reviewed.plan_id)
-        .unwrap()
-        .attempt
-        .unwrap()
-        .job_id;
+    let prior = previous.unwrap();
     serve(&server, places(), "\"v2\"");
     let count = server.requests().len();
     assert!(s.resume_acquisition(reviewed, &prior, options).is_err());
@@ -1593,6 +1663,20 @@ fn process_death_never_replays_an_add_without_review() {
     assert!(paused.can_resume && paused.delivery.is_none());
     let prior = paused.attempt.unwrap();
     assert_eq!(prior.usage.checkpoint_bytes, places().len() as u64);
+    assert!(
+        reopened
+            .run_acquisition(reviewed.clone(), JobRequest::default(), Default::default())
+            .is_err()
+    );
+    assert_eq!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .attempt
+            .unwrap()
+            .job_id,
+        prior.job_id
+    );
     assert_eq!(reopened.list_layers().len(), before);
     assert_eq!(server.requests().len(), requests);
     let added = reopened

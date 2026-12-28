@@ -98,8 +98,8 @@ impl Engine {
     /// `JobRecord.result_json`. A retried `idempotency_key` returns the
     /// recorded job's id and starts nothing while that job is live or after
     /// it completed; after it was cancelled or failed the same key starts a
-    /// new job (`Session::acquisition_retry_request`), so the plan's id can
-    /// be the key and Add after Cancel still retries.
+    /// new job (`Session::acquisition_retry_request`) for ordinary plans.
+    /// A paused checkpoint requires explicit Resume or Start Over instead.
     pub fn catalog_acquisition_run(
         self: Arc<Self>,
         plan_json: String,
@@ -839,6 +839,19 @@ mod tests {
         assert!(paused.can_resume && paused.delivery.is_none());
         assert_eq!(paused.attempt.unwrap().usage.checkpoint_bytes, 512);
         let count = server.requests().len();
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(plan.clone(), None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_restart(plan.clone(), "other".into())
+                .is_err()
+        );
+        assert_eq!(inspect().attempt.unwrap().job_id, prior);
         assert!(
             engine
                 .clone()

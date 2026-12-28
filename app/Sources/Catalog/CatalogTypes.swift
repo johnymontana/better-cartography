@@ -835,8 +835,13 @@ struct CatalogTransferStatus: Decodable, Sendable {
     var attempt: Attempt?
     var delivery: Delivery?
 
+    func restartJob(for plan: String?, at date: Date = .now) -> String? {
+        guard planId == plan, let attempt, attempt.state == "paused" else { return nil }
+        if let until = attempt.retryAfterUnix, Double(until) > date.timeIntervalSince1970 { return nil }
+        return attempt.jobId
+    }
+
     func pausedJob(for plan: String?) -> String? {
-        guard planId == plan, canResume, attempt?.state == "paused" else { return nil }
-        return attempt?.jobId
+        canResume ? restartJob(for: plan) : nil
     }
 }

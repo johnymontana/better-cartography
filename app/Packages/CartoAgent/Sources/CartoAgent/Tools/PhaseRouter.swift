@@ -350,6 +350,21 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForTransfer(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "png", "svg", "pdf", "tiff", "geotiff", "jpeg", "jpg", "upload"]) else { return false }
+        return !terms.isDisjoint(with: ["transfer", "transfers", "download", "downloads"])
+            && !terms.isDisjoint(with: ["catalog", "status", "paused", "stopped", "interrupted", "resume", "retry",
+                                        "checkpoint", "delivery", "progress", "budget", "remaining", "eligible", "eligibility"])
+    }
+
+    static func catalogRequestText(_ request: RoutingRequest) -> String {
+        request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// A data request (#362): "Get trails and huts for this valley", "Fetch
     /// buildings for this map", "Add data: rivers". The trusted goal starts with a
     /// request verb and names data, not a layer edit; the run then presents the
@@ -358,12 +373,10 @@ extension PhaseRouter {
     /// assistant reads it as a question. Quoted names and code spans are
     /// arguments, not intent.
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
-        let text = request.text.lowercased()
-            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if asksForTransfer(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -401,10 +414,17 @@ extension PhaseRouter {
 }
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
-    /// offline inspections, never a job or an action. At most `limit`.
-    func catalogPlanTools(limit: Int, lookouts: Bool = false) -> [ManifestTool] {
-        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get"]
+    /// offline inspections. Give the requested transfer status priority
+    /// within the domain tool limit, including for a lookout transfer.
+    static func catalogInspectionIDs(lookouts: Bool, transfer: Bool = false) -> [String] {
+        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
+        if transfer { ids.insert("catalog.transfer.get", at: 1) }
+        return Array(ids.prefix(PhaseRouter.maximumDomainTools))
+    }
+
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, transfer: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, transfer: transfer)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

@@ -29,6 +29,7 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var labelOverlapRequired = false
         var catalogLookouts = false
+        var catalogTransfer = false
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -50,15 +51,17 @@ public final class TurnContext: Sendable {
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = request.text.lowercased().split { !$0.isLetter }
+        let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
         }
     }
@@ -72,7 +75,7 @@ public final class TurnContext: Sendable {
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
-        if requiresCatalogPlan, row.kind != "inspect" {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

@@ -477,10 +477,9 @@ final class CatalogSearchModel {
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, plan?.planId == status.planId,
-              let attempt = status.attempt, attempt.state == "paused",
+        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: attempt.jobId) }
+        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
         catch { addError = CatalogText.message(error); return nil }
     }
 

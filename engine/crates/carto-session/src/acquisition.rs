@@ -806,14 +806,35 @@ impl Session {
         prior_job_id: &str,
         options: AcquisitionOptions,
     ) -> Result<AcquisitionOutcome, SessionError> {
+        self.retry_acquisition(
+            plan,
+            checkpoint::Review::Resume(prior_job_id.to_owned()),
+            options,
+        )
+    }
+
+    /// Discard the exact reviewed paused attempt and begin a fresh CLI Add.
+    pub fn restart_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<AcquisitionOutcome, SessionError> {
+        self.retry_acquisition(
+            plan,
+            checkpoint::Review::Restart(prior_job_id.to_owned()),
+            options,
+        )
+    }
+
+    fn retry_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        review: checkpoint::Review,
+        options: AcquisitionOptions,
+    ) -> Result<AcquisitionOutcome, SessionError> {
         let snapshot = self
-            .begin_acquisition_job(
-                plan,
-                JobRequest::default(),
-                options,
-                true,
-                Some(checkpoint::Review::Resume(prior_job_id.to_owned())),
-            )?
+            .begin_acquisition_job(plan, JobRequest::default(), options, true, Some(review))?
             .into_new()?;
         self.commit_acquisition(snapshot.prepare()?)
     }
@@ -1073,14 +1094,27 @@ impl Session {
             .transfer
             .as_ref()
             .is_some_and(|t| t.checkpoint_budget.is_some())
-            && !matches!(self.freeze_area(plan.area.kind.clone())?,
-                crate::catalog::Frozen::Area(area) if area == plan.area)
         {
-            return Err(problem(
-                "/plan/area",
-                "stale",
-                "the transfer area changed, review a fresh plan",
-            ));
+            // A feature-bound corridor records the generated vertices in
+            // the frozen plan. Re-read the binding alone, then compare the
+            // entire result, including the vertices, to the reviewed area.
+            let mut kind = plan.area.kind.clone();
+            if let carto_catalog::AreaKind::RouteCorridor {
+                feature: Some(_),
+                line,
+                ..
+            } = &mut kind
+            {
+                line.clear();
+            }
+            if !matches!(self.freeze_area(kind)?, crate::catalog::Frozen::Area(area) if area == plan.area)
+            {
+                return Err(problem(
+                    "/plan/area",
+                    "stale",
+                    "the transfer area changed, review a fresh plan",
+                ));
+            }
         }
         let owner = pending_owner(&plan.provider_id, &plan.stages);
         if !RUNNABLE_PROVIDERS.contains(&plan.provider_id.as_str()) {
@@ -1279,7 +1313,7 @@ impl Session {
             if result.is_ok() {
                 checkpoint.committed(final_disk_bytes);
             } else {
-                checkpoint.rolled_back();
+                checkpoint.publication_failed(self.revision());
             }
         }
         drop(checkpoint);

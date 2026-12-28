@@ -35,7 +35,15 @@ struct CatalogJobPresentationTests {
         #expect(paused.pausedJob(for: id) == "job-1")
         #expect(paused.pausedJob(for: "other-plan") == nil)
         paused.canResume = false
+        paused.attempt?.usage.checkpointBytes = 0
         #expect(paused.pausedJob(for: id) == nil)
+        #expect(paused.restartJob(for: id) == "job-1")
+        #expect(paused.restartJob(for: "other-plan") == nil)
+        paused.attempt?.retryAfterUnix = 500
+        #expect(paused.restartJob(for: id, at: Date(timeIntervalSince1970: 499)) == nil)
+        #expect(paused.restartJob(for: id, at: Date(timeIntervalSince1970: 500)) == "job-1")
+        paused.attempt?.state = "publishing"
+        #expect(paused.restartJob(for: id) == nil)
     }
 
     @Test func firstStopRefreshesTheSelectedPlansTransferStatus() {
