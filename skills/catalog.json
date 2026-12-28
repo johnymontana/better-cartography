@@ -78,5 +78,15 @@
     "outputRoles": ["page-title", "linked-legend", "scale-bar"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
     "scope": "full"
+  },
+  {
+    "id": "map-symbols",
+    "purpose": "Distinguish route status, road importance and point categories with a consistent symbol key.",
+    "positiveRequests": ["Distinguish open and seasonal trails, road classes and campsites.", "Review our campsite symbols.", "Plan a symbol key for this road network."],
+    "contrastingRequests": ["Set Rivers stroke width to 2 points.", "Add a title, legend and kilometre scale.", "Make the rivers the first thing I see."],
+    "inputRoles": ["vector-layer", "page-artwork"],
+    "outputRoles": ["symbol-proposal"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "style.preset.list", "style.symbol_default.get", "page.legend.get"],
+    "scope": "full"
   }
 ]

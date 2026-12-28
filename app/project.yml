@@ -67,6 +67,7 @@ targets:
           - $(SRCROOT)/../skills/visual-hierarchy.md
           - $(SRCROOT)/../skills/compose-page.md
           - $(SRCROOT)/../skills/map-furniture.md
+          - $(SRCROOT)/../skills/map-symbols.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -76,6 +77,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/visual-hierarchy.md
           - $(TARGET_BUILD_DIR)/skills/compose-page.md
           - $(TARGET_BUILD_DIR)/skills/map-furniture.md
+          - $(TARGET_BUILD_DIR)/skills/map-symbols.md
         # End generated skills
     dependencies:
       - package: CartoEngine

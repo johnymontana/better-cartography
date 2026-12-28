@@ -95,6 +95,7 @@ enum SkillDiscovery {
             words.insert("export")
         }
         if words == ["population"] || words == ["rate"] { return .clarify }
+        if MapSymbols.matches(text) { return .playbook("map-symbols") }
         if VisualHierarchy.matches(text) { return .playbook("visual-hierarchy") }
         if MapTypography.matches(text) { return .playbook("map-typography") }
         let roles = Set(focus.map(\.rawValue))

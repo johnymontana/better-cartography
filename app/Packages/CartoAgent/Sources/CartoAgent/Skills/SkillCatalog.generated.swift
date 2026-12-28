@@ -82,5 +82,15 @@ extension SkillCatalog {
             outputRoles: ["page-title", "linked-legend", "scale-bar"],
             inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-symbols", version: "1",
+                sha256: "fc0059aa5e4ccc5f5d8b38bfe25655f661fd43ac2093bd56ae728df9e339b27d"),
+            purpose: "Distinguish route status, road importance and point categories with a consistent symbol key.",
+            positiveRequests: ["Distinguish open and seasonal trails, road classes and campsites.", "Review our campsite symbols.", "Plan a symbol key for this road network."],
+            contrastingRequests: ["Set Rivers stroke width to 2 points.", "Add a title, legend and kilometre scale.", "Make the rivers the first thing I see."],
+            inputRoles: ["vector-layer", "page-artwork"],
+            outputRoles: ["symbol-proposal"],
+            inspectionTools: ["layer.tree.list", "layer.style.get", "style.preset.list", "style.symbol_default.get", "page.legend.get"],
+            scope: .full),
     ]
 }
