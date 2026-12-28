@@ -1,5 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
+import FoundationModels
 import MetalKit
 import SwiftUI
 import XCTest
@@ -119,6 +121,7 @@ private struct Journey {
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
+        try await projectionSkill(sample, controller: controller, window: window)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
@@ -175,6 +178,57 @@ private struct Journey {
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
+    }
+
+    /// Exercise the signed app resources and native history through a scripted
+    /// SDK provider. The mounted inspector then reads the same stored receipt
+    /// using its regular backend, without a second generation or model install.
+    func projectionSkill(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let revision = document.engine.revision()
+        let canUndo = document.engine.canUndo()
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let skill = try library.read(id: "projection-selection").identity
+        let expected = "\(skill.id) v\(skill.version) · \(skill.sha256)"
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/projection", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the projection guidance. No edit made.","outcome":"done"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        let prompt = "Which projection fits this map?"
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Projection skill delivery") { !chat.busy }
+        let conversation = try XCTUnwrap(chat.conversationID, chat.unavailable ?? "No conversation")
+        let live = chat.rows.filter { $0.kind == .skill }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(live.map(\.text), [expected])
+        let key = try XCTUnwrap(live.first?.operationKey)
+        let mounted = document.chatModel
+        controller.showAssistant(nil)
+        mounted.reload(conversationID: conversation)
+        try await wait("Assistant history") { !mounted.loadingHistory }
+        let restored = mounted.rows.filter { $0.kind == .skill }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .user && $0.text == prompt })
+        XCTAssertEqual(restored.map(\.text), [expected])
+        XCTAssertEqual(restored.first?.operationKey, key)
+        XCTAssertEqual(controller.inspector?.selectedTab, .assistant)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "projection-skill")
+        XCTAssertEqual(provider.model.turnsPlayed, 2)
+        XCTAssertFalse(mounted.busy)
+        XCTAssertEqual(document.engine.revision(), revision)
+        XCTAssertEqual(document.engine.canUndo(), canUndo)
+        try log("Scripted SDK read and native history agreed on \(expected).")
+        controller.showStyle(nil)
     }
 
     /// A ready job alone can describe a newer image than the one on screen.
