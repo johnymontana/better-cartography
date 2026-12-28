@@ -121,7 +121,7 @@ class AppJobNeeded(unittest.TestCase):
                      "engine/crates/carto-session/Cargo.toml", "engine/crates/carto-session/src/eval.rs",
                      "engine/crates/carto-session/src/eval/assertions.rs",
                      "scripts/test-fast-feedback.py", "scripts/test-headless-runner.py",
-                     "scripts/test-headless-assertions.py", "scripts/test-integrity.py",
+                     "scripts/test-headless-assertions.py", "scripts/test-integrity.py", "scripts/skill_catalog.py",
                      "evals/integrity/int04-skill-injection.yaml",
                      "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
                      "evals/integrity/data/injected.geojson"]:
