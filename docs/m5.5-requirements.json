@@ -656,14 +656,20 @@
         "study-area",
         "faults"
       ],
-      "stage": "planned",
+      "stage": "implemented",
       "qualification": "unqualified",
       "evidence": {
         "source_paths": [
-          "engine/crates/carto-data/src/raster_crop.rs",
-          "engine/crates/carto-data/src/raster.rs"
+          "engine/crates/carto-core/src/raster_preparation.rs",
+          "engine/crates/carto-data/src/raster_preparation/mod.rs",
+          "engine/crates/carto-data/src/raster_preparation/tests.rs",
+          "engine/crates/carto-session/src/raster_prepare/publish.rs",
+          "engine/crates/carto-session/src/raster_prepare/tests.rs",
+          "app/Sources/Processing/RasterPreparationSheet.swift",
+          "app/Tests/RasterPreparationTests.swift",
+          "docs/raster-preparation.md"
         ],
-        "outstanding": "Independent grid, masks and pixel probes with missing grids and interrupted output."
+        "outstanding": "Independent reader probes of pixels, masks and metadata, deployment-grid and missing-resource verification, large real workloads and interrupted output on a production Mac."
       }
     },
     {

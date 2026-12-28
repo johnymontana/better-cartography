@@ -43,6 +43,7 @@ mod art_effect;
 mod art_svg;
 mod derived;
 mod freeze;
+mod raster_prepare;
 // Offset path and outline stroke (#889).
 mod art_offset;
 mod capability;
@@ -388,6 +389,11 @@ enum Command {
     Freeze {
         #[command(subcommand)]
         action: freeze::Action,
+    },
+    /// Crop, mask or reproject a local GeoTIFF and review the result (#450).
+    RasterPrepare {
+        #[command(subcommand)]
+        action: raster_prepare::Action,
     },
     /// Check geometry and preview or publish a vector process, extract or repair.
     Derived {
@@ -2463,6 +2469,7 @@ fn main() -> Result<()> {
         Command::Art { action } => art::run(action, events)?,
         Command::Freeze { action } => freeze::run(action, events)?,
         Command::Derived { action } => derived::run(action, events)?,
+        Command::RasterPrepare { action } => raster_prepare::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
         Command::Visibility { action } => visibility::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,

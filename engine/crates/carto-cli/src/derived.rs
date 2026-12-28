@@ -138,12 +138,12 @@ fn read_report(path: &Path) -> Result<DerivedReport> {
     serde_json::from_slice(&data).context("Expected the JSON output of derived preview")
 }
 
-fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> {
+pub(crate) fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> {
     let token = Arc::new(AtomicBool::new(interrupt::interrupted()));
     let cancel = token.clone();
     let (done, rx) = mpsc::channel::<()>();
     let watcher = std::thread::Builder::new()
-        .name("extract-stop".into())
+        .name("preparation-stop".into())
         .spawn(move || {
             while !interrupt::interrupted() {
                 if !matches!(
@@ -159,8 +159,8 @@ fn cancellable<T>(work: impl FnOnce(Arc<AtomicBool>) -> Result<T>) -> Result<T> 
     drop(done);
     watcher
         .join()
-        .map_err(|_| anyhow::anyhow!("Extract cancellation worker failed"))?;
-    ensure!(!interrupt::interrupted(), "Extract cancelled");
+        .map_err(|_| anyhow::anyhow!("Preparation cancellation worker failed"))?;
+    ensure!(!interrupt::interrupted(), "Preparation cancelled");
     result
 }
 
