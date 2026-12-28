@@ -3,6 +3,27 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// A host-only restriction on one ordinary run. This grants no permissions.
+/// Approval still happens via the original keyed request and engine policy.
+public enum WorkflowRunStep: Sendable, Equatable {
+    case design(revision: UInt64)
+    case png(revision: UInt64, path: String)
+
+    func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+        switch self {
+        case .design(let expected):
+            return expected == revision && operation == "agent.proposal.begin"
+        case .png(let expected, let path):
+            guard expected == revision, operation == "export.raster.run",
+                  let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
+                  file.utf8.elementsEqual(path.utf8) else { return false }
+            return args["format"] == .string("png")
+                && args["world_file"]?.boolValue != true && args["terrain_layer"] == nil
+                && args["extent"] == nil && (args["extent_mode"] ?? .string("current_view")) == .string("current_view")
+        }
+    }
+}
+
 /// The per-run state every tool call of the bridge shares (#502, #564): the revision the
 /// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
 /// per agent run and calls `ToolBridge.beginTurn()` before each turn.
@@ -27,11 +48,14 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var pageWorkflow: PageComposition.Workflow?
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
         var adviceOnly = false
+        var labelEvidence = false
         var paintOnly = false
         var typography: MapTypography?
         var hierarchy: VisualHierarchy?
-        var pageWorkflow: PageComposition.Workflow?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -71,8 +95,14 @@ public final class TurnContext: Sendable {
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         let style = StyleRequest(request.text)
+        let intent = SkillDiscovery.intent(request.text)
+        let overlap = PhaseRouter.isLabelOverlapRequest(request)
+        let keepPins = overlap && ["keep", "preserve", "leave", "without moving", "don't move"].contains(where: intent.contains)
+            && ["pins", "pinned", "manual", "hand-placed", "positions"].contains(where: intent.contains)
+        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap
         state.withLock {
-            $0.adviceOnly = $0.adviceOnly || style.adviceOnly
+            $0.labelEvidence = $0.labelEvidence || diagnostics
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
             if (style.hierarchy || style.symbols) && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
             if style.typography && $0.typography == nil { $0.typography = MapTypography() }
@@ -88,6 +118,8 @@ public final class TurnContext: Sendable {
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
+    var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
         guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe"].contains(id),
@@ -97,11 +129,17 @@ public final class TurnContext: Sendable {
             $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
         }
     }
-    var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
-    var requiresPageSetup: Bool { pageWorkflow != nil }
+    var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
+    func requireWorkflowStep(_ step: WorkflowRunStep) {
+        state.withLock {
+            $0.workflowStep = step
+            if case .design = step { $0.proposalRequired = true }
+        }
+    }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
                               pageEdit: PageComposition.Edit? = nil) -> Outcome? {
         if let pageWorkflow, row.kind != "inspect" {
@@ -134,6 +172,17 @@ public final class TurnContext: Sendable {
            row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
+        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
+            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+                  state.withLock({ state in
+                      if state.issuedWorkflowAction { return false }
+                      state.issuedWorkflowAction = true
+                      return true
+                  }) else {
+                return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                    diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
         }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the

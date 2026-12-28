@@ -42,7 +42,9 @@ enum SkillDiscovery {
         "larger": "increase", "bigger": "increase", "smaller": "decrease",
         "points": "point", "lines": "line", "polygons": "polygon", "rivers": "river", "lakes": "lake",
         "countries": "country", "areas": "area", "trails": "trail", "districts": "district",
-        "preserving": "preserve", "keep": "preserve", "saving": "save", "exporting": "export"
+        "preserving": "preserve", "keep": "preserve", "saving": "save", "exporting": "export",
+        "palettes": "palette", "rates": "rate", "hues": "hue", "categories": "category",
+        "greyscale": "grayscale", "colourblind": "colorblind"
     ]
 
     private static func tokens(_ text: String) -> Set<String> {
@@ -94,18 +96,32 @@ enum SkillDiscovery {
            !words.isDisjoint(with: ["png", "svg", "jpeg", "jpg", "tiff", "image", "drawing"]) {
             words.insert("export")
         }
+        if asksForLabelEvidence(text) { return .playbook("label-review") }
         if words == ["population"] || words == ["rate"] { return .clarify }
         if MapSymbols.matches(text) { return .playbook("map-symbols") }
         if VisualHierarchy.matches(text) { return .playbook("visual-hierarchy") }
         if MapTypography.matches(text) { return .playbook("map-typography") }
+        let thematicColors = !words.isDisjoint(with: ["palette", "color", "hue", "shade", "shaded", "ramp"])
+            && (!words.isDisjoint(with: ["rate", "category", "reference", "pivot", "outlier", "zero",
+                                          "diverging", "qualitative", "sequential", "deviation", "deviations"])
+                || contains(["land cover", "same breaks", "fixed classes", "year to year"]))
+        if thematicColors { words.insert("palette") }
+        let proof = !words.isDisjoint(with: ["grayscale", "colorblind", "protan", "deutan", "tritan"])
+            || contains(["without hue", "loss of hue", "color blind", "colour blind", "color-blind",
+                         "colour-blind", "low contrast", "low-contrast", "color vision", "colour vision"])
+            || (contains(["black and white", "black-and-white", "black & white"])
+                && words.isDisjoint(with: ["set", "fill", "stroke", "replace", "paint", "export"]))
+        if proof { words.insert("grayscale") }
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && PageComposition.Workflow(rawValue: item.entry.id) == nil {
+        for item in index where item.entry.id != "catalog-plans" && item.entry.id != "label-review" && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)
-            let anchors = overlap.intersection(["projection", "style", "label", "color", "export"])
+            var anchors = overlap.intersection(["projection", "style", "label", "color", "export"])
+            if thematicColors && overlap.contains("palette") { anchors.insert("palette") }
+            if proof && overlap.contains("grayscale") { anchors.insert("grayscale") }
             let positive = item.examples.map { $0.intersection(words).count }.max() ?? 0
             let negative = item.contrasts.map { $0.intersection(words).count }.max() ?? 0
             if item.contrasts.contains(words) { continue }
@@ -121,5 +137,16 @@ enum SkillDiscovery {
             }
         }
         return result
+    }
+
+    static func asksForLabelEvidence(_ text: String) -> Bool {
+        let terms = tokens(text)
+        let issue = !terms.isDisjoint(with: ["missing", "disappeared", "unplaced", "suppressed", "hidden",
+                                             "clipped", "blocked", "placement", "collision", "collisions"])
+            || ["not showing", "not visible", "doesn't appear", "not appear"].contains(where: text.contains)
+        let diagnostic = ["why ", "which ", "what ", "explain ", "check ", "inspect ", "diagnose ", "find "]
+            .contains(where: text.hasPrefix)
+        let subject = !terms.isDisjoint(with: ["town", "towns", "name", "names", "label"])
+        return diagnostic && issue && subject && (terms.contains("label") || !text.contains("layer"))
     }
 }
