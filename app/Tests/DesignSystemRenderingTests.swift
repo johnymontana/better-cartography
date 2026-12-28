@@ -193,3 +193,66 @@ extension DesignSystemRenderingTests {
         #expect(document.chatModel.composer.hasPrefix("An unsent draft"))
     }
 }
+
+extension DesignSystemRenderingTests {
+    @Test func studioStrokeKeepsUnitValueAndKeyboardFocusInCompactInspector() async throws {
+        _ = NSApplication.shared
+        let property = NumberProperty(title: "Width", unit: "pt", value: .constant(.constant(10.25)),
+                                      defaultValue: 1, range: 0...100, step: 0.1)
+        let host = NSHostingView(rootView: property.frame(width: 244).padding(12))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 268, height: 96),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func editor(_ view: NSView) -> NSTextView? {
+            if let field = view as? NSTextView, field.accessibilityLabel() == "Width" { return field }
+            for child in view.subviews { if let field = editor(child) { return field } }
+            return nil
+        }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        let field = try #require(editor(host))
+        let control = try #require(field.enclosingScrollView)
+        #expect(window.makeFirstResponder(field))
+        let range = NSRange(location: 3, length: 2)
+        field.setSelectedRange(range)
+        for look in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastDarkAqua] {
+            window.appearance = NSAppearance(named: look)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(field.accessibilityHelp()?.contains("pt") == true)
+            #expect(control.bounds.width >= 72)
+            let line = control.layer?.borderWidth ?? 0
+            #expect(line >= 2, "Focus in \(look.rawValue)")
+            #expect(field.string == "10.25" && field.selectedRange() == range)
+            #expect(window.firstResponder === field && !window.isVisible)
+        }
+    }
+}
+
+extension DesignSystemRenderingTests {
+    @Test func studioSelectionReportsMixedValuesAndRendersAccessibleStates() throws {
+        #expect(StudioLayerSelection.common(["normal", "normal"], format: BlendModes.title) == "Normal")
+        #expect(StudioLayerSelection.common(["normal", "multiply"], format: BlendModes.title) == "Mixed")
+        #expect(StudioLayerSelection.common([true, false]) { $0 ? "Visible" : "Hidden" } == "Mixed")
+        #expect(StudioLayerSelection.common([String](), format: BlendModes.title) == "None")
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let controls = VStack(alignment: .leading, spacing: 8) {
+                StudioHeading("Braided river channels", isTarget: true)
+                CartoLayerRow(title: "Rivers", subtitle: "Vector", systemImage: "map",
+                              isVisible: .constant(true), isLocked: .constant(true),
+                              isSelected: true, lockingEnabled: false, isAssistantProtected: true)
+                StudioSwatch(value: .sql("line_color"))
+                StudioSwatch(value: .constant(.black), isStroke: true)
+                NumberProperty(title: "Width", unit: "pt", value: .constant(.constant(100)),
+                               defaultValue: 1, range: 0...100, step: 0.1).disabled(true)
+                StudioNotice(text: "Enter a number in points.", isError: true)
+                StudioNotice(text: "Two labels overlap at this scale.")
+            }
+            .modifier(StudioPanel())
+            .environment(\.cartoAccessibilityPreview, .init(increasedContrast: true, reduceTransparency: true))
+            _ = try render(controls, width: 244, name: "studio-inspector-\(appearance.rawValue)", appearance: appearance)
+        }
+    }
+}

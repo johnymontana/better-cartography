@@ -33,6 +33,11 @@ final class MapInspectorController: NSViewController {
     private(set) var selectedTab: MapInspectorTab
     private(set) var hosts: [MapInspectorTab: NSViewController] = [:]
     private var contexts: [MapInspectorTab: InspectorPresentationContext] = [:]
+    #if CARTO_MAC_UI_SMOKE
+    func previewStyle(_ options: CartoAccessibilityPreviewOptions) {
+        contexts[.style]?.smokeAppearance = options
+    }
+    #endif
     private var priorFocus: [MapInspectorTab: WeakShellResponder] = [:]
     private var tabs: InspectorTabControl?
     private var content: NSView?
@@ -169,7 +174,9 @@ private struct InspectorStyleContent: View {
                 RasterInspectorView(state: document.state, document: document, selectedLayerID: selected)
                 LayerSourceSection(document: document, selectedLayerID: selected)
             }
-        }.id(presentation?.incarnation)
+        }
+        .modifier(StudioPanel())
+        .id(presentation?.incarnation)
     }
 }
 

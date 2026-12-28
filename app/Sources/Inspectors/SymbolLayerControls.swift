@@ -478,6 +478,8 @@ private struct SQLToggle: View {
         }
         .toggleStyle(.button)
         .controlSize(.small)
+        .accessibilityLabel("SQL expression")
+        .accessibilityValue(isSQL ? "Expression" : "Constant")
         .help(isSQL ? "Use a constant" : "Use a SQL expression on the layer’s columns")
     }
 }
@@ -500,6 +502,9 @@ struct ColorProperty: View {
                 Text(title)
                 Spacer(minLength: 4)
                 if case let .constant(color) = value {
+                    Text(color.hex.uppercased()).font(.callout.monospacedDigit())
+                        .textSelection(.enabled).fixedSize()
+                        .accessibilityLabel("sRGB \(color.hex)")
                     ColorPicker(title, selection: Binding(get: { color.color }, set: { picked in
                         if let c = StyleColor(picked) { value = .constant(c) }
                     }))
@@ -551,13 +556,7 @@ struct NumberProperty: View {
                 Spacer(minLength: 4)
                 if case let .constant(number) = value {
                     let binding = constant(number)
-                    InspectorNumberField(title: title, value: binding)
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 52)
-                    Stepper(title, value: binding, in: range, step: step)
-                        .labelsHidden()
-                    Text(unit).foregroundStyle(.secondary)
+                    StudioMeasurement(title: title, unit: unit, value: binding, range: range, step: step)
                 }
                 SQLToggle(isSQL: isSQL)
             }
@@ -744,7 +743,7 @@ struct CommitTextField: View {
             SQLTextView(text: editedDraft, prompt: prompt ?? "", accessibilityName: title,
                         columns: [], helpers: [], onCommit: send, onCancel: cancel,
                         singleLine: true)
-            if let error { Text(error).font(.caption).foregroundStyle(.red).accessibilityLabel(error) }
+            if let error { StudioNotice(text: error, isError: true) }
         }
         .onAppear { if !appeared { appeared = true; draft = text } }
         .onChange(of: text) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft = new; error = nil }
