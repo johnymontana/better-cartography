@@ -132,5 +132,15 @@ extension SkillCatalog {
             outputRoles: ["figure-ground-comparison"],
             inspectionTools: ["layer.tree.list", "style.simple.get", "layer.style.get", "label.override.list", "terrain.layer.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "name-placement", version: "1",
+                sha256: "56e4013bf5e8527854a6b184bc7758e8aa0d8d85b14ec38682df0ccfbc12a63e"),
+            purpose: "Place full, abbreviated and local names in disjoint detail and overview scale ranges.",
+            positiveRequests: ["Use full trail names in the detail map and shorter ones on the overview.", "Use abbreviated names on the overview.", "Use local names in the detail frame and short names on the overview."],
+            contrastingRequests: ["Check label placement at this scale.", "Why is this town missing?", "Increase the town label size."],
+            inputRoles: ["vector-layer", "placed-label"],
+            outputRoles: ["scale-dependent-names"],
+            inspectionTools: ["layer.tree.list", "layer.style.get", "data.layer.describe", "label.override.list", "style.sql.check"],
+            scope: .full),
     ]
 }

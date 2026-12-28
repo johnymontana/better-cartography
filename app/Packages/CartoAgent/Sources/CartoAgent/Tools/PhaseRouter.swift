@@ -199,8 +199,9 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if hinted.contains("style.sql.check") { add("style.sql.check") }
         for id in ["label.preview.render", "label.placed.list"] where hinted.contains(id) { add(id) }
-        if StyleRequest(text).typography {
+        if StyleRequest(text).typography || NamePlacement.matches(SkillDiscovery.intent(text)) {
             add("layer.style.get"); add("label.override.list"); add("data.layer.describe")
         }
         if StyleRequest(text).emphasis {
@@ -463,7 +464,7 @@ extension PhaseRouter {
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
         let style = StyleRequest(text)
-        if style.typography || style.emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if NamePlacement.matches(SkillDiscovery.intent(text)) || style.typography || style.emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }

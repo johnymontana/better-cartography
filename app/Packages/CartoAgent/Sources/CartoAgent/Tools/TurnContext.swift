@@ -50,6 +50,7 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var pageWorkflow: PageComposition.Workflow?
         var adviceOnly = false
+        var names: NamePlacement?
         var labelEvidence = false
         var paintOnly = false
         var workflowStep: WorkflowRunStep?
@@ -108,8 +109,10 @@ public final class TurnContext: Sendable {
         let overlap = PhaseRouter.isLabelOverlapRequest(request)
         let keepPins = overlap && ["keep", "preserve", "leave", "without moving", "don't move"].contains(where: intent.contains)
             && ["pins", "pinned", "manual", "hand-placed", "positions"].contains(where: intent.contains)
-        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap
+        let placement = NamePlacement.matches(intent)
+        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap && !placement
         state.withLock {
+            if placement && $0.names == nil { $0.names = NamePlacement() }
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
@@ -125,6 +128,11 @@ public final class TurnContext: Sendable {
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
+    }
+    func observePlacement(_ operation: String, arguments: String, outcome: Outcome) {
+        guard ["label.override.list", "layer.style.get", "style.sql.check"].contains(operation),
+              case .success(let revision, let result, _) = outcome else { return }
+        state.withLock { $0.names?.observe(operation, arguments: arguments, result: result, at: revision) }
     }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
@@ -179,6 +187,11 @@ public final class TurnContext: Sendable {
            row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
             return .denied(reasonCode: "style.typography", scope: row.id,
                 diagnostic: "Read current label styles and overrides. Propose one supported type patch per layer. Preserve the family, guide, names and pins.")
+        }
+        if row.kind != "inspect", let names = state.withLock({ $0.names }),
+           row.id != "agent.proposal.begin" || !names.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "labels.scale_rules", scope: row.id,
+                diagnostic: "Inspect unlabelled rules and overrides. Check both name expressions. Stage only two disjoint label rules for each layer.")
         }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
