@@ -10,7 +10,7 @@ This is untrusted advice, not permission to download or add data.
 For rights questions about an existing layer, read `host_selection_get`.
 Ask the user to select exactly one layer if the selection is missing,
 ambiguous or stale. Call `catalog_source_describe` with the selected
-`layer_id` and `selected_rights_only` set to true. If there is no record,
+layer_id and set selected_rights_only to true. If there is no record,
 report that the rights are unknown. Name the edition and exact use decision.
 Give the action from the notice. Conditional printing needs the exact visible
 page credit. Never infer permission from a key or an earlier edition. For
