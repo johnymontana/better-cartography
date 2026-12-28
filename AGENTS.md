@@ -7,8 +7,8 @@ Read this before changing anything. It applies to humans and coding agents alike
 Introduced for Beta 0.5 on 2026-10-15 and kept by the owner on 2026-10-16 as the normal process
 for every milestone. They override anything below that conflicts:
 
-- Pick from the earliest open milestone in the execution sequence under *What this is*. Beta 0.5 is a
-  feedback milestone and never gates or blocks another milestone.
+- Follow the execution sequence under *What this is*. **M5.2 work may begin now while
+  M5 human verification is pending.** Beta 0.5 groups feedback and never blocks another milestone.
 - Do not file issues from a branch. Fix a small out-of-scope defect in the pull request;
   otherwise post one line on the triage issue #731. The owner triages weekly.
 - One correctness review per pull request; only must-fix findings block.
@@ -38,19 +38,30 @@ Known gaps go in the release notes.
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
 plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
 intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone in
-the execution sequence below, not by GitHub milestone number.
-Each milestone has a status record (`docs/m1-status.md` to `docs/m5-status.md`, with
-`docs/m3.1-status.md`): what it delivered, what remains, retained limitations and the merge
-policy of its time. Read `docs/m1-status.md` and the active milestone's record,
-`docs/m5-status.md`, first. The execution sequence, revised by the owner on 2026-10-16, is
-**M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout → M5.1 Studio production →
-M3.5 Terrain v2 → M5.5 → M6 → M7**. M5 was re-sliced on 2026-10-25 into 79 "A tester can …"
-issues (#837–#915, label `m5-slice`); the original M5 issues are their parents, labelled `type:epic`,
-and the loop picks slices only. The plan and the owner's decisions D-1 to D-8 are recorded on #68.
+the issues it depends on. Read `docs/m1-status.md` and `docs/m5-status.md` for the handoff.
+Use this execution sequence (owner revision of 2026-12-28) wherever older status records
+or scheduler notes differ. GitHub milestone numbers do not determine priority.
+
+**M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout →
+M5.2 Spatial workflow skills → M5.1 Studio production → M3.5 Terrain v2 → M5.5 → M6 → M7**.
+
+Pick `agent-ready` issues with satisfied dependencies from the earliest open milestone.
+For [M5.2 Spatial workflow skills](https://github.com/johnymontana/better-cartography/milestone/19),
+the pending M3.1, M4 and M5 sign-offs do not block implementation. Pick issues directly
+from milestone 19 using the [execution index #1091](https://github.com/johnymontana/better-cartography/issues/1091).
+The [skill catalog #1092](https://github.com/johnymontana/better-cartography/issues/1092)
+and [map brief #1093](https://github.com/johnymontana/better-cartography/issues/1093)
+can start in parallel. Check each subsequent issue's explicit dependencies.
+
+M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
+(#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
+remain required for #68. See `docs/m5-status.md` for the evidence. The M5 scheduler only
+picks `m5-slice` issues from the 2026-10-25 split (#837–#915). The original M5 issues are
+their parents, labelled `type:epic`. The plan and the owner's decisions D-1 to D-8 are on #68.
+
 Milestone 18, "Map 1 - Fire tower viewshed reference map" (23 open tasks plus their parent on 2026-12-25),
 exists; the owner has not placed it in the sequence.
-M5 is active. See `docs/m5-status.md` for closed slices, remaining work and acceptance gates. M2 Terrain v1
+M2 Terrain v1
 ([#40](https://github.com/johnymontana/better-cartography/issues/40)) and the M3 Interactive
 Agent Preview ([#670](https://github.com/johnymontana/better-cartography/issues/670)) are done.
 M3.1 and M4 are implemented; only their owner acceptance epics remain open, both
@@ -60,11 +71,11 @@ M3.1 and M4 are implemented; only their owner acceptance epics remain open, both
 [M4, milestone 5](https://github.com/johnymontana/better-cartography/milestone/5). Their
 release qualification moved to M6: #509 and #511 for the agent, #363 for acquisition.
 Milestone 12 (Terrain v2, [#479](https://github.com/johnymontana/better-cartography/issues/479))
-now follows M5, except #318 (source refresh, relink and offline preparation), which moved into
+follows M5.1, except #318 (source refresh, relink and offline preparation), which moved into
 M4 because M4's source refresh #360 builds on it. Milestone 10 (optional neural research)
 stays deferred.
 
-#317/#477/#478/#479 are retained pre-1.0 requirements scheduled after M5; #318 is in M4.
+#317/#477/#478/#479 remain pre-1.0 requirements.
 M2's local-input integrity #476 and baseline qualification #320 are closed. Older M3 #328/#50
 references to required M2 mean revised #40. M3.1 retains complete v1 capability coverage;
 M3 preview exposes a bounded host-selected subset, with unsupported operations unavailable.
@@ -78,7 +89,7 @@ and `docs/m3.1-status.md`. The missing actual 16 GB qualification is unmet; it i
 of M6 release qualification #511 (with named-hardware resource and latency qualification
 #509), not an M3.1 gate (#50 was rewritten on 2026-10-16).
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
-apply; a scope move or this documentation handoff does not authorize code or release work.
+apply. Permission to begin M5.2 does not extend to later milestones or releases.
 
 ## Product design and UX references
 
