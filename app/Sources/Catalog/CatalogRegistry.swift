@@ -58,7 +58,9 @@ struct CatalogRegistrySection: View {
     @State private var failure: String?
 
     var body: some View {
-        Group {
+        // The task needs a mounted view even before the first report exists.
+        // Group forwards its modifiers to its children, which used to be empty.
+        VStack(alignment: .leading, spacing: 0) {
             if let report {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
@@ -101,6 +103,11 @@ struct CatalogRegistrySection: View {
                     Button("Roll Back") { load(nil, approval: report.reviewId) }
                     Button("Cancel", role: .cancel) {}
                 }
+            } else if failure != nil {
+                Label("No source health information is available for this dataset.", systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                ProgressView("Reading saved source health…").controlSize(.small)
             }
         }
         .task { await request(nil, approval: nil) }
@@ -142,6 +149,7 @@ struct CatalogRegistrySection: View {
             failure = nil
             if approval != nil { onChange() }
         } catch {
+            guard !Task.isCancelled else { return }
             // Session-only services have no bundled publisher record.
             failure = error.localizedDescription
         }
