@@ -1,0 +1,26 @@
+name: Verify M8 catalog changes
+on:
+  push:
+    branches: ['codex/m8-validation-*']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/linux-rust
+      - name: Generate portable schemas and verify data-only tests
+        run: |
+          python3 scripts/generate-portable.py
+          git diff -- schemas/catalog.schema.json schemas/capabilities.json | gzip | base64 -w 4000 | sed 's/^/SCHEMA_PATCH /'
+          cd engine
+          cargo test --locked --config 'profile.test.package."*".opt-level=0' -p carto-catalog
+      - name: Exercise transfer integrity and resumability
+        run: cd engine/target/harness1143 && cargo test
