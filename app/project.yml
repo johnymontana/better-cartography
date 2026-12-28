@@ -68,6 +68,8 @@ targets:
           - $(SRCROOT)/../skills/proportional-symbols.md
           - $(SRCROOT)/../skills/local-intake.md
           - $(SRCROOT)/../skills/terrain-intake.md
+          - $(SRCROOT)/../skills/map-color.md
+          - $(SRCROOT)/../skills/color-accessibility.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -78,6 +80,8 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/proportional-symbols.md
           - $(TARGET_BUILD_DIR)/skills/local-intake.md
           - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
+          - $(TARGET_BUILD_DIR)/skills/map-color.md
+          - $(TARGET_BUILD_DIR)/skills/color-accessibility.md
         # End generated skills
     dependencies:
       - package: CartoEngine

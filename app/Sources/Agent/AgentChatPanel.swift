@@ -76,6 +76,10 @@ struct AgentChatPanel: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.kind.rawValue).font(.caption).bold().foregroundStyle(row.kind == .verified ? .primary : .secondary)
                                 Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+                                if row.kind == .skill, row.skillID == "color-accessibility" {
+                                    AgentColorProofButton(document: document).disabled(model.busy)
+                                }
                                 if let key = row.operationKey {
                                     Text(key).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                                 }

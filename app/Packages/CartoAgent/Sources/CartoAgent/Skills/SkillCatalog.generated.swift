@@ -92,5 +92,25 @@ extension SkillCatalog {
             outputRoles: ["prepared-terrain"],
             inspectionTools: ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-color", version: "1",
+                sha256: "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"),
+            purpose: "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
+            positiveRequests: ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero."],
+            contrastingRequests: ["Which choropleth presets fit Lakes?", "Make the lakes stand out.", "Will this still work in black and white?", "Set the lake fill to blue."],
+            inputRoles: ["vector-layer", "thematic-binding"],
+            outputRoles: ["thematic-key", "classification-preview"],
+            inspectionTools: ["layer.tree.list", "style.thematic.get", "style.thematic.list", "style.thematic.preview"],
+            scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "color-accessibility", version: "1",
+                sha256: "ce19b3349a9073a5949b629280b18e9190751efbbc3f99ab2c2b1717f08cc973"),
+            purpose: "Review grayscale legibility, contrast over imagery and colorblind simulations at the intended size.",
+            positiveRequests: ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?"],
+            contrastingRequests: ["Set the lake fill to black.", "Which colors distinguish the land cover categories?", "Increase the town label size.", "How do I export a PNG?"],
+            inputRoles: ["vector-layer", "thematic-binding", "page-artwork"],
+            outputRoles: ["grayscale-proof", "contrast-review"],
+            inspectionTools: ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
+            scope: .full),
     ]
 }

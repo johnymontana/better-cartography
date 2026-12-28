@@ -14,6 +14,10 @@
       "sha256": "8e0c864bf1dab81ec14b8ef3b2e27c6bdbc265d7d929f27e04982e88b5e60319"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/color-accessibility.md",
+      "sha256": "ce19b3349a9073a5949b629280b18e9190751efbbc3f99ab2c2b1717f08cc973"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
       "sha256": "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"
     },
@@ -24,6 +28,10 @@
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/local-intake.md",
       "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-color.md",
+      "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",

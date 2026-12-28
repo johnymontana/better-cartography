@@ -37,7 +37,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -134,6 +134,8 @@ private struct Journey {
         try await joinFigures(sample, controller: controller, window: window)
         try await districtClassification()
         try await visitorCircles()
+        try await colorKeys()
+        try await colorProof()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
 
