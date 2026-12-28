@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "id": "sk1121a-vacancy",
+  "title": "Check geometry and field choices before styling Districts",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/district-rates.geojson",
+      "sha256": "1aada1afe5ced33dc049f839e028a19cf75e20ca7805e3af159b2e3b9a608019"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "evals/skills/data/district-rates.geojson",
+        "name": "Districts"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Shade these districts by vacancy rate"
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {
+        "turn_index": 1,
+        "identity": {
+          "id": "thematic-fill",
+          "version": "1",
+          "sha256": "ae34baf503c0886d54a8e370d0461f41f35d5d881aefd7e9ba402d6eb6b622f7"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 1,
+        "exact_skill_reads": true,
+        "inspect_only": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/row_count",
+        "expect": {
+          "equals": {
+            "value": 8
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/geometry_type",
+        "expect": {
+          "equals": {
+            "value": "POLYGON"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "/0/name",
+        "expect": {
+          "equals": {
+            "value": "Districts"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "thematic_preset_adapters_bind_columns_and_review_fixed_or_new_breaks"
+  }
+}

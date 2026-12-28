@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-symbols"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Which layers contain the trail, road and campsite classes?", "options": ["Pause", "Choose another map"]}}
+    ]
+  ]
+}

@@ -29,6 +29,36 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+- In the reopened map's Assistant, request an A4 visitor map, change its orientation
+  and pin a placed label in the brief. Capture `map-brief.png` and verify that the
+  document stays clean with the same revision and Undo availability.
+- Plan an A4 visitor PDF in that window and in a fresh sample copy with the
+  terrain layer removed. Capture `visitor-plan.png` and
+  `visitor-plan-needs-elevation.png`. Verify that only the copy needs
+  elevation and that neither plan edits the document.
+- Open the Iceland study polygon. Ask which projection fits Iceland and choose
+  **Compare areas**. Capture `iceland-area-comparison.png`. Apply the equal-area
+  display, check the feature measurement and source CRS, then Undo.
+- Ask to import a local GeoPackage. Review the fixture in the native sheet,
+  select only `sites` and verify its two rows against the resulting layer ID.
+  Capture `local-intake.png` and `local-intake-result.png`.
+- Request a local elevation GeoTIFF and inspect the 8 × 8 feet fixture.
+  Prepare a 250 m grid in EPSG:32632, then add and verify its managed source.
+  Capture `terrain-intake.png` and `terrain-intake-result.png`.
+- Ask for trails and elevation in a fresh sample. Verify that an unknown
+  place prompts for clarification before generation. Ask for “this valley”,
+  check that the existing terrain is reused, then open Transportation in
+  Catalog without starting a public download. Capture `workflow-sources.png`
+  and `workflow-source-catalog.png`.
+- Request places in a separate disposable map. Open the suggestion in Catalog
+  and use Add to Map against the committed GeoJSON on a temporary loopback
+  server. Compare the proposed design, Apply, and explicitly review the map.
+  Capture `workflow-catalog.png`, `workflow-review.png` and `workflow-continued.png`.
+  Check that the assistant made no export request.
+- Revise a working title and Continue without downloading the source again.
+  Capture `workflow-title.png`. Start an Add for a different area, Stop,
+  wait for its actual terminal result, save and reopen the test map.
+  Capture `workflow-reopened.png` with the paused checkpoint in Assistant.
 - Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector

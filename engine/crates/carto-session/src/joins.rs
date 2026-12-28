@@ -307,6 +307,51 @@ mod tests {
     }
 
     #[test]
+    fn editorial_join_checks_duplicates_nulls_geometry_and_one_undo() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata");
+        let original = data.join("m5.5/editorial.csv");
+        let mut map = Session::new("Editorial");
+        let id = map
+            .import_vector(&data.join("tetons/towns.geojson"), None)
+            .unwrap()
+            .id;
+        let before = map.describe_layer(&id).unwrap();
+        assert_eq!(before.row_count, 11);
+        let table = carto_data::quote_ident(&before.table);
+        let geom = carto_data::quote_ident(&before.geometry_column);
+        let inspect = |map: &Session| {
+            map.database()
+                .unwrap()
+                .query_json(&format!("SELECT rowid AS fid, gnis_id, ST_AsText({geom}) AS point FROM {table} ORDER BY rowid"))
+                .unwrap()
+        };
+        let features = inspect(&map);
+        let columns = ["numerator".to_owned(), "denominator".to_owned()];
+        let join = |map: &mut Session, path: &Path| {
+            map.join_table(&id, path, "gnis_id", "gnis_id", Some(&columns), None)
+        };
+        assert!(join(&mut map, &original).is_err());
+        assert_eq!(map.describe_layer(&id).unwrap(), before);
+        let dir = tempfile::tempdir().unwrap();
+        let subset = dir.path().join("five.csv");
+        let rows = std::fs::read_to_string(original).unwrap();
+        std::fs::write(&subset, rows.lines().take(6).collect::<Vec<_>>().join("\n")).unwrap();
+        let result = join(&mut map, &subset).unwrap();
+        assert_eq!(result.matched, 5);
+        assert_eq!(result.unmatched_layer_rows, 6);
+        assert_eq!(result.unmatched_other_rows, 0);
+        assert_eq!(result.unconvertible_keys, 0);
+        assert_eq!(
+            map.database().unwrap().query_json(&format!("SELECT count(*) AS absent FROM {table} WHERE denominator IS NULL AND numerator IS NULL")).unwrap(),
+            [r#"{"absent":6}"#]
+        );
+        assert_eq!(features, inspect(&map));
+        map.undo().unwrap();
+        assert_eq!(map.describe_layer(&id).unwrap(), before);
+        assert_eq!(features, inspect(&map));
+    }
+
+    #[test]
     fn join_reports_failed_casts_keeps_ids_and_undoes_one_step() {
         let Some((mut session, id, dir)) = project() else {
             return;

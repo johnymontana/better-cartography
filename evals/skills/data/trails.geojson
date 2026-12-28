@@ -1,0 +1,19 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name": "North"},
+      "geometry": {"type": "LineString", "coordinates": [
+        [-110.977,43.76], [-110.901,43.81], [-110.85,43.78], [-110.705,43.755], [-110.64,43.82], [-110.55,43.76]
+      ]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"name": "South"},
+      "geometry": {"type": "LineString", "coordinates": [
+        [-110.97,43.61], [-110.91,43.64], [-110.849,43.59], [-110.688,43.62], [-110.62,43.55], [-110.55,43.58]
+      ]}
+    }
+  ]
+}
