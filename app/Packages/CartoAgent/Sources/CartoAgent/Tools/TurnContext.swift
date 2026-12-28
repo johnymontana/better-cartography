@@ -28,6 +28,7 @@ public final class TurnContext: Sendable {
         var lastKnownRevision: UInt64
         var proposalRequired = false
         var joinReview = false
+        var classificationReview = false
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -66,6 +67,9 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if ThematicGoal.intent(SkillDiscovery.intent(request.text)) != nil {
+            state.withLock { $0.classificationReview = true }
+        }
         if AttributeJoin.requestedKey(request.text) != nil {
             state.withLock { $0.joinReview = true }
         }
@@ -79,6 +83,10 @@ public final class TurnContext: Sendable {
         if state.withLock({ $0.joinReview }), !["layer.tree.list", "data.layer.describe"].contains(row.id) {
             return .denied(reasonCode: "join.review_required", scope: row.id,
                 diagnostic: "Inspect the selected layer schema. The user chooses the table and confirms the keys in Join Table.")
+        }
+        if state.withLock({ $0.classificationReview }), row.kind != "inspect" {
+            return .denied(reasonCode: "classification.review_required", scope: row.id,
+                diagnostic: "Check the layer with data.layer.describe. Preview and Apply need native classification review.")
         }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the

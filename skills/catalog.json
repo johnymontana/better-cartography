@@ -48,5 +48,15 @@
     "outputRoles": ["joined-layer"],
     "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
     "scope": "full"
+  },
+  {
+    "id": "thematic-fill",
+    "purpose": "Shade district polygons with comparable rates, density or an explicitly chosen total.",
+    "positiveRequests": ["Shade these districts by vacancy rate", "Map population density by district", "Color counties by a rate"],
+    "contrastingRequests": ["Which choropleth presets fit Lakes?", "Size the town circles by the number of visitors", "What is a rate?"],
+    "inputRoles": ["vector-layer", "joined-layer"],
+    "outputRoles": ["classified-polygons"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_binding"],
+    "scope": "full"
   }
 ]

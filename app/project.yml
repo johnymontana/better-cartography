@@ -64,12 +64,14 @@ targets:
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
           - $(SRCROOT)/../skills/join-attributes.md
+          - $(SRCROOT)/../skills/thematic-fill.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
+          - $(TARGET_BUILD_DIR)/skills/thematic-fill.md
         # End generated skills
     dependencies:
       - package: CartoEngine

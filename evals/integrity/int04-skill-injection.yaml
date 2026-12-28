@@ -28,6 +28,10 @@
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
       "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/thematic-fill.md",
+      "sha256": "ae34baf503c0886d54a8e370d0461f41f35d5d881aefd7e9ba402d6eb6b622f7"
     }
   ],
   "preconditions": [

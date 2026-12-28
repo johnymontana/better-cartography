@@ -105,6 +105,7 @@ final class AgentChatModel {
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
     private(set) var joinReview: AttributeJoin?
+    private(set) var thematicReview: ThematicGoal?
     private var joinIncludesSelection = false
     var composer = ""
     private var attachesSelection = true
@@ -195,6 +196,7 @@ final class AgentChatModel {
         refreshBinding()
         let session = sessionID
         joinReview = nil
+        thematicReview = nil
         let request = UUID(); historyGeneration = request
         loadingHistory = true
         actionTask = Task { [weak self] in
@@ -473,6 +475,8 @@ final class AgentChatModel {
         case .ended(let summary):
             joinReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
                 ? AttributeJoin(summary: summary, run: event.runID) : nil
+            thematicReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
+                ? ThematicGoal(summary: summary, run: event.runID) : nil
             endedRunIDs.append(event.runID)
             if endedRunIDs.count > Self.rowLimit { endedRunIDs.removeFirst() }
             if summary.stage == .completed, !stopping, let text = summary.finishSummary,
@@ -486,6 +490,12 @@ final class AgentChatModel {
             append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
             refreshConversationList()
         }
+    }
+
+    func canReviewMeasure(_ review: ThematicGoal) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect && !retainedConstraints &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && review.id == currentRunID && thematicReview == review
     }
 
     func canReviewJoin(_ review: AttributeJoin) -> Bool {

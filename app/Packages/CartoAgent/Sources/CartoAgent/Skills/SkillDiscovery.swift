@@ -94,11 +94,12 @@ enum SkillDiscovery {
             words.insert("export")
         }
         if AttributeJoin.requestedKey(goal) != nil { return .playbook("join-attributes") }
+        if ThematicGoal.intent(text) != nil { return .playbook("thematic-fill") }
         if words == ["population"] || words == ["rate"] { return .clarify }
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && item.entry.id != "join-attributes" {
+        for item in index where !["catalog-plans", "join-attributes", "thematic-fill"].contains(item.entry.id) {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)
