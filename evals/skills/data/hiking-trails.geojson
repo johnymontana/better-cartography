@@ -1,0 +1,16 @@
+{
+  "type": "FeatureCollection",
+  "name": "Trails",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name":"Upper path","trail_id":"T1","class":"path","source":"Fictional Valley CC0"},
+      "geometry": {"type":"LineString","coordinates":[[-99.99932,40.49612],[-99.99861,40.49675],[-99.99882,40.49728],[-99.99771,40.49756],[-99.99812,40.49808],[-99.99683,40.49868],[-99.99657,40.49949]]}
+    },
+    {
+      "type":"Feature",
+      "properties":{"name":"Spur","trail_id":"T2","class":"path","source":"Fictional Valley CC0"},
+      "geometry":{"type":"LineString","coordinates":[[-99.99771,40.49756],[-99.99715,40.49726],[-99.99628,40.49734]]}
+    }
+  ]
+}

@@ -200,6 +200,7 @@ struct Journey {
         try await reviewDisplayProjection()
         try await reviewLocalIntake()
         try await reviewElevation()
+        try await hikingPage()
         try await reviewMissingSources()
         try await reviewWorkflow()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
@@ -818,13 +819,14 @@ struct Journey {
         return (chat, window)
     }
 
-    func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn]) async throws -> (AgentChatModel, NSWindow) {
+    func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn],
+                       resolve: FakeToolArgumentsResolver? = nil) async throws -> (AgentChatModel, NSWindow) {
         let engine = document.engine
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/local", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script,
-            capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+            capabilities: [.toolCalling, .guidedGeneration], resolveToolArguments: resolve), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in

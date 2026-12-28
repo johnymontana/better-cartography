@@ -117,6 +117,7 @@ final class AgentChatModel {
     private(set) var projectionReview: AgentProjectionReview?
     private(set) var importReview: AgentImportReview?
     private(set) var mapBrief: AgentMapBrief?
+    private(set) var hike: AgentHikingGuide?
     private(set) var areaQuestion: WorkflowData.Request?
     private(set) var sourceBrief: AgentMapBrief?
     @ObservationIgnored private var pendingData: WorkflowData?
@@ -235,7 +236,7 @@ final class AgentChatModel {
                 guard session == sessionID, historyGeneration == request else { return }
                 let history = try await backend.history(conversationID: selected ?? conversationID)
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
-                if history.selected != conversationID { closeBrief(); clearWorkflow() }
+                if history.selected != conversationID { closeBrief(); clearWorkflow(); hike = nil }
                 conversations = history.conversations; conversationID = history.selected
                 if workflow == nil { pausedWorkflow = history.checkpoint?.review }
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
@@ -249,7 +250,7 @@ final class AgentChatModel {
         guard !busy, !hasInFlightEffect else { return }
         sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
         loadingHistory = false
-        closeBrief(); clearWorkflow(); detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
+        closeBrief(); clearWorkflow(); hike = nil; detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
@@ -286,6 +287,49 @@ final class AgentChatModel {
         guard canResume, let areaQuestion else { return }
         composer = areaQuestion.confirmedGoal
         send()
+    }
+
+    func startHike(_ brief: AgentMapBrief, document: MapDocument) {
+        guard let current = mapBrief, current.origin == brief.origin, current.request == brief.request,
+              current.hikingReady, document.engine.revision() == current.context.revision else { return }
+        let guide = AgentHikingGuide(current)
+        hike = guide
+        guard ownsHike(guide, document: document) else {
+            hike = nil
+            unavailable = "Use Full Agent in the current document to open the hiking guide."
+            return
+        }
+        closeBrief()
+    }
+
+    func ownsHike(_ guide: AgentHikingGuide, document: MapDocument) -> Bool {
+        canResume && !retainedConstraints && backend.capabilityScope.isFull && fullCapabilityScope &&
+            hike === guide && document.activeChat === self && !document.isLocked &&
+            backend.documentID == guide.origin.documentID && backend.incarnation == guide.origin.incarnation &&
+            conversationID == guide.origin.conversationID
+    }
+
+    func hikingStep(_ action: AgentHikingGuide.Action, guide: AgentHikingGuide, document: MapDocument) async {
+        guard ownsHike(guide, document: document), !guide.reading else { return }
+        do {
+            try await document.synchronizeAgentContext(attachSelection: includesSelection)
+            guard ownsHike(guide, document: document), !Task.isCancelled else { return }
+            let goal = try guide.goal(action, document: document, chat: self)
+            if action == .pdf, let result = pageResult,
+               !backend.pageIsCurrent(result.pageID, revision: result.revision) {
+                throw AgentMapBrief.BriefError.changed
+            }
+            guide.message = nil
+            beginAction(goal: goal, recovery: nil, attachSelection: includesSelection && action != .catalog)
+            if action == .design {
+                pendingProposalTargets = [guide.inputs[.trails]?.id, guide.inputs[.sites]?.id].compactMap { $0 }
+            }
+        } catch { guide.message = tableErrorMessage(error) }
+    }
+
+    func endHike(_ guide: AgentHikingGuide) {
+        guard canResume, hike === guide else { return }
+        hike = nil
     }
 
     func requestBriefData(_ brief: AgentMapBrief) {
@@ -507,7 +551,7 @@ final class AgentChatModel {
     /// Called on close/replacement, even when the replacement preserves the UUID.
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
-        closeBrief(); clearWorkflow()
+        closeBrief(); clearWorkflow(); hike = nil
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
         loadingHistory = false
@@ -842,6 +886,7 @@ extension AgentChatModel {
                 append(.init(kind: .user, text: goal))
                 refreshConversationList()
                 guard !stopping else { stage = .cancelled; activity = "Stopped before showing the brief"; return }
+                hike = nil
                 mapBrief = brief
                 briefStore = store
                 stage = .idle; activity = "Review map brief"

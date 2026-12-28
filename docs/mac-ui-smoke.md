@@ -90,6 +90,17 @@ includes the test's progress log and Xcode result summary when available. Inspec
 the job log for build or launch failures. No desktop, document package, conversation
 store, model or full result bundle is uploaded.
 
+## A hiking map from a new document
+
+Use **File → New → View → Assistant** in Full Agent. Ask “Make a hiking map for this valley with trails, landmarks, contour lines and a key. I want a printable page.” In the brief, choose PDF and specify the audience and area. Choose **Guide me through the hiking map**. Reopen **Hiking map** after each review. Closing the guide drops the transient choices. The edited layers and page stay in the document.
+
+- Frame the intended area before choosing **Compare sources for this view**. Catalog uses the actual view. An area name alone does not locate a valley. Inspect coverage, licence, release, estimated size and exact attribution before Add. A transportation product can include roads without any usable paths. The user confirms trail identity and access separately.
+- The reproducible offline exercise uses **Fictional Valley** for cartography students. Its [two trails](../evals/skills/data/hiking-trails.geojson) and [three landmarks](../evals/skills/data/hiking-landmarks.geojson) are original synthetic CC0-1.0 fixtures. The [CC0 DEM](../testdata/catalog-fixtures/raster/dem-4269-1as.tif) is a 16×16 artificial ramp in NAD83, with elevations from 1,500 to 1,665 metres. The test area is about 380 × 495 m, bounded by −100°, 40.495556° and −99.995556°, 40.5°. All three markers coincide with stored trail vertices. None of these files describes actual geography or access.
+- Decline the Catalog download. Inspect and add each local vector separately. Check the projection, then use EPSG 26914 for this exercise. Inspect the DEM, prepare a 30 m grid and add it. Confirm the elevation layer and review **20 m** contours, with every fifth line heavier. Place paths and points above contours. Select and confirm each input. Check the trail stroke and the three names against the source before accepting the proposal. A change to the trail requires checking that layer again. Replacing elevation also invalidates the contour choice.
+- Fit the view on an A4 page. In Layout, leave space for the title and a linked legend. The example uses a 470 × 565 pt frame at 1∶2,800. Add the local credits and a clear navigation disclaimer. Check the proof before authorizing the exact PDF destination.
+- MacSmoke scripts the SDK calls. It declines acquisition, rejects a malformed local file, checks the 1,600 m index contour, edits a trail name, stops before publication, then approves one export. It opens the PDF with PDFKit and reopens the editable document. Inspect the hiking brief, sources, design, map, Layout, proof and PDF readback images in the artifact.
+- **Still needed for qualification** — repeat on a supported local model with permission to use actual trail geometry, landmark records and matching elevation data. Exercise failed live acquisition and a declined download. A cartographer should compare geometry, access information, point names, vertical units, print-size hierarchy, key and credits to the originals. Record the model, data releases, observed errors, independent PDF review and screenshots in the PR. Never use the synthetic page for navigation.
+
 ## Replay on a development Mac
 
 Use an idle graphical session, an Apple silicon Mac with macOS 27 and Xcode 27, and

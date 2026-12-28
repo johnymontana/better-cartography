@@ -49,7 +49,13 @@ struct AgentMapBriefView: View {
                     }
                 }
             }
-            if let plan = brief.plan {
+            if brief.offersHikingGuide {
+                Text("Which valley and audience? Edit the brief and choose PDF. Frame the area on the map before comparing sources.")
+                    .font(.callout)
+                Button("Guide me through the hiking map") {
+                    if current { model.startHike(brief, document: document) }
+                }.disabled(stale || !brief.hikingReady || !model.canResume)
+            } else if let plan = brief.plan {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
                 }).disabled(stale)

@@ -90,6 +90,10 @@ struct AgentChatPanel: View {
                         if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
+            if let guide = model.hike, !model.busy {
+                AgentHikingGuideView(guide: guide, document: document, chat: model)
+                    .id(guide.origin.originalEventID)
+            }
             if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
