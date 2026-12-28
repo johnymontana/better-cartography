@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "contours"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "There is no prepared elevation layer. Which DEM should I inspect?", "options": ["Review current inputs", "Cancel"]}}
+    ]
+  ]
+}

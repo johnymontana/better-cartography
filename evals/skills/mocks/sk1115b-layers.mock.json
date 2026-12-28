@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "finish", "arguments": {"summary": "This map has no layers.", "outcome": "done"}}]
+  ]
+}

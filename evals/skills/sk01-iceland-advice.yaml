@@ -4,13 +4,13 @@
   "title": "Check Iceland candidates and the current CRS without changing either CRS or Undo",
   "domain": "projection",
   "fixture": "empty",
-  "turns": [{"turn": "prompt", "text": "Which projection for Iceland?"}],
+  "turns": [{"turn": "prompt", "text": "Which projection fits Iceland?"}],
   "expected": {
     "outcome": "completed",
     "read_only": true,
     "require_finish": true,
     "required_skill_reads": [
-      {"turn_index": 0, "identity": {"id": "projection-selection", "version": "1", "sha256": "729407580d2102b31817f337d5b1f96d63abdfbed30be38b6917f81be5da6570"}, "require_delivery": true}
+      {"turn_index": 0, "identity": {"id": "projection-selection", "version": "2", "sha256": "29442e7aca27f3aacc7386acc15968784c34eb496d8d98c9d406ad8b625c35f4"}, "require_delivery": true}
     ],
     "prompt_checks": [{"turn_index": 0, "exact_skill_reads": true, "inspect_only": true}],
     "assertions": [
