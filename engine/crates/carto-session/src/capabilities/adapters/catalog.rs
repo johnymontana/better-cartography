@@ -68,18 +68,35 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         .unwrap_or(carto_catalog::DEFAULT_SEARCH_LIMIT);
     let offset = a.opt::<u32>("offset")?.unwrap_or(0);
     let page = s.catalog_search(CatalogSearchRequest {
+        filters: a.opt("filters")?.unwrap_or_default(),
+        cursor: a.opt_str("cursor")?,
         text,
         area,
         limit,
         offset,
     })?;
     let summary = format!(
-        "{} of {} bundled dataset(s), descriptors cached {}",
+        "{} of {} cached dataset(s), descriptors cached {}",
         page.hits.len(),
         page.total,
         page.cached_on
     );
     Ok(Reply::value(result_json(&page)?, summary))
+}
+
+fn registry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("dataset_id")?;
+    if carto_catalog::Catalog::bundled().describe(&id).is_none() {
+        return Ok(unknown_dataset(&id));
+    }
+    let report = s.catalog_registry_status(&id)?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "Cached source health for {id}, registry version {}",
+            report.active.version
+        ),
+    ))
 }
 
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -98,7 +115,8 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         return Ok(unknown_dataset(&id));
     }
     let descriptor = s.catalog_describe(&id)?;
-    let summary = format!("{} ({})", descriptor.title, descriptor.provider_name);
+    // Untrusted service metadata belongs in the fenced result only.
+    let summary = format!("Dataset {}", descriptor.id);
     Ok(Reply::value(result_json(&descriptor)?, summary))
 }
 
@@ -351,6 +369,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
+    ("catalog.registry.get", registry),
     ("catalog.lookout.describe", lookouts),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
@@ -459,6 +478,36 @@ mod tests {
     }
 
     #[test]
+    fn catalog_registry_matches_offline_inspection() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Catalog");
+        let id = "overture.buildings";
+        let direct = result_json(&s.catalog_registry_status(id).unwrap()).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.registry.get",
+            json!({"dataset_id":id}),
+            direct,
+        );
+        assert_eq!(rule_for(find("catalog.registry.get").unwrap()), Rule::Allow);
+        let (path, code) = problem(s.invoke(InvokeRequest::new(
+            "catalog.registry.get",
+            json!({"dataset_id":"unknown.product"}),
+        )));
+        assert_eq!(
+            (path.as_str(), code.as_str()),
+            ("/dataset_id", "missing_target")
+        );
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new(
+                "catalog.registry.apply",
+                json!({"dataset_id":id})
+            )),
+            Outcome::Success { .. }
+        ));
+    }
+
+    #[test]
     fn catalog_lookout_describe_matches_the_pinned_inventory() {
         let mut session = Session::new("Montana");
         let direct = session.catalog_lookout_inventory(None).unwrap();
@@ -475,6 +524,8 @@ mod tests {
         let mut s = Session::new("Catalog");
         let direct = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "buildings".into(),
                 area: None,
                 limit: 20,
@@ -491,6 +542,8 @@ mod tests {
         let view = Bbox::new(-1_000_000.0, -1_000_000.0, 1_000_000.0, 1_000_000.0);
         let direct = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "elevation".into(),
                 area: Some(AreaKind::CurrentView { extent: view }),
                 limit: 5,
@@ -504,7 +557,14 @@ mod tests {
             full.clone(),
             result_json(&direct).unwrap(),
         );
-        assert_reads_every_argument(&mut s, "catalog.dataset.query", full);
+        let mut all = full;
+        all["filters"] = json!({"role":"elevation"});
+        all["cursor"] = json!("stale");
+        assert_reads_every_argument(&mut s, "catalog.dataset.query", all.clone());
+        assert_eq!(
+            problem(s.invoke(InvokeRequest::new("catalog.dataset.query", all))).0,
+            "/cursor"
+        );
         // current_view needs view_extent; view_extent needs current_view.
         let (path, code) = problem(s.invoke(InvokeRequest::new(
             "catalog.dataset.query",

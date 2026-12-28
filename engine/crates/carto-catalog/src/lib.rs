@@ -37,6 +37,8 @@ mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+pub mod registry;
+mod search;
 mod service;
 mod snapshot;
 mod stac;
@@ -74,14 +76,15 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
-    overture_rebased,
+    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
+    overture_fixture_parts, overture_part_url, overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
     Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, SCENES_NOT_CHOSEN, Stage,
     UNTIL_SCENES_CHOSEN, plan_id, plan_id_full, plan_id_with, plan_id_with_extras,
 };
+pub use search::{CoverageMatch, ListingStatus, SearchError, SearchFilters, SearchRole};
 // The assistant's catalog plan proposal (#362, CAT-07).
 pub use proposal::{
     CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
@@ -147,6 +150,8 @@ pub fn is_dataset_id(id: &str) -> bool {
 #[allow(dead_code)]
 struct CatalogSchemas {
     bundle: DescriptorBundle,
+    registry_record: registry::Record,
+    registry_review: registry::Review,
     descriptor: DatasetDescriptor,
     area: Area,
     area_kind: AreaKind,
