@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-typography"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "label_override_list", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Countries"}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "I cannot verify this family. Which installed family will you set before I retry?", "options": ["Pause", "Review manually"]}}
+    ]
+  ]
+}

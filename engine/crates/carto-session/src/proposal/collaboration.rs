@@ -117,7 +117,14 @@ impl ProposalDependencies {
             if crate::changeset::layout::supports(&step.operation) {
                 targets.push(WriteTarget {
                     layer_id: None,
-                    path: step.path.clone(),
+                    // A placement also depends on trim, margins and the other
+                    // artwork that defined its clear space. Never auto-retry a
+                    // translation at old coordinates after a layout change.
+                    path: if step.path.ends_with("/transform") {
+                        "/pages".into()
+                    } else {
+                        step.path.clone()
+                    },
                 });
                 continue;
             }

@@ -6,6 +6,7 @@ import SwiftUI
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
+    @State private var compareSizes = false
     var bottomInset: CGFloat = 0
     var body: some View {
         if model.hasCard {
@@ -33,6 +34,13 @@ struct AgentProposalOverlay: View {
                                 Spacer()
                                 Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly)
                             }
+                            if model.hasComparison, !record.isLayout, !model.comparesVariants,
+                               let before = model.beforeImage, let after = model.afterImage {
+                                Button("Compare at two sizes…") { compareSizes = true }
+                                    .sheet(isPresented: $compareSizes) {
+                                        AgentMapScaleComparison(before: before, after: after, targets: record.targets.sorted())
+                                    }
+                            }
                             if model.hasComparison, model.comparesVariants,
                                let a = model.afterImage, let b = model.alternativeImage {
                                 HStack(spacing: 10) {
@@ -43,6 +51,10 @@ struct AgentProposalOverlay: View {
                             ScrollView {
                                 if model.hasAppliedCard, let status = model.status {
                                     VStack(alignment: .leading, spacing: 8) {
+                                        if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                            Button("Check relief") { Task { await model.checkRelief() } }
+                                                .disabled(model.isBusy)
+                                        }
                                         ForEach(status.rows) { row in
                                             VStack(alignment: .leading, spacing: 4) {
                                                 CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,
