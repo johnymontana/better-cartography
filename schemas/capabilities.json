@@ -10691,11 +10691,18 @@
           "unit": "none",
           "required": true,
           "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "selected_rights_only",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "For a rights question, set true and pass the single current layer_id from host.selection.get. Return compact edition rights without the file inventory. Refuse a stale, ambiguous or changed selection."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given) rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source."
+        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only."
       },
       "availability": {
         "state": "implemented"
