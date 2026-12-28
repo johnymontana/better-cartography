@@ -33,6 +33,7 @@ Standard library only. Network; never run by tests.
 import argparse
 import concurrent.futures
 import json
+import math
 import re
 import struct
 import sys
@@ -48,20 +49,33 @@ BUCKET = "overturemaps-us-west-2"
 BASE = f"https://{BUCKET}.s3.us-west-2.amazonaws.com"
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 TIMEOUT = 60
+MAX_METADATA = 16 * 1024 * 1024
+MAX_PARTS = 2048
 USER_AGENT = "better-cartography-overture-parts/1"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise SystemExit("S3 redirected the request. Review the destination before pinning.")
 
 
 def get(url, byte_range=None):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     if byte_range:
         request.add_header("Range", byte_range)
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return response.read(), response.headers
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=TIMEOUT) as response:
+        if response.geturl() != url or response.status != (206 if byte_range else 200):
+            raise SystemExit(f"unexpected redirect or HTTP status {response.status}")
+        limit = 8 if byte_range == "bytes=-8" else MAX_METADATA
+        body = response.read(limit + 1)
+        if len(body) > limit:
+            raise SystemExit(f"response exceeds the {limit}-byte metadata budget")
+        return body, response.headers
 
 
 def list_keys(prefix):
     """Every object under `prefix` (paged ListObjectsV2), in key order."""
-    objects, token = [], None
+    objects, tokens, token = set(), set(), None
     while True:
         query = {"list-type": "2", "prefix": prefix}
         if token:
@@ -71,37 +85,76 @@ def list_keys(prefix):
         for item in root.iter(f"{S3_NS}Contents"):
             key = item.find(f"{S3_NS}Key").text
             if key.endswith(".parquet"):
-                objects.append(key)
-        if root.findtext(f"{S3_NS}IsTruncated") != "true":
+                if (not key.startswith(prefix) or not re.fullmatch(r"part-[a-z0-9.-]+[.]parquet", key[len(prefix):])
+                        or key in objects or len(objects) >= MAX_PARTS):
+                    raise SystemExit("invalid, repeated or excess part key")
+                objects.add(key)
+        truncated = root.findtext(f"{S3_NS}IsTruncated")
+        if truncated == "false":
             return sorted(objects)
+        if truncated != "true":
+            raise SystemExit("S3 did not confirm whether the listing is complete")
         token = root.findtext(f"{S3_NS}NextContinuationToken")
+        if not token or token in tokens or len(tokens) >= 8:
+            raise SystemExit("missing, repeated or excess continuation token")
+        tokens.add(token)
 
 
 def geo_bbox(footer):
-    """The `geo` metadata's primary-column bbox, read from the footer bytes:
-    the key-value pair's value is the JSON object after the `geo` key."""
-    at = footer.rfind(b'{"version"')
-    while at >= 0:
-        try:
-            geo, _ = json.JSONDecoder().raw_decode(footer[at:].decode("utf-8", "replace"))
-            column = geo["columns"][geo["primary_column"]]
-            if column.get("encoding") != "WKB":
-                raise SystemExit(f"unexpected geometry encoding {column.get('encoding')}")
-            west, south, east, north = column["bbox"][:4]
-            return {"west": west, "south": south, "east": east, "north": north}
-        except (ValueError, KeyError):
-            at = footer.rfind(b'{"version"', 0, at)
-    raise SystemExit("no GeoParquet geo metadata in the footer")
+    """Read the exact geo value, independent of the order of its JSON fields."""
+    # Parquet uses Thrift Compact. The KeyValue pair has two consecutive
+    # binary fields, the key 'geo' and its unsigned-varint-length JSON value.
+    marker = b"\x18\x03geo\x18"
+    if footer.count(marker) != 1:
+        raise SystemExit("missing or ambiguous GeoParquet geo metadata")
+    pos = footer.index(marker) + len(marker)
+    length = 0
+    for shift in range(0, 35, 7):
+        if pos >= len(footer):
+            raise SystemExit("truncated GeoParquet metadata")
+        byte = footer[pos]
+        pos += 1
+        length |= (byte & 127) << shift
+        if byte < 128:
+            break
+    else:
+        raise SystemExit("invalid GeoParquet metadata length")
+    if pos + length > len(footer):
+        raise SystemExit("truncated GeoParquet metadata")
+    try:
+        geo = json.loads(footer[pos:pos + length])
+        column = geo["columns"]["geometry"]
+        if geo["primary_column"] != "geometry" or column["encoding"] != "WKB" or "crs" in column:
+            raise SystemExit("expected a WKB geometry column in default CRS84")
+        west, south, east, north = column["bbox"]
+        # Preserve outward rounding at the dateline on the gated Land Cover grid.
+        if (not all(math.isfinite(x) for x in column["bbox"])
+                or not -180.001 <= west <= east <= 180.001 or not -90 <= south <= north <= 90):
+            raise SystemExit("invalid GeoParquet bounds")
+        return {"west": west, "south": south, "east": east, "north": north}
+    except (ValueError, KeyError, TypeError) as error:
+        raise SystemExit("invalid GeoParquet metadata") from error
 
 
 def part(key):
     url = f"{BASE}/{key}"
     tail, headers = get(url, "bytes=-8")
-    if tail[4:] != b"PAR1":
+    if len(tail) != 8 or tail[4:] != b"PAR1":
         raise SystemExit(f"{url}: not a Parquet file")
-    length = int(re.search(r"/(\d+)$", headers["Content-Range"]).group(1))
+    content_range = headers.get("Content-Range", "")
+    span = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
+    if not span or not re.fullmatch(r'"[a-f0-9]+(?:-\d+)?"', headers.get("ETag", "")):
+        raise SystemExit("missing or malformed trailer range or ETag")
+    first, last, length = map(int, span.groups())
     footer_len = struct.unpack("<I", tail[:4])[0]
-    footer, _ = get(url, f"bytes={length - 8 - footer_len}-{length - 9}")
+    if ((first, last) != (length - 8, length - 1)
+            or not 0 < footer_len <= min(MAX_METADATA, length - 12)):
+        raise SystemExit("invalid trailer offsets")
+    region = f"{length - 8 - footer_len}-{length - 9}"
+    footer, check = get(url, f"bytes={region}")
+    if (len(footer) != footer_len or check.get("Content-Range") != f"bytes {region}/{length}"
+            or check.get("ETag") != headers["ETag"]):
+        raise SystemExit("changed part or incorrect footer range")
     return {
         "location": url,
         "bytes": length,
@@ -115,7 +168,8 @@ def part(key):
 def prefix_of(descriptor):
     location = descriptor["source_location"]
     head = f"s3://{BUCKET}/"
-    if not location.startswith(head) or not location.endswith("/"):
+    expected = f"{head}release/{descriptor['release']['id']}/"
+    if not location.startswith(expected) or not location.endswith("/"):
         raise SystemExit(f"{descriptor['id']}: unexpected source_location {location}")
     return location[len(head):]
 
@@ -129,10 +183,12 @@ def pinned(bundle, only=None):
         keys = list_keys(prefix_of(d))
         if not keys:
             raise SystemExit(f"{d['id']}: no parts under {prefix_of(d)}: release retired?")
-        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
             out[d["id"]] = list(pool.map(part, keys))
         print(f"{d['id']}: {len(keys)} parts, {sum(p['bytes'] for p in out[d['id']])} bytes",
               file=sys.stderr)
+    if only and set(only) != set(out):
+        raise SystemExit("unknown Overture dataset")
     return out
 
 

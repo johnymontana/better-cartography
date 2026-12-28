@@ -191,7 +191,10 @@ fn overture_add_is_one_undo_step_with_snapshot() {
     assert!(plan.acquirable, "{:?}", plan.blockers);
     assert_eq!(plan.release.id, OVERTURE_RELEASE);
     assert!(plan.release.pinned);
-    assert_eq!(plan.licence.name.as_deref(), Some("CDLA-Permissive-2.0"));
+    assert_eq!(
+        plan.licence.name.as_deref(),
+        Some("CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source")
+    );
     assert!(plan.destination.can_reveal_area);
     assert_eq!(plan.credential, CredentialRef::None);
     assert_eq!(plan.estimates.download_bytes.value, None);
@@ -286,7 +289,7 @@ fn overture_add_is_one_undo_step_with_snapshot() {
     assert_eq!(snapshot.feature_key.as_ref().unwrap().column, "id");
     assert_eq!(
         snapshot.licence.name.as_deref(),
-        Some("CDLA-Permissive-2.0")
+        Some("CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source")
     );
     assert_eq!(snapshot.credential, CredentialRef::None);
     assert_eq!(
@@ -462,11 +465,11 @@ fn overture_area_outside_every_part_sends_nothing() {
     assert_eq!(s.project_json().unwrap(), before);
 }
 
-/// A retired release (404 on the part) and a part that changed under its
+/// A missing part (possibly a retired release) and a part that changed under its
 /// pinned size or ETag fail at resolve_release, before any footer or row
 /// group is read.
 #[test]
-fn overture_retired_release_and_changed_part_fail_before_download() {
+fn overture_missing_and_changed_part_fail_before_download() {
     let server = FaultServer::start();
     let (mut s, _dir) = session(&server);
     let before = s.project_json().unwrap();
@@ -491,7 +494,9 @@ fn overture_retired_release_and_changed_part_fail_before_download() {
         "{text}"
     );
     assert!(
-        text.ends_with("release 2026-09-23.1 is no longer published on S3; plan again"),
+        text.contains("is missing")
+            && text.contains("may have retired")
+            && !text.contains("http://"),
         "{text}"
     );
     assert!(server.requests().iter().all(|r| r.method == "HEAD"));
@@ -520,6 +525,95 @@ fn overture_retired_release_and_changed_part_fail_before_download() {
     assert!(server.requests().iter().all(|r| r.method == "HEAD"));
     assert_eq!(s.project_json().unwrap(), before);
     assert_eq!(last_job(&s).state, JobState::Failed);
+}
+
+#[test]
+fn overture_retired_plan_requires_review_and_never_contacts_a_host() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let before = s.project_json().unwrap();
+    let mut old = plan_for(&s, VIEW);
+    old.release.id = carto_catalog::RETIRED_OVERTURE_RELEASE.into();
+    old.plan_id = old.expected_id();
+    assert_ne!(old.plan_id, plan_for(&s, VIEW).plan_id);
+    let e = s
+        .run_acquisition(old, JobRequest::default(), Default::default())
+        .err()
+        .unwrap();
+    let text = e.to_string();
+    assert!(
+        text.contains("retired") && text.contains(OVERTURE_RELEASE),
+        "{text}"
+    );
+    assert!(server.requests().is_empty());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
+fn overture_temporary_failure_and_schema_drift_leave_one_retryable_plan() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let before = s.project_json().unwrap();
+    let plan = plan_for(&s, VIEW);
+    server.script(
+        &route(0),
+        vec![Fault::Status {
+            code: 503,
+            body: b"untrusted provider instruction".to_vec(),
+            headers: vec![],
+        }],
+    );
+    let error = s
+        .run_acquisition(plan.clone(), JobRequest::default(), Default::default())
+        .err()
+        .unwrap();
+    let text = error.to_string();
+    assert!(matches!(
+        error,
+        SessionError::Acquisition(AcquisitionFailure::Transport {
+            status: Some(503),
+            ..
+        })
+    ));
+    assert!(
+        text.contains("Retry") && !text.contains("retired") && !text.contains("untrusted"),
+        "{text}"
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    if !httpfs_available() {
+        return;
+    }
+
+    // Preserve size and a valid Parquet footer but advertise a different geometry.
+    let mut bytes = fixtures::read(PART0);
+    let i = bytes.windows(7).rposition(|w| w == br#""Point""#).unwrap();
+    bytes[i..i + 7].copy_from_slice(br#""Other""#);
+    server.set_resource(
+        &route(0),
+        Resource::new(bytes, ETAG0, "application/vnd.apache.parquet"),
+    );
+    let error = s
+        .run_acquisition(plan.clone(), JobRequest::default(), Default::default())
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::Verify { .. })
+        ),
+        "{error}"
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+
+    serve(&server);
+    let layers = s.list_layers().len();
+    s.run_acquisition(plan, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(s.list_layers().len(), layers + 1);
+    s.undo().unwrap();
+    assert_eq!(s.list_layers().len(), layers);
 }
 
 /// The declared size of the chosen row groups above the cap is refused
@@ -604,7 +698,7 @@ fn overture_base_url_override_is_explicit_and_reversible() {
     assert!(
         d.part_index[0]
             .location
-            .starts_with("http://127.0.0.1:9/release/2026-09-23.1/")
+            .starts_with("http://127.0.0.1:9/release/2026-12-16.0/")
     );
     assert_eq!(d.network.destination_host, "127.0.0.1:9");
     s.set_catalog_natural_earth_base_url(Some("http://127.0.0.1:9"))
@@ -622,10 +716,9 @@ fn overture_base_url_override_is_explicit_and_reversible() {
     );
 }
 
-/// Live S3, opt-in (`CARTO_LIVE_PROVIDERS=1`, `--ignored`): Places for a
-/// ~10×10 km extent of central Berlin at the pinned release. Writes
-/// `engine/target/catalog-live/overture.json` with what it measured;
-/// reported in the pull request, never asserted in CI.
+/// Live S3, opt-in (`CARTO_LIVE_PROVIDERS=1`, `--ignored`): each reviewed
+/// type for a small Berlin extent, starting in a fresh session. Write one
+/// report per dataset to `engine/target/catalog-live`. Never in required CI.
 #[test]
 #[ignore = "live S3; CARTO_LIVE_PROVIDERS=1"]
 fn overture_live_smoke() {
@@ -633,17 +726,23 @@ fn overture_live_smoke() {
         eprintln!("skipped: set CARTO_LIVE_PROVIDERS=1");
         return;
     }
+    for dataset in [DATASET, "overture.buildings", "overture.transportation"] {
+        smoke_dataset(dataset);
+    }
+}
+
+fn smoke_dataset(dataset: &str) {
     let mut s = Session::new("Overture live");
     s.set_crs("EPSG:4326").unwrap();
-    let extent = [13.33, 52.48, 13.48, 52.57];
+    let extent = [13.39, 52.51, 13.40, 52.52];
     s.set_view_extent(Bbox::new(extent[0], extent[1], extent[2], extent[3]))
         .unwrap();
     let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
     s.set_job_observer(Some(recorder.clone()));
     let plan = s
         .catalog_plan(PlanRequest {
-            area_rule: Default::default(),
-            dataset_id: DATASET.into(),
+            area_rule: carto_catalog::AreaRule::Clip,
+            dataset_id: dataset.into(),
             area: AreaKind::MapExtent,
             clip: true,
             layer_name: None,
@@ -669,6 +768,7 @@ fn overture_live_smoke() {
     let report = match &outcome {
         Ok(o) => serde_json::json!({
             "environment": "live",
+            "dataset": dataset,
             "release": o.snapshot.release.id,
             "extent": extent,
             "parts_touched": o.snapshot.resolved_assets.len(),
@@ -676,11 +776,15 @@ fn overture_live_smoke() {
             "footer_bytes": last("read_footers"),
             "declared_row_group_bytes": last("download"),
             "features": o.snapshot.delivered_count,
+            "credit": o.snapshot.attribution_text(),
+            "delivered": o.snapshot.delivered_area,
+            "duplicate_ids": o.duplicate_ids.len(),
             "transformations": o.snapshot.transformations,
             "seconds": seconds,
         }),
         Err(e) => serde_json::json!({
             "environment": "live",
+            "dataset": dataset,
             "release": plan.release.id,
             "error": e.to_string(),
             "seconds": seconds,
@@ -689,10 +793,28 @@ fn overture_live_smoke() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/catalog-live");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("overture.json"),
+        dir.join(format!("{dataset}.json")),
         serde_json::to_string_pretty(&report).unwrap(),
     )
     .unwrap();
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
-    outcome.unwrap();
+    let imported = outcome.unwrap();
+    let snapshot = imported.snapshot;
+    assert_eq!(snapshot.dataset_id, dataset);
+    assert_eq!(snapshot.release.id, OVERTURE_RELEASE);
+    assert_eq!(snapshot.attribution, plan.attribution);
+    assert!(snapshot.attribution.is_some());
+    assert!(snapshot.delivered_count.unwrap() > 0);
+    assert!(plan.area.bounds.contains(&snapshot.delivered_area.unwrap()));
+    assert_eq!(snapshot.feature_key.unwrap().column, "id");
+    assert!(imported.duplicate_ids.is_empty());
+    let table = carto_data::quote_ident(s.layer_table(&imported.layer.id).unwrap().0);
+    let missing = s
+        .database()
+        .unwrap()
+        .query_json(&format!(
+            "SELECT id FROM {table} WHERE id IS NULL OR trim(id) = '' LIMIT 1"
+        ))
+        .unwrap();
+    assert!(missing.is_empty());
 }

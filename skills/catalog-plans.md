@@ -24,4 +24,10 @@ Do not call catalog_acquisition_run: only the user adds data, from the
 catalog's Add to Map. In finish, name each candidate, its licence and any
 blocker or unknown estimate as the result states it, and the words in
 unmatched, uncovered and not_searched; say that nothing was downloaded. A blocker is not cleared by asking.
+If a candidate has `release_review`, explain which edition was retired and
+name the proposed replacement and its terms. For example, for “Get buildings
+from 2026-09-23.1 here”, the old edition is unavailable. Offer Open in Catalog
+for the replacement. Existing local layers stay unchanged. Only the user
+can start Preview Refresh to compare changes or choose to keep a local copy.
+
 Use `switch_phase` with reason "read skill catalog-plans" for this read.

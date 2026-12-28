@@ -982,6 +982,12 @@ impl Session {
             )
         })?;
         if descriptor.release.id != plan.release.id || descriptor.provider_id != plan.provider_id {
+            if descriptor.provider_id == plan.provider_id
+                && let Some(review) =
+                    carto_catalog::OvertureReleaseReview::for_release(descriptor, &plan.release.id)
+            {
+                return Err(problem("/plan/release", "stale", review.message));
+            }
             return Err(problem(
                 "/plan/release",
                 "stale",

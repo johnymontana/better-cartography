@@ -120,6 +120,25 @@ private struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
 
+        // Catalog reads bundled metadata only. Review an old Buildings request
+        // without starting a network job or changing the sample document.
+        let prior = sample.engine.revision()
+        let candidate = try CatalogJSON.decode(CatalogProposalValue.self, from: sample.engine.catalogPropose(
+            requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
+        let buildings = try XCTUnwrap(candidate.candidates.first)
+        let review = try XCTUnwrap(buildings.releaseReview)
+        controller.showCatalog()
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        CatalogPlanProposal.apply(candidate, to: catalog)
+        try await wait("Overture replacement plan") {
+            catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
+        }
+        guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
+            throw Failure("The replacement plan was unavailable or changed the map")
+        }
+        try capture(window, "catalog-overture")
+        controller.showMap()
+
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
         try menu("View", "Geoprocessing")

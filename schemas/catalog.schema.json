@@ -5225,6 +5225,17 @@
           "items": {
             "$ref": "#/$defs/Blocker"
           }
+        },
+        "release_review": {
+          "description": "An older edition requested here or saved in this map is no longer published.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureReleaseReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -5245,6 +5256,35 @@
         "estimates",
         "acquirable",
         "blockers"
+      ]
+    },
+    "OvertureReleaseReview": {
+      "description": "Offline comparison for an explicitly requested or saved retired edition.\nThis is a review offer. It never changes a plan or a stored snapshot.",
+      "type": "object",
+      "properties": {
+        "retired": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "checked_on": {
+          "type": "string"
+        },
+        "replacement_licence": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "retired",
+        "replacement",
+        "checked_on",
+        "replacement_licence",
+        "message"
       ]
     }
   }
