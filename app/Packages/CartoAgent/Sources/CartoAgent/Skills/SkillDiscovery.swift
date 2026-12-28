@@ -65,6 +65,7 @@ enum SkillDiscovery {
     /// selection alone never trigger a skill. Keep the proposal and catalog
     /// decisions in the existing host latches.
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
+        if let check = MapCheck.route(goal) { return .playbook(check.rawValue) }
         let text = intent(goal)
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
@@ -97,7 +98,7 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" {
+        for item in index where item.entry.id != "catalog-plans" && MapCheck(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)

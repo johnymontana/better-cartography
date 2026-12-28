@@ -27,6 +27,8 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var mapCheck: MapCheck?
+        var reviewedAction: MapCheck.Action?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -65,13 +67,35 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if let check = MapCheck.route(request.text) {
+            state.withLock {
+                if $0.mapCheck == nil && !$0.proposalRequired && !$0.catalogPlanRequired { $0.mapCheck = check }
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
+    var mapCheck: MapCheck? { state.withLock { $0.mapCheck } }
+
+    /// Scoped to one synchronous call in the serial action slot. The model
+    /// cannot set this value or queue another call inside the slot.
+    func withReviewedAction<T>(_ action: MapCheck.Action, _ body: () -> T) -> T {
+        state.withLock { $0.reviewedAction = action }
+        defer { state.withLock { $0.reviewedAction = nil } }
+        return body()
+    }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if let mapCheck, row.kind != "inspect" {
+            guard let action = state.withLock({ $0.reviewedAction }), mapCheck.allows(action.id),
+                  action.id == row.id, action.revision == lastKnownRevision,
+                  action.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
+                return .denied(reasonCode: "map.check_review_required", scope: row.id)
+            }
+        }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
