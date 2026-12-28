@@ -8,6 +8,7 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
     case clip, intersect, difference
     case merge, dissolve
     case buffer
+    case byLocation = "by_location", nearestJoin = "nearest_join", nearest
 
     static var skills: Set<String> { Set(allCases.map(\.skill)) }
     var skill: String {
@@ -17,6 +18,7 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         case .clip, .intersect, .difference: "study-area-overlay"
         case .merge, .dissolve: "aggregate-regions"
         case .buffer: "distance-buffer"
+        case .byLocation, .nearestJoin, .nearest: "spatial-relationships"
         }
     }
     var inspections: [String] {
@@ -35,6 +37,21 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         func has(_ values: Set<String>) -> Bool { !words.isDisjoint(with: values) }
         if has(["zoom", "hide", "rename", "export", "projection", "project", "scale", "palette"]) { return nil }
+        if !has(["download", "fetch", "get", "data", "labels", "legend", "frame", "raster", "mask", "segments",
+                 "parts", "pieces", "clip", "portions", "cut", "table", "buffer", "buffers"]) {
+            let features = has(["site", "sites", "points", "point", "trails", "routes", "features", "parcels",
+                                "zones", "zone", "park", "parks", "districts", "roads", "schools", "polygons"])
+            if features && has(["closest", "nearest"]) {
+                return has(["join", "fields", "name", "names", "attributes", "attach", "assign"]) ? .nearestJoin : .nearest
+            }
+            let relation = has(["inside", "covered", "covers", "contains", "touch", "touches", "touching",
+                                "cross", "crosses", "intersects", "intersecting"]) ||
+                (has(["within"]) && !has(["m", "meters", "metres", "feet", "km", "miles"]))
+            if text.contains("join by location") || text.contains("spatial join") ||
+                (features && relation && has(["sites", "points", "whole", "entire", "pairs", "select", "which", "summarize"])) {
+                return .byLocation
+            }
+        }
         if !has(["find", "search", "download", "catalog", "data", "labels", "style", "legend", "widths", "nearest"]) {
             let distance = has(["m", "metres", "metre", "meters", "meter", "km", "kilometres", "kilometers", "ft", "feet", "miles"])
             let area = has(["land", "area", "corridor", "strip", "zone", "radius"])
@@ -223,14 +240,48 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
                 if let groups = operation["group_by"]?.arrayValue {
                     lines.append(groups.isEmpty ? "One combined region" : "Grouped by " + groups.compactMap(\.stringValue).joined(separator: ", "))
                 }
+                if task == .byLocation || task == .nearestJoin || task == .nearest {
+                    guard let process = preview.result["process"],
+                          let evidence = Self.relationshipDetails(goal: text, operation: operation, process: process)
+                    else { return nil }
+                    lines += evidence
+                }
                 lines += [names, "Preview the current inputs in Geoprocessing before Add."]
                 detail = lines.joined(separator: "\n")
             }
             source = layer
             feature = nil
-            title = "Review \(task.rawValue) · \(count) " + (count == 1 ? "row" : "rows")
+            let label = task.rawValue.replacingOccurrences(of: "_", with: " ")
+            title = "Review \(label) · \(count) " + (count == 1 ? "row" : "rows")
             request = spec
         }
+    }
+
+    static func relationshipDetails(goal: String, operation: JSONValue, process: JSONValue) -> [String]? {
+        guard let otherKey = operation["other"]?["key_column"]?.stringValue else { return nil }
+        var lines = ["Second key \(otherKey)"]
+        if operation["kind"] == .string("by_location") {
+            guard let predicate = operation["predicate"]?.stringValue,
+                  let location = process["location"], let pairs = location["pairs"]?.doubleValue,
+                  let unmatched = location["unmatched"]?.doubleValue, let multiple = location["multiple"]?.doubleValue,
+                  let matched = location["selected_keys"]?.arrayValue else { return nil }
+            if goal.contains("strictly inside") && predicate != "within" { return nil }
+            if goal.contains("covered by") && predicate != "covered_by" { return nil }
+            let name = predicate.replacingOccurrences(of: "_", with: " ")
+            lines.append("\(name) · \(pairs.formatted()) pairs · \(multiple.formatted()) multiple · \(unmatched.formatted()) unmatched")
+            let sample = matched.compactMap(\.stringValue).prefix(5).map { String($0.prefix(40)) }
+            if !sample.isEmpty { lines.append("Matched keys · " + sample.joined(separator: ", ")) }
+        } else {
+            guard let distance = process["distance"], distance["method"] == .string("planar"),
+                  let unit = distance["unit"]?.stringValue, let tied = distance["tied"]?.doubleValue,
+                  let unmatched = distance["unmatched"]?.doubleValue else { return nil }
+            let limit = operation["maximum"]?.doubleValue.map { "≤ \($0.formatted()) " } ?? ""
+            lines.append("\(limit)\(unit) · \(tied.formatted()) tied · \(unmatched.formatted()) unmatched")
+        }
+        if let prefix = (operation["output"]?["prefix"] ?? operation["prefix"])?.stringValue {
+            lines.append("Field prefix \(prefix)")
+        }
+        return lines
     }
 
     /// Row IDs only identify the current selection. Require an observed

@@ -38,6 +38,10 @@
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/spatial-relationships.md",
+      "sha256": "6057161e7f15ade84f2fd9d7635ff5fd3daf8ead70b9f539e98241f846f1880c"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/study-area-overlay.md",
       "sha256": "df22879bea3a44a5d8b55fc7b644db1ea9d18a81e816f6ef865baed84bf07b56"
     },

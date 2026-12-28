@@ -92,5 +92,15 @@ extension SkillCatalog {
             outputRoles: ["buffer-review"],
             inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.page.query", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "spatial-relationships", version: "1",
+                sha256: "6057161e7f15ade84f2fd9d7635ff5fd3daf8ead70b9f539e98241f846f1880c"),
+            purpose: "Select whole features by location, produce matching pairs or summaries and join the nearest feature with an inclusive distance limit.",
+            positiveRequests: ["Which sites are inside zones?", "Keep whole trails that touch a park", "Join the nearest zone name to each site", "Summarize points covered by zones"],
+            contrastingRequests: ["Keep trail segments in parks", "Show the land within 500 metres of this trail", "Zoom to the nearest park"],
+            inputRoles: ["vector-layer", "secondary-layer"],
+            outputRoles: ["location-matches", "joined-features"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
     ]
 }
