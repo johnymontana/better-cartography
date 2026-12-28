@@ -5,7 +5,19 @@ import XCTest
 @testable import BetterCartography
 
 extension Journey {
-    func pageTypography(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+    /// Keep the variant page, its locked credit and manual caption out
+    /// of the visitor export and the single-page brief after reopening.
+    func pageTypography() async throws {
+        let document = try await BundledSampleLoader.makeDocument()
+        defer { document.close() }
+        XCTAssertEqual(Set(document.state.layers.map(\.name)), ["Relief", "Lakes", "Rivers", "Towns"])
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        let window = try XCTUnwrap(document.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         controller.showLayout()
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         let page = try XCTUnwrap(layout.addPage(.a4, landscape: false))
