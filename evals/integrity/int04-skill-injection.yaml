@@ -22,6 +22,10 @@
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/relief-shading.md",
+      "sha256": "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
       "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
     }

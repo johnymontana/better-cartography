@@ -27,6 +27,8 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var reliefRequired = false
+        var reliefCandidate: String?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -65,13 +67,38 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if ReliefShading.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                $0.reliefRequired = true
+                $0.proposalRequired = true
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var requiresRelief: Bool { state.withLock { $0.reliefRequired } }
+
+    /// While holding the serialized engine slot, allow only the exact
+    /// proposal computed by the host. No model turn receives this grant.
+    func withReliefCandidate<T>(_ proposed: JSONValue, body: () -> T) -> T {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let json = proposed.jsonText
+        state.withLock { $0.reliefCandidate = json }
+        defer { state.withLock { $0.reliefCandidate = nil } }
+        return body()
+    }
+
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if requiresRelief, row.kind != "inspect" {
+            guard row.id == "agent.proposal.begin", let candidate = state.withLock({ $0.reliefCandidate }),
+                  (try? JSONValue.parse(argumentsJSON))?.jsonText == candidate else {
+                return .denied(reasonCode: "terrain.relief_review", scope: row.id,
+                    diagnostic: "Only a verified relief comparison can be staged. Do not change other layers.")
+            }
+        }
         if requiresCatalogPlan, row.kind != "inspect" {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
