@@ -141,14 +141,14 @@ pub(crate) enum CatalogAction {
         #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         dataset_id: Option<String>,
         /// Recheck and resume the exact paused job after reviewing the same plan.
-        #[arg(long, requires = "plan")]
+        #[arg(long, requires = "plan", conflicts_with = "dataset_id")]
         resume: Option<String>,
         /// Discard the exact paused job's ranges and download again. Check the
         /// job ID and provider cooldown with `catalog transfer` before retrying.
         #[arg(
             long,
             requires = "plan",
-            conflicts_with = "resume",
+            conflicts_with_all = ["resume", "dataset_id"],
             value_name = "JOB_ID"
         )]
         restart: Option<String>,
@@ -2532,21 +2532,6 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             i.storage.basis
         ));
     }
-    if let Some(budget) = p
-        .transfer
-        .as_ref()
-        .and_then(|t| t.checkpoint_budget.as_ref())
-    {
-        out.push(format!(
-            "transfer limits {} requests, {} body bytes, {} metadata bytes, {} bytes per response, {} temporary bytes, {} cents authorized",
-            budget.requests, budget.body_bytes, budget.metadata_bytes, budget.buffer_bytes, budget.scratch_bytes, budget.approved_charge_cents
-        ));
-        if matches!(p.provider_id.as_str(), "ogc-features" | "wfs") {
-            out.push(
-                "mutable service pages require --restart from the first page after review".into(),
-            );
-        }
-    }
     // A tiled plan's zoom and what its pixels measure there.
     if let Some(zoom) = p.zoom {
         out.push(format!("zoom {zoom}"));
@@ -2606,6 +2591,21 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
                 estimate(tiles.value, tiles.reason.as_deref(), "")
             ),
         );
+    }
+    if let Some(budget) = p
+        .transfer
+        .as_ref()
+        .and_then(|t| t.checkpoint_budget.as_ref())
+    {
+        out.push(format!(
+            "transfer limits {} requests, {} body bytes, {} metadata bytes, {} bytes per response, {} temporary bytes, {} cents authorized",
+            budget.requests, budget.body_bytes, budget.metadata_bytes, budget.buffer_bytes, budget.scratch_bytes, budget.approved_charge_cents
+        ));
+        if matches!(p.provider_id.as_str(), "ogc-features" | "wfs") {
+            out.push(
+                "mutable service pages require --restart from the first page after review".into(),
+            );
+        }
     }
     // No blockers is not an acquisition: `carto catalog add` runs the plan
     // (a provider without a runner in this build refuses it, naming the
@@ -2914,6 +2914,7 @@ mod tests {
             "licence ",
             "attribution ",
             "stages ",
+            "transfer limits ",
             "acquirable ",
         ];
         assert_eq!(out.len(), keys.len(), "{out:?}");
@@ -2934,6 +2935,8 @@ mod tests {
             out[1]
         );
         assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-10-21)");
+        assert!(out[14].contains("4096 requests"));
+        assert!(out[14].contains("0 cents authorized"));
         assert_eq!(
             out.last().unwrap(),
             "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)"
@@ -3418,7 +3421,10 @@ mod tests {
             open,
         )
         .unwrap();
-        let tail: Vec<&str> = out.iter().map(String::as_str).skip(15).collect();
+        assert!(
+            out[14].starts_with("transfer limits ") && out[14].contains("512 bytes per response")
+        );
+        let tail: Vec<&str> = out.iter().map(String::as_str).skip(16).collect();
         assert!(
             out[0].starts_with("source Fixture Places (fixture.places)"),
             "{out:?}"
@@ -4304,7 +4310,10 @@ mod tests {
                 &format!("/{}", carto_session::overture_fixture_key(n)),
                 Resource::new(
                     fixtures::read(&format!("vector/overture/part-{n}.parquet")),
-                    &format!("\"part-{n}\""),
+                    carto_catalog::overture_fixture_parts()[n as usize]
+                        .etag
+                        .as_deref()
+                        .unwrap(),
                     "application/vnd.apache.parquet",
                 ),
             );

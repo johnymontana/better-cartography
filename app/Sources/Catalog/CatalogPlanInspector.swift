@@ -27,7 +27,8 @@ struct CatalogPlanInspector: View {
                 // (catalog.service_licence.set is host-only).
                 CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
                                            advertised: target.advertised,
-                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts.")) {
+                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts."),
+                                           offersRangeStorage: CatalogStac.isStac(target.id)) {
                     name, attribution, url, permitsStorage in
                     await model.recordServiceLicence(name: name, attribution: attribution, url: url,
                                                      permitsStorage: permitsStorage)

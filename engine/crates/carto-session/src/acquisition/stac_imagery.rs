@@ -229,6 +229,12 @@ fn text(value: Option<&Value>) -> Option<String> {
 
 /// The scene record of `item`: what the snapshot lists of it.
 fn record_of(item: &Object, collection: &StacCollection) -> Result<SceneRecord, SessionError> {
+    if item
+        .get("collection")
+        .is_some_and(|id| id.as_str() != Some(&collection.collection_id))
+    {
+        return Err(verify("the STAC item belongs to a different collection"));
+    }
     let candidate = scene_candidate(item, collection).map_err(|e| verify(e.to_string()))?;
     if let Some(problem) = &candidate.problem {
         return Err(verify(format!("item {}: {problem}", candidate.item_id)));
@@ -326,6 +332,20 @@ fn resolve_scenes(
             Ok(response)
         };
     let mut client = StacClient::new(&endpoint.service_url, collection.mode, &mut fetch);
+    // Described services use a collection digest. Bundled recipes carry a
+    // separately reviewed release and require their pinned scene selection.
+    if !plan.release.pinned && plan.release.id.starts_with("stac-") {
+        let current = client
+            .collection(&collection.collection_id)
+            .map_err(|e| fault(e, &credential))?;
+        if crate::stac::collection_release(&current) != plan.release.id {
+            return Err(AcquisitionFailure::Changed {
+                location: "the STAC collection changed, describe it and review its terms again"
+                    .into(),
+            }
+            .into());
+        }
+    }
     let mut scenes = Vec::new();
     let rule;
     if request.scenes.is_empty() {

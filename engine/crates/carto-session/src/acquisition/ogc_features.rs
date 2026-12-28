@@ -4,7 +4,7 @@
 //!
 //! - `resolve_release`: the capabilities (WFS) or landing page and
 //!   conformance (OGC API) are read again. A collection or feature type
-//!   that is gone, or whose column names or types changed, fails
+//!   that is gone, or whose advertised terms, column names or types changed, fails
 //!   [`AcquisitionFailure::Changed`] ("describe the service again"). The
 //!   document read is recorded as the snapshot's first asset: a live
 //!   service has no release, so its identity is the document, its
@@ -717,13 +717,35 @@ fn resolve(
         ServiceKind::Wfs => service::wfs_capabilities_url(base),
         _ => return Err(changed(base, "the service kind changed")),
     };
+    let Some(digest) = endpoint
+        .capabilities
+        .sha256
+        .as_deref()
+        .filter(|s| super::checkpoint::valid_digest(s))
+    else {
+        return Err(changed(
+            base,
+            "the capabilities digest is missing or invalid",
+        ));
+    };
+    let original = service::feature_release_id(digest, None);
     if descriptor.id != format!("{}.{product}", endpoint.kind.provider_id())
         || descriptor.source_location != *base
         || descriptor.network.destination_host != service::authority_of(base)
         || endpoint.capabilities.location != without_query(&document)
+        || !descriptor.release.id.starts_with(&original)
     {
         return Err(changed(base, "the service identity changed"));
     }
+    // Recompute the edition with the original document digest and the
+    // freshly advertised terms. Volatile timestamps and HTTP headers can
+    // change without changing permission. Record the actual document below.
+    let check_terms = |terms: Option<&str>| {
+        if service::feature_release_id(digest, terms) != descriptor.release.id {
+            return Err(changed(base, "the advertised terms changed"));
+        }
+        Ok(())
+    };
     let limit = service::CAPABILITIES_LIMIT;
     let typed = |columns: &[carto_catalog::Column]| -> BTreeMap<String, String> {
         columns
@@ -733,7 +755,9 @@ fn resolve(
     };
     match endpoint.kind {
         ServiceKind::OgcFeatures => {
-            let (_, landing) = get_json(cx, client, &document, limit)?;
+            let (object, landing) = get_json(cx, client, &document, limit)?;
+            let advertised = service::licence_links(object.get("links"));
+            drop(object);
             let asset = service::document_asset(&document, &landing);
             drop(landing);
             let conformance_url = ogc_url(base, "/conformance");
@@ -745,18 +769,25 @@ fn resolve(
                 Ok((object, _)) => {
                     // Some services return the list at both routes. A 200
                     // for a replacement collection is still a changed source.
-                    let present = match object.get("id") {
-                        Some(id) => id.as_str() == Some(endpoint.collection.as_str()),
+                    let collection = match object.get("id") {
+                        Some(id) => {
+                            (id.as_str() == Some(endpoint.collection.as_str())).then_some(&object)
+                        }
                         None => object
                             .get("collections")
                             .and_then(|v| v.as_array())
-                            .is_some_and(|list| {
-                                list.iter().any(|c| c["id"] == endpoint.collection)
-                            }),
+                            .and_then(|list| list.iter().find(|c| c["id"] == endpoint.collection))
+                            .and_then(|c| c.as_object()),
                     };
-                    if !present {
+                    let Some(collection) = collection else {
                         return Err(changed(base, "the collection ID changed"));
+                    };
+                    if collection.get("itemType").is_some_and(|v| v != "feature") {
+                        return Err(changed(base, "the collection no longer contains features"));
                     }
+                    let local = service::licence_links(collection.get("links"));
+                    let terms = service::ogc_terms(advertised.as_deref(), local.as_deref());
+                    check_terms(terms.as_deref())?;
                 }
                 Err(SessionError::Acquisition(AcquisitionFailure::Transport {
                     status: Some(404 | 410),
@@ -810,6 +841,7 @@ fn resolve(
                     &format!("the feature type {} is gone", endpoint.collection),
                 ));
             }
+            check_terms(caps.licence_text.as_deref())?;
             let asset = service::document_asset(&document, &response);
             drop(response);
             let describe_url = wfs_url(

@@ -89,14 +89,14 @@ pub fn overture_fixture_key(n: u32) -> String {
 
 /// The two fixture parts as pinned assets, relative to no host (their
 /// `location` is the key; [`overture_rebased`] prefixes the base URL):
-/// sizes and bboxes are the fixture manifest's literals. No ETag is pinned,
-/// as for a part the job has not seen.
+/// sizes and bboxes are the fixture manifest's literals. The strong ETags
+/// are the SHA-256 prefixes served by scripts/catalog-fixture-serve.py.
 pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
-    let part = |n: u32, bytes: u64, bbox: [f64; 4]| ResolvedAsset {
+    let part = |n: u32, bytes: u64, etag: &str, bbox: [f64; 4]| ResolvedAsset {
         location: overture_fixture_key(n),
         bytes: Some(bytes),
         sha256: None,
-        etag: None,
+        etag: Some(format!("\"{etag}\"")),
         last_modified: None,
         bbox: Some(GeographicBounds {
             west: bbox[0],
@@ -109,8 +109,8 @@ pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
         item: None,
     };
     vec![
-        part(0, 68_220, [10.01, 50.01, 10.19, 50.07]),
-        part(1, 34_184, [20.01, 60.01, 20.02, 60.02]),
+        part(0, 68_220, "414e0e4240461a34", [10.01, 50.01, 10.19, 50.07]),
+        part(1, 34_184, "465699a4b527502d", [20.01, 60.01, 20.02, 60.02]),
     ]
 }
 

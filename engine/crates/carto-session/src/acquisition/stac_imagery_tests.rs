@@ -770,6 +770,78 @@ fn cog_interruption_keeps_progress_and_fetches_only_unfinished_windows() {
 }
 
 #[test]
+fn changed_live_collection_terms_or_item_membership_refuse_before_band_reads() {
+    for change_terms in [false, true] {
+        let server = FaultServer::start();
+        let base = serve_api(&server);
+        let mut s = session();
+        let id = describe_with_storage(&mut s, &base, true);
+        let p = plan(&s, &id, scenes(&["s2-32632"]));
+        let (file, route, key, code, reason) = if change_terms {
+            (
+                "stac/api/collection-s2.json",
+                "/stac/api/collections/s2-fixture",
+                "license",
+                "changed",
+                "collection changed",
+            )
+        } else {
+            (
+                "stac/items/s2-32632.json",
+                "/stac/api/collections/s2-fixture/items/s2-32632",
+                "collection",
+                "verify",
+                "different collection",
+            )
+        };
+        let mut document: serde_json::Value = serde_json::from_slice(&doc(&server, file)).unwrap();
+        document[key] = "unexpected".into();
+        server.set_resource(
+            route,
+            carto_testkit::catalog::server::Resource::new(
+                serde_json::to_vec(&document).unwrap(),
+                "\"new\"",
+                "application/json",
+            ),
+        );
+        refused(&mut s, p, code, reason);
+        assert!(server.requests_for(SUBJECT_BANDS[0]).is_empty());
+    }
+}
+
+#[test]
+fn licence_replaced_after_untracked_prepare_prevents_publication() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let before = s.project_json().unwrap();
+    let prepared = s
+        .begin_acquisition(p, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let count = server.requests().len();
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "Replacement terms".into(),
+            attribution: "New credit".into(),
+            url: None,
+            note: None,
+            permits_storage: false,
+        },
+    )
+    .unwrap();
+    assert!(s.commit_acquisition(prepared).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(server.requests().len(), count);
+}
+
+#[test]
 fn partial_stac_documents_cannot_authorize_band_reads() {
     let server = FaultServer::start();
     let base = serve_api(&server);
