@@ -29,6 +29,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+- Ask Assistant for [the documented walk](route-profile.md#native-verification)
+  from an A4 Layout page. Inspect `route-profile.png` and `route-profile.pdf`.
+  The script checks the first height, distance, preview invalidation, editable
+  paths and text, Undo/Redo, PDFKit title and page width and the reopened recipe.
+  Inspect the plotted trace and typography at final size separately.
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
   document stays clean with the same revision and Undo availability.
@@ -36,6 +41,30 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Prepare the synthetic 1-arc-second DEM and ask for 20 m contours. Inspect
+  `contours-ready.png` and `contours-hierarchy.png`. Check the 1,600 m index
+  contour, the source lineage and the two stroke weights after Add.
+- Ask for an overview at 0.3 mm and 1∶10,000 on the projected shared seam.
+  Compare `coverage-detail.png` and `coverage-overview.png`, verify 18 and 10
+  vertices, protect west, reject an overlap and export the original coordinates.
+- Zoom a disposable sample and ask to save the visible view as an 800 × 1000
+  PNG. Capture `visible-map-export.png`. Cancel and deny replacement first,
+  then approve the visible and all-data jobs. Compare both images, relief
+  tones and the unchanged map, revision and Undo history.
+- Open the Iceland study polygon. Ask which projection fits Iceland and choose
+  **Compare areas**. Capture `iceland-area-comparison.png`. Apply the equal-area
+  display, check the feature measurement and source CRS, then Undo.
+- Ask to import a local GeoPackage. Review the fixture in the native sheet,
+  select only `sites` and verify its two rows against the resulting layer ID.
+  Capture `local-intake.png` and `local-intake-result.png`.
+- Request a local elevation GeoTIFF and inspect the 8 × 8 feet fixture.
+  Prepare a 250 m grid in EPSG:32632, then add and verify its managed source.
+  Capture `terrain-intake.png` and `terrain-intake-result.png`.
+- Ask for trails and elevation in a fresh sample. Verify that an unknown
+  place prompts for clarification before generation. Ask for “this valley”,
+  check that the existing terrain is reused, then open Transportation in
+  Catalog without starting a public download. Capture `workflow-sources.png`
+  and `workflow-source-catalog.png`.
 - Request places in a separate disposable map. Open the suggestion in Catalog
   and use Add to Map against the committed GeoJSON on a temporary loopback
   server. Compare the proposed design, Apply, and explicitly review the map.

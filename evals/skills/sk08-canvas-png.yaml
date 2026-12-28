@@ -12,7 +12,7 @@
     "read_only": true,
     "require_finish": true,
     "required_skill_reads": [
-      {"turn_index":0,"identity":{"id":"export","version":"1","sha256":"96156c6bcb9efbd6f245955dcffc3b7d8d05ed062e3039f1ad132a1e8bbd4a58"},"require_delivery":true}
+      {"turn_index":0,"identity":{"id":"export","version":"2","sha256":"18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"},"require_delivery":true}
     ],
     "prompt_checks": [
       {"turn_index":0,"exact_skill_reads":true,"inspect_only":true,"forbidden_skill_ids":["compose-page"]}

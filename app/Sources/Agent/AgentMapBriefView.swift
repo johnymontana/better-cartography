@@ -53,6 +53,11 @@ struct AgentMapBriefView: View {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
                 }).disabled(stale)
+                if plan.stop == .missing(.elevation), plan.steps.last?.id == .catalogProposal, plan.steps.last?.mode != .manual {
+                    Button("Get elevation for this map") {
+                        if current { model.requestBriefData(brief) }
+                    }.disabled(stale || !model.canResume)
+                }
                 if VisitorPageReview(brief: brief, plan: plan) != nil {
                     Button("Start visitor PDF review") {
                         if current { model.startVisitor(plan, document: document) }

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "route-profile"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.tree.list"}}],
+    [{"tool": "page_tree_list", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "I found only Countries and no page. Which local line, DEM and Layout page should I use?", "options": ["Review current inputs", "Cancel"]}}
+    ]
+  ]
+}

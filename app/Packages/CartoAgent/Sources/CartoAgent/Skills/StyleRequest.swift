@@ -5,10 +5,12 @@ import Foundation
 /// an operation or require review, never authorize a change.
 public struct StyleRequest: Sendable {
     let adviceOnly: Bool
+    let constraintOnly: Bool
     let preserveLabels: Bool
     let emphasis: Bool
     let typography: Bool
     let hierarchy: Bool
+    let symbols: Bool
     var usesSelection: Bool { selected }
     private let subject: String
     private let selected: Bool
@@ -18,17 +20,24 @@ public struct StyleRequest: Sendable {
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         let emphasisPhrases = ["more presence", "more prominent", "stand out", "more emphasis"]
         hierarchy = VisualHierarchy.matches(text)
+        symbols = MapSymbols.matches(text)
         emphasis = hierarchy || emphasisPhrases.contains(where: text.contains)
         typography = MapTypography.matches(text)
-        let appearance = emphasis || typography || !words.isDisjoint(with: [
+        let appearance = symbols || emphasis || typography || !words.isDisjoint(with: [
             "style", "styles", "restyle", "stroke", "fill", "color", "colour", "colors", "colours",
             "label", "labels", "halo", "font", "contrast", "legibility", "palette", "symbology"
         ])
         let asks = ["how could i ", "how can i ", "how should i ", "how would you ", "how do i ",
                     "what would you ", "what do you recommend", "should i ", "would it ", "can i ",
                     "which color", "which colour", "which style", "which palette", "suggest ways "]
+        // A constraint can protect existing labels without editing the map.
+        // Require an explicit, unquoted request for the approval-gated tool.
+        constraintOnly = text.hasPrefix("add ") && words.contains("constraint")
+            && PhaseRanking.literalTokens(of: text).contains("agent.constraint.add")
+            && text.contains("do not edit the map")
         adviceOnly = appearance && (asks.contains(where: text.hasPrefix)
-            || ["advice only", "without editing", "don't change anything", "do not edit"].contains(where: text.contains))
+            || ["advice only", "without editing", "don't change anything"].contains(where: text.contains)
+            || (text.contains("do not edit") && !constraintOnly))
         preserveLabels = appearance && !words.isDisjoint(with: ["names", "labels", "positions", "pins"])
             && !words.isDisjoint(with: ["preserve", "keep", "leave", "retain", "untouched", "unchanged"])
         // Exclude the protected object from positive target matching. Do not
@@ -43,7 +52,10 @@ public struct StyleRequest: Sendable {
     /// empty submitted selection cannot be replaced by a later one. For named
     /// emphasis requests, bind only complete, unique layer names.
     public func targets(layers: [(id: String, name: String)], selection: Set<String>?) -> [String]? {
-        guard emphasis || preserveLabels || typography else { return nil }
+        // In “soften the mountains so the towns stand out”, the towns
+        // benefit from the change. The verified relief layer is its target.
+        if ReliefShading.matches(subject) { return nil }
+        guard symbols || emphasis || preserveLabels || typography else { return nil }
         if selected { return selection?.sorted() ?? [] }
         let matches = layers.filter { layer in
             let name = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -51,7 +63,7 @@ public struct StyleRequest: Sendable {
             let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{N}])"#
             return subject.range(of: pattern, options: .regularExpression) != nil
         }
-        guard !matches.isEmpty else { return hierarchy ? [] : nil }
+        guard !matches.isEmpty else { return hierarchy || symbols ? [] : nil }
         guard Set(matches.map { $0.name.lowercased() }).count == matches.count else { return [] }
         return matches.map(\.id).sorted()
     }

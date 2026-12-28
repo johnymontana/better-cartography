@@ -6,6 +6,12 @@ On an attribute table you can leave both coordinate fields blank, or choose two 
 
 Acknowledge each selected layer's warnings, then choose **Import**. All the new vector tables share a single private database and one Undo step. A multi-table result appears as a group. Invalid geometry, missing fields, source changes between inspection and preparation, a document edit during staging or a conversion failure discard the entire candidate. **Cancel** can stop publication while a native reader finishes its current call. Undo removes the layer or group. Redo restores it. The document records the original file name, sublayer, driver, input digest and field choices. A linked TIFF still needs its original path and sidecars.
 
+In Assistant, ask “Import a local GeoPackage” and choose **Choose local file**.
+The assistant checks the current layers. Your native file panel and the review
+sheet handle the file. When several tables are available, select the tables
+you want. The assistant checks the published layer IDs and row counts after
+Import. A filename or field value never acts as a command.
+
 ## Compatibility matrix 4
 
 The actual driver must open the isolated snapshot. A filename extension alone is insufficient. The fixture paths below are relative to [the CC0 intake set](../testdata/intake/README.md), except for the linked terrain fixture. These are development checks for #72 and #405. A release package must repeat the checks using its own bundled build.
