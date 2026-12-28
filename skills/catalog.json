@@ -138,5 +138,15 @@
     "outputRoles": ["scale-dependent-names"],
     "inspectionTools": ["layer.tree.list", "layer.style.get", "data.layer.describe", "label.override.list", "style.sql.check"],
     "scope": "full"
+  },
+  {
+    "id": "page-typography",
+    "purpose": "Compare two treatments for an existing page title against subtitles, legend, captions, sources and map labels.",
+    "positiveRequests": ["Try two title treatments without moving the map", "Compare page title styles at print size", "Show me two type sizes for the selected title"],
+    "contrastingRequests": ["List the page titles", "Change the town label size", "Place the map on A4"],
+    "inputRoles": ["page-artwork", "page"],
+    "outputRoles": ["title-comparison"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "host.selection.get", "art.text.get", "art.text_layout.get", "art.font_report.get", "page.preflight.run"],
+    "scope": "full"
   }
 ]

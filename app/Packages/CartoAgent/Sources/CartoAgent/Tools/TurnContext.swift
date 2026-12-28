@@ -59,6 +59,7 @@ public final class TurnContext: Sendable {
         var reliefCandidate: String?
         var typography: MapTypography?
         var hierarchy: VisualHierarchy?
+        var pageTypography: PageTypography?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -128,6 +129,15 @@ public final class TurnContext: Sendable {
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
+        if PageTypography.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                if $0.proposalRequired && $0.pageTypography == nil { $0.pageTypography = PageTypography() }
+            }
+        }
+    }
+    func notePageTypographyRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard case let .success(revision, result, _) = outcome else { return }
+        state.withLock { $0.pageTypography?.note(id, arguments: arguments, result: result, at: revision) }
     }
     func observePlacement(_ operation: String, arguments: String, outcome: Outcome) {
         guard ["label.override.list", "layer.style.get", "style.sql.check"].contains(operation),
@@ -227,6 +237,11 @@ public final class TurnContext: Sendable {
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
         guard requiresProposal else { return nil }
+        if row.kind != "inspect", let review = state.withLock({ $0.pageTypography }),
+           row.id != "agent.proposal.begin" || !review.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "page.typography_review", scope: row.id,
+                diagnostic: "Inspect the page, selection, title, layout and fonts. Propose two distinct sizes or weights on that one title. Resolve missing fonts and overset in Layout.")
+        }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
         // A generic dispatcher is still an action. It cannot hide changeset or
         // direct writes behind discovery/phase changes; ordinary inspections

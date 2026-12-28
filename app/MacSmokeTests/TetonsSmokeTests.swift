@@ -399,6 +399,7 @@ struct Journey {
         }
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         try await composePage(document, chat: chat, controller: controller, window: window)
+        try await pageTypography(document, controller: controller, window: window)
         controller.showStyle(nil)
     }
 

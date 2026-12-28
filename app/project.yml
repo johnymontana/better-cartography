@@ -73,6 +73,7 @@ targets:
           - $(SRCROOT)/../skills/map-typography.md
           - $(SRCROOT)/../skills/visual-hierarchy.md
           - $(SRCROOT)/../skills/name-placement.md
+          - $(SRCROOT)/../skills/page-typography.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -88,6 +89,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/map-typography.md
           - $(TARGET_BUILD_DIR)/skills/visual-hierarchy.md
           - $(TARGET_BUILD_DIR)/skills/name-placement.md
+          - $(TARGET_BUILD_DIR)/skills/page-typography.md
         # End generated skills
     dependencies:
       - package: CartoEngine
