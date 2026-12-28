@@ -52,5 +52,15 @@ extension SkillCatalog {
             outputRoles: ["typography-proposal"],
             inspectionTools: ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "visual-hierarchy", version: "1",
+                sha256: "8b99509f4af8503ac5e17b7990de84d08962358ebec46ef5536e969196745be0"),
+            purpose: "Emphasize the subject and keep supporting features readable at two sizes.",
+            positiveRequests: ["Make the rivers the first thing I see, but retain the mountains.", "Which features should readers notice first?", "Let the background recede."],
+            contrastingRequests: ["Give rivers more presence and leave the town names where I put them.", "Give the map a type hierarchy.", "Make the lakes stand out."],
+            inputRoles: ["vector-layer", "elevation-surface"],
+            outputRoles: ["figure-ground-comparison"],
+            inspectionTools: ["layer.tree.list", "style.simple.get", "layer.style.get", "label.override.list", "terrain.layer.get"],
+            scope: .full),
     ]
 }

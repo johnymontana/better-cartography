@@ -30,6 +30,7 @@ public final class TurnContext: Sendable {
         var adviceOnly = false
         var paintOnly = false
         var typography: MapTypography?
+        var hierarchy: VisualHierarchy?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -72,6 +73,7 @@ public final class TurnContext: Sendable {
         state.withLock {
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if style.hierarchy && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
             if style.typography && $0.typography == nil { $0.typography = MapTypography() }
             $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
@@ -79,15 +81,23 @@ public final class TurnContext: Sendable {
         requireProposal(for: request, ranking: ranking)
     }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
-    func noteTypographyRead(_ id: String, arguments: String, outcome: Outcome) {
-        guard ["layer.style.get", "label.override.list", "data.layer.describe"].contains(id),
+    func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe"].contains(id),
               case let .success(revision, result, _) = outcome else { return }
-        state.withLock { $0.typography?.note(id, arguments: arguments, result: result, at: revision) }
+        state.withLock {
+            $0.typography?.note(id, arguments: arguments, result: result, at: revision)
+            $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
+        }
     }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+        if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
+           row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.hierarchy", scope: row.id,
+                diagnostic: "Inspect the visible, unlocked subjects and propose paint, nonzero opacity or blend only. Confirm any missing target.")
+        }
         if row.kind != "inspect", let typography = state.withLock({ $0.typography }),
            row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
             return .denied(reasonCode: "style.typography", scope: row.id,
