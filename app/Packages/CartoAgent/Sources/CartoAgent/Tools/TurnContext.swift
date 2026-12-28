@@ -28,6 +28,7 @@ public final class TurnContext: Sendable {
         var lastKnownRevision: UInt64
         var proposalRequired = false
         var pageWorkflow: PageComposition.Workflow?
+        var arrangement: PageArrangement?
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -75,6 +76,15 @@ public final class TurnContext: Sendable {
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
+        if PageArrangement.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                if $0.proposalRequired && $0.arrangement == nil { $0.arrangement = PageArrangement() }
+            }
+        }
+    }
+    func notePageArrangementRead(_ id: String, outcome: Outcome) {
+        guard case let .success(revision, result, _) = outcome else { return }
+        state.withLock { $0.arrangement?.note(id, result: result, at: revision) }
     }
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
@@ -98,6 +108,11 @@ public final class TurnContext: Sendable {
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
         guard requiresProposal else { return nil }
+        if row.kind != "inspect", let review = state.withLock({ $0.arrangement }),
+           row.id != "agent.proposal.begin" || !review.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "page.placement_review", scope: row.id,
+                diagnostic: "Inspect both frames, legend, scale, selection, margins and preflight. Propose translations only, clear of all other artwork. Resolve missing links or an unsuitable inset in Layout.")
+        }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
         // A generic dispatcher is still an action. It cannot hide changeset or
         // direct writes behind discovery/phase changes; ordinary inspections

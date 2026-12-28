@@ -62,5 +62,15 @@ extension SkillCatalog {
             outputRoles: ["page-title", "linked-legend", "scale-bar"],
             inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "page-composition", version: "1",
+                sha256: "a140835a103a588e8769c74cd73af2b5bc3ab29eec517d35b8230616dd5295f0"),
+            purpose: "Arrange an existing locator and mapped legend in clear space without obscuring the main map.",
+            positiveRequests: ["Fit this legend and locator on the visitor map without hiding the route", "Balance the overview map and legend on this page", "Move my legend and inset into the side column"],
+            contrastingRequests: ["Add a title, legend and kilometre scale", "Show the route length", "Zoom to the inset"],
+            inputRoles: ["page", "page-artwork", "map-frame"],
+            outputRoles: ["layout-comparison"],
+            inspectionTools: ["page.tree.list", "art.tree.list", "host.selection.get", "art.frame.get", "page.legend.get", "page.scale_bar.get", "page.preflight.run"],
+            scope: .full),
     ]
 }
