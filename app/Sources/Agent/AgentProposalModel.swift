@@ -294,6 +294,9 @@ final class AgentProposalModel {
                               next.documentID == record.documentID, next.state == "previewing" else {
                             message = Self.description(outcome); isBusy = false; return
                         }
+                        if let run = requestContext?.runID {
+                            document.activeChat?.workflowDeclined(id, run: run)
+                        }
                         self.record = next
                         let refreshed = try Self.decodeStatus(await Self.invoke(engine, owned, "agent.proposal.check", .object(["operation_id": .string(replacementID)])))
                         guard isCurrent(token, replacementID) else { return }
@@ -367,8 +370,48 @@ final class AgentProposalModel {
             if outcome.tag != "success" && outcome.tag != "unchanged" { message = Self.description(outcome) }
             refreshStatus()
             await task?.value
+            if case .success(let revision, _, _) = outcome,
+               isCurrent(token, id), hasAppliedCard, status?.currentRevision == revision,
+               let run = requestContext?.runID {
+                document.activeChat?.workflowApplied(id, run: run, revision: revision)
+            }
         } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription; refreshStatus() } }
     }
+    /// Read the current engine pipeline and actual displayed quality together.
+    /// The comparison images and completed jobs are not final-canvas receipts.
+    func checkRelief() async {
+        guard !isBusy, hasAppliedCard, let document, let record, record.steps.count == 1,
+              let step = record.steps.first, step.operation == "terrain.pipeline.set",
+              let layer = step.layerID, let expected = step.after?["pipeline"] else { return }
+        let token = request, id = record.operationID, engine = document.engine
+        guard isCurrent(token, id) else { invalidate(); return }
+        do {
+            let owned = try newControl(["terrain.pipeline.get", "terrain.render_status.get"])
+            isBusy = true
+            control = owned
+            defer {
+                owned.stop()
+                if isCurrent(token, id) { isBusy = false; control = nil }
+            }
+            let read = try await Self.invoke(engine, owned, "terrain.pipeline.get", .object(["layer_id": .string(layer)]))
+            let report = try await Self.invoke(engine, owned, "terrain.render_status.get", .object([:]))
+            guard isCurrent(token, id) else { return }
+            guard case .success(let revision, let pipeline, _) = read,
+                  revision == UInt64(clamping: document.state.revision),
+                  case .success(revision, let rows, _) = report, expected == pipeline else {
+                message = "The current pipeline could not be matched to this treatment. Review Terrain."
+                return
+            }
+            guard ReliefShading.ready(rows, layer: layer), !engine.lastFrameWasStale() else {
+                message = "The new relief is not confirmed on the canvas. Wait for Final and check again."
+                return
+            }
+            message = "Final relief matches the applied pipeline. Check river edges and town names at output size."
+        } catch {
+            if isCurrent(token, id) { message = "Relief could not be verified. Check the render in Terrain." }
+        }
+    }
+
     func revert(rowID: UInt32) async {
         guard !isBusy, hasAppliedCard, status?.rows.contains(where: { $0.rowID == rowID && $0.revertState == "available" }) == true,
               let document, let record else { return }
@@ -414,7 +457,10 @@ final class AgentProposalModel {
             let outcome = try await Self.invoke(engine, owned, "agent.proposal.cancel", .object(["operation_id": .string(id)]))
             guard isCurrent(token, id) else { return }
             isBusy = false; control = nil
-            if case .success = outcome { invalidate() } else { message = Self.description(outcome) }
+            if case .success = outcome {
+                if let run = requestContext?.runID { document.activeChat?.workflowDeclined(id, run: run) }
+                invalidate()
+            } else { message = Self.description(outcome) }
         } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription } }
     }
     func reprepare() async {
