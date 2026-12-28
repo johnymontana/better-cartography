@@ -822,7 +822,7 @@ impl Session {
         &self,
         plan: AcquisitionPlan,
         request: JobRequest,
-        options: AcquisitionOptions,
+        mut options: AcquisitionOptions,
         inline: bool,
         review: Option<checkpoint::Review>,
     ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
@@ -830,6 +830,17 @@ impl Session {
             return Ok(Started::Existing(record));
         }
         let mut capture = self.capture_role(&plan)?;
+        if self.job_journal_root.is_some()
+            && let Some(budget) = plan
+                .transfer
+                .as_ref()
+                .and_then(|t| t.checkpoint_budget.as_ref())
+        {
+            options.limits.max_download_bytes =
+                options.limits.max_download_bytes.min(budget.body_bytes);
+            options.limits.chunk_bytes =
+                options.limits.chunk_bytes.min(budget.buffer_bytes as usize);
+        }
         capture.transfer =
             self.transfer_request(&plan, &capture.descriptor, &options.limits, review)?;
         let flag = capture.cancel.clone();
@@ -1224,6 +1235,17 @@ impl Session {
             drop(working);
             return job.finish(Err(error), Vec::new(), None);
         }
+        // Logical bytes of what is about to publish, not the HTTP payload.
+        // Only a successful transaction can report this as final storage.
+        let final_disk_bytes = checkpoint.as_ref().and_then(|_| match &working {
+            PreparedWorking::Vector(prepared) => prepared.database_bytes(),
+            PreparedWorking::Terrain(prepared) => prepared
+                .document()
+                .managed_files
+                .iter()
+                .try_fold(0u64, |n, file| n.checked_add(file.bytes)),
+            _ => None,
+        });
         // The layer carries its source record (#57) in the same Undo step.
         let result = match working {
             PreparedWorking::Vector(mut vector) => match serde_json::to_value(&snapshot) {
@@ -1255,7 +1277,7 @@ impl Session {
         };
         if let Some(checkpoint) = checkpoint.as_mut() {
             if result.is_ok() {
-                checkpoint.committed();
+                checkpoint.committed(final_disk_bytes);
             } else {
                 checkpoint.rolled_back();
             }

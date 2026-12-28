@@ -262,10 +262,10 @@ struct CatalogActionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let attempt = current?.attempt, model.document.catalogJobs.live == nil {
+            if let attempt = current?.attempt, attempt.state != "committed",
+               model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
-                Text("\(CatalogText.count(usage.requests)) requests · \(CatalogText.bytes(usage.observedBodyBytes)) received · \(CatalogText.bytes(usage.reusedBytes)) reused")
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                CatalogTransferMeasurements(usage: usage, datasetId: model.plan?.datasetId)
                 if attempt.state == "paused", usage.checkpointBytes > 0 {
                     Text("\(CatalogText.bytes(usage.checkpointBytes)) saved locally. Resume checks the source and every saved range before adding the layer.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -294,8 +294,7 @@ struct CatalogActionBar: View {
         .task(id: transferKey) {
             transfer = nil
             transferError = nil
-            guard let plan = model.plan, plan.transfer?.checkpointBudget != nil,
-                  model.document.catalogJobs.live == nil else { return }
+            guard let plan = model.plan, plan.transfer?.checkpointBudget != nil else { return }
             let engine = model.document.engine
             do {
                 let id = plan.planId
@@ -306,6 +305,10 @@ struct CatalogActionBar: View {
                     guard !Task.isCancelled, model.plan?.planId == id else { return }
                     let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: text)
                     transfer = status
+                    if model.document.catalogJobs.live != nil {
+                        try await Task.sleep(for: .seconds(1))
+                        continue
+                    }
                     // Another process may still own this plan.
                     if status.attempt?.state == "running" {
                         try await Task.sleep(for: .seconds(3))
@@ -377,11 +380,13 @@ struct CatalogActionBar: View {
             Text("The last transfer may have added a layer. Check the map before reviewing a new plan.")
                 .font(.caption)
         } else if current?.attempt?.state == "running" {
-            Text("Another transfer is using this plan.").font(.caption)
+            Text(model.document.catalogJobs.live?.id == current?.attempt?.jobId
+                 ? "Transfer in progress" : "Another transfer is using this plan.").font(.caption)
         } else {
             Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(!model.canAdd || (model.plan?.transfer?.checkpointBudget != nil && current == nil))
+                .disabled(!model.canAdd || model.document.catalogJobs.live != nil ||
+                          (model.plan?.transfer?.checkpointBudget != nil && current == nil))
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
         }

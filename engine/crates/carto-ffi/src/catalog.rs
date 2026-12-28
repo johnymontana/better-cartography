@@ -805,6 +805,64 @@ mod tests {
     }
 
     #[test]
+    fn ffi_transfer_rechecks_the_reviewed_job_before_reuse() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        let resource = Resource::new(
+            carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+            "\"v1\"",
+            "application/geo+json",
+        );
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(route, vec![Fault::Ok(resource.clone()), Fault::Reset]);
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        engine.set_job_journal_directory(Some(
+            dir.path().join("jobs").to_string_lossy().into_owned(),
+        ));
+        let prior = engine
+            .clone()
+            .catalog_acquisition_run(plan.clone(), None)
+            .unwrap();
+        assert_eq!(
+            wait_for(&engine, &prior).state,
+            crate::jobs::JobState::Failed
+        );
+        let inspect = || {
+            let reply = engine
+                .catalog_transfer_status(reviewed.plan_id.clone())
+                .unwrap();
+            serde_json::from_str::<carto_catalog::TransferStatus>(&reply).unwrap()
+        };
+        let paused = inspect();
+        assert!(paused.can_resume && paused.delivery.is_none());
+        assert_eq!(paused.attempt.unwrap().usage.checkpoint_bytes, 512);
+        let count = server.requests().len();
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_resume(plan.clone(), "other".into())
+                .is_err()
+        );
+        assert_eq!(server.requests().len(), count);
+        server.set_resource(route, resource);
+        let next = engine
+            .clone()
+            .catalog_acquisition_resume(plan, prior)
+            .unwrap();
+        assert_eq!(
+            wait_for(&engine, &next).state,
+            crate::jobs::JobState::Completed
+        );
+        let done = inspect();
+        let usage = done.attempt.unwrap().usage;
+        assert_eq!(usage.reused_bytes, 512);
+        assert_eq!(usage.observed_body_bytes, 1230);
+        assert_eq!(done.delivery.unwrap().job_id, next);
+    }
+
+    #[test]
     fn catalog_ffi_runs_a_fixture_acquisition_off_lock() {
         use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
         let server = FaultServer::start();

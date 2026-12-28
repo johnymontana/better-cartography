@@ -58,6 +58,22 @@ final class CatalogJobModel {
         TransferKey(planId: planId, live: live?.id, last: last?.id)
     }
 
+    /// A successful Add advances the revision, so the current plan will
+    /// already be different. Read actual storage only for the completed job.
+    func completedTransfer(_ job: JobRecord) async -> CatalogTransferStatus? {
+        struct Result: Decodable { var snapshot: CatalogSourceSnapshot }
+        guard let document, job.state == .completed, let json = job.resultJson,
+              let result = try? CatalogJSON.decode(Result.self, from: json) else { return nil }
+        let engine = document.engine
+        let id = result.snapshot.planId
+        let status = await Task.detached(priority: .utility) {
+            try? CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
+        }.value
+        guard status?.delivery?.jobId == job.id, status?.attempt?.jobId == job.id,
+              status?.planId == id, !Task.isCancelled else { return nil }
+        return status
+    }
+
     /// Cancel the running acquisition through the engine's registry.
     func cancel() {
         guard let document, let live, live.state == .queued || live.state == .running else { return }

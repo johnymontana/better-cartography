@@ -566,6 +566,11 @@ impl Client<'_> {
                             .borrow_mut()
                             .store(key, done, &response.bytes)
                             .map_err(super::transfer::failure)?;
+                    } else if let Some(cache) = cx.checkpoint {
+                        cache
+                            .borrow_mut()
+                            .staged(got)
+                            .map_err(super::transfer::failure)?;
                     }
                     done += got;
                     if total.is_none() && got < last + 1 - start {
@@ -606,6 +611,11 @@ impl Client<'_> {
                         cache
                             .borrow_mut()
                             .store(key, done, &response.bytes)
+                            .map_err(super::transfer::failure)?;
+                    } else if let Some(cache) = cx.checkpoint {
+                        cache
+                            .borrow_mut()
+                            .staged(got)
                             .map_err(super::transfer::failure)?;
                     }
                     done = got;

@@ -1,5 +1,5 @@
 //! The host owns Start/Resume. The assistant may inspect only by plan ID.
-//! Reuse is restricted to anonymous pinned-file runners. An authenticated
+//! Reuse is restricted to anonymous files and bounded AWS tile sets. An authenticated
 //! service, a mutable listing or an incomplete preview cannot opt itself in.
 
 use carto_catalog::{CatalogDelivery, TransferState, TransferStatus};

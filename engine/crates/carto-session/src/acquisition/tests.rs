@@ -1527,3 +1527,106 @@ fn resume_rejects_changed_sources_ignored_ranges_and_short_intervals() {
     );
     assert_eq!(s.project_json().unwrap(), before);
 }
+
+/// The parent owns the loopback server and all temporary paths. Exit in
+/// the worker without running Drop, leaving a real abandoned Running record
+/// and releasing the owner lock only through process teardown.
+#[test]
+fn abandoned_transfer_worker() {
+    let Some(root) = std::env::var_os("CARTO_TRANSFER_TEST_ROOT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    let base = std::env::var("CARTO_TRANSFER_TEST_SERVER").unwrap();
+    assert!(base.starts_with("http://127.0.0.1:"));
+    let mut session = Session::open_package(&root.join("map.bcarto")).unwrap();
+    session.set_job_journal_directory(Some(root.join("jobs")));
+    session.set_catalog_fixture_base_url(Some(&base)).unwrap();
+    let options = AcquisitionOptions {
+        staging_dir: Some(root),
+        stage_hook: Some(Arc::new(|stage| {
+            if stage == Stage::Verify {
+                std::process::exit(42);
+            }
+        })),
+        ..Default::default()
+    };
+    let reviewed = plan(&session);
+    let _ = session.run_acquisition(reviewed, JobRequest::default(), options);
+    panic!("worker did not reach verification");
+}
+
+#[test]
+fn process_death_never_replays_an_add_without_review() {
+    let server = FaultServer::start();
+    serve(&server, places(), "\"v1\"");
+    let (mut original, dir) = session(&server);
+    let root = dir.path();
+    let package = root.join("map.bcarto");
+    original.save_package(&package).unwrap();
+    let before = original.list_layers().len();
+    drop(original);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "acquisition::tests::abandoned_transfer_worker",
+            "--nocapture",
+        ])
+        .env("CARTO_TRANSFER_TEST_ROOT", root)
+        .env("CARTO_TRANSFER_TEST_SERVER", server.base_url())
+        .output()
+        .unwrap();
+    assert_eq!(
+        child.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let requests = server.requests().len();
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(root.join("jobs")));
+    reopened
+        .set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let reviewed = plan(&reopened);
+    let paused = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(paused.can_resume && paused.delivery.is_none());
+    let prior = paused.attempt.unwrap();
+    assert_eq!(prior.usage.checkpoint_bytes, places().len() as u64);
+    assert_eq!(reopened.list_layers().len(), before);
+    assert_eq!(server.requests().len(), requests);
+    let added = reopened
+        .resume_acquisition(reviewed.clone(), &prior.job_id, Default::default())
+        .unwrap();
+    assert_eq!(
+        server.requests().len(),
+        requests + 1,
+        "only the validator HEAD"
+    );
+    let status = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    let usage = status.attempt.unwrap().usage;
+    assert_eq!(usage.reused_bytes, prior.usage.checkpoint_bytes);
+    assert!(usage.final_disk_bytes.is_some_and(|bytes| bytes > 0));
+    assert_eq!(usage.charge_cents, None, "no provider billing receipt");
+    assert_eq!(status.delivery.unwrap().layer_id, added.layer.id);
+    assert_eq!(reopened.list_layers().len(), before + 1);
+    let copy = root.join("copy.bcarto");
+    reopened.save_package(&copy).unwrap();
+    reopened.undo().unwrap();
+    assert_eq!(reopened.list_layers().len(), before);
+    drop(reopened);
+    drop(server);
+    std::fs::remove_dir_all(root.join("jobs")).unwrap();
+    let _denied = carto_data::http::NetworkDenied::enter();
+    let saved = Session::open_package(&copy).unwrap();
+    assert_eq!(saved.list_layers().len(), before + 1);
+    assert_eq!(
+        saved
+            .layer_source(&added.layer.id)
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .plan_id,
+        reviewed.plan_id
+    );
+}

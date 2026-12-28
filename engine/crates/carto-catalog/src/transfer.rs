@@ -45,6 +45,8 @@ pub struct TransferBudget {
 }
 
 pub const DEFAULT_TRANSFER_CAP: u64 = 256 * 1024 * 1024;
+/// Keep every validator in one bounded, atomically updated ledger.
+pub const MAX_CHECKPOINT_ASSETS: usize = 64;
 
 impl TransferBudget {
     pub fn for_limits(cap: u64, chunk: u64) -> Self {
@@ -70,11 +72,19 @@ pub struct TransferPlan {
 }
 
 impl TransferPlan {
-    pub fn new(provider: &str, credential: &crate::CredentialRef) -> Self {
+    pub fn new(provider: &str, credential: &crate::CredentialRef, tiles: Option<u64>) -> Self {
         let unit = TransferUnit::for_provider(provider);
-        let checkpoint_budget = (unit == TransferUnit::FileRange
-            && *credential == crate::CredentialRef::None)
-            .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, crate::DOWNLOAD_CHUNK_BYTES));
+        let eligible = unit == TransferUnit::FileRange
+            || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
+        // Scale the synthetic 1,230-byte QA pack to three requests so Stop
+        // can exercise a real range boundary with no external provider.
+        let buffer = if provider == crate::FIXTURE_PROVIDER_ID {
+            512
+        } else {
+            crate::DOWNLOAD_CHUNK_BYTES
+        };
+        let checkpoint_budget = (eligible && *credential == crate::CredentialRef::None)
+            .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
         Self {
             unit,
             checkpoint_budget,

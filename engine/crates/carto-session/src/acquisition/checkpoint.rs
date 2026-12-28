@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 const MAX_PLANS: usize = 8;
 const MAX_LEDGER: u64 = 16 * 1024;
-const MAX_ASSETS: usize = 64;
+const MAX_ASSETS: usize = carto_catalog::MAX_CHECKPOINT_ASSETS;
 const DISK_HEADROOM: u64 = 8 * 1024 * 1024;
 
 pub(super) fn digest(bytes: impl AsRef<[u8]>) -> String {
@@ -312,8 +312,14 @@ impl Request {
             ledger,
             resuming,
         };
-        checkpoint.save()?;
-        Ok(checkpoint)
+        if resuming {
+            let mut checkpoint = checkpoint;
+            checkpoint.recount_blocks()?;
+            Ok(checkpoint)
+        } else {
+            checkpoint.save()?;
+            Ok(checkpoint)
+        }
     }
 }
 
@@ -396,6 +402,27 @@ impl Checkpoint {
         self.resuming
     }
 
+    pub(super) fn recorded(&self, url: &str) -> bool {
+        self.resuming && self.ledger.assets.contains_key(&digest(url))
+    }
+
+    /// A server without a strong validator can still supply fresh bytes.
+    /// They consume staging space but are never available for reuse.
+    pub(super) fn staged(&mut self, bytes: u64) -> io::Result<()> {
+        let usage = &mut self.ledger.attempt.usage;
+        if bytes
+            > self
+                .ledger
+                .budget
+                .body_bytes
+                .saturating_sub(usage.staged_bytes)
+        {
+            return Err(io::Error::other("staging budget exhausted"));
+        }
+        usage.staged_bytes += bytes;
+        self.save()
+    }
+
     pub(super) fn bind(&mut self, url: &str, etag: &str, length: u64) -> io::Result<String> {
         let asset = digest(url);
         let revision = digest(format!("{etag}/{length}"));
@@ -433,6 +460,27 @@ impl Checkpoint {
             .join(format!("{asset}-{start}-{len}"))
     }
 
+    /// A damaged or externally removed interval may not have been counted
+    /// in the ledger at all. Recover the actual storage total, never deduct
+    /// it blindly from other verified ranges. Contents still need checksums.
+    fn recount_blocks(&mut self) -> io::Result<()> {
+        let mut bytes = 0u64;
+        for (n, entry) in fs::read_dir(self.dir.join("blocks"))?.enumerate() {
+            if n as u64 >= self.ledger.budget.requests {
+                return Err(io::Error::other(
+                    "checkpoint block count exceeds request budget",
+                ));
+            }
+            let metadata = entry?.metadata()?;
+            if !metadata.is_file() {
+                return Err(io::Error::other("unsafe checkpoint block"));
+            }
+            bytes = bytes.saturating_add(metadata.len().saturating_sub(32));
+        }
+        self.ledger.attempt.usage.checkpoint_bytes = bytes;
+        self.save()
+    }
+
     pub(super) fn reuse(
         &mut self,
         asset: &str,
@@ -463,12 +511,7 @@ impl Checkpoint {
             // Never feed corrupt cached bytes to the working copy. Only
             // refetch this interval, still under the original budget.
             fs::remove_file(path)?;
-            self.ledger.attempt.usage.checkpoint_bytes = self
-                .ledger
-                .attempt
-                .usage
-                .checkpoint_bytes
-                .saturating_sub(len);
+            self.recount_blocks()?;
             return Ok(None);
         }
         bytes.drain(..32);
@@ -524,7 +567,8 @@ impl Checkpoint {
         let _ = self.save();
     }
 
-    pub(super) fn committed(&mut self) {
+    pub(super) fn committed(&mut self, final_disk_bytes: Option<u64>) {
+        self.ledger.attempt.usage.final_disk_bytes = final_disk_bytes;
         self.ledger.attempt.state = TransferState::Committed;
         if fs::remove_dir_all(self.dir.join("blocks")).is_ok() {
             self.ledger.attempt.usage.checkpoint_bytes = 0;
@@ -597,6 +641,7 @@ mod tests {
         fs::copy(&file, resumed.block(&key, 8, 8)).unwrap();
         assert!(resumed.reuse(&key, 8, 8).unwrap().is_none());
         assert_eq!(read_status().attempt.usage.reused_bytes, 8);
+        assert_eq!(read_status().attempt.usage.checkpoint_bytes, 8);
         drop(resumed);
         fs::write(file, [0; 40]).unwrap();
         let mut repaired = request(root, Some(&second)).start(id()).unwrap();
@@ -607,7 +652,7 @@ mod tests {
             .publishing(&digest("document and descriptor"))
             .unwrap();
         assert!(!read_status().resumable(4));
-        repaired.committed();
+        repaired.committed(Some(42));
         assert_eq!(read_status().attempt.state, TransferState::Committed);
         assert_eq!(read_status().attempt.usage.checkpoint_bytes, 0);
     }

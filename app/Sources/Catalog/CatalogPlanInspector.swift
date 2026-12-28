@@ -136,7 +136,12 @@ struct CatalogPlanForm: View {
                         Text("No charges authorized. Final disk use is unknown until the working copy is written.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Stop keeps completed ranges locally when the server confirms a version and size. Review the same plan to resume. Older transfers can expire.")
+                    Text("Limits cover HTTP response bodies and saved transfer data. Decoding and final storage are separate. Stop keeps verified ranges or tiles when the server confirms a version and size. Resume rechecks each source. Older transfers can expire.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if plan.transfer != nil {
+                Section("Transfer") {
+                    Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

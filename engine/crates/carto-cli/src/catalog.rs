@@ -2594,6 +2594,79 @@ mod tests {
     }
 
     #[test]
+    fn cli_transfer_reuses_only_the_reviewed_attempt_on_reopen() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        let resource = Resource::new(
+            carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+            "\"v1\"",
+            "application/geo+json",
+        );
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(route, vec![Fault::Ok(resource.clone()), Fault::Reset]);
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("map.bcarto");
+        let journal = dir.path().join("jobs");
+        let mut s = Session::new("Transfer");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        drop(s);
+        let open = |p: &Path| crate::open_cli_session_in(p, Some(journal.clone()));
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let mut setup = open(&package).unwrap();
+        setup.set_catalog_fixture_base_url(Some(&base)).unwrap();
+        let plan = setup
+            .catalog_plan(
+                serde_json::from_value(serde_json::json!({
+                    "dataset_id": "fixture.places", "area": {"kind": "map_extent"}
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        drop(setup);
+        let path = dir.path().join("plan.json");
+        std::fs::write(&path, serde_json::to_vec(&plan).unwrap()).unwrap();
+        let mut args = vec![
+            "add",
+            p,
+            "--fixture-base-url",
+            &base,
+            "--plan",
+            path.to_str().unwrap(),
+            "--json",
+        ];
+        assert!(lines(action(&args), open).is_err());
+        let inspect = || {
+            let json = lines(action(&["transfer", p, &plan.plan_id]), open).unwrap();
+            serde_json::from_str::<carto_catalog::TransferStatus>(&json[0]).unwrap()
+        };
+        let paused = inspect();
+        assert!(paused.can_resume);
+        let prior = paused.attempt.unwrap();
+        assert_eq!(prior.usage.checkpoint_bytes, 512);
+        server.set_resource(route, resource);
+        let count = server.requests().len();
+        args.extend(["--resume", "other"]);
+        assert!(lines(action(&args), open).is_err());
+        assert_eq!(server.requests().len(), count);
+        *args.last_mut().unwrap() = &prior.job_id;
+        let added = lines(action(&args), open).unwrap();
+        let out: serde_json::Value = serde_json::from_str(&added[0]).unwrap();
+        let done = inspect();
+        let usage = done.attempt.unwrap().usage;
+        assert_eq!(usage.reused_bytes, 512);
+        assert_eq!(usage.observed_body_bytes, 1230);
+        assert_eq!(
+            out["outcome"]["layer"]["id"],
+            done.delivery.unwrap().layer_id
+        );
+        assert_eq!(open(&package).unwrap().list_layers().len(), 1);
+    }
+
+    #[test]
     fn catalog_cli_transfer_is_offline_and_requires_review_for_resume() {
         let _denied = carto_data::http::NetworkDenied::enter();
         let id = "a".repeat(64);
