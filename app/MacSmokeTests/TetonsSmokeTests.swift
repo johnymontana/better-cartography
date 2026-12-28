@@ -186,6 +186,7 @@ private struct Journey {
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
+        try await reviewBrief(reopened)
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
@@ -215,7 +216,9 @@ private struct Journey {
             .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"I inspected Iceland candidates and the current projection. The map is unchanged.","outcome":"done"}"#)]),
             .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
-            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)])
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -309,7 +312,77 @@ private struct Journey {
             document.engine.revision() == revision + 2 && document.state.layers.contains { $0.id == lakes.id && $0.visible }
         }
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
+        try await composePage(document, chat: chat, controller: controller, window: window)
         controller.showStyle(nil)
+    }
+
+    /// Inspect actual page data and render a page proof, independently of
+    /// the Assistant transcript and the Metal surface in the window capture.
+    func composePage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                     window: NSWindow) async throws {
+        let engine = document.engine
+        let before = engine.revision()
+        let prompt = "Fit this map on an A4 portrait page"
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Page review") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing page review")
+        XCTAssertTrue(question.question.contains("210 × 297 mm"))
+        XCTAssertEqual(engine.revision(), before)
+        AgentQuestionOptions(model: chat, question: question).choose("Set up page")
+        try await wait("Confirmed page") { !chat.busy }
+        let first = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "No verified frame")
+        XCTAssertEqual(engine.revision(), before + 2)
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Page history") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix("compose-page v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "compose-page")
+
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Reuse existing page") { !chat.busy || chat.question != nil }
+        XCTAssertNil(chat.question)
+        let second = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Frame was not reused")
+        XCTAssertEqual(second.pageID, first.pageID)
+        XCTAssertEqual(second.frameID, first.frameID)
+        XCTAssertEqual(engine.revision(), before + 2)
+        try await wait("Native page refresh") { second.isCurrent(document) }
+        second.open(document)
+        try await wait("Selected frame in Layout") {
+            controller.isLayoutVisible && controller.layoutWorkspace?.model.selectedFrameItem?.id == first.frameID
+        }
+        let model = try XCTUnwrap(controller.layoutWorkspace?.model)
+        let page = try XCTUnwrap(model.selectedPage)
+        XCTAssertEqual(model.pages.count, 1)
+        XCTAssertEqual(model.pageItems.count, 1)
+        XCTAssertEqual(page.id, first.pageID)
+        XCTAssertEqual(page.width / LayoutUnits.pointsPerMillimetre, 210, accuracy: 0.01)
+        XCTAssertEqual(page.height / LayoutUnits.pointsPerMillimetre, 297, accuracy: 0.01)
+        let frame = try XCTUnwrap(model.frameRecord(first.frameID))
+        XCTAssertEqual(frame.crs, document.state.crs)
+        XCTAssertGreaterThan(frame.scaleDenominator, 0)
+        XCTAssertTrue(document.state.layers.contains { $0.name == "Relief" && $0.visible })
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "compose-layout")
+        let proof = evidence.appending(path: "compose-proof.png")
+        let pageID = page.id
+        let result = try await Task.detached {
+            let job = try engine.preparePageExport(pageId: pageID, svg: false, dpi: 144, includeBleed: false, svgUnit: .mm)
+            return try job.run(path: proof.path, listener: nil)
+        }.value
+        let receipt = try JSONValue.parse(result)
+        XCTAssertEqual(receipt["page_id"], .string(page.id))
+        let warnings = try XCTUnwrap(receipt["warnings"]?.arrayValue)
+        XCTAssertFalse(warnings.contains { $0.jsonText.lowercased().contains("terrain") }, "\(warnings)")
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
+        XCTAssertGreaterThan(image.pixelsWide, 1100)
+        XCTAssertGreaterThan(image.pixelsHigh, 1600)
+        try log("Verified A4 page \(page.id), frame \(frame.id), 1:\(frame.scaleDenominator), \(frame.crs). Proof \(image.pixelsWide) × \(image.pixelsHigh).")
+        guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
     }
 
     func riverWeight(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
@@ -411,6 +484,85 @@ private struct Journey {
         try XCTUnwrap(captureResult).get()
         try capture(window, name)
         try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
+    }
+
+    /// Exercise the mounted Assistant on a clean saved package. No model or
+    /// credentials are installed on the smoke host.
+    func reviewBrief(_ document: MapDocument) async throws {
+        let window = try XCTUnwrap(document.windowForSheet)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let revision = document.engine.revision()
+        let canUndo = document.engine.canUndo()
+        let chat = document.chatModel
+        controller.showAssistant(nil)
+        try await wait("Assistant history for the reopened map") { !chat.loadingHistory }
+        chat.composer = "Make an A4 visitor map for families"
+        XCTAssertTrue(chat.canSubmitComposer)
+        chat.submitComposer()
+        try await wait("Read-only map brief") { !chat.busy }
+        let label = try XCTUnwrap(chat.mapBrief?.labels.first, chat.unavailable ?? "Expected a placed label in the map brief")
+        chat.changeBriefOrientation("Landscape")
+        try await wait("Brief orientation") { !chat.busy }
+        chat.toggleBriefPin(label)
+        try await wait("Brief pin") { !chat.busy }
+        XCTAssertEqual(chat.mapBrief?.orientation, "Landscape")
+        XCTAssertTrue(chat.mapBrief?.pins.contains(label) == true)
+        XCTAssertEqual(controller.inspector?.selectedTab, .assistant)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "map-brief")
+        try await compareVisitorPlans(document, window: window)
+        XCTAssertEqual(document.engine.revision(), revision)
+        XCTAssertEqual(document.engine.canUndo(), canUndo)
+        XCTAssertFalse(document.isDocumentEdited)
+        try log("Reviewed the visitor map brief, switched to landscape and pinned a label without editing the package.")
+        controller.showStyle(nil)
+    }
+
+    func compareVisitorPlans(_ document: MapDocument, window: NSWindow) async throws {
+        let prompt = "Make an A4 visitor PDF for families"
+        let chat = document.chatModel
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Visitor PDF plan") { !chat.busy }
+        let plan = try XCTUnwrap(chat.mapBrief?.plan, chat.unavailable ?? "Expected a visitor PDF plan")
+        XCTAssertNil(plan.stop)
+        XCTAssertNotNil(plan.steps.first { $0.id == .elevation }?.binding)
+        XCTAssertEqual(plan.steps.last?.operationID, "export.page.run")
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "visitor-plan")
+
+        // Only the new, disposable sample changes during fixture setup.
+        let copy = try await BundledSampleLoader.makeDocument()
+        defer { copy.close(); window.makeKeyAndOrderFront(nil) }
+        let relief = try XCTUnwrap(copy.state.layers.first { $0.kind == "terrain" })
+        guard copy.performEngineEdit("Remove sample terrain", onError: { XCTFail(String(describing: $0)) }, {
+            try $0.removeLayer(id: relief.id)
+            return true
+        }) else { throw Failure("Could not prepare the sample without terrain") }
+        let revision = copy.engine.revision()
+        let undo = copy.undoManager?.undoActionName
+        NSDocumentController.shared.addDocument(copy)
+        copy.makeWindowControllers()
+        copy.showWindows()
+        let otherWindow = try XCTUnwrap(copy.windowForSheet)
+        otherWindow.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(otherWindow.windowController as? MapWindowController)
+        controller.showAssistant(nil)
+        let other = copy.chatModel
+        other.reload()
+        try await wait("Second sample history") { !other.loadingHistory }
+        other.composer = prompt
+        other.submitComposer()
+        try await wait("Missing terrain plan") { !other.busy }
+        let blocked = try XCTUnwrap(other.mapBrief?.plan, other.unavailable ?? "Expected an elevation request")
+        XCTAssertNotEqual(plan.origin.documentID, blocked.origin.documentID)
+        XCTAssertEqual(blocked.stop, .missing(.elevation))
+        XCTAssertEqual(blocked.steps.last?.id, .catalogProposal)
+        XCTAssertEqual(copy.engine.revision(), revision)
+        XCTAssertEqual(copy.undoManager?.undoActionName, undo)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(otherWindow, "visitor-plan-needs-elevation")
+        try log("A verified elevation source was reused. Only the copy without terrain requested elevation.")
     }
 
     /// Queue the copy behind Skia's writes, before the drawable is presented.

@@ -29,6 +29,7 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var adviceOnly = false
         var paintOnly = false
+        var pageSetupRequired = false
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogPlanRequired = false
@@ -39,7 +40,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageSetupRequired }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -72,14 +73,31 @@ public final class TurnContext: Sendable {
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
         }
+        // Only a complete, bounded human setup can select this route. It
+        // cannot relax an existing proposal or catalog restriction.
+        if PageComposition.request(request.text) != nil {
+            state.withLock {
+                if !$0.proposalRequired && !$0.catalogPlanRequired { $0.pageSetupRequired = true }
+            }
+        }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    var requiresPageSetup: Bool { state.withLock { $0.pageSetupRequired } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
-    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
+                              pageEdit: PageComposition.Edit? = nil) -> Outcome? {
+        if requiresPageSetup && row.kind != "inspect" {
+            guard let pageEdit, pageEdit.operation == row.id,
+                  ["page.tree.add", "art.frame.add"].contains(row.id),
+                  pageEdit.revision == lastKnownRevision,
+                  pageEdit.arguments == (try? JSONValue.parse(argumentsJSON)) else {
+                return .denied(reasonCode: "page.setup_review_required", scope: row.id)
+            }
+        }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
                 diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
