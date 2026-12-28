@@ -92,5 +92,15 @@ extension SkillCatalog {
             outputRoles: ["preflight-report"],
             inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "projection.crs.get", "terrain.layer.check", "page.legend.get", "page.preflight.run"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "page-export", version: "1",
+                sha256: "58b40d55252e22246b1ce464a610865904cab7f388c6feff7bd533b76da00c66"),
+            purpose: "Review and export one physical Layout page with its map frames, visible artwork and credits.",
+            positiveRequests: ["Export this whole page as a PDF", "Save the selected page as PNG at 300 dpi", "Export the layout as SVG"],
+            contrastingRequests: ["Export this view as PNG", "Check this page proof", "Save my project"],
+            inputRoles: ["page", "map-frame", "preflight-report", "output-destination"],
+            outputRoles: ["page-pdf", "page-png", "page-svg"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "projection.crs.get", "terrain.layer.check", "page.legend.get", "page.preflight.run", "job.registry.list"],
+            scope: .full),
     ]
 }
