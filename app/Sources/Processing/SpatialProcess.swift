@@ -238,7 +238,7 @@ struct AggregateFields: View {
     }
 }
 
-struct SpatialReview: View {
+struct SpatialReviewView: View {
     let details: SpatialReviewDetails
     var body: some View {
         Group {
