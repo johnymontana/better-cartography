@@ -95,11 +95,22 @@ impl Session {
             Frozen::Unsupported { envelope, .. } => envelope,
         };
         let words = proposal_words(&request.text);
+        let editable = carto_catalog::wants_editable_features(&request.text);
         request
             .filters
             .validate(Some(&frozen))
             .map_err(|reason| invalid("/filters", "range", reason))?;
         for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && editable
+                && matches!(d.geometry, carto_catalog::Geometry::Raster { .. })
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "an image cannot provide editable features",
+                ));
+            }
             if let Some(d) = self.catalog().describe(id)
                 && !request.filters.matches(d, Some(&frozen))
             {
@@ -110,9 +121,13 @@ impl Session {
                 ));
             }
         }
-        let hits =
-            self.catalog()
-                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
+        let hits = self.catalog().proposal_hits_for(
+            &words,
+            &request.filters,
+            &frozen,
+            &request.dataset_ids,
+            editable,
+        );
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
             if request.dataset_ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
