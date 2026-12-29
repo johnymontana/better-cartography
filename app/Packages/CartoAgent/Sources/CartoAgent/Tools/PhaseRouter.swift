@@ -363,6 +363,13 @@ extension PhaseRouter {
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
+    static func asksForDownloadableLayer(_ words: [String]) -> Bool {
+        guard let verb = words.first, ["get", "fetch", "find"].contains(verb) else { return false }
+        let terms = Set(words.dropFirst())
+        return terms.isSuperset(of: ["downloadable", "layer"]) &&
+            terms.isSubset(of: ["a", "the", "downloadable", "version", "copy", "of", "this", "selected", "layer"])
+    }
+
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
@@ -370,7 +377,7 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForLibrary(words) { return true }
+        if asksForLibrary(words) || asksForDownloadableLayer(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -429,7 +436,9 @@ extension PhaseRanking {
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
-        if directory { ids.insert("catalog.directory.query", at: 0) }
+        if directory {
+            ids.insert(contentsOf: ["catalog.directory.query", "catalog.source.list"], at: 0)
+        }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 

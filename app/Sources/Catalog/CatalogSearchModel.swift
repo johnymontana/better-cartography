@@ -110,7 +110,17 @@ final class CatalogSearchModel {
     var showingDirectory = false
     var directory = CatalogDirectoryReview()
 
-    func openDirectory(terms: String) {
+    private(set) var openFeedsAfterSource = false
+
+    func choosePublicDirectories() {
+        guard addingSource else { return }
+        openFeedsAfterSource = true
+        addingSource = false
+    }
+
+    func openDirectory(terms: String, feeds: Bool = false) {
+        openFeedsAfterSource = false
+        directory.chooseDirectoryMode(feeds: feeds)
         directory.invalidate()
         directory.terms = terms
         directory.useArea = false
@@ -127,7 +137,7 @@ final class CatalogSearchModel {
             directory.areaMessage = CatalogText.message(error)
         }
         showingDirectory = true
-        if !directory.query.terms.isEmpty { directory.search(document.engine) }
+        if !feeds && !directory.query.terms.isEmpty { directory.search(document.engine) }
     }
 
     var addingSource = false

@@ -30,6 +30,31 @@ struct CatalogServiceTests {
         #expect(review.pages.isEmpty)
     }
 
+    @Test func publicFeedChoiceIsExplicitAndRejectsMapBounds() throws {
+        let review = CatalogDirectoryReview()
+        #expect(review.portals == Set(PublicPortal.catalogs))
+        review.useArea = true
+        review.chooseDirectoryMode(feeds: true)
+        #expect(review.query.portals.isEmpty && !review.useArea)
+        #expect(review.control == nil)
+        review.terms = "trails"
+        review.portals = [.ogcRecords, .dcat]
+        #expect(review.query.bounds == nil)
+        let engine = Engine()
+        let json = try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(review.query),
+                                                     offset: 0, saved: false)
+        let page = try CatalogJSON.decode(CatalogDirectoryPage.self, from: json)
+        #expect(page.query == review.query)
+        #expect(page.pages.map(\.host) == ["demo.pygeoapi.io", "data.gov.ie"])
+        var bad = review.query
+        bad.bounds = CatalogGeographicBounds(west: -1, south: -1, east: 1, north: 1)
+        #expect(throws: (any Error).self) {
+            try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(bad), offset: 0, saved: false)
+        }
+        review.chooseDirectoryMode(feeds: true)
+        #expect(review.portals.isEmpty)
+    }
+
     @Test func publicCatalogEngineMatchesTheReviewedRequestAndRefusesURLs() throws {
         let engine = Engine()
         let before = engine.revision()

@@ -292,6 +292,19 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func downloadableLayerOffersOfflineSourceAndDirectoryInspection() throws {
+        let request = RoutingRequest(text: "Get a downloadable version of this layer")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_source_list"))
+        #expect(tools.contains("catalog_directory_query"))
+        #expect(!tools.contains("catalog_directory_list"))
+        #expect(!tools.contains("catalog_acquisition_run"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Get the layer width")))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+    }
+
     @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
         let request = RoutingRequest(text: "Get public trails here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

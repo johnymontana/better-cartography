@@ -122,6 +122,7 @@ struct CatalogServiceSheet: View {
     var initialURL = ""
     @Binding var local: CatalogLocalSource?
     @Bindable var review: CatalogSourceReview
+    var openDirectories: (() -> Void)? = nil
     let onDescribed: (CatalogServiceDescription, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var saving = false
@@ -144,7 +145,15 @@ struct CatalogServiceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Add Source", systemImage: "plus.circle").font(.title2.weight(.semibold))
+            HStack {
+                Label("Add Source", systemImage: "plus.circle").font(.title2.weight(.semibold))
+                Spacer()
+                if let openDirectories {
+                    Button("Public directories…", action: openDirectories)
+                        .disabled(busy)
+                        .help("Choose a Records or DCAT metadata feed. No request is made on opening.")
+                }
+            }
             HStack {
                 TextField("Service URL", text: $review.url, prompt: Text("https://example.org/ogc"))
                     .textFieldStyle(.roundedBorder)
