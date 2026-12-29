@@ -211,6 +211,10 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         #if CARTO_MAC_UI_SMOKE
         if !live && !resizing { captureSettledTexture?(queue, texture) }
         #endif
+        #if DEBUG || CANVAS_METRICS
+        // A fast frame may already have presented by the time commit returns.
+        frameStats.observePresentation(drawable)
+        #endif
         commands.present(drawable)
         commands.commit()
         onFailure?(nil)
@@ -220,7 +224,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         if let status = try? engine.terrainRenderStatus() { onTerrainStatus?(status) }
         if !(live || resizing) { onSettledFrame?() }
         #if DEBUG || CANVAS_METRICS
-        frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000, drawable: drawable)
+        frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000)
         #endif
     }
 
@@ -265,8 +269,9 @@ final class CanvasFrameStats {
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
     static let path = "/tmp/BetterCartography-canvas.log"
 
-    func record(milliseconds: Double, drawable: any MTLDrawable) {
-        drawMs.append(milliseconds)
+    func record(milliseconds: Double) { drawMs.append(milliseconds) }
+
+    func observePresentation(_ drawable: any MTLDrawable) {
         drawable.addPresentedHandler { [weak self] presented in
             let time = presented.presentedTime
             Task { @MainActor in self?.presented(at: time) }

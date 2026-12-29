@@ -211,13 +211,12 @@ pub use carto_core::{Color, LabelOverride, SimpleLabel, SimpleStyle};
 pub use carto_data::ColumnInfo;
 pub use carto_data::RasterInfo;
 pub use carto_data::TiffCompression;
-pub use carto_data::measurement::horizontal_unit;
 pub use carto_data::{CellValue, MAX_PAGE_ROWS, SortSpec, TablePage, TableQuery, TableRow};
 pub use carto_data::{CrsEntry, CrsKind};
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
-pub use projection::{CrsSuggestion, search_crs};
+pub use projection::{CrsSuggestion, horizontal_unit, search_crs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
