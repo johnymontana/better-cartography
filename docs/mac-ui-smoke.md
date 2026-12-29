@@ -11,19 +11,54 @@ Rust engine, the verified Tetons sample and one test-only Metal readback hook.
 `app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
 XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
 
-## What it checks
+## Focused Studio checks
 
+With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
+The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
+899 and 800 points, including a 500-point window height and expansion to 1280.
+It also edits the Rivers stroke width, checks the complete engine rule before and after
+Undo and verifies focus, units and selection in light, dark and high-contrast appearances.
+For the contrast capture, the test adds the same Increase Contrast and Reduce Transparency
+inputs used by the native component previews. Only the sample panels receive those inputs.
+The test leaves system accessibility preferences alone.
+The script prints the local output directory for the Xcode result and window captures.
+ScreenCaptureKit sees only the sample window belonging to this test process.
+Run this separately from other Xcode builds in the same worktree.
+
+## What MacSmoke checks
+
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
-  cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
+  cancel a run, then run again with two selected keys. Switch to Drawing Board while
+  it runs, return to Geoprocessing and check the same preview after a second round trip.
+  Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Start a transfer from the local Catalog fixture. Stop after the first verified range,
+  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
+  Resume the exact job, verify range reuse and measured storage, then prepare the layer
+  offline and reopen the saved copy.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
+- Use View to switch the same document through Workbench, Drawing Board and Proof Room.
+  Require a rendered map preview, then restore the map, selection, revision and Undo name.
+  Verify a nonblank Metal frame with Final terrain and placed labels both before leaving
+  Workbench and after returning. The three mode comparisons use ScreenCaptureKit
+  restricted to this test host’s own sample window, including its native toolbar.
 - In a separate sample, compare the lighting before and after softening, then Undo.
   Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Inspect the bundled Overture Buildings source in Catalog. Confirm that
   **Check for Updates…** is visible and enabled in Source Health, capture
@@ -36,6 +71,14 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+  Verify the two saved Overture references in the project folder and capture
+  `catalog-library.png` before returning to the map.
+- Export from the settled reopened canvas before resizing it for the brief.
+  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
+  Verify the PNG signature and dimensions and the presence of raster and vector
+  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
+  memory as the XML grows. Exports still have to fit the shared terrain budget.
 - Ask Assistant for [the documented walk](route-profile.md#native-verification)
   from an A4 Layout page. Inspect `route-profile.png` and `route-profile.pdf`.
   The script checks the first height, distance, preview invalidation, editable
@@ -81,12 +124,6 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Capture `workflow-title.png`. Start an Add for a different area, Stop,
   wait for its actual terminal result, save and reopen the test map.
   Capture `workflow-reopened.png` with the paused checkpoint in Assistant.
-- Export from the settled reopened canvas before resizing it for the brief.
-  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
-  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
-  Verify the PNG signature and dimensions and the presence of raster and vector
-  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
-  memory as the XML grows. Exports still have to fit the shared terrain budget.
 
 The test uses controllers for recipe buttons, selection, opacity and export choices.
 It supplies private temporary paths in place of Save and Open dialogs. It does not
@@ -94,7 +131,7 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The app runs 23 XCTest cases serially on one display. Color, typography, layout,
+The app runs 24 XCTest cases serially on one display. Color, typography, layout,
 district classification, proportional circles, visitor and hiking PDFs and spatial operations have
 separate cases so a failed review does not prevent later checks. The test step
 allows two hours including Xcode compilation. Each test retains its 1,500-second
@@ -112,25 +149,6 @@ read directly from this app's settled drawables before presentation. The artifac
 includes the test's progress log and Xcode result summary when available. Inspect
 the job log for build or launch failures. No desktop, document package, conversation
 store, model or full result bundle is uploaded.
-
-## A hiking map from a new document
-
-Use **File → New → View → Assistant** in Full Agent. Ask “Make a hiking map for this valley with trails, landmarks, contour lines and a key. I want a printable page.” In the brief, choose PDF and specify the audience and area. Choose **Guide me through the hiking map**. Reopen **Hiking map** after each review. Closing the guide drops the transient choices. The edited layers and page stay in the document.
-
-- Frame the intended area before choosing **Compare sources for this view**. Catalog uses the actual view. An area name alone does not locate a valley. Inspect coverage, licence, release, estimated size and exact attribution before Add. A transportation product can include roads without any usable paths. The user confirms trail identity and access separately.
-- The reproducible offline exercise uses **Fictional Valley** for cartography students. Its [two trails](../evals/skills/data/hiking-trails.geojson) and [three landmarks](../evals/skills/data/hiking-landmarks.geojson) are original synthetic CC0-1.0 fixtures. The [CC0 DEM](../testdata/catalog-fixtures/raster/dem-4269-1as.tif) is a 16×16 artificial ramp in NAD83, with elevations from 1,500 to 1,665 metres. The test area is about 380 × 495 m, bounded by −100°, 40.495556° and −99.995556°, 40.5°. All three markers coincide with stored trail vertices. None of these files describes actual geography or access.
-- Decline the Catalog download. Inspect and add each local vector separately. Check the projection, then use EPSG 26914 for this exercise. Inspect the DEM, prepare a 30 m grid and add it. Confirm the elevation layer and review **20 m** contours, with every fifth line heavier. Place paths and points above contours. Select and confirm each input. Check the trail stroke and the three names against the source before accepting the proposal. A change to the trail requires checking that layer again. Replacing elevation also invalidates the contour choice.
-- Fit the view on an A4 page. In Layout, leave space for the title and a linked legend. The example uses a 470 × 565 pt frame at 1∶2,800. Add the local credits and a clear navigation disclaimer. Check the proof before authorizing the exact PDF destination.
-- MacSmoke scripts the SDK calls. It declines acquisition, rejects a malformed local file, checks the 1,600 m index contour, edits a trail name, stops before publication, then approves one export. It opens the PDF with PDFKit and reopens the editable document. Inspect the hiking brief, sources, design, map, Layout, proof and PDF readback images in the artifact.
-### West shore of Jenny Lake
-
-Repeat in a new document on a supported local model. Use the [public-domain inputs](../testdata/hiking/sources.json) for a map of Cascade Canyon at the west shore of Jenny Lake, Wyoming, for cartography students. The source list records the exact USGS query, original archives, derivations, coordinate systems and checksums. The Wyoming names file is updated monthly. This exercise pins its November 2026 extract separately from the Tetons sample.
-
-1. Center the view near 110.75° W, 43.76667° N. Compare the Catalog coverage with the view. Try declining a download and separately test a failed acquisition. Verify that neither creates a layer or leads to publication. Use the local files for the repeatable run.
-2. Inspect `testdata/hiking/trails.geojson` and `landmarks.geojson` separately. Expect 11 original NPS segments (1,716 vertices) and three GNIS points. Check the `sourcefeatureid` and `gnis_id` fields. Label from `name`. Keep the Hidden Falls point distinct from the Hidden Falls Overlook trail. The nine connected segments on the west shore cover only part of the Jenny Lake trail network. All 11 segments have unknown opening seasons.
-3. Set the project and terrain processing CRS to EPSG 26912. Inspect `elevation.tif`, band 1. The source is NAD83, 96 × 72 cells at one arc-second. Select **Metres** using the 3DEP metadata and reinspect. Prepare a 30 m grid. Review 20 m contours, including the heavier 2,200 m index. Keep a clear separation between terrain, linework and names at trim size.
-4. Try A4 landscape with a 200 × 150 mm frame centered at easting 520122 m, northing 4845988 m, at 1∶10,000. Add a linked key, a scale and the credit “Trails — National Park Service via USGS The National Map, March 2026. Names and elevation — USGS GNIS and 3DEP.” Mark the page **Cartography exercise only. Access and conditions unverified.** Edit a trail in the document and recheck the affected choices before proofing and approving the PDF.
-5. Reopen the document. Have a cartographer compare geometry, names, vertical units, symbols, key and credits with the sources and inspect the independently opened PDF at trim size. Record the model, revisions, warnings, corrections and permitted captures in the PR. The tests exercise input handling and checks on the synthetic journey. They cannot certify this real map for navigation.
 
 ## Replay on a development Mac
 

@@ -103,6 +103,12 @@ enum MainMenu {
     @MainActor
     private static func viewMenu() -> NSMenuItem {
         let m = NSMenu(title: "View")
+        for mode in StudioMode.allCases {
+            let item = m.addItem(withTitle: mode.title, action: #selector(MapWindowController.chooseStudioMode(_:)),
+                                 keyEquivalent: mode.key)
+            item.tag = mode.rawValue
+        }
+        m.addItem(.separator())
         m.addItem(withTitle: "Zoom to Fit", action: #selector(MapCanvasViewController.zoomToFit(_:)), keyEquivalent: "0")
         m.addItem(withTitle: "Zoom In", action: #selector(MapCanvasViewController.zoomIn(_:)), keyEquivalent: "+")
         m.addItem(withTitle: "Zoom Out", action: #selector(MapCanvasViewController.zoomOut(_:)), keyEquivalent: "-")

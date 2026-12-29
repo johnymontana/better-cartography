@@ -314,6 +314,7 @@ pub(crate) fn commit_terrain_acquisition(
     prepared: PreparedTerrainImport,
     snapshot: &SourceSnapshot,
     layer_name: &str,
+    publication: Option<&carto_core::command::CommitControl>,
 ) -> Result<LayerSummary, SessionError> {
     let snapshot = serde_json::to_value(snapshot)?;
     session.commit_terrain_import_as(
@@ -321,6 +322,7 @@ pub(crate) fn commit_terrain_acquisition(
         layer_name,
         &format!("Add “{layer_name}”"),
         Some(carto_core::LayerSource::Catalog { snapshot }),
+        publication,
     )
 }
 
