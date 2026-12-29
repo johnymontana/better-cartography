@@ -134,6 +134,7 @@ pub(crate) struct StacClient<'a> {
     /// The landing already read (describe's dispatch read it): a static
     /// walk starts from it instead of reading it again.
     seed: Option<(Object, HttpResponse)>,
+    intake: bool,
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -218,6 +219,7 @@ impl<'a> StacClient<'a> {
             requests: 0,
             documents: Vec::new(),
             seed: None,
+            intake: false,
         }
     }
 
@@ -548,6 +550,31 @@ impl<'a> StacClient<'a> {
         Ok(out)
     }
 
+    /// Discovery is limited to plain JSON metadata under the selected
+    /// catalog directory. A provider cannot turn a link into permission to
+    /// visit a page, relay a query or browse an unrelated service.
+    fn static_metadata(&self, href: &str) -> bool {
+        if !self.intake {
+            return true;
+        }
+        let Ok(base) = url::Url::parse(&self.base) else {
+            return false;
+        };
+        let Ok(folder) = base.join(".") else {
+            return false;
+        };
+        url::Url::parse(href).is_ok_and(|u| {
+            u.origin() == base.origin()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.path().starts_with(folder.path())
+                && !u.path().contains('%')
+                && (u.path().ends_with(".json") || u.path().ends_with(".geojson"))
+        })
+    }
+
     /// The collections of a static catalog (`only`: just that one), by
     /// `rel=child` links from `catalog.json`.
     fn walk_collections(&mut self, only: Option<&str>) -> Result<StaticWalk, ServiceFault> {
@@ -558,6 +585,12 @@ impl<'a> StacClient<'a> {
         while let Some((at, depth)) = queue.pop() {
             if !seen.insert(at.clone()) {
                 continue;
+            }
+            if self.intake && walk.documents >= 60 {
+                walk.truncated = Some(
+                    "Stopped after 60 metadata documents. Inspect a smaller static catalog.".into(),
+                );
+                break;
             }
             if walk.documents >= MAX_STATIC_DOCUMENTS {
                 walk.truncated = Some(format!(
@@ -601,7 +634,8 @@ impl<'a> StacClient<'a> {
                     continue;
                 };
                 match usable(&href, &own) {
-                    Ok(href) => queue.push((href, depth + 1)),
+                    Ok(href) if self.static_metadata(&href) => queue.push((href, depth + 1)),
+                    Ok(_) => walk.truncated = Some("A child was outside the reviewed static metadata directory or required a query. Inspect it separately.".into()),
                     Err(why) => {
                         walk.truncated = Some(format!("a child link is not followed: {why}"))
                     }
@@ -1096,6 +1130,7 @@ pub(crate) fn describe_stac_from(
     })?;
     let mut client = StacClient::new(canonical, landing.mode, fetch);
     client.requests = 1;
+    client.intake = index.is_some();
     client.seed = Some((landing.object.clone(), response.clone()));
     describe_landing(&mut client, landing, only, today, index)
 }
@@ -1189,7 +1224,12 @@ fn describe_landing(
         }
     }
     let mut datasets = Vec::new();
-    for (doc, at) in collections.into_iter().take(MAX_COLLECTIONS) {
+    let count = if index.is_some() {
+        collections.len()
+    } else {
+        MAX_COLLECTIONS
+    };
+    for (doc, at) in collections.into_iter().take(count) {
         let id = text(doc.get("id")).unwrap_or_else(|| "(no id)".into());
         if only.is_some_and(|o| o != id) {
             continue;
@@ -1225,7 +1265,9 @@ fn licence_text(object: &Object) -> Option<String> {
         parts.push(format!("license: {l}"));
     }
     for link in links(object, "license") {
-        if let Some(href) = text(link.get("href")) {
+        if let Some(href) = text(link.get("href"))
+            .and_then(|url| crate::catalog_service::intake::licence_href(&url))
+        {
             parts.push(match text(link.get("title")) {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1266,6 +1308,7 @@ fn sample_item(
                 .and_then(|l| text(l.get("href")))
                 .and_then(|h| resolve(at, &h))
                 .and_then(|h| usable(&h, &own).ok())
+                .filter(|href| client.static_metadata(href))
             else {
                 return Ok(None);
             };

@@ -106,6 +106,54 @@ private struct Journey {
         }
     }
 
+    /// The same Add Source draft as the sidebar, backed by a loopback
+    /// service. Never touch the Mac account's real saved references.
+    func inspectSource(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        let config = try XCTUnwrap(ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"])
+        guard URL(fileURLWithPath: config).standardizedFileURL.path == root.appending(path: "source-test").standardizedFileURL.path else {
+            throw Failure("Add Source needs the isolated smoke configuration")
+        }
+        let address = try String(contentsOf: root.appending(path: "ogc-address"), encoding: .utf8)
+        guard address.hasPrefix("http://127.0.0.1:") else { throw Failure("Expected loopback address") }
+        let engine = sample.engine
+        let before = engine.revision()
+        let empty = try await CatalogLibraryPage.read(engine: engine, scope: "user")
+        XCTAssertTrue(empty.items.isEmpty)
+        let review = model.sourceReview
+        for shouldSave in [false, true] {
+            model.sourceCandidate = address
+            model.addingSource = true
+            try await wait("Add Source handoff") { window.attachedSheet != nil && review.url == address }
+            XCTAssertNil(review.report)
+            review.inspect(engine: engine)
+            try await wait("Service listing") { review.control == nil }
+            let listing = try XCTUnwrap(review.report, review.error ?? "No report")
+            XCTAssertEqual(listing.uninspected.count, 40)
+            XCTAssertTrue(listing.description.datasets.isEmpty)
+            let name = try XCTUnwrap(listing.uninspected.dropFirst(30).first?.name)
+            XCTAssertEqual(name, "stations-31")
+            review.query = name
+            review.inspect(engine: engine, collection: name)
+            try await wait("Sample the selected collection") { review.control == nil }
+            let record = try XCTUnwrap(review.report?.description.datasets.first, review.error ?? "No dataset")
+            review.selected = [record.id]
+            XCTAssertThrowsError(try engine.catalogDescribe(datasetId: record.id))
+            if shouldSave {
+                let sheet = try XCTUnwrap(window.attachedSheet)
+                try await Task.sleep(for: .milliseconds(500))
+                try capture(sheet, "catalog-intake")
+                let inspection = try XCTUnwrap(review.receipt)
+                XCTAssertTrue(try engine.catalogAcceptInspection(inspection: inspection, datasetIds: [record.id],
+                                                                scope: empty.scope, version: empty.version))
+            }
+            model.addingSource = false
+            try await wait("Close Add Source") { window.attachedSheet == nil && review.receipt == nil }
+            let after = try await CatalogLibraryPage.read(engine: engine, scope: "user")
+            XCTAssertEqual(after.items.compactMap(\.datasetId), shouldSave ? [record.id] : [])
+            XCTAssertEqual(engine.revision(), before)
+        }
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -183,6 +231,7 @@ private struct Journey {
         XCTAssertEqual(sample.engine.revision(), beforeSearch)
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-search")
+        try await inspectSource(sample, model: catalog, window: window)
         controller.showMap()
         window.setFrame(searchFrame, display: true)
 

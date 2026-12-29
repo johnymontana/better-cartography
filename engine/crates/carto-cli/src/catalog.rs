@@ -3975,6 +3975,23 @@ mod tests {
         let p = package.to_str().unwrap();
         let open = |p: &Path| crate::open_cli_session_in(p, None);
 
+        let listing: carto_session::ServiceInspection =
+            serde_json::from_str(&run_lines(&["service", "inspect", &base])[0]).unwrap();
+        assert_eq!(listing.uninspected[0].name, "places");
+        assert!(listing.description.datasets.is_empty());
+        let target: carto_session::ServiceInspection = serde_json::from_str(
+            &run_lines(&["service", "inspect", &base, "--collection", "places"])[0],
+        )
+        .unwrap();
+        assert_eq!(target.description.datasets.len(), 1);
+        let before = server.requests().len();
+        let error = lines(
+            action(&["service", "inspect", &format!("{base}?key=bad-secret")]),
+            open,
+        )
+        .unwrap_err();
+        assert!(!error.to_string().contains("bad-secret"));
+        assert_eq!(before, server.requests().len());
         let out = run_lines(&["service", "describe", &base]);
         assert_eq!(
             out[0],

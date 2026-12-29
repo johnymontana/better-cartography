@@ -683,3 +683,96 @@ fn intake_wfs_lists_types_before_any_schema_request() {
     );
     assert_eq!(inspect(Some("fx:places")).description.datasets.len(), 1);
 }
+
+#[test]
+fn intake_redirects_require_separate_review_before_any_second_hop() {
+    let server = FaultServer::start();
+    server.script(
+        "/list",
+        vec![Fault::Redirect {
+            code: 307,
+            location: "/other?token=never-echo".into(),
+        }],
+    );
+    let err = super::intake::inspect_service(
+        &server.url("/list"),
+        None,
+        &AcquisitionLimits::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert_eq!(server.requests().len(), 1);
+    assert!(err.to_string().contains("redirect") && !err.to_string().contains("never-echo"));
+}
+
+#[test]
+fn intake_never_replaces_a_bundled_descriptor_or_a_different_protocol() {
+    let server = FaultServer::start();
+    let mut session = Session::new("Preserve existing references");
+    let wfs = session
+        .catalog_describe_service(&serve_wfs(&server, "ogc/wfs-capabilities.xml"))
+        .unwrap();
+    let feature = &wfs.datasets[0];
+    let mut ogc = describe(&serve_ogc(&server)).unwrap();
+    ogc.service_url = wfs.service_url.clone();
+    let other = &mut ogc.datasets[0];
+    let endpoint = other.service.as_mut().unwrap();
+    endpoint.service_url.clone_from(&wfs.service_url);
+    endpoint
+        .collection
+        .clone_from(&feature.service.as_ref().unwrap().collection);
+    other.product = service_product_id(&endpoint.service_url, &endpoint.collection);
+    other.id = format!("{}.{}", other.provider_id, other.product);
+    let ids = [other.id.clone()];
+    session
+        .catalog_register_selection(&ogc, &ids, None)
+        .unwrap();
+    assert_eq!(session.catalog().describe(&feature.id), Some(feature));
+    assert_eq!(session.catalog().describe(&ids[0]), Some(&ogc.datasets[0]));
+
+    let pinned = Catalog::bundled()
+        .describe("stac.sentinel-2-l2a-01fccd95")
+        .unwrap();
+    let mut replacement = pinned.clone();
+    replacement.title = "Unreviewed live data".into();
+    let stac = ServiceDescription {
+        service_url: pinned.service.as_ref().unwrap().service_url.clone(),
+        kind: ServiceKind::Stac,
+        datasets: vec![replacement],
+        ..ogc
+    };
+    session
+        .catalog_register_selection(&stac, std::slice::from_ref(&pinned.id), None)
+        .unwrap();
+    assert_eq!(session.catalog().describe(&pinned.id), Some(pinned));
+}
+
+#[test]
+fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    for key in [
+        "api_key/never-echo",
+        "%74oken=never-echo",
+        "ACCESS%2DKEY",
+        "password",
+        "%2574oken",
+    ] {
+        for (url, collection) in [(format!("{base}/{key}"), None), (base.clone(), Some(key))] {
+            let error = super::intake::inspect_service(
+                &url,
+                collection,
+                &AcquisitionLimits::default(),
+                &AtomicBool::new(false),
+            )
+            .unwrap_err();
+            assert!(!error.to_string().contains("never-echo"));
+        }
+    }
+    assert!(server.requests().is_empty());
+    let links = serde_json::json!([{"rel":"license","href":"https://user:never-echo@publisher.example/license?signature=never-echo#ignored"}]);
+    assert_eq!(
+        licence_links(Some(&links)).as_deref(),
+        Some("licence link: https://publisher.example/license")
+    );
+}

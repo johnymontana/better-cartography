@@ -16,9 +16,51 @@ pub(crate) struct Index {
     seen: HashSet<String>,
 }
 
+// Inspect a path as data. Reject ambiguous nested escapes and obvious
+// credential markers before requesting or presenting publisher-controlled IDs.
+fn public_path(path: &str) -> bool {
+    let decoded = url::form_urlencoded::parse(path.as_bytes())
+        .flat_map(|(a, b)| [a, b])
+        .map(|v| v.into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if decoded.contains('%') || decoded.chars().any(char::is_control) {
+        return false;
+    }
+    let key: String = decoded
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' '))
+        .collect();
+    ![
+        "token",
+        "secret",
+        "password",
+        "apikey",
+        "accesskey",
+        "signature",
+        "bearer",
+    ]
+    .iter()
+    .any(|part| key.contains(part))
+}
+
+pub(crate) fn licence_href(href: &str) -> Option<String> {
+    let mut url = url::Url::parse(href).ok()?;
+    if !matches!(url.scheme(), "https" | "http") || !public_path(url.path()) {
+        return None;
+    }
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.into())
+}
+
 fn usable(name: &str) -> bool {
     !name.trim().is_empty()
         && name.len() <= 512
+        && public_path(name)
         && !matches!(name, "." | "..")
         && !name.chars().any(char::is_control)
 }
@@ -160,6 +202,13 @@ pub fn inspect_service(
         ));
     }
     let (mut base, named) = service_target(url)?;
+    if !url::Url::parse(&base).is_ok_and(|u| public_path(u.path())) {
+        return Err(invalid(
+            "/url",
+            "credentials",
+            "Use a public service address without embedded credentials.",
+        ));
+    }
     if let Some(root) = base.strip_suffix("/collections") {
         base = root.to_string();
     }
@@ -186,6 +235,7 @@ pub fn inspect_service(
         }
         if !url::Url::parse(at).is_ok_and(|u| {
             u.origin() == origin
+                && public_path(u.path())
                 && u.username().is_empty()
                 && u.password().is_none()
                 && u.fragment().is_none()
@@ -215,12 +265,19 @@ pub fn inspect_service(
         };
         // Charge the reservation before I/O, including failed requests.
         bytes -= limit;
-        let response = carto_data::http::fetch_same_origin(&request, cancel).map_err(|e| match e {
+        let response = carto_data::http::fetch_one(&request, cancel).map_err(|e| match e {
             HttpError::Cancelled => SessionError::Cancelled,
             HttpError::TooLarge { .. } => invalid("/url","limit","Response exceeds the inspection limit. Use a collection URL."),
             _ => invalid("/url","unreachable","Could not reach this service. Check the address, connection and origin. A new host needs separate review."),
         })?;
         bytes += limit.saturating_sub(response.bytes.len());
+        if (300..400).contains(&response.status) {
+            return Err(invalid(
+                "/url",
+                "redirect",
+                "The service redirected this request. Review and enter its final address separately.",
+            ));
+        }
         Ok(response)
     };
     let description = if let Some(kind) = crate::catalog_imagery::imagery_kind_hint(url) {
@@ -282,8 +339,50 @@ impl Session {
                 "Choose one to 64 distinct inspected collections.",
             ));
         }
+        let canonical = canonical_service_url(&subset.service_url)?;
+        for d in &subset.datasets {
+            let matches = |endpoint: &carto_catalog::ServiceEndpoint| {
+                endpoint.kind == subset.kind
+                    && endpoint.service_url == canonical
+                    && usable(&endpoint.collection)
+            };
+            let same_source = d.provider_id == subset.kind.provider_id()
+                && d.service.as_ref().is_some_and(matches)
+                && self.catalog().describe(&d.id).is_none_or(|old| {
+                    old.service.as_ref().is_some_and(|endpoint| {
+                        matches(endpoint)
+                            && d.service
+                                .as_ref()
+                                .is_some_and(|s| s.collection == endpoint.collection)
+                    })
+                });
+            if !same_source {
+                return Err(invalid(
+                    "/datasets",
+                    "mismatch",
+                    "Inspect this service again before saving.",
+                ));
+            }
+        }
+        // A reviewed release descriptor always wins over live metadata.
+        // Other protocols can expose namesakes at the same OWS endpoint.
+        subset
+            .datasets
+            .retain(|d| Catalog::bundled().describe(&d.id).is_none());
         let previous = self.acquisition_catalog.clone();
-        self.catalog_add_service(subset)?;
+        if !subset.datasets.is_empty() {
+            self.replace_service_descriptors(|kind, existing| {
+                if kind != subset.kind {
+                    return existing.to_vec();
+                }
+                existing
+                    .iter()
+                    .filter(|d| !ids.contains(&d.id))
+                    .cloned()
+                    .chain(subset.datasets.iter().cloned())
+                    .collect()
+            })?;
+        }
         let Some((scope, version)) = save else {
             return Ok(false);
         };

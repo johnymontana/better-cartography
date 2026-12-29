@@ -33,6 +33,10 @@ struct CatalogLibraryTests {
                                          collection: "Water stations") == "https://example.org/api/collections/Water%20stations")
         #expect(CatalogServiceTarget.url(kind: "wfs", baseURL: "https://example.org/api",
                                          collection: "fx:stations") == "https://example.org/api?typeNames=fx%3Astations")
+        for kind in ["wms", "wmts"] {
+            #expect(CatalogServiceTarget.url(kind: kind, baseURL: "https://example.org/ows",
+                                             collection: "places") == "https://example.org/ows?SERVICE=\(kind.uppercased())&REQUEST=GetCapabilities")
+        }
         for invalid in ["file:///Users/Private", "https://example.org/?key=secret", "https://secret@example.org/",
                         "https://example.org/api/keys/abc", "https://example.org/api/%74oken", "https://example.org/abc123"] {
             #expect(CatalogServiceTarget.url(kind: "ogc_features", baseURL: invalid, collection: "stations") == nil)
@@ -41,6 +45,17 @@ struct CatalogLibraryTests {
             #expect(CatalogServiceTarget.url(kind: "ogc_features", baseURL: "https://example.org/ogcapi/v0",
                                              collection: name) == nil)
         }
+    }
+
+    @Test func browseSelectedOpensTheCheckedImageryInsteadOfTheFirstHit() async {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        let checked = "stac.sentinel-2-l2a-01fccd95"
+        model.servicesDescribed(kind: "stac", selected: checked)
+        await model.settle()
+        #expect(model.selectedDatasetId == checked)
     }
 
     @Test func reviewSavedReferenceSelectsTheExactDatasetAfterSearch() async {

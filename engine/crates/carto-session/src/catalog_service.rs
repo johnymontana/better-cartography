@@ -525,7 +525,7 @@ fn licence_links(links: Option<&serde_json::Value>) -> Option<String> {
         .iter()
         .filter(|l| l["rel"].as_str() == Some("license"))
         .filter_map(|l| {
-            let href = l["href"].as_str()?;
+            let href = intake::licence_href(l["href"].as_str()?)?;
             Some(match l["title"].as_str() {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1323,6 +1323,7 @@ fn describe_indexed(
         Ok(_) => None,
         Err(ServiceFault::SignIn) => return Err(invalid("/url", "auth_required", SIGN_IN)),
         Err(ServiceFault::Session(SessionError::Cancelled)) => return Err(SessionError::Cancelled),
+        Err(ServiceFault::Session(error)) if index.is_some() => return Err(error),
         Err(_) => None,
     };
     let result = match landing {

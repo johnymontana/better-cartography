@@ -357,6 +357,20 @@ impl Engine {
         Ok(Arc::new(CatalogInspection { owner, url, report }))
     }
 
+    pub fn catalog_inspection_duplicates(
+        &self,
+        inspection: Arc<CatalogInspection>,
+    ) -> Result<Vec<String>, EngineError> {
+        self.with(|s| {
+            if s.document_id().to_string() != inspection.owner {
+                return Err(SessionError::Other(
+                    "The document changed. Inspect again.".into(),
+                ));
+            }
+            s.catalog_inspection_duplicates(&inspection.report)
+        })
+    }
+
     /// No network. Browse registers checked descriptors in the window.
     /// A library save additionally verifies a reviewed scope and version.
     pub fn catalog_accept_inspection(
@@ -519,6 +533,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::ServiceDescribeControl;
     use carto_session::{AcquisitionPlan, CatalogSearchPage, DatasetDescriptor};
     use serde_json::json;
 
@@ -780,6 +795,72 @@ mod tests {
         server.set_resource("/ogc/n/3", json(page_with_next(3, None)));
         let dir = tempfile::tempdir().unwrap();
         let (engine, _) = fixture(&server, dir.path());
+        let listing = engine
+            .catalog_inspect_service(base.clone(), None, None, ServiceDescribeControl::new())
+            .unwrap();
+        let report: carto_session::ServiceInspection =
+            serde_json::from_str(&listing.report_json().unwrap()).unwrap();
+        assert_eq!(report.uninspected[0].name, "places");
+        assert!(report.description.datasets.is_empty());
+        let before = server.requests().len();
+        let cancel = ServiceDescribeControl::new();
+        cancel.cancel();
+        assert!(
+            engine
+                .catalog_inspect_service(base.clone(), None, None, cancel)
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_inspect_service(
+                    server.url("/foreign"),
+                    Some("places".into()),
+                    Some(listing.clone()),
+                    ServiceDescribeControl::new()
+                )
+                .is_err()
+        );
+        assert_eq!(before, server.requests().len());
+        let detail = engine
+            .catalog_inspect_service(
+                base.clone(),
+                Some("places".into()),
+                Some(listing),
+                ServiceDescribeControl::new(),
+            )
+            .unwrap();
+        let reviewed = &detail.report.description.datasets[0];
+        let ids = vec![reviewed.id.clone()];
+        assert!(engine.catalog_describe(ids[0].clone()).is_err());
+        assert!(
+            Engine::new()
+                .catalog_accept_inspection(detail.clone(), ids.clone(), None, None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_accept_inspection(
+                    detail.clone(),
+                    vec!["overture.places".into()],
+                    None,
+                    None
+                )
+                .is_err()
+        );
+        let rev = engine.revision();
+        assert!(
+            !engine
+                .catalog_accept_inspection(detail.clone(), ids.clone(), None, None)
+                .unwrap()
+        );
+        assert_eq!(engine.revision(), rev);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(
+                &engine.catalog_describe(ids[0].clone()).unwrap()
+            )
+            .unwrap(),
+            serde_json::to_value(reviewed).unwrap()
+        );
         let reply: serde_json::Value =
             serde_json::from_str(&engine.catalog_describe_service(base.clone()).unwrap()).unwrap();
         assert_eq!(reply["kind"], "ogc_features");
