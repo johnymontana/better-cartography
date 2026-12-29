@@ -143,7 +143,7 @@ enum MainMenu {
     }
 
     /// Map › Projection presets: menu title and the CRS handed to the engine.
-    private static let projectionPresets: [(title: String, crs: String)] = [
+    static let projectionPresets: [(title: String, crs: String)] = [
         ("Web Mercator", "EPSG:3857"),
         ("Equal Earth", "EPSG:8857"),
         ("WGS 84", "EPSG:4326"),

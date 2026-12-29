@@ -835,10 +835,17 @@ class MapDocument: DraftAwareDocument {
 
     private func showProjectionPicker(tab: ProjectionPickerModel.Tab) {
         guard let presenter = windowForSheet?.contentViewController else { return }
+        let history = engine.documentLifecycleControl()
+        let revision = engine.revision()
         let model = ProjectionPickerModel(
-            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab
+            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab, state: state
         ) { [weak self] crs in
-            self?.applyProjection(crs)
+            self?.performScopedEngineEdit("Change Projection", expectedHistory: history) { engine, _ in
+                guard revision == engine.revision(), history.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
+                    throw EngineError.Failed(message: "The map changed. Reopen Projection and review the new extent.")
+                }
+                return try engine.setCrs(crs: crs)
+            }
         }
         let sheet = NSHostingController(rootView: ProjectionPicker(model: model))
         sheet.sizingOptions = .preferredContentSize

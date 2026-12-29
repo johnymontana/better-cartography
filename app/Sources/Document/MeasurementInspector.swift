@@ -111,6 +111,26 @@ final class MeasurementInspectorModel {
 
     private(set) var revision: UInt64?
     private(set) var stored = false
+    struct Feature: Equatable {
+        let layer: String
+        let id: Int64
+    }
+    var feature: Feature? {
+        let state = document.state
+        guard let layer = state.selectedFeatureLayerID,
+              state.selectedLayerIDs.isEmpty || state.selectedLayerID == layer,
+              state.layers.contains(where: { $0.id == layer }),
+              state.selectedFeatureIDs.count == 1, let id = state.selectedFeatureIDs.first else { return nil }
+        return Feature(layer: layer, id: id)
+    }
+    var blocked: String? {
+        if revision == nil || owner.isClosed() { return "Reopen the inspector on the current map." }
+        if input == "feature" && feature == nil { return "Select one feature in the attribute table, then reopen the inspector." }
+        if input == "wkt" && (optionalText(wkt) == nil || optionalText(sourceCrs) == nil) { return "Enter a geometry and its source CRS." }
+        if draft.method == "planar" && optionalText(draft.processingCrs) == nil { return "Choose a processing CRS for planar measurement." }
+        return nil
+    }
+    private var measuredFeature: Feature?
     private(set) var measured: MapMeasurement?
     private(set) var record: String?
     private(set) var processing: ProcessingCrsInfo?
@@ -142,7 +162,7 @@ final class MeasurementInspectorModel {
             message = nil
         } catch { message = tableErrorMessage(error) }
     }
-    func clearMeasurement() { measurementRequest.cancel(); measured = nil; record = nil }
+    func clearMeasurement() { measurementRequest.cancel(); measured = nil; record = nil; measuredFeature = nil }
     private func clearProcessing() { processingRequest.cancel(); processing = nil }
     func dismiss() { clearMeasurement(); clearProcessing() }
 
@@ -159,14 +179,13 @@ final class MeasurementInspectorModel {
         clearMeasurement()
         do {
             try checkOwner()
+            if let blocked { throw measurementError(blocked) }
+            let subject = input == "feature" ? feature : nil
+            let generation = document.state.refreshGeneration
             let source: Source
             if input == "feature" {
-                let state = document.state
-                guard let layer = state.selectedFeatureLayerID, state.selectedFeatureIDs.count == 1,
-                      let feature = state.selectedFeatureIDs.first else {
-                    throw measurementError("Select exactly one row in a vector layer’s attribute table.")
-                }
-                source = Source(type: "feature", layerId: layer, featureId: feature)
+                guard let subject else { throw measurementError("Select one feature.") }
+                source = Source(type: "feature", layerId: subject.layer, featureId: subject.id)
             } else {
                 source = Source(type: "wkt", wkt: wkt, sourceCrs: sourceCrs)
             }
@@ -175,7 +194,14 @@ final class MeasurementInspectorModel {
             message = nil
             return measurementRequest.start(prepare: { try engine.inspectMeasurement(requestJson: payload) }, apply: { [self] json in
                 try checkOwner()
-                measured = try CatalogJSON.decode(MapMeasurement.self, from: json)
+                let result = try CatalogJSON.decode(MapMeasurement.self, from: json)
+                guard result.recipe.documentRevision == document.engine.revision(),
+                      generation == document.state.refreshGeneration,
+                      subject == nil || subject == feature else {
+                    throw measurementError("The geometry or map changed. Measure the current geometry again.")
+                }
+                measuredFeature = subject
+                measured = result
                 record = json
             }, failure: { [self] in message = tableErrorMessage($0) })
         } catch { message = tableErrorMessage(error); return nil }
@@ -239,7 +265,10 @@ final class MeasurementInspectorModel {
 
     func saveRecord(to url: URL) throws {
         try checkOwner()
-        guard let record else { throw measurementError("Measure a geometry before saving its record.") }
+        guard let record, let measured, measured.recipe.documentRevision == document.engine.revision(),
+              measuredFeature == nil || measuredFeature == feature else {
+            throw measurementError("Measure the current geometry before saving its record.")
+        }
         try Data(record.utf8).write(to: url, options: .atomic)
     }
 }
@@ -249,14 +278,26 @@ struct MeasurementInspector: View {
     @State private var locked = false
     private var featureTitle: String {
         let state = model.document.state
-        guard let id = state.selectedFeatureLayerID, state.selectedFeatureIDs.count == 1,
-              let row = state.selectedFeatureIDs.first else { return "No single table row selected" }
-        return "\(state.layers.first(where: { $0.id == id })?.name ?? id) · row \(row)"
+        guard let feature = model.feature, let layer = state.layers.first(where: { $0.id == feature.layer }) else {
+            return "No single feature selected"
+        }
+        return "\(layer.name) · Feature \(feature.id)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Measurement Inspector").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("Measurement Inspector").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Label(model.input == "feature" ? featureTitle : "WKT geometry", systemImage: "ruler")
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            HStack {
+                Text("Display CRS").foregroundStyle(.secondary)
+                Text(model.document.state.crs).lineLimit(1).truncationMode(.middle).help(model.document.state.crs)
+                Spacer()
+                Text(model.draft.method.capitalized).fontWeight(.medium)
+            }
             Picker("Inspector section", selection: $model.tab) {
                 ForEach(["Measure", "Processing CRS", "Policy"], id: \.self) { Text($0).tag($0) }
             }.pickerStyle(.segmented)
@@ -270,7 +311,10 @@ struct MeasurementInspector: View {
                 }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
             }
             if let message = model.message {
-                Text(message).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    Text(message).font(.callout).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: 42)
             }
             Divider()
             HStack {
@@ -278,11 +322,11 @@ struct MeasurementInspector: View {
                 Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
             }
         }
-        .padding(18).frame(minWidth: 490, idealWidth: 620, minHeight: 360, idealHeight: 555)
+        .padding(18).frame(width: 620, height: min(582, max(404, (model.document.windowForSheet?.contentLayoutRect.height ?? 565) - 18)))
         .onDisappear { model.dismiss() }
         .onReceive(model.document.publisher(for: \.isLocked, options: [.initial, .new])) { locked = $0 }
-        .onChange(of: model.document.state.selectedFeatureIDs) { if model.input == "feature" { model.clearMeasurement() } }
-        .onChange(of: model.document.state.selectedFeatureLayerID) { if model.input == "feature" { model.clearMeasurement() } }
+        .onChange(of: model.feature) { if model.input == "feature" { model.clearMeasurement() } }
+        .onChange(of: model.document.state.refreshGeneration) { model.clearMeasurement() }
     }
 
     private func readout(_ name: String, _ value: String) -> some View {
@@ -294,43 +338,53 @@ struct MeasurementInspector: View {
     private var measurementForm: some View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("Geometry", selection: $model.input) {
-                Text("Selected attribute row").tag("feature")
-                Text("Control WKT").tag("wkt")
-            }.pickerStyle(.radioGroup)
-            if model.input == "feature" {
-                readout("Selected feature", featureTitle)
-                Text("Select one row in the attribute table before opening this inspector.").font(.caption)
-            } else {
+                Text("Selected feature").tag("feature")
+                Text("Example or custom WKT").tag("wkt")
+            }.pickerStyle(.segmented).labelsHidden()
+            if model.input == "wkt" {
+                Text("The initial example is independent of the map selection. Replace it with your own coordinates.")
+                    .font(.callout).foregroundStyle(.secondary)
                 field("Geometry CRS", $model.sourceCrs)
-                Text("Control geometry (WKT)").font(.headline)
                 TextEditor(text: $model.wkt).font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 55).border(.secondary.opacity(0.4)).accessibilityLabel("Control geometry in WKT")
+                    .frame(height: 55).border(.secondary.opacity(0.4)).accessibilityLabel("Control geometry in WKT")
             }
-            readout("Measurement method", model.draft.method.capitalized)
-            Button("Measure") { model.measure() }.disabled(model.measurementRequest.isLoading)
-            if model.measurementRequest.isLoading { ProgressView("Measuring geometry…").controlSize(.small) }
+            HStack {
+                Button("Measure") { model.measure() }
+                    .disabled(model.measurementRequest.isLoading || model.blocked != nil)
+                    .keyboardShortcut(.return, modifiers: .command)
+                if model.measurementRequest.isLoading { ProgressView("Measuring geometry…").controlSize(.small) }
+                else if let reason = model.blocked { Text(reason).foregroundStyle(.secondary) }
+                else { Text("Uses the current policy draft. Source coordinates stay unchanged.").font(.callout).foregroundStyle(.secondary) }
+            }
             if let r = model.measured {
                 Divider()
-                readout("Horizontal length", "\(r.lengthM.formatted(.number.precision(.significantDigits(1...12)))) m")
-                readout("Area", "\(r.areaM2.formatted(.number.precision(.significantDigits(1...12)))) m²")
+                HStack(spacing: 24) {
+                    quantity("Horizontal length", value: r.lengthM, unit: "m")
+                    quantity("Area", value: r.areaM2, unit: "m²")
+                }
                 readout("Source CRS", r.sourceCrs)
+                readout("Method used", r.policy.method.capitalized)
+                readout("Source horizontal unit", r.sourceHorizontalUnit)
+                readout("Measured axes", r.dimensions.measuredAxes)
                 readout("Ellipsoid", r.ellipsoid ?? "Planar coordinates")
                 readout("Axis order", r.axisOrder)
-                readout("Source horizontal unit", r.sourceHorizontalUnit)
-                if let factor = r.metresPerSourceUnit { readout("Metres per source unit", String(factor)) }
-                if let factor = r.radiansPerSourceUnit { readout("Radians per source unit", String(factor)) }
-                readout("Measured axes", r.dimensions.measuredAxes)
-                readout("Geometry dimensions", "Z \(r.dimensions.hasZ ? "present" : "absent") · M \(r.dimensions.hasM ? "present" : "absent")")
-                readout("Ground tolerance", "\(r.policy.toleranceM) m")
-                readout("Maximum operation error", r.policy.maxAccuracyM.map { "\($0) m" } ?? "Unspecified")
-                readout("Declared vertical unit", verticalName(r.policy.verticalUnit))
-                readout("Declared vertical datum", r.policy.verticalDatum ?? "Unknown")
-                readout("Source vertical unit", r.dimensions.sourceVerticalUnit ?? "Unknown")
-                readout("Source vertical datum", r.dimensions.sourceVerticalDatum ?? "Unknown")
-                if let factor = r.dimensions.sourceVerticalMetresPerUnit { readout("Metres per source vertical unit", String(factor)) }
-                if let factor = r.dimensions.verticalMetresPerUnit { readout("Metres per vertical unit", String(factor)) }
-                if let planar = r.planar { processingResult(planar) }
                 operation(r.operation)
+                DisclosureGroup("Dimensions, tolerances and source details") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let factor = r.metresPerSourceUnit { readout("Metres per source unit", String(factor)) }
+                        if let factor = r.radiansPerSourceUnit { readout("Radians per source unit", String(factor)) }
+                        readout("Geometry dimensions", "Z \(r.dimensions.hasZ ? "present" : "absent") · M \(r.dimensions.hasM ? "present" : "absent")")
+                        readout("Ground tolerance", "\(r.policy.toleranceM) m")
+                        readout("Maximum operation error", r.policy.maxAccuracyM.map { "\($0) m" } ?? "Unspecified")
+                        readout("Declared vertical unit", verticalName(r.policy.verticalUnit))
+                        readout("Declared vertical datum", r.policy.verticalDatum ?? "Unknown")
+                        readout("Source vertical unit", r.dimensions.sourceVerticalUnit ?? "Unknown")
+                        readout("Source vertical datum", r.dimensions.sourceVerticalDatum ?? "Unknown")
+                        if let factor = r.dimensions.sourceVerticalMetresPerUnit { readout("Metres per source vertical unit", String(factor)) }
+                        if let factor = r.dimensions.verticalMetresPerUnit { readout("Metres per vertical unit", String(factor)) }
+                    }
+                }
+                if let planar = r.planar { processingResult(planar) }
                 readout("Document measured", r.recipe.documentId)
                 readout("Document revision measured", String(r.recipe.documentRevision))
                 Button("Save Measurement Record…") {
@@ -345,6 +399,14 @@ struct MeasurementInspector: View {
         }
     }
 
+    private func quantity(_ label: String, value: Double, unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.callout).foregroundStyle(.secondary)
+            Text("\(value.formatted(.number.precision(.significantDigits(1...12)))) \(unit)")
+                .font(.title3.weight(.medium)).monospacedDigit().textSelection(.enabled)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func verticalName(_ unit: String) -> String {
         switch unit {
         case "metres": "Metres"
@@ -355,6 +417,7 @@ struct MeasurementInspector: View {
     }
     private var policyForm: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if locked { Label("Unlock this document to apply a policy.", systemImage: "lock") }
             if let revision = model.revision { readout(model.stored ? "Stored in map" : "Project default", "Revision \(revision)") }
             Picker("Horizontal method", selection: $model.draft.method) {
                 Text("Ellipsoidal").tag("ellipsoidal")
@@ -389,6 +452,10 @@ struct MeasurementInspector: View {
                 GridRow { field("South", $model.south); field("North", $model.north) }
             }
             Button("Use Measured Extent") { model.useMeasuredExtent() }.disabled(model.measured == nil)
+            if model.measured == nil {
+                Text("Initial bounds are an example. Measure a geometry first to use its actual extent.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             field("Candidate processing CRS", $model.candidate, prompt: "Leave blank for a local suggestion")
             Button("Check Processing CRS") { model.checkCrs() }.disabled(model.processingRequest.isLoading)
             if model.processingRequest.isLoading { ProgressView("Checking coordinate operation…").controlSize(.small) }
@@ -409,16 +476,19 @@ struct MeasurementInspector: View {
         }
     }
     private func operation(_ op: MeasurementOperationInfo) -> some View {
-        DisclosureGroup("Coordinate operation and resources") {
-            VStack(alignment: .leading, spacing: 5) {
-                readout("Coordinate operation", "\(op.sourceCrs) → \(op.targetCrs)")
-                readout("Area of interest (WGS84)", op.areaOfInterestWgs84.bounds)
-                readout("Operation area of use (WGS84)", op.areaOfUseWgs84?.bounds ?? "Unknown")
-                readout("Published operation accuracy", op.accuracyM.map { "\($0) m" } ?? "Unknown")
-                readout("PROJ version", op.projVersion)
-                readout("PROJ database SHA-256", op.projDbSha256)
-                readout("Required grids", op.grids.isEmpty ? "None" : op.grids.map { "\($0.name) · \($0.sha256)" }.joined(separator: "\n"))
-                readout("Pipeline", op.pipeline)
+        VStack(alignment: .leading, spacing: 5) {
+            readout("Required grids", op.grids.isEmpty ? "None" : op.grids.map(\.name).joined(separator: ", "))
+            DisclosureGroup("Coordinate operation and resources") {
+                VStack(alignment: .leading, spacing: 5) {
+                    readout("Coordinate operation", "\(op.sourceCrs) → \(op.targetCrs)")
+                    readout("Area of interest (WGS84)", op.areaOfInterestWgs84.bounds)
+                    readout("Operation area of use (WGS84)", op.areaOfUseWgs84?.bounds ?? "Unknown")
+                    readout("Published operation accuracy", op.accuracyM.map { "\($0) m" } ?? "Unknown")
+                    readout("PROJ version", op.projVersion)
+                    readout("PROJ database SHA-256", op.projDbSha256)
+                    readout("Grid checksums", op.grids.isEmpty ? "None" : op.grids.map { "\($0.name) · \($0.sha256)" }.joined(separator: "\n"))
+                    readout("Pipeline", op.pipeline)
+                }
             }
         }
     }
