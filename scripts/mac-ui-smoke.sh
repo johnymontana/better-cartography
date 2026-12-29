@@ -93,7 +93,7 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 7
     sys.exit("Expected exactly seven passed Mac smoke tests, with no failures or skips")
 captures = ["welcome", "sample", "sample-metal", "catalog-connections", "catalog-overture", "overture-district", "overture-subset", "contours", "reopened", "reopened-metal",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer",
-             "natural-earth-scales", "natural-earth-offline", "map-brief", "catalog-3dep-surveys", "catalog-3dep-review"]
+             "natural-earth-scales", "natural-earth-offline", "map-brief", "iceland-advice", "catalog-3dep-surveys", "catalog-3dep-review"]
 if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
     captures.append("catalog-osm-pinned-add")
 for name in captures:
