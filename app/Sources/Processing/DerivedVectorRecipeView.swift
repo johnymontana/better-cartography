@@ -151,6 +151,7 @@ struct DerivedVectorRecipeForm: View {
                     LabeledContent("Prefix", value: sample.prefix)
                     LabeledContent("Collisions", value: sample.collision)
                     if let saved = status.sample {
+                        StudioGridFacts(source: saved.input, selectedBand: saved.options.band)
                         LabeledContent("Fields", value: saved.fields.joined(separator: ", "))
                         DisclosureGroup("Saved raster snapshot") {
                             Text(saved.rasterSha256).font(.caption.monospaced()).textSelection(.enabled)
@@ -185,6 +186,7 @@ struct DerivedVectorRecipeResults: View {
         VStack(alignment: .leading, spacing: 9) {
             if let report = model.preview {
                 StudioHeading(report.request.name)
+                if let sample = report.sample { RasterSampleReview(report: sample) }
                 StudioRecipeIdentity(model: model, request: report.request)
                 StudioSourceRow("Document revision", report.revision.formatted())
                 StudioSourceRow("Source features", report.sourceRows.formatted())
@@ -193,7 +195,6 @@ struct DerivedVectorRecipeResults: View {
                 StudioSourceRow("Output CRS", report.crs)
                 if report.rows == 0 { StudioNotice(text: "The result is empty. Review the area and predicate before continuing.", isError: false) }
                 Divider()
-                if let sample = report.sample { RasterSampleReview(report: sample) }
                 if let details = report.process {
                     SpatialReview(details: details)
                     if let matches = details.location {

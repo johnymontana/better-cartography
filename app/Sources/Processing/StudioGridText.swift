@@ -37,10 +37,16 @@ enum StudioGridText {
 
 struct StudioGridFacts: View {
     let source: RasterGridInput
+    var selectedBand: UInt32? = nil
     var body: some View {
         StudioSourceRow("Source grid", "\(StudioGridText.dimensions(source.size)) · EPSG:\(String(source.epsg))")
         Text(StudioGridText.alignment(source)).font(.caption).monospacedDigit()
             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        if let selectedBand, let band = source.bands.first(where: { $0.band == selectedBand }) {
+            StudioSourceRow("Band \(selectedBand)", "\(band.datatype) · \(band.unit.isEmpty ? "Unit unspecified" : band.unit)")
+            StudioSourceRow("NoData", "\(band.nodata ?? "Unset") · \(band.masked ? "Masked" : "No mask")")
+            StudioSourceRow("Scale / offset", "\(band.scale) / \(band.offset)")
+        }
     }
 }
 
@@ -89,7 +95,7 @@ struct StudioLayerRecipe: View {
                         if let sample = vector.sample {
                             StudioSourceRow("Raster", name(sample.options.raster))
                             StudioSourceRow("Raster SHA-256", sample.rasterSha256)
-                            StudioGridFacts(source: sample.input)
+                            StudioGridFacts(source: sample.input, selectedBand: sample.options.band)
                         }
                         Button("Open Recipe…") {
                             let route: TerrainWorkspaceRecipe = vector.sample != nil ? .sampleRaster :

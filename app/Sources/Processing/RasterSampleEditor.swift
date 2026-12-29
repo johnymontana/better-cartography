@@ -63,14 +63,15 @@ struct RasterSampleEditor: View {
                 if let input {
                     Picker("Band", selection: $model.sampling.band) {
                         Text("Choose…").tag("")
+                        if let message = model.sampleBandIssue {
+                            Text(message).tag(model.sampling.band).disabled(true)
+                        }
                         ForEach(input.bands.filter { !$0.alpha }, id: \.band) { band in
                             Text("Band \(band.band) · \(band.datatype) \(band.unit)").tag(String(band.band))
                         }
                     }
-                    StudioGridFacts(source: input)
-                    if let band = input.bands.first(where: { String($0.band) == model.sampling.band }) {
-                        Text("Scale \(String(band.scale)) · Offset \(String(band.offset)) · Nodata \(band.nodata ?? "unset")")
-                    }
+                    StudioGridFacts(source: input, selectedBand: UInt32(model.sampling.band))
+                    if let message = model.sampleBandIssue { Text(message).foregroundStyle(.secondary) }
                 }
                 Picker("Sampling", selection: $model.sampling.method) {
                     Text("Choose…").tag("")
@@ -100,6 +101,7 @@ struct RasterSampleEditor: View {
         metadata.cancel()
         issue = nil
         input = nil
+        model.sampleBands = []
         let id = model.sampling.raster
         guard !id.isEmpty, model.document.terrainRequests.register(metadata) else { return }
         let engine = model.document.engine
@@ -115,9 +117,7 @@ struct RasterSampleEditor: View {
                 return
             }
             input = facts
-            if !facts.bands.contains(where: { !$0.alpha && String($0.band) == model.sampling.band }) {
-                model.sampling.band = facts.bands.first(where: { !$0.alpha }).map { String($0.band) } ?? ""
-            }
+            model.sampleBands = facts.bands.filter { !$0.alpha }.map(\.band)
         }, failure: { error in
             issue = tableErrorMessage(error)
         })
@@ -133,8 +133,6 @@ struct RasterSampleReview: View {
             StudioSourceRow("Valid", "\(report.valid) of \(report.rows.count)")
             StudioSourceRow("Missing", report.rows.filter { !$0.valid }.count.formatted())
             StudioSourceRow("Unit", unit.isEmpty ? "Unspecified" : unit)
-            StudioGridFacts(source: report.recipe.input)
-            Text(report.recipe.fields.joined(separator: ", ")).font(.caption.monospaced()).textSelection(.enabled)
             StudioHeading("Values by key")
             LazyVStack(alignment: .leading, spacing: 5) {
                 ForEach(report.rows.indices, id: \.self) { index in
@@ -142,6 +140,8 @@ struct RasterSampleReview: View {
                     StudioSourceRow(row.key, StudioGridText.value(row, unit: unit))
                 }
             }
+            StudioGridFacts(source: report.recipe.input, selectedBand: report.recipe.options.band)
+            Text(report.recipe.fields.joined(separator: ", ")).font(.caption.monospaced()).textSelection(.enabled)
             DisclosureGroup("Raster snapshot") {
                 Text(report.recipe.rasterSha256).font(.caption.monospaced()).textSelection(.enabled)
             }

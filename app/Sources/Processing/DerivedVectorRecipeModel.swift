@@ -101,7 +101,19 @@ final class DerivedVectorRecipeModel {
     private(set) var repairMode = false
     private(set) var processMode = false
     private(set) var sampleMode = false
-    var sampling = RasterSampleDraft() { didSet { if oldValue != sampling || !sameWireInput(oldValue.options, sampling.options) { inputsChanged() } } }
+    var sampleBands: [UInt32]?
+    var sampleBandIssue: String? {
+        guard let sampleBands, !sampling.raster.isEmpty, !sampling.band.isEmpty else { return nil }
+        guard !sampleBands.isEmpty else { return "Check the available raster bands." }
+        return sampleBands.map(String.init).contains(sampling.band) ? nil :
+            "Band \(sampling.band) is unavailable. Choose another data band."
+    }
+    var sampling = RasterSampleDraft() {
+        didSet {
+            if oldValue.raster != sampling.raster { sampleBands = nil }
+            if oldValue != sampling || !sameWireInput(oldValue.options, sampling.options) { inputsChanged() }
+        }
+    }
     var spatial = SpatialOptions() {
         didSet {
             // Swift canonical equality can conceal a different SQL literal or field.

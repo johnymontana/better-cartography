@@ -119,18 +119,30 @@ struct RasterGridDraft: Equatable {
         writeMask = request.writeMask
     }
 
+    var correction: String? {
+        guard !source.isEmpty else { return "Choose a local raster." }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Name the new layer." }
+        let selected = bands.components(separatedBy: ",").map { UInt32($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+        guard (1...4).contains(selected.count), !selected.contains(0), Set(selected).count == selected.count
+            else { return "Enter one to four distinct positive band numbers." }
+        guard (UInt32(epsg) ?? 0) > 0 else { return "Enter a positive target EPSG code." }
+        guard Double(west)?.isFinite == true else { return "Enter a finite left edge." }
+        guard Double(north)?.isFinite == true else { return "Enter a finite top edge." }
+        guard let dx = Double(xStep), dx.isFinite, dx > 0 else { return "Enter a positive pixel width." }
+        guard let dy = Double(yStep), dy.isFinite, dy > 0 else { return "Enter a positive pixel height." }
+        guard (UInt32(columns) ?? 0) > 0 else { return "Enter a positive number of columns." }
+        guard (UInt32(rows) ?? 0) > 0 else { return "Enter a positive number of rows." }
+        guard Double(nodata)?.isFinite == true else { return "Enter a finite output NoData value in Band values." }
+        guard categorical || ["nearest", "bilinear"].contains(resampling) else { return "Choose sampling in Band values." }
+        return nil
+    }
+
     var request: RasterGridRequest? {
         let selected = bands.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         let numbers = selected.compactMap { UInt32($0) }
-        guard !source.isEmpty, !name.trimmingCharacters(in: .whitespaces).isEmpty,
-              (1...4).contains(numbers.count), numbers.count == selected.count, !numbers.contains(0),
-              Set(numbers).count == numbers.count,
-              let code = UInt32(epsg), let x = Double(west), let y = Double(north),
+        guard correction == nil, let code = UInt32(epsg), let x = Double(west), let y = Double(north),
               let dx = Double(xStep), let dy = Double(yStep), let sentinel = Double(nodata),
-              [x, y, dx, dy, sentinel].allSatisfy(\.isFinite),
-              let width = UInt32(columns), let height = UInt32(rows),
-              dx > 0, dy > 0, code > 0, width > 0, height > 0,
-              categorical || ["nearest", "bilinear"].contains(resampling) else { return nil }
+              let width = UInt32(columns), let height = UInt32(rows) else { return nil }
         var points: [[Double]] = []
         for line in polygon.split(whereSeparator: \.isNewline) {
             let pair = line.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -217,9 +229,8 @@ final class RasterPreparationModel {
 
     var blocker: String? {
         if needsInspection { return "Check the current source." }
-        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Name the new layer." }
-        if !draft.categorical && draft.resampling.isEmpty { return "Choose sampling in Band values." }
-        guard let input else { return "Check grid edges, pixel sizes, bands, mask vertices and NoData." }
+        if let correction = draft.correction { return correction }
+        guard let input else { return "Enter one finite x, y pair per line in Polygon mask." }
         if let info, input.bands.contains(where: { number in !info.bands.contains { !$0.alpha && $0.band == number } }) {
             return "Choose available data bands. Alpha supplies the mask."
         }

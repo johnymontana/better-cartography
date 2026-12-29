@@ -20,11 +20,42 @@ struct StudioGridTests {
         draft.useGrid(grid, source: "elevation")
         draft.resampling = "nearest"
         #expect(draft.request != nil)
+        draft.epsg = "0"
+        #expect(draft.correction?.contains("EPSG") == true)
+        draft.epsg = "4326"
+        draft.rows = "0"
+        #expect(draft.correction?.contains("rows") == true)
+        draft.rows = "8"
+        draft.bands = "1, 1"
+        #expect(draft.correction?.contains("distinct") == true)
+        draft.bands = "1"
         draft.xStep = "0"
         #expect(draft.request == nil)
         draft.xStep = "0.01"
         draft.bands = "0"
         #expect(draft.request == nil)
+    }
+
+    @Test func manualBandAndPendingWorkSurviveReturn() {
+        _ = NSApplication.shared
+        let doc = MapDocument()
+        defer { doc.close() }
+        let workspace = TerrainWorkspaceController(document: doc)
+        defer { workspace.retire() }
+        workspace.present(.sampleRaster, sourceID: nil)
+        let model = workspace.derived
+        model.sampling.raster = "elevation"
+        model.sampling.band = "2"
+        model.sampleBands = [1]
+        #expect(model.sampleBandIssue?.contains("Band 2") == true)
+        workspace.hide()
+        #expect(workspace.needsChoice(.sampleRaster, sourceID: "saved"))
+        #expect(workspace.needsChoice(.vectorTools, sourceID: nil))
+        #expect(!workspace.needsChoice(.sampleRaster, sourceID: nil))
+        workspace.present(nil, sourceID: nil)
+        #expect(model.sampling.band == "2")
+        model.sampling.band = "1"
+        #expect(model.sampleBandIssue == nil)
     }
 
     @Test func staleInspectCannotRepopulateAfterInvalidation() async throws {

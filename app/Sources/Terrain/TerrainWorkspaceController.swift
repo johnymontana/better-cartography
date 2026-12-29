@@ -111,14 +111,30 @@ final class TerrainWorkspaceController {
         }
     }
 
+    func resumesVector(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) -> Bool {
+        guard mounted, choice == recipe, recipe.usesVectorEditor else { return false }
+        return requested == nil || requested == (derived.resultID.isEmpty ? derived.sourceID : derived.resultID)
+    }
+
+    func needsChoice(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) -> Bool {
+        guard mounted, recipe.usesVectorEditor, !resumesVector(choice, sourceID: requested) else { return false }
+        let defaultName = derived.sampleMode ? "Sampled points" : derived.processMode ? "Processed features" :
+            derived.repairMode ? "Repaired geometry" : "Vector extract"
+        return derived.request.isLoading || derived.plan != nil || derived.inspection != nil ||
+            !derived.keyColumn.isEmpty || !derived.keys.isEmpty || derived.useKeys || derived.coverage ||
+            derived.tolerance != "0" || derived.spatial != SpatialOptions() || derived.sampling != RasterSampleDraft() ||
+            derived.name != defaultName || !derived.resultID.isEmpty || (!active && !derived.sourceID.isEmpty)
+    }
+
     func select(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) {
+        if resumesVector(choice, sourceID: requested) { return }
         let previous = recipe
         recipe = choice
         let usesLayer = [.settings, .classes, .contours].contains(choice)
         let eligible = usesLayer ? eligibleLayers : []
         let initial = document.state.selectedLayerID.flatMap { selected in eligible.first { $0.id == selected } }
         let id = requested ?? initial?.id ?? eligible.first?.id
-        if active, previous == choice, id == sourceID, choice != .surface { return }
+        if active, previous == choice, id == sourceID, choice != .surface, !choice.usesVectorEditor { return }
         if [.extract, .repair, .vectorTools, .sampleRaster].contains(previous) { derived.retire() }
         editor?.shutdown()
         editor = nil

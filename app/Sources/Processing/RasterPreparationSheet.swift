@@ -14,6 +14,9 @@ struct RasterPreparationSheet: View {
     @State private var pending: RasterGridStatus?
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focus: Bool
+    @FocusState private var reviewFocus: Bool
+    @AccessibilityFocusState private var readingReview: Bool
+    @State private var focusRequested = false
 
     init(document: MapDocument, layerID: String, saved: RasterGridStatus? = nil) {
         self.layerID = layerID
@@ -42,7 +45,16 @@ struct RasterPreparationSheet: View {
                     if let notice = model.notice { Label(notice, systemImage: "info.circle").textSelection(.enabled) }
                     switch section {
                     case .saved: saved
-                    case .review: summary
+                    case .review:
+                        StudioHeading("Grid review", isTarget: true)
+                            .focusable().focused($reviewFocus).accessibilityFocused($readingReview)
+                            .onAppear {
+                                guard focusRequested else { return }
+                                focusRequested = false
+                                reviewFocus = true
+                                readingReview = true
+                            }
+                        summary
                     case .grid, .bands:
                         if let info = model.info {
                             StudioHeading(model.layerName)
@@ -73,6 +85,13 @@ struct RasterPreparationSheet: View {
         }
         .onChange(of: model.plan != nil) { _, ready in if ready { section = .review } }
         .onChange(of: model.preview != nil) { _, ready in if ready { section = .review } }
+        .onChange(of: model.request.isLoading) { _, running in
+            guard !running, let window = model.document.windowForSheet else { return }
+            let state = model.preview != nil ? "Raster preview ready for review" :
+                model.plan != nil ? "Grid estimate ready for review" : "Raster source checked"
+            NSAccessibility.post(element: window.attachedSheet ?? window, notification: .announcementRequested,
+                userInfo: [.announcement: model.notice ?? state, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         .onChange(of: model.document.state.refreshGeneration) { model.documentRefreshed() }
         .onDisappear { model.retire() }
         .interactiveDismissDisabled(model.delivery.isLoading || model.request.isLoading)
@@ -220,7 +239,7 @@ struct RasterPreparationSheet: View {
                 } else {
                     Button("Discard") { model.discard(); section = .grid }
                     if section != .review {
-                        Button("Review Grid") { section = .review }
+                        Button("Review Grid") { focusRequested = true; section = .review }
                     } else if model.preview == nil {
                         Button("Prepare Preview") { model.run() }.disabled(locked).buttonStyle(.borderedProminent)
                     } else {

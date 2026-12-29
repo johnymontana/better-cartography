@@ -91,6 +91,7 @@ extension DerivedVectorRecipeModel {
             }
             if spatial.input == nil { return "Check the distance, field or expression." }
         }
+        if sampleMode, let sampleBandIssue { return sampleBandIssue }
         if sampleMode && input == nil { return "Choose a raster, band and valid sampling settings." }
         return nil
     }
