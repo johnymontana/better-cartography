@@ -885,12 +885,14 @@ impl Session {
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
-        let publication =
-            if plan.dataset_id == carto_catalog::lookout::DATASET || capture.transfer.is_some() {
-                Some(self.agent_document_control().native_commit_control()?)
-            } else {
-                None
-            };
+        let publication = if plan.dataset_id == carto_catalog::lookout::DATASET
+            || capture.descriptor.provider_id == "firms"
+            || capture.transfer.is_some()
+        {
+            Some(self.agent_document_control().native_commit_control()?)
+        } else {
+            None
+        };
         let stop = publication.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))

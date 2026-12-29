@@ -273,14 +273,32 @@ mod tests {
                 .contains(TEST_KEY)
         );
         assert!(s.list_layers().is_empty());
-        let response = HttpResponse {
+        let response = || HttpResponse {
             status: 200,
             header_bytes: 0,
             request_bytes: 0,
             headers: Default::default(),
             bytes: DATA.to_vec(),
         };
-        REPLAY.set(Some((Ok(response), AT)));
+        REPLAY.set(Some((Ok(response()), AT)));
+        let before = s.project_json().unwrap();
+        let prepared = s
+            .begin_acquisition(
+                plan.clone(),
+                JobRequest::default(),
+                AcquisitionOptions::default(),
+            )
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        // The document may close after decoding but before the table swap.
+        prepared.publication.as_ref().unwrap().stop();
+        assert!(s.commit_acquisition(prepared).is_err());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(s.list_layers().is_empty());
+        REPLAY.set(Some((Ok(response()), AT)));
         let outcome = s
             .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
             .unwrap()
