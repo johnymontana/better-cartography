@@ -17,6 +17,23 @@ READ = CHECKS["read"]
 
 
 class SkillEvals(unittest.TestCase):
+    def test_null_inspections_require_observed_outcomes_instead_of_value_bytes(self):
+        # ResultDelivery records a null success as not_applicable. A verified
+        # outcome can prove observation even when there is no value to present.
+        for path in SOURCE.glob("*.yaml"):
+            assertions = READ(path)["expected"]["assertions"]
+            for check in assertions:
+                if (check["assert"] != "verified_tool" or check["pointer"] != ""
+                        or check["expect"] != {"equals": {"value": None}}):
+                    continue
+                self.assertFalse(check.get("require_delivery"), path.name)
+                self.assertTrue(any(
+                    row["assert"] == "verified_outcome" and row.get("require_delivery")
+                    and row["pointer"] == "/outcome" and row["expect"] == {"equals": {"value": "success"}}
+                    and all(row.get(key) == check.get(key) for key in
+                            ("operation_id", "turn_index", "arguments_subset"))
+                    for row in assertions), path.name)
+
     def test_starter_prompts_pin_packaged_guidance_independently_of_results(self):
         operations = {row["id"] for row in READ(ROOT / "schemas/capabilities.json")["operations"]}
         tasks = {p.stem for p in SOURCE.glob("*.yaml")}
@@ -45,6 +62,24 @@ class SkillEvals(unittest.TestCase):
             types = {assertion["assert"] for assertion in expected["assertions"]}
             self.assertTrue(types & {"verified_tool", "verified_outcome"}, name)
             self.assertTrue(types & {"engine", "file", "image"}, name)
+
+    def test_countries_schema_does_not_crowd_out_the_next_phase(self):
+        # The 168 attributes produce about 7 KB of schema JSON. Handoff can
+        # drop older prompts, but must keep the latest prompt and all its
+        # tool outputs. Isolate this read if another phase follows it.
+        for path in SOURCE.glob("*.yaml"):
+            if READ(path)["fixture"] != "countries":
+                continue
+            script = READ(SOURCE / "mocks" / (path.stem + ".mock.json"))["script"]
+            calls = []
+            for group in script:
+                for step in group:
+                    if (tool := step.get("tool")) in {"read_skill", "switch_phase"}:
+                        if "data_layer_describe" in calls:
+                            self.assertEqual(calls, ["data_layer_describe"], path.stem)
+                        calls = []
+                    elif tool:
+                        calls.append(tool)
 
     def test_exact_numbers_match_their_evidence_source(self):
         # Swift archives tool results through JSONValue, which writes 9.0
