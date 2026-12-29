@@ -98,6 +98,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.id == crate::lookout::FFLA_DATASET {
             assert!(d.release.verified_on.is_none() && d.unavailable.is_some());
             assert_eq!(d.licence.status, LicenceStatus::Check);
+        } else if d.provider_id == hydrosheds::PROVIDER {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-29"));
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
@@ -239,6 +242,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
             "usgs.3dep-1m",
+            // HydroLAKES exposes a surface Elevation column on outlet points.
+            "hydrosheds.lakes",
             // The Earth Search imagery (#835) is raster, not elevation.
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-l2a-01fccd95",
@@ -749,7 +754,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "natural-earth" | "gnis" | "ffla" | hydrosheds::PROVIDER => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -2383,4 +2388,63 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
             Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
         );
     }
+}
+
+#[test]
+fn hydro_products_have_independent_coverage_identity_and_print_credit() {
+    let c = Catalog::bundled();
+    let selected = area(-110.9, 43.6, -110.7, 43.8);
+    let a = hydrosheds::archives();
+    assert_eq!(a.len(), 28);
+    for (product, archive) in a {
+        let d = c.describe(&format!("hydrosheds.{product}")).unwrap();
+        assert!(d.elevation.is_none());
+        assert!(archive.expanded < 450 * 1024 * 1024);
+        assert!(archive.bytes <= crate::transfer::DEFAULT_TRANSFER_CAP);
+        assert_eq!(d.network.destination_host, "data.hydrosheds.org");
+        assert!(d.licence.attribution.as_ref().unwrap().contains("doi:"));
+        assert_eq!(d.edition_rights().printing, UseDecision::Conditional);
+        assert_eq!(d.edition_rights().redistribution, UseDecision::Conditional);
+        assert_eq!(archive.sha1.is_none(), d.unavailable.is_some());
+        assert!(!archive.verify(&b"substituted file"[..], || false));
+        assert!(serde_json::to_vec(d).unwrap().len() < 8192);
+    }
+    for (product, key, bytes) in [
+        ("rivers-na", "HYRIV_ID", 66_335_898),
+        ("basins-na-06", "HYBAS_ID", 11_716_414),
+        ("basins-na-12", "HYBAS_ID", 65_261_324),
+        ("lakes", "Hylak_id", 78_725_399),
+    ] {
+        let id = format!("hydrosheds.{product}");
+        let d = c.describe(&id).unwrap();
+        let p = c.plan(&request(&id), selected.clone()).unwrap();
+        assert!(p.acquirable && p.release.pinned);
+        assert_eq!(p.estimates.download_bytes.value, Some(bytes));
+        assert_eq!(p.transfer.unwrap().unit, TransferUnit::FileRange);
+        assert_eq!(d.feature_key.as_ref().unwrap().column, key);
+        assert_eq!(
+            d.licence.name.as_deref() == Some("CC BY 4.0"),
+            product == "lakes"
+        );
+        assert!(p.requested_detail.is_some());
+        assert!(d.summary.contains("unknown"));
+    }
+    assert!(
+        !c.plan(&request("hydrosheds.rivers-gr"), selected)
+            .unwrap()
+            .acquirable
+    );
+    let africa = area(20., -6., 21., -5.);
+    assert!(
+        !c.plan(&request("hydrosheds.rivers-af"), africa)
+            .unwrap()
+            .acquirable
+    );
+    assert!(
+        c.describe("hydrosheds.basins-na-12")
+            .unwrap()
+            .columns
+            .iter()
+            .any(|v| v.name == "PFAF_ID" && v.data_type == "text")
+    );
 }

@@ -146,8 +146,10 @@ impl Catalog {
     pub fn bundled() -> &'static Catalog {
         static BUNDLED: OnceLock<Catalog> = OnceLock::new();
         BUNDLED.get_or_init(|| {
-            Catalog::from_json(BUNDLED_DESCRIPTORS)
-                .unwrap_or_else(|e| panic!("assets/descriptors.json: {e}"))
+            let mut bundle: DescriptorBundle =
+                serde_json::from_str(BUNDLED_DESCRIPTORS).expect("assets/descriptors.json");
+            bundle.descriptors.extend(crate::hydrosheds::descriptors());
+            Catalog::from_bundle(bundle).unwrap_or_else(|e| panic!("bundled catalog: {e}"))
         })
     }
 
