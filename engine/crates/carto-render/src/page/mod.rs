@@ -165,9 +165,10 @@ pub fn output_size(page: &Page, include_bleed: bool) -> [f64; 2] {
 
 /// The display list of page `page` of `project`, laid out as `opts` says
 /// (see the module documentation): one group per visible node, bottom
-/// first. `db` is the map data map frames draw (#844); a page without
-/// frames does not read it, and without it a frame draws its fill and
-/// neatline and warns. This is [`compile_page_with`] and
+/// first. Map frames draw from `db` (#844). Terrain-only maps need no
+/// database because page export supplies the terrain images separately.
+/// Other maps without data keep their fill and neatline and warn.
+/// This is [`compile_page_with`] and
 /// [`SceneOptions::default`].
 pub fn compile_page(
     project: &Project,
