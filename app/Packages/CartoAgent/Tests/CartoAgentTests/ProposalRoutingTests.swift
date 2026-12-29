@@ -320,21 +320,27 @@ struct ProposalRoutingTests {
     @Test func catalogHealthFitsTheOfflineToolBudget() throws {
         let request = RoutingRequest(text: "Get available buildings here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
-        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
         let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
-        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(bridge.turn.requiresCatalogPlan && names.count <= PhaseRouter.maximumTools)
         #expect(names.contains("catalog_registry_get") && names.contains("catalog_proposal_get"))
         #expect(!names.contains("catalog_registry_apply"))
+        let read = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.registry.get"))
+        #expect(bridge.turn.collaborationRefusal(row: read, argumentsJSON: "{}") == nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "resume download")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
     }
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
-        for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
+        for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
+                     "How can I resume the paused catalog download without editing labels?"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
             #expect(bridge.turn.requiresCatalogPlan)
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
+            #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))
             let manifest = bridge.router.ranking.catalog.manifest

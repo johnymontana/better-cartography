@@ -301,6 +301,10 @@ private struct Journey {
             }
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-overture")
+            // Restore the Tetons extent before searching for independent DEM coverage.
+            catalog.select(nil)
+            catalog.chooseArea(.mapExtent)
+            await catalog.settle()
             controller.showMap()
             window.setFrame(overtureFrame, display: true)
         }
@@ -320,6 +324,8 @@ private struct Journey {
             XCTAssertEqual(first.listing, "blocked")
             catalog.select(first.datasetId)
             await catalog.settle()
+            XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
+            XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
             XCTAssertEqual(catalog.plan?.acquirable, false)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
