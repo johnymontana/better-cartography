@@ -7,12 +7,11 @@
     [{"tool": "layer_tree_list", "arguments": {}}],
     [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
     [{"tool": "label_override_list", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.layer.describe style.sql.check"}}],
     [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Countries"}}],
-    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.sql.check"}}],
     [
       {"tool": "style_sql_check", "arguments": {"layer_id": "$layer:Countries", "kind": "text", "sql": "COALESCE(NULLIF(TRIM(CAST(\"NAME_LONG\" AS VARCHAR)), ''), NULLIF(TRIM(CAST(\"NAME\" AS VARCHAR)), ''))"}}
     ],
-    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.sql.check"}}],
     [
       {"tool": "style_sql_check", "arguments": {"layer_id": "$layer:Countries", "kind": "text", "sql": "COALESCE(NULLIF(TRIM(CAST(\"ABBREV\" AS VARCHAR)), ''), NULLIF(TRIM(CAST(\"NAME\" AS VARCHAR)), ''))"}}
     ],

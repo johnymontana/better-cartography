@@ -24,8 +24,10 @@ extension Journey {
         let frame = try JSONValue.parse(engine.artAddFrame(pageId: pageID,
             specJson: #"{"name":"Main","at_pt":[36,180],"size_pt":[240,320],"scale_denominator":750000}"#))
         let frameID = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
+        // Legend samples are twice the label size. A 16 pt sample hid the
+        // second dash of South's 10 pt stroke / 8 pt gap. Show both strokes.
         let legend = try JSONValue.parse(engine.pageLegendAdd(pageId: pageID,
-            specJson: #"{"name":"Key","frame":"\#(frameID)","entries_policy":"all_rules","at_pt":[12,10],"heading":"Key"}"#))
+            specJson: #"{"name":"Key","frame":"\#(frameID)","entries_policy":"all_rules","at_pt":[12,10],"heading":"Key","font":{"family":"Helvetica","size_pt":14}}"#))
         let keyID = try XCTUnwrap(legend["node"]?["id"]?.stringValue)
         var images = [CGImage](), keys = [CGImage]()
         for task in ["sk1111a-grayscale", "sk1111b-revised"] {
@@ -47,6 +49,11 @@ extension Journey {
             XCTAssertEqual(linked["overflow"], .array([]))
             let proof = try await AgentColorProof.render(engine: engine, width: 224, height: 300)
             let key = try renderedKey(document, pageID: pageID)
+            let gray = try XCTUnwrap(key[.gray])
+            for entry in entries {
+                let dashed = task == "sk1111b-revised" && entry["label"] == .string("South")
+                try checkGrayStroke(gray, entry: entry, dashed: dashed)
+            }
             for mode in AgentColorProof.Mode.allCases {
                 let image = try XCTUnwrap(proof.images[mode])
                 let sample = try XCTUnwrap(key[mode])
@@ -78,6 +85,32 @@ extension Journey {
                 Text("Grayscale uses linear sRGB luminance. Separate protan, deutan and tritan estimates use Machado et al. (2009).")
                     .font(.caption)
             }.padding(18)
+        }
+    }
+
+    /// Check the actual grayscale pixels at 72 dpi. A line entry alone
+    /// cannot tell us whether the gap survived at the displayed size.
+    private func checkGrayStroke(_ image: CGImage, entry: JSONValue, dashed: Bool) throws {
+        let box = try XCTUnwrap(entry["sample_box_pt"]?.arrayValue?.compactMap(\.doubleValue))
+        guard box.count == 4, box[2] - box[0] >= 28 else {
+            return XCTFail("The linked legend must show two strokes and the intervening gap")
+        }
+        // Box coordinates are local to the legend at (12, 10), y down.
+        let y = floor(10 + (box[1] + box[3]) / 2)
+        let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let pixel = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+            bytesPerRow: 4, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        pixel.setBlendMode(.copy)
+        for offset in [5.0, 14.0, 23.0] {
+            let x = floor(12 + box[0] + offset)
+            let crop = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+            pixel.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let intensity = try XCTUnwrap(pixel.data).assumingMemoryBound(to: UInt8.self)[0]
+            if dashed && offset == 14 {
+                XCTAssertGreaterThan(intensity, 230, "Expected paper between the two dashes")
+            } else {
+                XCTAssertLessThan(intensity, 200, "A stroke is missing from the grayscale legend")
+            }
         }
     }
 
