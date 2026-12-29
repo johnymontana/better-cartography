@@ -9,6 +9,7 @@
   <a href="#feature-tour">Tour</a> ·
   <a href="#mac-preview">Mac preview</a> ·
   <a href="#building">Build</a> ·
+  <a href="design/studio-v1/README.md">Studio design study</a> ·
   <a href="docs/data-and-terrain.md">CLI guide</a>
 </p>
 

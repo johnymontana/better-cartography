@@ -280,6 +280,20 @@ public struct PhaseRouter: Sendable {
         controlTools + domainTools(for: phase, request: request).map { $0 as any Tool }
     }
 
+    /// Give the first relevant inspection one existing slot immediately after
+    /// delivery. Leave the remaining slots, explicit citations, requested tool
+    /// phase and the prerequisite layer read under the normal ranking rules.
+    func prioritizingInspections(_ ids: [String], phase: ToolPhase, request: RoutingRequest) -> RoutingRequest {
+        let candidates = ranking.candidates(for: phase)
+        guard ranking.citedRows(in: request.text).isEmpty,
+              let first = ids.first(where: { id in
+                  candidates.contains { $0.id == id && $0.isImplemented && $0.kind == "inspect" }
+              }) else { return request }
+        var ranked = request
+        ranked.requestedOperationIDs.insert(first)
+        return ranked
+    }
+
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
         if ranking.collaborationRoute(for: request) == .proposal {
             return ranking.proposalTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
