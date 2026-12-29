@@ -561,6 +561,8 @@ fn scripted_get(
             None => 200,
         };
         Ok(HttpResponse {
+            request_bytes: 0,
+            header_bytes: 0,
             status,
             headers,
             bytes: b"{}".to_vec(),
