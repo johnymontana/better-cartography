@@ -170,8 +170,10 @@ impl Archive {
             provider_id: "census".into(),
             provider_name: "US Census Bureau".into(),
             summary: format!(
-                "{} boundaries and codes. Population requires a separate statistics table. {} {}",
+                "Geography only. For population, review a separate {} {} table with VINTAGE, GEOLEVEL and {}-digit GEOID text. {} {}",
                 self.vintage,
+                self.level,
+                self.width(),
                 PRECISION,
                 self.regions()
             ),

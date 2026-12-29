@@ -116,26 +116,85 @@ impl Session {
                 )
                 .hits
         };
-        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
-            if request.dataset_ids.is_empty() {
-                choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
-                    .into_iter()
-                    .map(|h| (h.dataset_id.clone(), h.matched.clone()))
-                    .collect()
+        // A population map needs a boundary and an independently reviewed
+        // statistics table. The search tokenizer drops numeric years, so
+        // choose the named vintage explicitly before ranking generic hits.
+        let mut requested = request.dataset_ids;
+        if requested.is_empty()
+            && words.iter().any(|w| w == "population")
+            && words
+                .iter()
+                .any(|w| matches!(w.as_str(), "county" | "counties"))
+        {
+            let years: BTreeSet<u16> = request
+                .text
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|word| word.len() == 4)
+                .filter_map(|word| word.parse().ok())
+                .collect();
+            if years.len() > 1 {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Choose one Census boundary year. Matching GEOID across vintages requires a reviewed crosswalk.",
+                ));
+            }
+            let detailed = words.iter().any(|w| w == "tiger" || w == "detailed");
+            let product = if detailed {
+                "tiger"
+            } else if words.iter().any(|w| w == "20m") {
+                "20m"
+            } else if words.iter().any(|w| w == "5m") {
+                "5m"
             } else {
-                request
-                    .dataset_ids
-                    .iter()
-                    .map(|id| {
-                        let matched = hits
-                            .iter()
-                            .find(|h| &h.dataset_id == id)
-                            .map(|h| h.matched.clone())
-                            .unwrap_or_default();
-                        (id.clone(), matched)
-                    })
-                    .collect()
+                "500k"
             };
+            let current = carto_catalog::census::index()
+                .iter()
+                .filter(|a| a.level == "county" && a.product == product)
+                .map(|a| a.vintage)
+                .max();
+            let vintage = years.first().copied().or(current).ok_or_else(|| {
+                invalid(
+                    "/text",
+                    "missing_target",
+                    "No indexed Census boundary edition.",
+                )
+            })?;
+            let explicit_scale = words
+                .iter()
+                .any(|w| matches!(w.as_str(), "generalized" | "500k" | "5m" | "20m"));
+            let product = if !explicit_scale && current.is_some_and(|latest| vintage > latest) {
+                "tiger"
+            } else {
+                product
+            };
+            let review = self.catalog_census_review(carto_catalog::census::CensusRequest {
+                level: "county".into(),
+                vintage,
+                product: product.into(),
+                table: None,
+            })?;
+            requested.push(review.selected_id);
+        }
+        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> = if requested.is_empty() {
+            choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+                .into_iter()
+                .map(|h| (h.dataset_id.clone(), h.matched.clone()))
+                .collect()
+        } else {
+            requested
+                .iter()
+                .map(|id| {
+                    let matched = hits
+                        .iter()
+                        .find(|h| &h.dataset_id == id)
+                        .map(|h| h.matched.clone())
+                        .unwrap_or_default();
+                    (id.clone(), matched)
+                })
+                .collect()
+        };
         let mut candidates = Vec::with_capacity(chosen.len());
         for (dataset_id, matched) in chosen {
             // What the catalog sends for a selected dataset: the area, clip
@@ -222,6 +281,37 @@ mod tests {
         s.set_acquisition_catalog(Arc::new(catalog));
         s.take_change_events();
         s
+    }
+
+    #[test]
+    fn census_county_population_proposes_only_geography_for_one_year() {
+        let mut session = Session::new("County statistics");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(-86.7, 32.47, -86.65, 32.51))
+            .unwrap();
+        for (text, edition) in [
+            ("county population map", "2025-500k"),
+            ("2024 county population map", "2024-500k"),
+            ("2026 county population map", "2026-tiger"),
+        ] {
+            let proposal = session.catalog_propose(request(text)).unwrap();
+            assert_eq!(proposal.candidates.len(), 1);
+            let candidate = &proposal.candidates[0];
+            assert_eq!(candidate.dataset_id, format!("census.county-{edition}"));
+            assert!(
+                candidate.summary.contains("separate")
+                    && candidate.summary.contains("5-digit GEOID text")
+            );
+        }
+        for text in [
+            "county population map 2024 and 2025",
+            "county population map 2010",
+            "generalized county population map 2026",
+        ] {
+            assert!(session.catalog_propose(request(text)).is_err());
+        }
+        assert!(session.job_list().is_empty() && session.list_layers().is_empty());
     }
 
     fn request(text: &str) -> ProposalRequest {
