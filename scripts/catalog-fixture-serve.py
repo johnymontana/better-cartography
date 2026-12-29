@@ -22,9 +22,11 @@ Usage (from the repository root):
     python3 scripts/catalog-fixture-serve.py [--port 8765] [--rate 100] [--require-key TOKEN]
 """
 import argparse
+import base64
 import hashlib
 import hmac
 import http.server
+import json
 import re
 import socketserver
 import sys
@@ -32,6 +34,46 @@ import time
 from pathlib import Path
 
 PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
+
+
+SURVEY = PACK.parent / "terrain" / "usgs-project"
+PRODUCTS = "/api/v1/products"
+PROJECTS = "/StagedProducts/Elevation/1m/Projects/"
+SEAMLESS = PACK.parent / "terrain" / "usgs-seamless"
+S1M_PATH = "/StagedProducts/Elevation/S1M/"
+S1M_INDEX = "/s1m/index"
+
+
+def seamless_fixture(route, port):
+    """Serve the two Florida seam windows, current grid index and source polygons."""
+    if route in (PRODUCTS, S1M_INDEX):
+        name = "products.json" if route == PRODUCTS else "index.json"
+        return (SEAMLESS / name).read_text(encoding="utf-8").replace(
+            "{{base}}", f"http://127.0.0.1:{port}").encode()
+    for tile in ("n0450e1510", "n0450e1520"):
+        stem = f"{S1M_PATH}n04e15/{tile}/S1M_{tile}_20260821"
+        if route == stem + ".tif":
+            return (SEAMLESS / f"{tile}.tif").read_bytes().ljust(1048576, b"\0")
+        if route == stem + ".gpkg":
+            return (SEAMLESS / f"{tile}.gpkg").read_bytes()
+    return None
+
+
+def survey_fixture(route, port):
+    """Only the fixed two-survey Boulder replay is available, in reverse order."""
+    listing = json.loads((SURVEY / "products.json").read_text(encoding="utf-8"))
+    items = listing["items"][1::-1]
+    if route == PRODUCTS:
+        return json.dumps({"total": 2, "errors": [], "items": items}).replace(
+            "{{base}}", f"http://127.0.0.1:{port}").encode()
+    for item in items:
+        tile = item["downloadURL"].removeprefix("{{base}}")
+        metadata = tile.replace("/TIFF/", "/metadata/").replace(".tif", ".xml")
+        if route == metadata:
+            return (SURVEY / metadata.rsplit("/", 1)[-1]).read_bytes()
+        if route == tile and item["sourceId"] == "69c20ed7b66b01d6ebf33c9a":
+            return (SURVEY / "x47y443.tif").read_bytes().ljust(item["sizeInBytes"], b"\0")
+    return None
 
 
 KEYED = "/keyed/"
@@ -50,9 +92,21 @@ def handler(rate: int, key, census=None):
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
-            self.census = census is not None and route in census
-            if self.census:
-                return census[route]
+            self.archive = route == "/rivers-na.zip" or (census is not None and route in census)
+            if self.archive:
+                if route != "/rivers-na.zip":
+                    return census[route]
+                hydro = json.loads((PACK.parent / "hydrosheds/fixtures.json").read_text())
+                return base64.b64decode(hydro["rivers-na"]["zip"], validate=True)
+            seamless = (route == S1M_INDEX or route.startswith(S1M_PATH)
+                        or (route == PRODUCTS and "S1M" in self.path))
+            self.survey = seamless or route == PRODUCTS or route.startswith(PROJECTS)
+            if self.survey:
+                reply = seamless_fixture if seamless else survey_fixture
+                body = reply(route, self.server.server_port)
+                if body is None:
+                    self.send_error(404)
+                return body
             if route.startswith(KEYED):
                 sent = self.headers.get("Authorization", "")
                 if key is None or not hmac.compare_digest(sent.encode(), f"Bearer {key}".encode()):
@@ -62,6 +116,10 @@ def handler(rate: int, key, census=None):
                     self.end_headers()
                     return None
                 route = "/" + route[len(KEYED):]
+            district = re.fullmatch(r"/district-v1/(west|east|points|lines)\.parquet", route)
+            if district:
+                data = json.loads((PACK.parent / "overture-district.json").read_text())
+                return base64.b64decode(data["parts"][district.group(1)], validate=True)
             overture = OVERTURE.fullmatch(route)
             if overture:
                 route = "/vector/overture/" + overture.group(1)
@@ -78,7 +136,10 @@ def handler(rate: int, key, census=None):
                 self.send_error(412)
                 return False
             self.send_response(status)
-            self.send_header("Content-Type", "application/zip" if self.census else "application/geo+json")
+            mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
+            if self.archive:
+                mime = "application/zip"
+            self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(end - start))
@@ -107,9 +168,9 @@ def handler(rate: int, key, census=None):
             status, start, end = self.span(body)
             if not self.headers_for(body, status, start, end):
                 return
-            # The Stop/Resume smoke needs a slow fixture. The 907 KB
-            # Census ZIP can be returned at normal loopback speed.
-            step = len(body) if self.census else max(1, rate // 10)
+            # Throttle the transfer Stop fixture independently of the larger replays.
+            replay = self.archive or self.survey or self.path.startswith("/district-v1/")
+            step = 262144 if replay else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])

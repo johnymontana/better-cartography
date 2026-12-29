@@ -26,6 +26,95 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+### HydroSHEDS vectors
+
+In **Catalog → HydroSHEDS**, select a region and basin level. Set the map area
+to keep and choose **Compare HydroSHEDS Products**. Return to the list, select
+one product and check its size, coverage, destination and licence. Planning is
+offline. **Add to Map** downloads the complete archive for local selection.
+The request reveals the archive name and region. Downloading HydroRIVERS or
+HydroBASINS accepts the [HydroSHEDS v1 licence (Appendix A)](https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf).
+Keep the WWF notice and product citation on derived maps. Do not redistribute
+standalone data.
+
+- [HydroRIVERS](https://www.hydrosheds.org/products/hydrorivers) v1.0 covers
+  reaches with catchments of at least 10 km² or mean flow of at least 0.1 m³/s.
+  Smaller streams may be absent. Keep `HYRIV_ID`, original orders and flow for
+  analysis. The display column `river_style_role` groups `ORD_FLOW` ranks
+  1–4 as large, 5–6 as medium and 7–10 as small.
+- [HydroBASINS](https://www.hydrosheds.org/products/hydrobasins) v1c offers
+  standard levels 06 and 12 without lake splits. Each polygon keeps its
+  `HYBAS_ID`, basin level and text `PFAF_ID`. Both river and basin products use
+  a 15 arc-second drainage grid with coarser source data north of 60°N.
+- [HydroLAKES](https://www.hydrosheds.org/products/hydrolakes) v1.0 provides
+  global pour points for lakes and reservoirs of at least 10 ha. A lake is
+  selected by its outlet. Shoreline geometry is unavailable. Credit Messager
+  et al. (2016) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  and indicate changes. Each `Hylak_id` retains its source attributes.
+  `depth_basis` identifies reported or modelled volume. Average depth in metres
+  is derived from volume and area. Never use it as a sounding or for navigation.
+
+Coverage boxes are approximate. Add requires a pinned archive and checks the
+publisher checksum before opening it. The receipt records the observed SHA-256.
+All three products are EPSG:4326 vectors. The collection supplies no terrain or
+other rasters. Clipping retains original measurements and `NEXT_DOWN`.
+For rivers and basins, `downstream_link` identifies downstream IDs inside or
+outside the retained set, or a terminal reach or basin. Networks are never
+repaired. Cross-product compatibility is unknown. Keep different releases
+separate and defer HydroATLAS joins.
+
+To inspect the same offline plan for a saved map, run
+
+```sh
+carto catalog plan map.bcarto hydrosheds.rivers-na --area typed-bounds \
+  --bounds=-110.85,43.65,-110.70,43.8 --area-rule clip --json > water.json
+```
+
+Review `water.json` and the licence. To authorize the download and add the
+layer, run `carto catalog add map.bcarto --plan water.json`.
+
+## Natural Earth
+
+Open **Catalog → Natural Earth → Compare scales**. Choose a theme and
+enter the width on the ground and the width on paper. A 40,075 km world
+sheet printed 350 mm wide calls for strongly generalized 1:110M geography.
+A 1,500 km inset on 150 mm of paper suggests 1:10M for finer detail.
+Zooming the canvas preserves the source you selected. In this collection
+`10m` means 1:10 million.
+
+Choose a **Boundary policy** for countries or pick a physical pack without
+political boundaries. De facto is available at all three scales. The pinned
+ISO and United Kingdom viewpoints are 1:10M only. The detail panel explains
+any missing variants. Each layer has its own edition. The 1:50M rivers are
+5.0.0 and the coastline is 4.1.0 according to the pinned layer version files.
+Roads and rail are offered at 1:10M. Shaded relief is the verified 1:50M
+2.0.0 grayscale image, useful as a backdrop. Its world file and GeoTIFF
+must agree on pixel centres. For numeric elevation choose **Elevation**.
+
+Choose a row and review **Add to Map**, or expand **Offline world pack**
+to review land or countries, lakes, rivers, coast and places together.
+**Add World Pack to Map** uses the whole world and adds one undoable
+group. A repeated Add in a different document can use the same files
+without contacting the provider. Prepare Offline in a layer's inspector
+also copies that source into the saved package for another Mac.
+
+The cache stores public files by SHA-256 under
+`natural-earth-cache-v1` in the app configuration directory. A failed
+digest check discards the damaged file and names the layer and expected
+digest. Review the same request again online to repair only that file.
+Other cached files remain usable. Deleting this cache while the app is
+closed only affects future reuse. Saved working copies stay in the map.
+
+The CLI can compare editions offline and preview a named pack before
+authorizing any downloads. For example, from a closed world map use
+
+```sh
+carto catalog natural-earth rivers --ground-km 40075 --width-mm 350
+carto catalog natural-earth boundaries --ground-km 1500 --width-mm 150 --scale 10m --boundary iso --json
+carto catalog recipe preview World.bcarto natural-earth-50m-de-facto
+carto catalog recipe add World.bcarto natural-earth-50m-de-facto
+```
+
 ## Terrain authoring
 
 Use **File → Import Terrain…** for a numeric GeoTIFF, a VRT or a Cloud Optimized

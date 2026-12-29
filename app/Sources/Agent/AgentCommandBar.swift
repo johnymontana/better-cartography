@@ -19,6 +19,45 @@ final class AgentComposerPresentation {
     /// assistant is not involved. `false` when the window refused the switch
     /// (an unfinished field): the draft stays.
     @ObservationIgnored var onOpenCatalog: ((String) -> Bool)?
+    @ObservationIgnored var onOpenDirectory: ((String) -> Bool)?
+
+    /// A user draft may request an offline search. No page, pasted title
+    /// or Assistant message can authorize a portal request.
+    static func directoryTerms(_ draft: String) -> String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prefix = ["get public ", "search public catalogs for ", "find public "]
+                .first(where: { text.lowercased().hasPrefix($0) }) else { return nil }
+        if PhaseRouter.prefersCatalogAssistant(text) { return nil }
+        var topic = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if topic.lowercased().hasSuffix(" here") { topic.removeLast(5) }
+        guard !topic.isEmpty, topic.utf8.count <= 160,
+              topic.allSatisfy({ $0.isLetter || $0.isNumber || " -_().,'’".contains($0) })
+        else { return nil }
+        return topic
+    }
+
+    @ObservationIgnored var onAddSource: ((String) -> Bool)?
+
+    /// Only the trusted human draft can prefill a host review. Never parse
+    /// tool output, quoted service titles, local paths or an Assistant reply.
+    static func sourceCandidate(_ draft: String) -> String? {
+        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = message.lowercased()
+        if ["add source", "add a source", "choose a file", "connect a folder"].contains(lower) {
+            return ""
+        }
+        let prefixes = ["add source ", "add source: ", "inspect source ", "connect to ", "add data: "]
+        let text = prefixes.first(where: { lower.hasPrefix($0) })
+            .map { String(message.dropFirst($0.count)).trimmingCharacters(in: .whitespaces) } ?? message
+        guard text.lowercased().hasPrefix("https://") || text.lowercased().hasPrefix("http://"),
+              !text.contains(where: { $0.isWhitespace }) else { return nil }
+        guard text.utf8.count <= 4096, let address = URLComponents(string: text),
+              address.host != nil, address.user == nil, address.password == nil, address.fragment == nil,
+              (address.queryItems ?? []).allSatisfy({
+                  ["service", "request", "version", "acceptversions", "f", "typename", "typenames"].contains($0.name.lowercased())
+              }) else { return "" }
+        return text
+    }
     /// Open in Catalog on the assistant's catalog plan card (#362): the window
     /// shows the catalog with the card's chips and area. `false` when refused.
     @ObservationIgnored var onOpenCatalogPlan: ((CatalogPlanProposal) -> Bool)?
@@ -49,6 +88,14 @@ final class AgentComposerPresentation {
     /// it (pending drafts are preserved). `false` when the draft is not a
     /// catalog route and goes to the assistant.
     func submitCatalogRoute(_ model: AgentChatModel) -> Bool {
+        if model.question == nil, let onOpenDirectory, let terms = Self.directoryTerms(model.composer) {
+            if onOpenDirectory(terms) { model.composer = "" }
+            return true
+        }
+        if model.question == nil, let onAddSource, let url = Self.sourceCandidate(model.composer) {
+            if onAddSource(url) { model.composer = "" }
+            return true
+        }
         guard let query = catalogQuery(model), let open = onOpenCatalog else { return false }
         if open(query) { model.composer = "" }
         return true
@@ -172,7 +219,11 @@ struct AgentCanvasOverlay: View {
             CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
                 placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
-                isBusy: model.busy, canSubmit: model.canSubmitComposer || catalogQuery(model) != nil,
+                isBusy: model.busy, canSubmit: model.canSubmitComposer || catalogQuery(model) != nil ||
+                    (model.question == nil && presentation.onOpenDirectory != nil &&
+                     AgentComposerPresentation.directoryTerms(model.composer) != nil) ||
+                    (model.question == nil && presentation.onAddSource != nil &&
+                     AgentComposerPresentation.sourceCandidate(model.composer) != nil),
                 onSubmit: {
                     guard isCurrent(incarnation) else { return }
                     if presentation.submitCatalogRoute(model) { return }

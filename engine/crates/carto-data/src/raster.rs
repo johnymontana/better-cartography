@@ -1220,6 +1220,47 @@ pub fn write_float32_geotiff(
     data: &[f32],
     nodata: f32,
 ) -> Result<(), DataError> {
+    write_float32_grid(
+        path,
+        [width, height],
+        geo_transform,
+        crs_wkt,
+        data.to_vec(),
+        nodata,
+        None,
+    )
+}
+
+/// Store native height samples without allocating a second window. The
+/// caller has already verified metres against the source's metadata.
+pub fn write_metric_dem(
+    path: &Path,
+    size: [usize; 2],
+    geo_transform: [f64; 6],
+    crs_wkt: &str,
+    data: Vec<f32>,
+    nodata: f32,
+) -> Result<(), DataError> {
+    write_float32_grid(
+        path,
+        size,
+        geo_transform,
+        crs_wkt,
+        data,
+        nodata,
+        Some(c"metre"),
+    )
+}
+
+fn write_float32_grid(
+    path: &Path,
+    [width, height]: [usize; 2],
+    geo_transform: [f64; 6],
+    crs_wkt: &str,
+    data: Vec<f32>,
+    nodata: f32,
+    unit: Option<&std::ffi::CStr>,
+) -> Result<(), DataError> {
     if width == 0 || height == 0 || width.checked_mul(height) != Some(data.len()) {
         return Err(DataError::Other(
             "a Float32 GeoTIFF needs width × height samples".into(),
@@ -1239,7 +1280,18 @@ pub fn write_float32_geotiff(
     {
         let mut band = ds.rasterband(1)?;
         band.set_no_data_value(Some(f64::from(nodata)))?;
-        let mut buffer = Buffer::new((width, height), data.to_vec());
+        if let Some(unit) = unit {
+            // SAFETY: GDAL copies the NUL-terminated unit during this call.
+            // Both the borrowed raster band and unit outlive it.
+            if unsafe { gdal_sys::GDALSetRasterUnitType(band.c_rasterband(), unit.as_ptr()) }
+                != gdal_sys::CPLErr::CE_None
+            {
+                return Err(DataError::Other(
+                    "could not set the elevation band unit".into(),
+                ));
+            }
+        }
+        let mut buffer = Buffer::new((width, height), data);
         band.write((0, 0), (width, height), &mut buffer)?;
     }
     ds.flush_cache()?;

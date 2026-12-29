@@ -7,6 +7,11 @@ import XCTest
 /// Exercise the real sidebar, plan, job and receipt using the pinned Census
 /// ZIP on the QA loopback origin. No document contains credentials.
 final class CatalogCensusSmoke: XCTestCase {
+    private struct Delivery: Decodable {
+        let layerId: String
+        let snapshot: CatalogSourceSnapshot
+    }
+
     @MainActor
     private func withCatalog(_ run: (MapDocument, NSWindow, CatalogSearchModel, URL) async throws -> Void) async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
@@ -100,7 +105,8 @@ final class CatalogCensusSmoke: XCTestCase {
             let choice = try XCTUnwrap(report.choices.first { $0.product == "20m" })
             catalog.select(choice.datasetId)
             await catalog.settle()
-            XCTAssertEqual(catalog.plan?.datasetId, choice.datasetId)
+            let plan = try XCTUnwrap(catalog.plan)
+            XCTAssertEqual(plan.datasetId, choice.datasetId)
             XCTAssertEqual(document.engine.revision(), revision)
             XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "No plan")
             try await capture(window, root: root, name: "catalog-census")
@@ -112,8 +118,8 @@ final class CatalogCensusSmoke: XCTestCase {
             }
             let completed = try XCTUnwrap(document.catalogJobs.last)
             XCTAssertEqual(completed.state, .completed)
-            struct Delivery: Decodable { var snapshot: CatalogSourceSnapshot }
             let result = try CatalogJSON.decode(Delivery.self, from: XCTUnwrap(completed.resultJson))
+            XCTAssertEqual(result.snapshot.planId, plan.planId)
             XCTAssertEqual(result.snapshot.datasetId, choice.datasetId)
             XCTAssertEqual(result.snapshot.deliveredCount, 1)
             XCTAssertEqual(result.snapshot.featureKey?.column, "GEOID")
@@ -127,7 +133,8 @@ final class CatalogCensusSmoke: XCTestCase {
             catalog.chooseArea(.typedBounds(bounds: .init(west: -88.6, south: 30, east: -84.7, north: 35.2)))
             catalog.browse(.acs)
             await catalog.settle()
-            XCTAssertEqual(catalog.plan?.datasetId, "census.county-2024-20m")
+            let plan = try XCTUnwrap(catalog.plan)
+            XCTAssertEqual(plan.datasetId, "census.county-2024-20m")
             XCTAssertEqual(catalog.acs.status?.plan.variable.margin, "B01003_001M")
             let job = try XCTUnwrap(catalog.add(), catalog.addDisabledReason ?? "Boundary Add failed")
             let deadline = ContinuousClock.now.advanced(by: .seconds(60))
@@ -135,7 +142,11 @@ final class CatalogCensusSmoke: XCTestCase {
                 guard ContinuousClock.now < deadline else { return XCTFail("ACS boundaries did not arrive") }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            XCTAssertEqual(document.catalogJobs.last?.state, .completed)
+            let completed = try XCTUnwrap(document.catalogJobs.last)
+            XCTAssertEqual(completed.state, .completed, completed.diagnostic ?? "")
+            let result = try CatalogJSON.decode(Delivery.self, from: XCTUnwrap(completed.resultJson))
+            XCTAssertEqual(result.snapshot.planId, plan.planId)
+            XCTAssertEqual(result.snapshot.datasetId, plan.datasetId)
             // Job delivery can precede the workspace's revision change.
             // Wait for its inspection so that it cannot cancel the preview.
             let before = document.engine.revision()
@@ -145,9 +156,11 @@ final class CatalogCensusSmoke: XCTestCase {
                 try await Task.sleep(for: .milliseconds(100))
             }
             await catalog.settle()
+            XCTAssertEqual(catalog.acs.target, result.layerId)
             await catalog.acs.previewJoin(document, example: true)
             let review = try XCTUnwrap(catalog.acs.preview, catalog.acs.error ?? "Missing preview")
             XCTAssertEqual(review.layerId, catalog.acs.target)
+            XCTAssertEqual(review.layerId, result.layerId)
             XCTAssertEqual(review.source, "example")
             XCTAssertNil(review.blocked)
             XCTAssertEqual(review.counts.matched, 9)
