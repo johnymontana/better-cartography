@@ -10555,6 +10555,7 @@
       ],
       "bindings": {
         "session": [
+          "inspect",
           "Session.catalog_record_outdoor"
         ],
         "ffi": [
