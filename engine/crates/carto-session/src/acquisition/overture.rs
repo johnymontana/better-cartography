@@ -124,6 +124,70 @@ fn project_group(columns: &[String], chunks: &[Range<u64>], expected: &[&str]) -
     spans
 }
 
+/// Stable across part order, row ids, file encodings and save/reopen.
+/// Hash the column sequence, then fixed-width per-row digests ordered by
+/// feature key. The NULL marker is not a valid hexadecimal digest.
+pub(super) fn subset_checksum(
+    db: &carto_data::Database,
+    table: &str,
+    geometry: &str,
+    fields: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String, SessionError> {
+    use carto_data::quote_ident;
+    use sha2::{Digest, Sha256};
+    let invalid = || -> SessionError {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            SessionError::Cancelled
+        } else {
+            AcquisitionFailure::Verify {
+                reason: "Could not verify the portable Overture subset and its selected fields."
+                    .into(),
+            }
+            .into()
+        }
+    };
+    if !(2..=32).contains(&fields.len())
+        || fields.first().is_none_or(|n| n != "id")
+        || fields.last().is_none_or(|n| n != "geometry")
+        || fields.iter().any(|n| {
+            n.len() > 64
+                || !n
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._".contains(&b))
+        })
+    {
+        return Err(invalid());
+    }
+    let columns = fields
+        .iter()
+        .map(|name| {
+            let value = if name == "geometry" {
+                format!("system.main.ST_AsWKB({})", quote_ident(geometry))
+            } else {
+                format!("system.main.encode(CAST({} AS VARCHAR))", quote_ident(name))
+            };
+            format!("coalesce(system.main.sha256({value}), system.main.repeat('-',64))")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT system.main.sha256(system.main.concat({columns}))         FROM {} ORDER BY id",
+        quote_ident(table)
+    );
+    let mut digest = Sha256::new();
+    digest.update(serde_json::to_vec(fields)?);
+    let mut query = db.conn().prepare(&sql).map_err(|_| invalid())?;
+    let mut rows = query.query([]).map_err(|_| invalid())?;
+    while let Some(row) = rows.next().map_err(|_| invalid())? {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        digest.update(row.get::<_, String>(0).map_err(|_| invalid())?.as_bytes());
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 /// Bound sparse offsets independently of the transfer budget. The reviewed
 /// indexes contain parts below 2 GiB, including the mixed Water theme.
 const MAX_PART: u64 = 2 * 1024 * 1024 * 1024;

@@ -378,7 +378,7 @@ impl Catalog {
     /// column names and the geometry word. A hit is a descriptor in which
     /// some field holds some search word, or a singular/plural of it
     /// (`building` finds `buildings`); its score is the number of fields
-    /// that matched; ties sort by id. Empty text lists everything with score
+    /// that matched; ties prefer a title named in full and then sort by id. Empty text lists everything with score
     /// 0. Estimates are for `area` when given (the caller froze it from
     /// `request.area`), else unknown with reason "no area".
     pub fn search(&self, request: &SearchRequest, area: Option<&Area>) -> SearchPage {
@@ -426,9 +426,13 @@ impl Catalog {
                 });
             }
         }
+        // A generic "buildings" match can tie the more specialized
+        // "Building parts" on product, title and a foreign-key column.
+        let named = |hit: &SearchHit| words.iter().any(|w| hit.title.eq_ignore_ascii_case(w));
         hits.sort_by(|a, b| {
             b.score
                 .cmp(&a.score)
+                .then_with(|| named(b).cmp(&named(a)))
                 .then_with(|| a.dataset_id.cmp(&b.dataset_id))
         });
         let total = hits.len() as u32;
@@ -533,7 +537,11 @@ impl Catalog {
         } else {
             provider.plan(descriptor, area, request, &self.cached_on)
         };
-        Ok(with_area_estimate(plan))
+        let mut plan = with_area_estimate(plan);
+        if descriptor.id == "overture.buildings" {
+            crate::overture::guide_plan(descriptor, &mut plan);
+        }
+        Ok(plan)
     }
 }
 

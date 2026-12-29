@@ -145,7 +145,12 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         ),
         None => None,
     };
-    let service_options = imagery_options(a)?;
+    let mut service_options = imagery_options(a)?;
+    if let Some(options) = a.opt::<carto_catalog::OvertureOptions>("overture")? {
+        service_options
+            .get_or_insert_with(Default::default)
+            .overture = Some(options);
+    }
     // WMS/WMTS options (#348), as catalog.schema.json's OgcImageryRequest.
     let ogc_imagery: Option<carto_catalog::OgcImageryRequest> = a.opt("ogc_imagery")?;
     // Last, so that every argument is read before an area argument is refused.
@@ -921,7 +926,7 @@ mod tests {
                 "clip": true, "layer_name": "Imagery", "zoom": 1,
                 "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
                 "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
-                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {},
+                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {}, "overture": {},
                 "bounds": {"west": 0, "south": 0, "east": 1, "north": 1}, "line": [[0, 0], [1, 1]],
                 "distance_m": 500.0, "feature": {"layer_id": "x", "feature_id": 0},
                 "area_rule": "intersect"}),
@@ -1018,7 +1023,7 @@ mod tests {
         // and catalog_acquisition_preview_passes_ogc_imagery cover their use).
         let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
             "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
-            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},"overture":{},
             "bounds":{"west":0,"south":0,"east":1,"north":1},"line":[[0,0],[1,1]],"distance_m":500.0,
             "feature":{"layer_id":"x","feature_id":0},"area_rule":"clip"});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);

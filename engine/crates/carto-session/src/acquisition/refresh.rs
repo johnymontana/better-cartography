@@ -577,7 +577,13 @@ impl Session {
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),
             zoom: None,
-            service_options: None,
+            service_options: old
+                .overture
+                .as_ref()
+                .map(|subset| carto_catalog::ServiceOptions {
+                    imagery: None,
+                    overture: Some(subset.options.clone()),
+                }),
             ogc_imagery: None,
         };
         let plan = self

@@ -40,6 +40,17 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     for candidate in &proposal.candidates {
+        if candidate
+            .plan_request
+            .service_options
+            .as_ref()
+            .is_some_and(|o| o.overture.is_some())
+        {
+            summary.push_str(&format!(
+                ". {}. {}",
+                candidate.release_id, candidate.summary
+            ));
+        }
         if let Some(review) = &candidate.release_review {
             summary.push_str(". ");
             summary.push_str(&review.message);

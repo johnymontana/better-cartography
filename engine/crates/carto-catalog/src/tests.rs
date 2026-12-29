@@ -645,6 +645,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -1215,6 +1216,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -2433,6 +2435,27 @@ fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
     };
     let id = "overture.buildings";
     let narrow = plan(id, &["num_floors", "height"], false).unwrap();
+    assert!(narrow.acquirable);
+    assert_eq!(narrow.estimates.download_bytes.value, None);
+    assert!(
+        narrow
+            .estimates
+            .download_bytes
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("Measured mean")
+    );
+    assert_ne!(
+        narrow.estimates.download_bytes,
+        plan(id, &[], false).unwrap().estimates.download_bytes
+    );
+    let mut world = request(id);
+    world.service_options = narrow.service_options.clone();
+    let outside = catalog
+        .plan(&world, area(-180.0, -89.0, 180.0, 89.0))
+        .unwrap();
+    assert!(!outside.acquirable && outside.blockers[0].reason().contains("smaller district"));
     assert_eq!(
         narrow.overture_options().unwrap().fields,
         ["id", "height", "num_floors", "geometry"]

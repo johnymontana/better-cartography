@@ -487,6 +487,12 @@ pub(crate) enum StacAction {
 /// and `catalog add`.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct StacArgs {
+    /// Comma-separated Overture columns. The id and geometry are always kept.
+    #[arg(long, value_delimiter = ',')]
+    overture_fields: Vec<String>,
+    /// Split the selected row groups into bounded local batches.
+    #[arg(long, requires = "overture_fields")]
+    split_row_groups: bool,
     /// Item ids to mosaic, in order (`carto catalog stac search` lists
     /// them); without, the job searches with the filters below.
     #[arg(long, value_delimiter = ',')]
@@ -534,6 +540,18 @@ impl StacArgs {
             || self.max_scenes.is_some()
             || self.stretch.is_some()
             || !self.stretch_range.is_empty();
+        if !self.overture_fields.is_empty() {
+            if given {
+                bail!("Overture fields cannot be combined with STAC imagery options");
+            }
+            return Ok(Some(carto_session::ServiceOptions {
+                imagery: None,
+                overture: Some(carto_session::OvertureOptions {
+                    fields: self.overture_fields.clone(),
+                    split: self.split_row_groups,
+                }),
+            }));
+        }
         if !given {
             return Ok(None);
         }
@@ -1246,6 +1264,9 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
+    if plan.is_some() && !stac.overture_fields.is_empty() {
+        bail!("Select Overture fields and partitioning when creating the plan");
+    }
     if plan.is_some() && choice.given() {
         bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
     }
@@ -2554,6 +2575,13 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
     }
     if p.area_rule == carto_session::AreaRule::Clip {
         out.push("area_rule clip (features cut to the area)".into());
+    }
+    if let Some(options) = p.overture_options() {
+        out.push(format!(
+            "fields {} (split row groups: {})",
+            options.fields.join(","),
+            options.split
+        ));
     }
     // A STAC composite's scenes, filters and stretch (#347).
     if let Some(imagery) = p.service_options.as_ref().and_then(|o| o.imagery.as_ref()) {

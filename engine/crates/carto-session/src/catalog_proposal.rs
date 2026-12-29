@@ -77,6 +77,32 @@ impl Session {
                 ),
             ));
         }
+        let district_outlines = {
+            let words = request.text.to_lowercase();
+            words.contains("building outlines")
+                && words
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == "district")
+        };
+        if district_outlines {
+            if !matches!(
+                &request.area,
+                carto_catalog::AreaKind::SelectedPolygon { .. }
+            ) {
+                return Err(invalid(
+                    "/area",
+                    "required",
+                    "Select one district polygon before planning building outlines. The map extent may be much larger.",
+                ));
+            }
+            if !request.dataset_ids.is_empty() && request.dataset_ids != ["overture.buildings"] {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Choose Overture Buildings for district outlines.",
+                ));
+            }
+        }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
@@ -116,26 +142,33 @@ impl Session {
                 )
                 .hits
         };
-        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
-            if request.dataset_ids.is_empty() {
-                choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
-                    .into_iter()
-                    .map(|h| (h.dataset_id.clone(), h.matched.clone()))
-                    .collect()
-            } else {
-                request
-                    .dataset_ids
-                    .iter()
-                    .map(|id| {
-                        let matched = hits
-                            .iter()
-                            .find(|h| &h.dataset_id == id)
-                            .map(|h| h.matched.clone())
-                            .unwrap_or_default();
-                        (id.clone(), matched)
-                    })
-                    .collect()
-            };
+        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> = if district_outlines {
+            vec![(
+                "overture.buildings".into(),
+                hits.iter()
+                    .find(|h| h.dataset_id == "overture.buildings")
+                    .map(|h| h.matched.clone())
+                    .unwrap_or_default(),
+            )]
+        } else if request.dataset_ids.is_empty() {
+            choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+                .into_iter()
+                .map(|h| (h.dataset_id.clone(), h.matched.clone()))
+                .collect()
+        } else {
+            request
+                .dataset_ids
+                .iter()
+                .map(|id| {
+                    let matched = hits
+                        .iter()
+                        .find(|h| &h.dataset_id == id)
+                        .map(|h| h.matched.clone())
+                        .unwrap_or_default();
+                    (id.clone(), matched)
+                })
+                .collect()
+        };
         let mut candidates = Vec::with_capacity(chosen.len());
         for (dataset_id, matched) in chosen {
             // What the catalog sends for a selected dataset: the area, clip
@@ -150,7 +183,13 @@ impl Session {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
-                service_options: None,
+                service_options: district_outlines.then(|| carto_catalog::ServiceOptions {
+                    overture: Some(carto_catalog::OvertureOptions {
+                        fields: vec!["id".into(), "geometry".into()],
+                        split: true,
+                    }),
+                    imagery: None,
+                }),
                 ogc_imagery: None,
             };
             let plan = self.catalog_plan(plan_request.clone())?;
@@ -160,6 +199,12 @@ impl Session {
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if district_outlines {
+                candidate.summary = format!(
+                    "Outlines for the selected polygon. Keep id and geometry. Split local batches.                      Up to {} MiB including metadata. The total is unknown until Add checks                      the footers. Ask before changing any limit.",
+                    carto_catalog::DEFAULT_TRANSFER_CAP / (1024 * 1024)
+                );
+            }
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
                 && (request

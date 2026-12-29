@@ -27,6 +27,15 @@ use crate::descriptor::DatasetDescriptor;
 use crate::provider::BundledProvider;
 use crate::snapshot::ResolvedAsset;
 
+/// The exact working-copy columns and a locally computed checksum of the
+/// retained rows, after clipping and seam removal. Never a publisher digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OvertureSubset {
+    pub options: OvertureOptions,
+    pub local_sha256: String,
+}
+
 /// A GeoParquet projection. An explicit empty list keeps only the feature
 /// key and geometry. Omitting the option keeps the descriptor's full schema.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -69,6 +78,82 @@ impl OvertureOptions {
 impl crate::AcquisitionPlan {
     pub fn overture_options(&self) -> Option<&OvertureOptions> {
         self.service_options.as_ref()?.overture.as_ref()
+    }
+}
+
+/// Compressed sizes measured from the pinned Buildings footers. Keeping
+/// per-part totals avoids bundling every column offset of 65,536 groups.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CostGuide {
+    release: String,
+    fields: Vec<String>,
+    parts: Vec<(String, u64, u64, Vec<u64>)>,
+}
+
+fn buildings_guide(
+    descriptor: &DatasetDescriptor,
+    plan: &crate::AcquisitionPlan,
+) -> Option<(u64, u64, u64)> {
+    static GUIDE: OnceLock<CostGuide> = OnceLock::new();
+    let guide = GUIDE.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/overture-building-costs.json"))
+            .expect("reviewed Buildings costs")
+    });
+    if descriptor.id != "overture.buildings"
+        || guide.release != plan.release.id
+        || guide.parts.len() != descriptor.part_index.len()
+    {
+        return None;
+    }
+    let (mut metadata, mut groups, mut projected, mut outlines) = (0, 0, 0, 0);
+    for (part, (etag, bytes, n, amounts)) in descriptor.part_index.iter().zip(&guide.parts) {
+        if !part.bbox?.meets(&plan.area.bounds) {
+            continue;
+        }
+        if part.etag.as_ref()? != etag || amounts.len() != guide.fields.len() {
+            return None;
+        }
+        metadata += bytes;
+        groups += n;
+        for (name, size) in guide.fields.iter().zip(amounts) {
+            if matches!(name.as_str(), "id" | "geometry") || name.starts_with("bbox.") {
+                outlines += size;
+                projected += size;
+            } else if plan
+                .overture_options()
+                .is_none_or(|o| o.fields.contains(name))
+            {
+                projected += size;
+            }
+        }
+    }
+    (groups > 0).then(|| (metadata, projected / groups, outlines / groups))
+}
+
+/// A measured reference group is not an estimate of the number of groups
+/// a district needs. The latter remains unknown until Add verifies the
+/// intersecting row-group envelopes and selected byte spans.
+pub(crate) fn guide_plan(descriptor: &DatasetDescriptor, plan: &mut crate::AcquisitionPlan) {
+    let Some((metadata, mean, outlines)) = buildings_guide(descriptor, plan) else {
+        return;
+    };
+    plan.estimates.download_bytes = crate::Estimate::unknown(format!(
+        "{metadata} bytes of pinned metadata. Measured mean per candidate row group:          {mean} bytes with these fields, {outlines} bytes for outlines only.          Add checks the total against the cap before reading any group."
+    ));
+    // Existing uncustomized plans retain their legacy identities. Refuse
+    // impossible explicit projections before starting even a metadata read.
+    if plan.overture_options().is_some()
+        && let Some(budget) = plan
+            .transfer
+            .as_ref()
+            .and_then(|t| t.checkpoint_budget.as_ref())
+        && metadata > budget.metadata_bytes.min(budget.body_bytes)
+    {
+        plan.blockers.push(crate::Blocker::AreaUnsupported {
+            reason: "Even the Buildings footers exceed this job’s limit. Choose a smaller district before Add.".into(),
+        });
+        plan.acquirable = false;
     }
 }
 

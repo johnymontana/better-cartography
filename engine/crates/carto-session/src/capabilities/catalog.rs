@@ -456,6 +456,14 @@ pub(super) const ROWS: &[Capability] = &[
                 "STAC: the stretch's high end: a percentile, or a physical value with fixed.",
             ),
             opt(
+                "overture",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/OvertureOptions",
+                },
+                Unit::None,
+                "Overture fields from the reviewed schema. The id and geometry are always kept. Split divides local work without raising any limit or authorizing transfer.",
+            ),
+            opt(
                 "ogc_imagery",
                 ValueType::Json {
                     schema: "catalog.schema.json#/$defs/OgcImageryRequest",
@@ -506,6 +514,7 @@ pub(super) const ROWS: &[Capability] = &[
             "aws_plan_at_z13_counts_requests_and_bounds_bytes",
             "too_many_tiles_blocks_with_remedy",
             "catalog_acquisition_preview_passes_the_zoom",
+            "overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan",
             "catalog_acquisition_preview_passes_stac_imagery",
             "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
             "stac_pixel_cap_is_a_blocker",
