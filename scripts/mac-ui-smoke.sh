@@ -73,11 +73,12 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "catalog-connections", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer", "catalog-sentinel-c1", "catalog-directory", "catalog-arcgis", "catalog-layer-200", "catalog-display-plan", "catalog-outdoors"):
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer", "catalog-sentinel-c1", "catalog-directory", "catalog-arcgis", "catalog-layer-200", "catalog-display-plan", "catalog-outdoors",
+             "catalog-outdoors-review"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

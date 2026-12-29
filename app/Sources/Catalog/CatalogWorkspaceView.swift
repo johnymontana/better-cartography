@@ -473,10 +473,7 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $model.showingOutdoors) {
-            CatalogOutdoorsSheet(engine: model.document.engine, review: model.outdoors) { id in
-                model.showingOutdoors = false
-                model.servicesDescribed(kind: "arcgis", selected: id)
-            }
+            CatalogOutdoorsSheet(engine: model.document.engine, review: model.outdoors, select: model.reviewOutdoorLayers)
         }
         .sheet(isPresented: $model.showingDirectory) {
             CatalogDirectorySheet(engine: model.document.engine, review: model.directory) { id in

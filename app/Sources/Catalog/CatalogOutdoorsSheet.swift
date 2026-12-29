@@ -90,6 +90,18 @@ final class CatalogOutdoorReview {
     }
 }
 
+extension CatalogSearchModel {
+    /// Recheck the selected listing when handling Review Layers. A delayed
+    /// button action must not open a different or superseded inspection.
+    func reviewOutdoorLayers(_ id: String) {
+        guard showingOutdoors, outdoors.control == nil, outdoors.error == nil,
+              outdoors.report?.listings.first(where: { $0.id == outdoors.selected })?.reviewID == id
+        else { return }
+        showingOutdoors = false
+        servicesDescribed(kind: "arcgis", selected: id)
+    }
+}
+
 @MainActor
 struct CatalogOutdoorsSheet: View {
     let engine: Engine

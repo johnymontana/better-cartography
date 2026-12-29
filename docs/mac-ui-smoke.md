@@ -22,6 +22,12 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Check the preview in `catalog-display-plan.png`. The server returns an image
   only for the reviewed style, date, size and latitude-first extent. Add the
   image and use **Prepare Offline** to verify its local checksum.
+- Compare all three unchecked outdoor listings in `catalog-outdoors.png`.
+  The app verifies the synthetic USFS MapServer layer on loopback. A test-only
+  comparison row shows this local service in `catalog-outdoors-review.png`.
+  Exercise **Review Layers**, refuse Add before licence review, then add the
+  editable trail and verify the winter closure and motor-use field. Rust tests
+  separately cover the portal identity checks and the three publishers.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
