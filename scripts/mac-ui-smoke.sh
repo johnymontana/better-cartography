@@ -6,7 +6,8 @@ cd "$(dirname "$0")/../app"
 umask 077
 root=$(mktemp -d /private/tmp/better-cartography-smoke.XXXXXXXX)
 evidence="$root/evidence"
-mkdir "$evidence" "$root/account"
+mkdir "$evidence"
+mkdir -p "$root/config"
 cp -R ../testdata/gazetteer "$root/gazetteer"
 echo "Mac smoke evidence: $evidence" | tee "$evidence/smoke.log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

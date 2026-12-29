@@ -332,6 +332,7 @@ mod tests {
         assert!(store.prepare(&page.version, &inputs).is_err());
         assert!(store.label(&version, "gnis:999", None).is_err());
         assert_eq!(query("My town").total, 0);
+        let labelled = query("Monachium");
         let aliases = fs::read_to_string(&inputs[2].path)
             .unwrap()
             .replace("Monachium", "Historic name");
@@ -344,6 +345,19 @@ mod tests {
         .unwrap();
         assert!(store.prepare(&version, &inputs).is_err());
         assert_eq!(query("Monachium").version, version);
+        fs::write(
+            &file,
+            format!("{aliases}\n8002\t1001\tde\tHistoric name\t1\t\t\t\t\t\n"),
+        )
+        .unwrap();
+        assert!(store.prepare(&version, &inputs).is_err());
+        *CACHE.lock().unwrap() = None;
+        let retained = query("Monachium");
+        assert_eq!(retained.version, version);
+        assert_eq!(retained, labelled);
+        assert_eq!(retained.hits[0].matched, old.matched);
+        assert_eq!(retained.hits[0].manual_label.as_deref(), Some("My town"));
+        assert_eq!(query("Historic name").total, 0);
         fs::write(&file, aliases).unwrap();
         for input in &mut inputs {
             input.edition = "2026-12-01".into();

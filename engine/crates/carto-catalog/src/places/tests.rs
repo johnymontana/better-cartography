@@ -89,6 +89,36 @@ fn places_validate_before_replacing() {
 }
 
 #[test]
+fn places_reject_duplicate_indexed_alias_ids_across_extracts_and_places() {
+    let duplicate = |items: &[PlaceText]| {
+        assert!(matches!(
+            PlaceIndex::build(items),
+            Err(message) if message.contains("Duplicate GeoNames alternate name ID")
+        ));
+    };
+    let mut items = inputs();
+    items.push(inputs().remove(0));
+    duplicate(&items);
+
+    let mut items = inputs();
+    let another = items[2].text.replace("1001", "1002");
+    items[2].text.push_str(&another);
+    items[0]
+        .text
+        .push_str("8002\t1002\tde\tMonachium\t1\t\t\t\t\t\n");
+    duplicate(&items);
+
+    // An unindexed external link cannot suppress a valid spelling.
+    let mut items = inputs();
+    items[0].text = items[0].text.replace("8004", "8002");
+    let index = PlaceIndex::build(&items).unwrap();
+    assert_eq!(
+        query(&index, "Monachium").hits[0].matched.status,
+        "historical"
+    );
+}
+
+#[test]
 fn places_filter_before_stable_paging() {
     let mut items = inputs();
     let line = items[1].text.lines().nth(1).unwrap().to_string();

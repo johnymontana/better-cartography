@@ -200,7 +200,7 @@ struct CatalogPlaceNamesView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
                             if let page = places.page {
-                                ForEach(page.sources, id: \.sha256) { source in
+                                ForEach(Array(page.sources.enumerated()), id: \.offset) { _, source in
                                     sourceRow(source)
                                 }
                             }

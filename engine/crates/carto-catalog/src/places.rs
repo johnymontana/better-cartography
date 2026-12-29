@@ -9,7 +9,7 @@ use icu_properties::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod parse;
 #[cfg(test)]
@@ -302,8 +302,18 @@ impl PlaceIndex {
             }
             index.sources.push(source);
         }
+        // alternateNameId identifies one spelling globally, even across
+        // extracts and places. Ignore unindexed records such as web links.
+        let mut alternate_ids = HashSet::new();
         for (record, row) in index.records.iter().enumerate() {
             for (name, spelling) in row.names.iter().enumerate() {
+                if let Some(id) = spelling.alternate_id.as_deref()
+                    && !alternate_ids.insert(id)
+                {
+                    return Err(
+                        "Duplicate GeoNames alternate name ID. Choose non-overlapping alias extracts.",
+                    );
+                }
                 let key = search_key(&spelling.text);
                 if !key.is_empty() {
                     index.postings.push(Posting { key, record, name });

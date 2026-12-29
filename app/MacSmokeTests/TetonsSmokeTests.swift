@@ -109,7 +109,7 @@ private struct Journey {
     /// Exercise the real offline page and bridge with the same extracts as
     /// the session and CLI. Refuse to write outside this isolated QA root.
     func offlinePlaces(_ catalog: CatalogSearchModel, window: NSWindow) async throws {
-        guard ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"] == root.appending(path: "account").path else {
+        guard ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"] == root.appending(path: "config").path else {
             throw Failure("Expected the smoke-only place library")
         }
         let revision = catalog.document.engine.revision()
@@ -149,6 +149,13 @@ private struct Journey {
         await places.saveLabel()
         XCTAssertEqual(places.selected?.manualLabel, "Field notes")
         let saved = places.page?.version
+        places.files = selected + [.init(url: inputs.appending(path: "aliases.txt"), format: .aliases, edition: "2026-11-02")]
+        await places.prepare()
+        XCTAssertNotNil(places.error)
+        XCTAssertEqual(places.page?.version, saved)
+        let preserved = try await findPlace("Monachium")
+        XCTAssertEqual(preserved.matched.status, "historical")
+        XCTAssertEqual(preserved.manualLabel, "Field notes")
         places.files = [.init(url: inputs.appending(path: "refused.txt"), format: .gnis, edition: "2026-11-02")]
         await places.prepare()
         XCTAssertNotNil(places.error)
