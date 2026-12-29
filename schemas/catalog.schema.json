@@ -7,6 +7,12 @@
     "bundle": {
       "$ref": "#/$defs/DescriptorBundle"
     },
+    "registry_record": {
+      "$ref": "#/$defs/Record"
+    },
+    "registry_review": {
+      "$ref": "#/$defs/Review"
+    },
     "descriptor": {
       "$ref": "#/$defs/DatasetDescriptor"
     },
@@ -21,6 +27,9 @@
     },
     "plan": {
       "$ref": "#/$defs/AcquisitionPlan"
+    },
+    "transfer_status": {
+      "$ref": "#/$defs/TransferStatus"
     },
     "snapshot": {
       "$ref": "#/$defs/SourceSnapshot"
@@ -118,11 +127,14 @@
   },
   "required": [
     "bundle",
+    "registry_record",
+    "registry_review",
     "descriptor",
     "area",
     "area_kind",
     "plan_request",
     "plan",
+    "transfer_status",
     "snapshot",
     "lookout_inventory",
     "search_request",
@@ -1861,6 +1873,182 @@
         "template"
       ]
     },
+    "Record": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "identity": {
+          "$ref": "#/$defs/Identity"
+        },
+        "checks": {
+          "$ref": "#/$defs/Checks"
+        },
+        "replacement_edition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "version",
+        "identity",
+        "checks"
+      ]
+    },
+    "Identity": {
+      "type": "object",
+      "properties": {
+        "publisher": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "distribution": {
+          "type": "string"
+        },
+        "assets_sha256": {
+          "type": "string"
+        },
+        "terms_sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "publisher",
+        "product",
+        "edition",
+        "distribution",
+        "assets_sha256",
+        "terms_sha256"
+      ]
+    },
+    "Checks": {
+      "type": "object",
+      "properties": {
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample_asset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Check": {
+      "type": "object",
+      "properties": {
+        "checked_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checked_at",
+        "state"
+      ]
+    },
+    "State": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "unreachable",
+        "missing",
+        "retired",
+        "schema_changed",
+        "terms_changed",
+        "destination_changed"
+      ]
+    },
+    "Review": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "$ref": "#/$defs/Record"
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Record"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "type": "boolean"
+        },
+        "can_rollback": {
+          "type": "boolean"
+        },
+        "trusted": {
+          "type": "boolean"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "active",
+        "fallback",
+        "can_rollback",
+        "trusted",
+        "review_id"
+      ]
+    },
     "Area": {
       "description": "An area frozen at plan time.",
       "type": "object",
@@ -2636,6 +2824,17 @@
           "description": "Lowercase hex SHA-256 of the canonical JSON of `{area, clip,\ndataset_id, layer_name, release_id}`, plus `zoom` when the plan has\none ([`plan_id_with`]); #336 binds its job to it.",
           "type": "string"
         },
+        "transfer": {
+          "description": "The provider's unit of work and its checkpoint limits when eligible.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -2774,6 +2973,86 @@
         "acquirable",
         "blockers",
         "cached_on"
+      ]
+    },
+    "TransferPlan": {
+      "description": "A tracked transfer records usage and progress when local job storage\nis enabled. Only immutable, strongly validated ranges can be reused.\nMutable pages require an explicitly reviewed traversal from page one.",
+      "type": "object",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/TransferUnit"
+        },
+        "checkpoint_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferBudget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ]
+    },
+    "TransferUnit": {
+      "description": "The work unit the provider must validate before reuse. An advertised\nstrategy is not permission to issue a request or fall back to a full file.",
+      "type": "string",
+      "enum": [
+        "file_range",
+        "cog_window",
+        "parquet_group",
+        "service_page",
+        "tile",
+        "image"
+      ]
+    },
+    "TransferBudget": {
+      "description": "Limits for one Add, including its resumes. Scratch counts transfer\npayloads (both the private staging copy and durable blocks). Decode,\ndocument storage, and transport overhead are separate from these limits.",
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "body_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "metadata_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "buffer_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "scratch_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "approved_charge_cents": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "requests",
+        "body_bytes",
+        "metadata_bytes",
+        "buffer_bytes",
+        "scratch_bytes",
+        "approved_charge_cents"
       ]
     },
     "Estimates": {
@@ -3156,6 +3435,225 @@
         "crs",
         "extent",
         "rings"
+      ]
+    },
+    "TransferStatus": {
+      "description": "Local inspection. No URL, path, credential, remote text, or reusable grant.\nAn absent attempt means no matching record in this document.",
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/TransferBudget"
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferAttempt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_resume": {
+          "type": "boolean"
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "budget",
+        "can_resume"
+      ]
+    },
+    "TransferAttempt": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TransferState"
+        },
+        "usage": {
+          "$ref": "#/$defs/TransferUsage"
+        },
+        "retry_after_unix": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "usage"
+      ]
+    },
+    "TransferState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "running",
+            "paused",
+            "committed"
+          ]
+        },
+        {
+          "description": "A crash at the publication boundary requires an inspection, never a replay.",
+          "type": "string",
+          "const": "publishing"
+        }
+      ]
+    },
+    "TransferUsage": {
+      "description": "Counters are measured at the HTTP client boundary. A failed transport can\nconsume unobserved bytes, in which case its reservation stays charged.",
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observed_body_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observed_wire_bytes": {
+          "description": "Completed HTTP exchanges, including outbound and inbound headers.\nExcludes TCP/TLS framing and interrupted exchanges.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "process_peak_bytes": {
+          "description": "Process high-water mark, not private memory attributed to one job.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reserved_body_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "metadata_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_buffer_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "checkpoint_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reused_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "staged_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "final_disk_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "charge_cents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "requests",
+        "observed_body_bytes",
+        "reserved_body_bytes",
+        "metadata_bytes",
+        "peak_buffer_bytes",
+        "checkpoint_bytes",
+        "reused_bytes",
+        "staged_bytes"
+      ]
+    },
+    "CatalogDelivery": {
+      "description": "For a single-source Add the dataset is the role key. Hosts still have to\nmatch it to their requested role, reviewed plan, document, job and revision.",
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "snapshot_id": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "role_id": {
+          "description": "For a single Add the reviewed dataset identifies the requested role.",
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "job_id",
+        "snapshot_id",
+        "dataset_id",
+        "provider_id",
+        "role_id",
+        "layer_id",
+        "revision"
       ]
     },
     "SourceSnapshot": {
@@ -5421,6 +5919,17 @@
           "items": {
             "$ref": "#/$defs/Blocker"
           }
+        },
+        "release_review": {
+          "description": "An older edition requested here or saved in this map is no longer published.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureReleaseReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -5441,6 +5950,35 @@
         "estimates",
         "acquirable",
         "blockers"
+      ]
+    },
+    "OvertureReleaseReview": {
+      "description": "Offline comparison for an explicitly requested or saved retired edition.\nThis is a review offer. It never changes a plan or a stored snapshot.",
+      "type": "object",
+      "properties": {
+        "retired": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "checked_on": {
+          "type": "string"
+        },
+        "replacement_licence": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "retired",
+        "replacement",
+        "checked_on",
+        "replacement_licence",
+        "message"
       ]
     }
   }

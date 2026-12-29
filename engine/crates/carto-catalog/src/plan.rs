@@ -297,6 +297,9 @@ pub struct AcquisitionPlan {
     /// dataset_id, layer_name, release_id}`, plus `zoom` when the plan has
     /// one ([`plan_id_with`]); #336 binds its job to it.
     pub plan_id: String,
+    /// The provider's unit of work and its checkpoint limits when eligible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<crate::TransferPlan>,
     pub dataset_id: String,
     pub title: String,
     pub provider_id: String,

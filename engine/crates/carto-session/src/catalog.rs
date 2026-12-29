@@ -177,6 +177,13 @@ impl Session {
         })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
+        if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
+            plan.acquirable = false;
+            plan.blockers
+                .push(carto_catalog::Blocker::ProviderUnavailable {
+                    owner: reason.into(),
+                });
+        }
         // A corridor or polygon, drawn in the map CRS for the preview (#778).
         plan.area_outline = self.area_outline(&plan.area)?;
         Ok(match unsupported {

@@ -152,6 +152,11 @@ public struct PhaseRanking: Sendable {
         return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
     }
 
+    func adviceTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
+        let ranked = proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools)
+        return ranked.filter { $0.row.kind == "inspect" }
+    }
+
     func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int, labelOverlap: Bool = false) -> [ManifestTool] {
         if labelOverlap || PhaseRouter.isLabelOverlapRequest(request) {
             // A comparison inspection replaces one slot, never adds a sixth.
@@ -194,6 +199,9 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if StyleRequest(text).emphasis {
+            add("style.simple.get"); add("layer.style.get"); add("label.override.list")
+        }
         if needsLabelPlacement(words) {
             add("label.preview.render")
             add("label.placed.list")
@@ -364,6 +372,21 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForTransfer(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "png", "svg", "pdf", "tiff", "geotiff", "jpeg", "jpg", "upload"]) else { return false }
+        return !terms.isDisjoint(with: ["transfer", "transfers", "download", "downloads"])
+            && !terms.isDisjoint(with: ["catalog", "status", "paused", "stopped", "interrupted", "resume", "retry",
+                                        "checkpoint", "delivery", "progress", "budget", "remaining", "eligible", "eligibility"])
+    }
+
+    static func catalogRequestText(_ request: RoutingRequest) -> String {
+        request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// A data request (#362): "Get trails and huts for this valley", "Fetch
     /// buildings for this map", "Add data: rivers". The trusted goal starts with a
     /// request verb and names data, not a layer edit; the run then presents the
@@ -372,12 +395,10 @@ extension PhaseRouter {
     /// assistant reads it as a question. Quoted names and code spans are
     /// arguments, not intent.
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
-        let text = request.text.lowercased()
-            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if asksForTransfer(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -429,16 +450,20 @@ extension PhaseRouter {
 }
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
-    /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool) -> [String] {
+    /// offline inspections. Give the requested transfer status priority
+    /// within the domain tool limit, including for a lookout transfer.
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, transfer: Bool = false) -> [String] {
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
+        if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
-        return ids
+        if transfer { ids.insert("catalog.transfer.get", at: 1) }
+        return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false) -> [ManifestTool] {
-        return Array(Self.catalogInspectionIDs(lookouts: lookouts).compactMap { id -> ManifestTool? in
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, transfer: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, transfer: transfer)
+        return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
             return tool
@@ -469,7 +494,7 @@ extension PhaseRouter {
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
-        if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if StyleRequest(text).emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }

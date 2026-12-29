@@ -51,6 +51,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var acquirable: Bool
     var blockers: [CatalogBlocker]
+    var releaseReview: CatalogOvertureReleaseReview?
     var id: String { datasetId }
 }
 

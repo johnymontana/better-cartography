@@ -37,10 +37,12 @@ mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+pub mod registry;
 mod search;
 mod service;
 mod snapshot;
 mod stac;
+mod transfer;
 mod usgs;
 mod xyz;
 
@@ -75,8 +77,8 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
-    overture_rebased,
+    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
+    overture_fixture_parts, overture_part_url, overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
@@ -100,6 +102,7 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
 pub use usgs::*;
@@ -149,11 +152,14 @@ pub fn is_dataset_id(id: &str) -> bool {
 #[allow(dead_code)]
 struct CatalogSchemas {
     bundle: DescriptorBundle,
+    registry_record: registry::Record,
+    registry_review: registry::Review,
     descriptor: DatasetDescriptor,
     area: Area,
     area_kind: AreaKind,
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
+    transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,

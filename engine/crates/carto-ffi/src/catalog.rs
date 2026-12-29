@@ -27,6 +27,27 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
+        let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
+        encoded(serde_json::to_string(&report))
+    }
+
+    pub fn catalog_registry_review(
+        &self,
+        dataset_id: String,
+        file: Option<String>,
+        approval: Option<String>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| {
+            s.catalog_registry_review(
+                &dataset_id,
+                file.as_deref().map(std::path::Path::new),
+                approval.as_deref(),
+            )
+        })?;
+        encoded(serde_json::to_string(&report))
+    }
+
     pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
         let rows = self.with(|s| s.catalog_lookout_inventory(None))?;
         encoded(serde_json::to_string(&rows))
@@ -98,8 +119,8 @@ impl Engine {
     /// `JobRecord.result_json`. A retried `idempotency_key` returns the
     /// recorded job's id and starts nothing while that job is live or after
     /// it completed; after it was cancelled or failed the same key starts a
-    /// new job (`Session::acquisition_retry_request`), so the plan's id can
-    /// be the key and Add after Cancel still retries.
+    /// new job (`Session::acquisition_retry_request`) for ordinary plans.
+    /// A paused checkpoint requires explicit Resume or Start Over instead.
     pub fn catalog_acquisition_run(
         self: Arc<Self>,
         plan_json: String,
@@ -118,6 +139,58 @@ impl Engine {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(record.id.to_string()),
         };
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Redacted, offline status for exactly one plan in the active document.
+    pub fn catalog_transfer_status(&self, plan_id: String) -> Result<String, EngineError> {
+        let status = self.with(|s| s.catalog_transfer_status(&plan_id))?;
+        encoded(serde_json::to_string(&status))
+    }
+
+    /// Host-only: the user reviewed this plan and the paused job it names.
+    pub fn catalog_acquisition_resume(
+        self: Arc<Self>,
+        plan_json: String,
+        prior_job_id: String,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let snapshot = self.with(|s| {
+            s.begin_acquisition_resume(plan, &prior_job_id, AcquisitionOptions::default())?
+                .into_new()
+        })?;
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Host-only: discard only the paused attempt the user confirmed.
+    pub fn catalog_acquisition_restart(
+        self: Arc<Self>,
+        plan_json: String,
+        prior_job_id: String,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let snapshot = self.with(|s| {
+            s.begin_acquisition_restart(plan, &prior_job_id, AcquisitionOptions::default())?
+                .into_new()
+        })?;
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Debug QA only: add the loopback fixture provider served from `url`
+    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
+    /// (`None`). Kept when another document is opened.
+    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
+    }
+}
+
+impl Engine {
+    fn spawn_catalog_transfer(
+        self: Arc<Self>,
+        snapshot: carto_session::AcquisitionSnapshot,
+    ) -> Result<String, EngineError> {
         let id = snapshot.job_id().to_string();
         // The thread holds the engine weakly: a closed document's engine is
         // not kept alive by its download. Closing cancels the job
@@ -142,13 +215,6 @@ impl Engine {
             )));
         }
         Ok(id)
-    }
-
-    /// Debug QA only: add the loopback fixture provider served from `url`
-    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
-    /// (`None`). Kept when another document is opened.
-    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
-        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
     }
 }
 
@@ -351,6 +417,30 @@ mod tests {
     use crate::Engine;
 
     #[test]
+    fn catalog_transfer_ffi_checks_identity_before_any_request() {
+        let engine = Engine::new();
+        let plan_id = "a".repeat(64);
+        let status: serde_json::Value =
+            serde_json::from_str(&engine.catalog_transfer_status(plan_id.clone()).unwrap())
+                .unwrap();
+        assert_eq!(status["plan_id"], plan_id);
+        assert_eq!(status["can_resume"], false);
+        assert!(status["delivery"].is_null());
+        assert!(engine.catalog_transfer_status("../jobs".into()).is_err());
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_resume("{}".into(), "other".into())
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_acquisition_restart("{}".into(), "other".into())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {
         let engine = Engine::new();
         let report: serde_json::Value =
@@ -361,6 +451,22 @@ mod tests {
         assert!(
             engine
                 .catalog_layer_lookout_inventory("missing".into())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_ffi_registry_is_offline_and_refuses_unknown_products() {
+        let engine = Engine::new();
+        let id = "overture.buildings".to_string();
+        let cached = engine.catalog_registry_status(id.clone()).unwrap();
+        assert_eq!(
+            cached,
+            engine.catalog_registry_review(id, None, None).unwrap()
+        );
+        assert!(
+            engine
+                .catalog_registry_status("unknown.product".into())
                 .is_err()
         );
     }
@@ -754,6 +860,77 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{record:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn ffi_transfer_rechecks_the_reviewed_job_before_reuse() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        let resource = Resource::new(
+            carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+            "\"v1\"",
+            "application/geo+json",
+        );
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(route, vec![Fault::Ok(resource.clone()), Fault::Reset]);
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        engine.set_job_journal_directory(Some(
+            dir.path().join("jobs").to_string_lossy().into_owned(),
+        ));
+        let prior = engine
+            .clone()
+            .catalog_acquisition_run(plan.clone(), None)
+            .unwrap();
+        assert_eq!(
+            wait_for(&engine, &prior).state,
+            crate::jobs::JobState::Failed
+        );
+        let inspect = || {
+            let reply = engine
+                .catalog_transfer_status(reviewed.plan_id.clone())
+                .unwrap();
+            serde_json::from_str::<carto_catalog::TransferStatus>(&reply).unwrap()
+        };
+        let paused = inspect();
+        assert!(paused.can_resume && paused.delivery.is_none());
+        assert_eq!(paused.attempt.unwrap().usage.checkpoint_bytes, 512);
+        let count = server.requests().len();
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(plan.clone(), None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_restart(plan.clone(), "other".into())
+                .is_err()
+        );
+        assert_eq!(inspect().attempt.unwrap().job_id, prior);
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_resume(plan.clone(), "other".into())
+                .is_err()
+        );
+        assert_eq!(server.requests().len(), count);
+        server.set_resource(route, resource);
+        let next = engine
+            .clone()
+            .catalog_acquisition_resume(plan, prior)
+            .unwrap();
+        assert_eq!(
+            wait_for(&engine, &next).state,
+            crate::jobs::JobState::Completed
+        );
+        let done = inspect();
+        let usage = done.attempt.unwrap().usage;
+        assert_eq!(usage.reused_bytes, 512);
+        assert_eq!(usage.observed_body_bytes, 1230);
+        assert_eq!(done.delivery.unwrap().job_id, next);
     }
 
     #[test]
