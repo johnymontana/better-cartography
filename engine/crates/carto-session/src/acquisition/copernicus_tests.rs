@@ -998,3 +998,65 @@ fn copernicus_planned_delivery_matches_the_snapshot() {
         )
     );
 }
+
+#[test]
+fn copernicus_resumes_verified_ranges_after_stop_and_reopen() {
+    let server = FaultServer::start();
+    let (mut s, bytes) = small_session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("terrain.bcarto");
+    let journal = dir.path().join("jobs");
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let reviewed = plan(&s);
+    let registry = s.jobs();
+    let key = Arc::new(OnceLock::<String>::new());
+    let hook = key.clone();
+    let options = AcquisitionOptions {
+        stage_hook: Some(Arc::new(move |stage| {
+            if stage == Stage::Verify {
+                assert!(registry.cancel(hook.get().unwrap()).unwrap());
+            }
+        })),
+        ..Default::default()
+    };
+    let snapshot = s
+        .begin_acquisition(reviewed.clone(), JobRequest::default(), options)
+        .unwrap()
+        .into_new()
+        .unwrap();
+    key.set(snapshot.job_id().to_string()).unwrap();
+    assert!(matches!(snapshot.prepare(), Err(SessionError::Cancelled)));
+    assert!(s.list_layers().is_empty());
+    let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.checkpoint_bytes, bytes);
+    drop(s);
+
+    let mut s = Session::open_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    s.set_catalog_copernicus_base_url(Some(&server.base_url()))
+        .unwrap();
+    let added = s
+        .resume_acquisition(
+            reviewed.clone(),
+            key.get().unwrap(),
+            AcquisitionOptions::default(),
+        )
+        .unwrap();
+    let log = server.requests_for(SMALL_ROUTE);
+    assert_eq!(log.iter().filter(|r| r.method == "GET").count(), 1);
+    assert_eq!(log.iter().filter(|r| r.method == "HEAD").count(), 2);
+    let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.reused_bytes, bytes);
+    assert_eq!(status.delivery.unwrap().layer_id, added.layer.id);
+    s.save_package(&package).unwrap();
+    drop(s);
+    drop(server);
+    std::fs::remove_dir_all(journal).unwrap();
+    let _denied = carto_data::http::NetworkDenied::enter();
+    let reopened = Session::open_package(&package).unwrap();
+    let control = TerrainReadControl::new(16 * 1024 * 1024).unwrap();
+    reopened
+        .validate_local_terrain_input(&added.layer.id, &control)
+        .unwrap();
+}

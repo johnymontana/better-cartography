@@ -385,17 +385,8 @@ impl PageCheck<'_> {
                     } else {
                         ink = None;
                     }
-                    let [w, h] = self.page.size_pt;
                     let on_page = ink.is_some_and(|b| {
-                        b[0] >= 0.0
-                            && b[1] >= 0.0
-                            && b[2] <= w
-                            && b[3] <= h
-                            && carto_render::page::ink_box_unclipped(
-                                &self.session.project,
-                                node.id,
-                                b,
-                            )
+                        credit_ink_on_page(&self.session.project, self.page, node.id, b)
                     });
                     if on_page {
                         self.credit_scopes.push(*scope);
