@@ -108,7 +108,7 @@ impl RasterRunner for WorldCover {
             let b = tile.bounds();
             let (src, dst, size) = placement(grid, tile);
             let (values, mut asset, _) =
-                pinned_window(cx, &client, &url, &control, &mut bytes, |path| {
+                pinned_window(cx, &client, &url, None, &control, &mut bytes, |path| {
                     Ok(carto_data::raster_crop::worldcover_window(
                         path,
                         [b.west, b.north],

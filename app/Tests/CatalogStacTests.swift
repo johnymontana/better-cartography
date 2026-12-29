@@ -9,6 +9,13 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func onlyExplicitSceneQualityRequestsSkipDatasetSearch() {
+        #expect(CatalogComposerRoute.query(from: "Find the clearest image over my trail in July") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find Sentinel-2") == "Sentinel-2")
+        #expect(CatalogComposerRoute.query(from: "Find “clearest image”") == "“clearest image”")
+        #expect(CatalogComposerRoute.query(from: "Find cloud cover") == "cloud cover")
+    }
+
     @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
         let engine = Engine()
         let before = engine.revision()
