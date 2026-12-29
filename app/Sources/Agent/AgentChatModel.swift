@@ -50,6 +50,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var nativePreparationInFlight: Bool { get }
     var capabilityScope: AgentCapabilityScope { get }
     var skillFocus: Set<SkillFocus> { get }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     /// `attachSelection: false` publishes the live view and revision with no
     /// selection for this request; the map's own selection never changes.
@@ -68,6 +69,7 @@ extension AgentChatBackend {
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? { nil }
 }
 
@@ -276,6 +278,7 @@ final class AgentChatModel {
         closeBrief()
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs
+            ?? backend.styleTargets(for: goal, attachSelection: attachSelection)
         if case .design = step { pendingProposalTargets = workflow?.layers }
         refreshBinding()
         historyGeneration = UUID()

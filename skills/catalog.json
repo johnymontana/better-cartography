@@ -12,8 +12,8 @@
   {
     "id": "style-labels",
     "purpose": "Style map features, label them, or map values with color classes and proportional symbols.",
-    "positiveRequests": ["Make the lakes stand out.", "Increase the town label size.", "Classify the districts by population density."],
-    "contrastingRequests": ["Hide the Lakes layer.", "Change the page title."],
+    "positiveRequests": ["Make the lakes stand out.", "Give rivers more presence and leave the town names where I put them", "How could I make the rivers more prominent?", "Increase the town label size.", "Classify the districts by population density."],
+    "contrastingRequests": ["Hide the Lakes layer.", "Set Rivers to 2pt wide.", "Change the page title."],
     "inputRoles": ["vector-layer"],
     "outputRoles": ["styled-layer", "labelled-layer", "thematic-layer"],
     "inspectionTools": ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.thematic.list"],
