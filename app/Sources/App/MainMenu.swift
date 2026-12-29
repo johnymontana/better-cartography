@@ -33,7 +33,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenuItem {
         let m = NSMenu()
         m.addItem(withTitle: "About Better Cartography",
-                  action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+                  action: #selector(AppDelegate.showStudioAbout(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         m.addItem(withTitle: "Models…", action: #selector(AppDelegate.showModels(_:)), keyEquivalent: "")
@@ -215,7 +215,7 @@ enum MainMenu {
     @MainActor
     private static func helpMenu() -> NSMenuItem {
         let m = NSMenu(title: "Help")
-        m.addItem(withTitle: "Better Cartography Help", action: #selector(NSApplication.showHelp(_:)), keyEquivalent: "?")
+        m.addItem(withTitle: "Better Cartography Help", action: #selector(AppDelegate.showStudioHelp(_:)), keyEquivalent: "?")
         NSApp.helpMenu = m
         return item("Help", m)
     }

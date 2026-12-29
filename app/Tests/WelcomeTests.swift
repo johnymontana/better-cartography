@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import Foundation
 import Testing
 
@@ -99,5 +100,62 @@ struct WelcomeTests {
             releaseWaiter?.resume()
             releaseWaiter = nil
         }
+    }
+}
+
+extension WelcomeTests {
+    @Test func recentFailureKeepsManualActionsAndRetryUsesTheChosenFile() async throws {
+        let wanted = URL(fileURLWithPath: "/Volumes/Missing/Map.bcarto")
+        let other = URL(fileURLWithPath: "/Volumes/Other/Map.bcarto")
+        var requested: [URL] = []
+        var manual = 0
+        var opened = 0
+        let model = WelcomeModel(loadSample: {}, sampleOpened: { opened += 1 },
+                                 createMap: { manual += 1 }, chooseMap: { manual += 1 }, chooseModels: {},
+                                 recentURLs: { [wanted, other, wanted] }, openRecent: { url in
+            requested.append(url)
+            if requested.count == 1 { throw CocoaError(.fileReadNoSuchFile) }
+        })
+        model.refreshRecents()
+        #expect(model.recentMaps == [wanted, other])
+        let first = try #require(model.openRecent(wanted))
+        #expect(model.openRecent(other) == nil && model.openSample() == nil)
+        await first.value
+        #expect(model.failedRecent == wanted && model.problem?.contains("Map.bcarto") == true)
+        #expect(opened == 0 && requested == [wanted])
+        model.openMap()
+        model.newMap()
+        #expect(manual == 2)
+        let retry = try #require(model.openRecent(wanted))
+        await retry.value
+        #expect(model.failedRecent == nil && model.problem == nil)
+        #expect(opened == 1 && requested == [wanted, wanted])
+    }
+
+    @Test func recentListAcceptsOnlyLocalMapPackages() {
+        let file = URL(fileURLWithPath: "/tmp/My Map.bcarto")
+        let model = WelcomeModel(loadSample: {}, sampleOpened: {}, createMap: {}, chooseMap: {}, chooseModels: {},
+                                 recentURLs: { [file, URL(fileURLWithPath: "/tmp/file.csv")] })
+        model.refreshRecents()
+        #expect(model.recentMaps == [file])
+        #expect(model.openRecent(URL(fileURLWithPath: "/tmp/unlisted.bcarto")) == nil)
+    }
+}
+
+extension WelcomeTests {
+    @Test func welcomeReadsOnlyTheRecordedSetupChoice() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "setup.json")
+        let store = ModelSetupStore(url: url)
+        #expect(WelcomeSetup.summary(at: url) == "No model choice recorded")
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        try store.save(.init(kind: .none, appBuild: "test"))
+        #expect(WelcomeSetup.summary(at: url) == "Manual editing selected")
+        try store.save(.init(kind: .profile(id: "example"), appBuild: "test"))
+        #expect(WelcomeSetup.summary(at: url) == "Local profile selected · example")
+        try "invalid".write(to: url, atomically: true, encoding: .utf8)
+        #expect(WelcomeSetup.summary(at: url) == "Model choice unavailable")
     }
 }

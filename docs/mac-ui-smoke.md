@@ -15,6 +15,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
 The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It opens Welcome at the default and minimum sizes and checks offline Help, missing-file
+recovery and reopening a copied sample package through the isolated recent-document list.
 It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
 899 and 800 points, including a 500-point window height and expansion to 1280.
 It also edits the Rivers stroke width, checks the complete engine rule before and after
@@ -23,7 +25,7 @@ For the contrast capture, the test adds the same Increase Contrast and Reduce Tr
 inputs used by the native component previews. Only the sample panels receive those inputs.
 The test leaves system accessibility preferences alone.
 The script prints the local output directory for the Xcode result and window captures.
-ScreenCaptureKit sees only the sample window belonging to this test process.
+ScreenCaptureKit targets only the test process’s sample, Welcome or Help window.
 Run this separately from other Xcode builds in the same worktree.
 
 ## What MacSmoke checks
