@@ -20,7 +20,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
-- Read the bundled projection skill through a scripted provider. Reopen its conversation
+- In a separate sample, compare the lighting before and after softening, then Undo.
+  Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
@@ -80,7 +81,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   Capture `workflow-title.png`. Start an Add for a different area, Stop,
   wait for its actual terminal result, save and reopen the test map.
   Capture `workflow-reopened.png` with the paused checkpoint in Assistant.
-- Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+- Export from the settled reopened canvas before resizing it for the brief.
+  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector
   content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
@@ -92,7 +94,7 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The application runs 23 XCTest cases serially. Color, typography, layout and
+The application runs 24 XCTest cases serially. Color, typography, layout and
 spatial analysis use separate cases so a failed comparison cannot hide the
 results of the remaining workflows. District classification,
 proportional circles, the vacancy PNG, the visitor PDF and the hiking PDF each
