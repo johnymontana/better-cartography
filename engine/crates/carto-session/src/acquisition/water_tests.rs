@@ -106,6 +106,10 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
     let plan = s.catalog_plan(request(READINGS)).unwrap();
     assert_eq!(plan.water.as_ref().unwrap().station_ids.len(), 2);
     assert!(plan.acquirable, "{:?}", plan.blockers);
+    let mut tampered = plan.clone();
+    tampered.requested_detail = Some("An unreviewed measurement".into());
+    assert!(add(&mut s, tampered).is_err());
+    assert_eq!(server.requests().len(), calls);
     let read = add(&mut s, plan).unwrap();
     assert_eq!(read.snapshot.delivered_count, Some(3));
     assert!(
@@ -139,6 +143,13 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
     drop(s);
     let s = Session::open_package(&package).unwrap();
     let (table, _, _) = s.layer_table(&read.layer.id).unwrap();
+    let mut selection = request(READINGS).service_options.unwrap().water.unwrap();
+    let summary = s.discharge_summary(table, &selection).unwrap();
+    assert!(summary.contains("3 rows including 1 explicit gaps and 1 provisional"));
+    selection.station_ids.pop();
+    assert!(s.discharge_summary(table, &selection).is_none());
+    selection.station_ids.push("USGS-00000003".into());
+    assert!(s.discharge_summary(table, &selection).is_none());
     let sql = format!(
         "SELECT observation_id, station_id, value, unit_of_measure, utc_offset,
             time_zone, approval_status, instant_us, parameter_code, huc12

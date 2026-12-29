@@ -1213,6 +1213,10 @@ impl Session {
         self.review_water(&mut expected)?;
         let differs = [
             (expected.water != plan.water, "station review"),
+            (
+                expected.water.is_some() && expected.requested_detail != plan.requested_detail,
+                "water measurement",
+            ),
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
             (expected.licence != plan.licence, "licence"),

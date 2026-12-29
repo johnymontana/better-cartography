@@ -21,6 +21,7 @@ impl Session {
         };
         let bounds = serde_json::to_value(plan.area.bounds)?;
         let footprint = serde_json::to_value(&plan.area.footprint)?;
+        let mut reading_tables = Vec::new();
         for row in self.list_layers() {
             let Some(LayerSource::Catalog { snapshot }) = self
                 .project
@@ -66,43 +67,32 @@ impl Session {
                     review.station_ids = ids;
                 }
             } else if snapshot["dataset_id"] == water::READINGS
-                && review.previous_readings.is_none()
+                && let Ok((table, _, _)) = self.layer_table(&row.id)
             {
-                // Receipts are read as data only. Recompute a bounded count
-                // from the matching layer rather than narrating saved text.
-                let Some(db) = &self.db else {
-                    continue;
-                };
-                let Ok((table, _, _)) = self.layer_table(&row.id) else {
-                    continue;
-                };
-                // A partial history or a gage-height layer does not answer
-                // "last month". A station with no readings has no observed
-                // timestamp, but its requested window is still explicit.
-                let sql = format!(
-                    "SELECT count(*) AS readings,
-                      count(*) FILTER (WHERE value IS NULL) AS gaps,
-                      count(*) FILTER (WHERE approval_status='Provisional') AS provisional
-                     FROM {}
-                     WHERE parameter_code='00060'
-                       AND window_start='{}' AND window_end='{}'",
-                    carto_data::quote_ident(table),
-                    review.previous_month_start,
-                    review.previous_month_end
-                );
-                if let Ok(rows) = db.query_json(&sql)
-                    && let Some(first) = rows.first()
-                    && let Ok(counts) = serde_json::from_str::<serde_json::Value>(first)
-                    && counts["readings"].as_u64().is_some_and(|n| n > 0)
-                {
-                    review.previous_readings = Some(format!(
-                        "Saved discharge layer: {} rows including {} explicit gaps and {} provisional values. Sampling may have other gaps.",
-                        counts["readings"], counts["gaps"], counts["provisional"]
-                    ));
-                }
+                reading_tables.push(table);
             }
         }
-        if let Some(s) = plan.service_options.as_ref().and_then(|o| o.water.as_ref()) {
+        // A proposal covers all confirmed stations. In the picker a smaller
+        // selection can be active. Never use a different set of stations to
+        // report missing or provisional readings for either one.
+        let selected = plan.service_options.as_ref().and_then(|o| o.water.as_ref());
+        let ids = selected.map_or(&review.station_ids, |s| &s.station_ids);
+        if plan.dataset_id == water::READINGS
+            && (1..=water::MAX_STATIONS).contains(&ids.len())
+            && ids.iter().all(|id| review.station_ids.contains(id))
+            && selected.is_none_or(|s| s.parameter_code == "00060")
+        {
+            let month = water::WaterSelection {
+                station_ids: ids.clone(),
+                parameter_code: "00060".into(),
+                start: review.previous_month_start.clone(),
+                end: review.previous_month_end.clone(),
+            };
+            review.previous_readings = reading_tables
+                .into_iter()
+                .find_map(|table| self.discharge_summary(table, &month));
+        }
+        if let Some(s) = selected {
             if s.end > today
                 || s.station_ids
                     .iter()
@@ -116,6 +106,46 @@ impl Session {
         }
         plan.water = Some(review);
         Ok(())
+    }
+
+    /// Count the local data, never narrate saved receipt text. A bounded
+    /// number of station groups proves both inclusion and completeness.
+    pub(crate) fn discharge_summary(
+        &self,
+        table: &str,
+        month: &water::WaterSelection,
+    ) -> Option<String> {
+        month.validate().ok()?;
+        let sql = format!(
+            "SELECT left(station_id,21) AS site, count(*) AS readings,
+                 count(*) FILTER (WHERE value IS NULL) AS gaps,
+                 count(*) FILTER (WHERE approval_status='Provisional') AS provisional
+             FROM {}
+             WHERE parameter_code='00060' AND window_start='{}' AND window_end='{}'
+             GROUP BY 1 LIMIT {}",
+            carto_data::quote_ident(table),
+            month.start,
+            month.end,
+            month.station_ids.len() + 1
+        );
+        let rows = self.db.as_ref()?.query_json(&sql).ok()?;
+        if rows.len() != month.station_ids.len() {
+            return None;
+        }
+        let (mut readings, mut gaps, mut provisional) = (0_u64, 0_u64, 0_u64);
+        for row in rows {
+            let counts: serde_json::Value = serde_json::from_str(&row).ok()?;
+            let site = counts["site"].as_str()?;
+            if !month.station_ids.iter().any(|s| s == site) {
+                return None;
+            }
+            readings += counts["readings"].as_u64()?;
+            gaps += counts["gaps"].as_u64()?;
+            provisional += counts["provisional"].as_u64()?;
+        }
+        Some(format!(
+            "Saved discharge layer: {readings} rows including {gaps} explicit gaps and {provisional} provisional values. Sampling may have other gaps."
+        ))
     }
 
     /// QA-only rebasing changes the origin, never the dataset paths.
