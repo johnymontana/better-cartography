@@ -137,7 +137,11 @@ impl Entry {
         if metadata.is_file() || metadata.is_symlink() {
             fs::remove_file(&self.path).map_err(failed)?;
         }
-        Err(AcquisitionFailure::Verify{reason:format!("Damaged Natural Earth cache entry for {} (SHA-256 {}). Review and retry online to fetch this file again.",self.dataset,self.digest)}.into())
+        let reason = format!(
+            "Damaged Natural Earth cache entry for {} (SHA-256 {}). Review and retry online to fetch this file again.",
+            self.dataset, self.digest
+        );
+        Err(AcquisitionFailure::Verify { reason }.into())
     }
 
     pub(super) fn publish(&self, path: &Path) -> Result<(), SessionError> {

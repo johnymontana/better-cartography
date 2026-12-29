@@ -51,7 +51,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }

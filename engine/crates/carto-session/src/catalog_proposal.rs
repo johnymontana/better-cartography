@@ -76,7 +76,9 @@ impl Session {
                     "Choose an available Natural Earth edition.",
                 )
             })?;
-            if !request.dataset_ids.is_empty() && request.dataset_ids != [id.clone()] {
+            if !request.dataset_ids.is_empty()
+                && request.dataset_ids.as_slice() != std::slice::from_ref(&id)
+            {
                 return Err(invalid(
                     "/dataset_ids",
                     "conflict",

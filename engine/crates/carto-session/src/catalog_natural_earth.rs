@@ -32,7 +32,10 @@ impl Session {
         let scales = [(110, "110m"), (50, "50m"), (10, "10m")]
             .into_iter()
             .filter_map(|(scale, name)| {
-                (has(&[name]) || text.contains(&format!("{scale} million"))).then_some(scale)
+                let million = words
+                    .windows(2)
+                    .any(|pair| pair[1] == "million" && pair[0].parse::<u16>().ok() == Some(scale));
+                (has(&[name]) || million).then_some(scale)
             })
             .collect::<Vec<_>>();
         if !(explicit
@@ -141,6 +144,8 @@ mod tests {
         for word in ["generalization", "5.0.0", "350 mm", "1:110M"] {
             assert!(comparison.explanation().contains(word))
         }
+        let broad = propose("Get Natural Earth rivers at 1:110 million").unwrap();
+        assert!(broad.candidates[0].dataset_id.contains("ne_110m_"));
         let fine = propose("Get Natural Earth 10m rivers for this world map").unwrap();
         assert!(fine.candidates[0].dataset_id.contains("ne_10m_"));
         let err = propose("Get Natural Earth 50m UK boundaries").unwrap_err();

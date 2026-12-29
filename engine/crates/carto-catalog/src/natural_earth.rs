@@ -1,14 +1,12 @@
-//! Natural Earth (#339): one pinned GeoJSON file per layer from the
-//! `nvkelso/natural-earth-vector` repository, at the commit
-//! `testdata/fetch.sh` pins (byte-identical to tag v5.1.2).
-//!
-//! The descriptors are data in `assets/descriptors.json`, measured from the
-//! pinned files (bytes, SHA-256, feature count, key column); this module
-//! holds only the release's constants and the loopback rebasing tests and
-//! the debug CLI use. Its acquisition runs on #336's pinned-files runner:
-//! `resolve_release → download → verify → clip_write → add_layer`.
+//! Natural Earth. The vectors share an immutable commit, each layer has
+//! its own edition, and SR_50M is pinned independently. Print intent and
+//! boundary policy are local decisions. Adding one layer or a world pack
+//! uses the ordinary acquisition and recipe authorization paths.
 
-use crate::CatalogError;
+use crate::{BasemapRecipe, CatalogError, GeographicBounds, RecipeRole};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::catalog::Catalog;
 use crate::descriptor::DatasetDescriptor;
 use crate::provider::BundledProvider;
@@ -23,7 +21,7 @@ pub const NATURAL_EARTH_REV: &str = "ca96624a56bd078437bca8184e78163e5039ad19";
 pub const NATURAL_EARTH_RAW_BASE: &str = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson";
 
 /// The bundled Natural Earth provider with every file read from
-/// `<base_url>/<product>.geojson` instead (`http://127.0.0.1:PORT`): tests
+/// `<base_url>/<file>` instead (`http://127.0.0.1:PORT`): tests
 /// and `carto catalog add --natural-earth-base-url` serve the committed
 /// files from a loopback server. The release, licence, measured bytes and
 /// SHA-256 are kept, so Verify still checks the pinned digest; the network
@@ -60,10 +58,6 @@ pub fn natural_earth_rebased(base_url: &str) -> Result<BundledProvider, CatalogE
         CatalogError::InvalidRequest("no Natural Earth provider in this build".into())
     })
 }
-
-use crate::{BasemapRecipe, GeographicBounds, RecipeRole};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 
 pub const RELIEF_ID: &str = "natural-earth.ne_50m_shaded_relief";
 pub const WORLD: GeographicBounds = GeographicBounds {
@@ -207,27 +201,77 @@ fn pack_id(scale: u16, policy: Option<BoundaryPolicy>) -> Option<String> {
 /// when comparing Natural Earth scales with an explicit boundary policy.
 pub(crate) fn world_packs() -> &'static [BasemapRecipe] {
     static PACKS: std::sync::OnceLock<Vec<BasemapRecipe>> = std::sync::OnceLock::new();
-    PACKS.get_or_init(||{
-        let mut packs=Vec::new();
-        for scale in [110,50,10] {
-            for policy in [None, Some(BoundaryPolicy::DeFacto),Some(BoundaryPolicy::Iso),Some(BoundaryPolicy::UnitedKingdom)] {
-                let Some(id)=pack_id(scale,policy) else {continue;};
-                let land=policy.map(|b|format!("admin_0_countries{}",b.suffix())).unwrap_or_else(||"land".into());
-                let name=policy.map(BoundaryPolicy::label).unwrap_or("No political boundaries");
-                let title=format!("Natural Earth 1:{scale}M · {name}");
-                let roles=[
-                    ("land",if policy.is_some(){"Countries"}else{"Land"},land.as_str()),
-                    ("lakes","Lakes","lakes"),("rivers","Rivers","rivers_lake_centerlines"),
-                    ("coast","Coastline","coastline"),("places","Places","populated_places"),
-                ].into_iter().map(|(role,label,source)|RecipeRole {
-                    role:role.into(),title:label.into(),layer_name:label.into(),
-                    dataset_id:format!("natural-earth.ne_{scale}m_{source}"),clip:false,zoom:None,
-                }).collect();
-                packs.push(BasemapRecipe{id,version:1,title:title.clone(),summary:"Whole world, five layers in one group. Verified files are reusable offline.".into(),group_name:title,coverage:WORLD,roles});
+    PACKS.get_or_init(|| {
+        let mut packs = Vec::new();
+        for scale in [110, 50, 10] {
+            for policy in [
+                None,
+                Some(BoundaryPolicy::DeFacto),
+                Some(BoundaryPolicy::Iso),
+                Some(BoundaryPolicy::UnitedKingdom),
+            ] {
+                if let Some(id) = pack_id(scale, policy) {
+                    packs.push(world_pack(id, scale, policy));
+                }
             }
         }
         packs
     })
+}
+
+fn world_pack(id: String, scale: u16, policy: Option<BoundaryPolicy>) -> BasemapRecipe {
+    let (label, ground) = match policy {
+        Some(policy) => ("Countries", format!("admin_0_countries{}", policy.suffix())),
+        None => ("Land", "land".into()),
+    };
+    let name = policy
+        .map(BoundaryPolicy::label)
+        .unwrap_or("No political boundaries");
+    let title = format!("Natural Earth 1:{scale}M · {name}");
+    let roles = [
+        ("land", label, ground.as_str()),
+        ("lakes", "Lakes", "lakes"),
+        ("rivers", "Rivers", "rivers_lake_centerlines"),
+        ("coast", "Coastline", "coastline"),
+        ("places", "Places", "populated_places"),
+    ]
+    .into_iter()
+    .map(|(role, label, source)| RecipeRole {
+        role: role.into(),
+        title: label.into(),
+        layer_name: label.into(),
+        dataset_id: format!("natural-earth.ne_{scale}m_{source}"),
+        clip: false,
+        zoom: None,
+    })
+    .collect();
+    BasemapRecipe {
+        id,
+        version: 1,
+        title: title.clone(),
+        summary: "Whole world, five layers in one group. Verified files are reusable offline."
+            .into(),
+        group_name: title,
+        coverage: WORLD,
+        roles,
+    }
+}
+
+fn unavailable(request: &NaturalEarthRequest, scale: u16) -> String {
+    match request.theme {
+        NaturalEarthTheme::Boundaries => match request.boundary {
+            None => "Choose a viewpoint to add countries. A physical pack omits political boundaries.".into(),
+            Some(policy) => format!(
+                "{} is unavailable at 1:{scale}M. Choose a supported scale or change viewpoint explicitly.",
+                policy.label()
+            ),
+        },
+        NaturalEarthTheme::Roads | NaturalEarthTheme::Rail =>
+            "The pinned vector release publishes this transport layer at 1:10M only.".into(),
+        NaturalEarthTheme::ShadedRelief =>
+            "Only the 1:50M shaded relief archive is verified for this build. No other raster will be substituted.".into(),
+        _ => "This release has no verified file for this theme and scale.".into(),
+    }
 }
 
 impl Catalog {
@@ -260,25 +304,31 @@ impl Catalog {
             ),
         };
         let selected_millions = r.scale_millions.unwrap_or(recommended_millions);
-        let choices=[110,50,10].into_iter().map(|scale|{
-            let d=self.descriptors().find(|d|d.natural_earth.as_ref().is_some_and(|e|
-                e.theme==r.theme && e.scale_millions==scale && (e.theme!=NaturalEarthTheme::Boundaries || e.boundary==r.boundary)
-            ));
-            let unavailable=d.map_or_else(||Some(match r.theme {
-                NaturalEarthTheme::Boundaries=>match r.boundary {
-                    None=>"Choose a viewpoint to add countries. A physical pack omits political boundaries.".into(),
-                    Some(policy)=>format!("{} is unavailable at 1:{scale}M. Choose a supported scale or change viewpoint explicitly.",policy.label())
-                },
-                NaturalEarthTheme::Roads|NaturalEarthTheme::Rail=>"The pinned vector release publishes this transport layer at 1:10M only.".into(),
-                NaturalEarthTheme::ShadedRelief=>"Only the 1:50M shaded relief archive is verified for this build. No other raster will be substituted.".into(),
-                _=>"This release has no verified file for this theme and scale.".into(),
-            }),|d|d.unavailable.clone());
-            NaturalEarthChoice {
-                scale_millions:scale, dataset_id:d.map(|d|d.id.clone()), edition:d.and_then(|d|d.natural_earth.as_ref().map(|e|e.version.clone())),
-                bytes:d.and_then(|d|d.pinned_assets.first()?.bytes),
-                unavailable, pack_id:pack_id(scale,r.boundary),
-            }
-        }).collect();
+        let choices = [110, 50, 10]
+            .into_iter()
+            .map(|scale| {
+                let d = self.descriptors().find(|d| {
+                    d.provider_id == NATURAL_EARTH_PROVIDER_ID
+                        && d.natural_earth.as_ref().is_some_and(|e| {
+                            e.theme == r.theme
+                                && e.scale_millions == scale
+                                && (e.theme != NaturalEarthTheme::Boundaries
+                                    || e.boundary == r.boundary)
+                        })
+                });
+                NaturalEarthChoice {
+                    scale_millions: scale,
+                    dataset_id: d.map(|d| d.id.clone()),
+                    edition: d.and_then(|d| d.natural_earth.as_ref().map(|e| e.version.clone())),
+                    bytes: d.and_then(|d| d.pinned_assets.first()?.bytes),
+                    unavailable: match d {
+                        Some(d) => d.unavailable.clone(),
+                        None => Some(unavailable(r, scale)),
+                    },
+                    pack_id: pack_id(scale, r.boundary),
+                }
+            })
+            .collect();
         Ok(NaturalEarthComparison {
             intended_denominator,
             recommended_millions,
