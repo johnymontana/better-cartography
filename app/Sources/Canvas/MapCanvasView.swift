@@ -10,6 +10,7 @@ import MetalKit
 final class MapCanvasView: MTKView {
     /// Scroll deltas in points (natural direction already applied by AppKit).
     var onPan: ((CGFloat, CGFloat) -> Void)?
+    var permitsInput: (() -> Bool)?
     /// Magnification delta and the anchor point in points from the top left.
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
     /// A gesture is over: once per pinch, per trackpad scroll including its
@@ -66,6 +67,7 @@ final class MapCanvasView: MTKView {
     /// A click on the map takes focus from the sidebar, so keyboard input
     /// (and the controller's actions) go to the canvas.
     override func mouseDown(with event: NSEvent) {
+        guard permitsInput?() != false else { return }
         window?.makeFirstResponder(self)
         if anchorsMode { onAnchorDown?(canvasPoint(event)); return }
         if labelsMode {
@@ -98,6 +100,7 @@ final class MapCanvasView: MTKView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard permitsInput?() != false else { return }
         window?.makeFirstResponder(self)
         if labelsMode, let menu = labelContextMenu?(canvasPoint(event)) {
             NSMenu.popUpContextMenu(menu, with: event, for: self)
@@ -132,6 +135,7 @@ final class MapCanvasView: MTKView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard permitsInput?() != false else { return }
         if event.phase == .began || event.phase == .mayBegin || event.momentumPhase == .began {
             // Fingers are back on the trackpad, or momentum carries the
             // scroll on: the gesture continues.
@@ -152,6 +156,7 @@ final class MapCanvasView: MTKView {
     }
 
     override func magnify(with event: NSEvent) {
+        guard permitsInput?() != false else { return }
         if event.phase == .began {
             cancelPendingEnd()
         }
@@ -187,6 +192,11 @@ final class MapCanvasView: MTKView {
             self.pendingEnd = nil
             self.onGestureEnd?()
         }
+    }
+
+    func cancelPendingGesture() {
+        mousePanPoint = nil
+        cancelPendingEnd()
     }
 
     private func cancelPendingEnd() {

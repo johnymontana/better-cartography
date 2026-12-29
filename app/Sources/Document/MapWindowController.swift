@@ -520,7 +520,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // chain. This handler only hides presentation; it owns no cancellation.
         guard let window, window.attachedSheet == nil else { return }
         if composingField != nil { return }
-        if canvas?.cancelLabelGesture() == true { return }
+        if canvas?.cancelCanvasGesture() == true { return }
         // Initial visibility does not own Escape. Only this window's focused
         // composer can dismiss itself ahead of a compact shell overlay.
         if composerPresentation.isPresented,

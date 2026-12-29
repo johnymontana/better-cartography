@@ -10,17 +10,23 @@ extension MapWindowController {
         return studio.mode != .proof && !isCatalogVisible && !isProcessingVisible && !isLayoutVisible
     }
 
-    var allowsCanvasTool: Bool {
+    var allowsCanvasInput: Bool {
         hasMapCommandTarget && overlay == nil && !hasPendingTableFilter &&
             inspector?.hasPendingEdits != true && layersContext?.hasPendingFields != true &&
-            canvas?.hasActiveCanvasGesture != true && inspector?.document.proposalModel.hasComparison != true
+            inspector?.document.proposalModel.hasComparison != true
     }
+
+    var allowsCanvasTool: Bool { allowsCanvasInput && canvas?.hasActiveCanvasGesture != true }
 
     var allowsViewportCommand: Bool {
         guard let window, window.attachedSheet == nil, !(window.firstResponder is NSText),
               overlay == nil, studio.mode != .proof, !isCatalogVisible, !isProcessingVisible else { return false }
-        if isLayoutVisible { return layoutWorkspace?.model.hasPreflightGesture == false && layoutWorkspace?.model.textDraft == nil }
-        return hasMapCommandTarget && canvas?.hasActiveCanvasGesture != true
+        if isLayoutVisible {
+            guard let page = layoutWorkspace?.model else { return false }
+            return !page.hasPreflightGesture && page.textDraft == nil && !page.typographyDraftPending
+                && page.guideDrag == nil && page.activeFrameAnchorEditor?.hasDrag != true
+        }
+        return allowsCanvasTool
     }
 
     @IBAction func choosePan(_ sender: Any?) {
