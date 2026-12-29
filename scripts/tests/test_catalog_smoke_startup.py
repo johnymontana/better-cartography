@@ -1,9 +1,13 @@
 """Exercise the actual startup failure path without Xcode or a network."""
 
+import runpy
+import socket
+import socketserver
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 class CatalogSmokeStartup(unittest.TestCase):
@@ -26,3 +30,13 @@ evidence=$1
             self.assertIn("exit 17, phase: publish port, error: PermissionError", result.stderr)
             self.assertNotIn("private-path-and-secret", result.stderr + result.stdout)
             self.assertEqual((Path(directory) / "smoke.log").read_text(), result.stderr)
+
+    def test_server_publishes_numeric_address_without_dns(self):
+        script = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"
+        server = runpy.run_path(str(script))["LoopbackServer"]
+        with patch.object(socket, "getfqdn", side_effect=AssertionError), \
+                patch.object(socketserver.TCPServer, "server_bind"):
+            fixture = object.__new__(server)
+            fixture.server_address = ("127.0.0.1", 43210)
+            fixture.server_bind()
+            self.assertEqual((fixture.server_name, fixture.server_port), fixture.server_address)

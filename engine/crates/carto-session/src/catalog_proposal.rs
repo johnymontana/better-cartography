@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
-    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    ProposalCandidate, ProposalRequest, choose_candidates, proposal_id, proposal_words,
+    uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
@@ -170,49 +170,10 @@ impl Session {
                 ),
             ));
         }
-        let mut seen = BTreeSet::new();
-        for (i, id) in request.dataset_ids.iter().enumerate() {
-            if !seen.insert(id.as_str()) {
-                return Err(invalid(
-                    &format!("/dataset_ids/{i}"),
-                    "conflict",
-                    format!("{id} is already in the proposal"),
-                ));
-            }
-            if self.catalog().describe(id).is_none() {
-                return Err(invalid(
-                    &format!("/dataset_ids/{i}"),
-                    "missing_target",
-                    format!("no catalog dataset {id}; catalog.dataset.query lists them"),
-                ));
-            }
-        }
-        // The area once, before any plan: a view snapshot that is not one
-        // lon/lat rectangle is refused here as catalog_plan refuses it.
-        let frozen = match self.freeze_area(request.area.clone())? {
-            Frozen::Area(area) => area,
-            Frozen::Unsupported { envelope, .. } => envelope,
-        };
-        let words = proposal_words(&request.text);
-        let hits: Vec<SearchHit> = if words.is_empty() {
-            Vec::new()
-        } else {
-            self.catalog()
-                .search(
-                    &SearchRequest {
-                        text: words.join(" "),
-                        area: None,
-                        limit: carto_catalog::MAX_SEARCH_LIMIT,
-                        offset: 0,
-                    },
-                    None,
-                )
-                .hits
-        };
         // A population map needs a boundary and an independently reviewed
         // statistics table. The search tokenizer drops numeric years, so
         // choose the named vintage explicitly before ranking generic hits.
-        let mut requested = request.dataset_ids;
+        let mut request = request;
         if let Some(intent) = CensusIntent::parse(&request.text)? {
             if intent.years.len() > 1 {
                 return Err(invalid(
@@ -221,11 +182,12 @@ impl Session {
                     "Choose one Census boundary year. Matching GEOID across vintages requires a reviewed crosswalk.",
                 ));
             }
-            let supplied = requested
+            let supplied = request
+                .dataset_ids
                 .first()
                 .and_then(|id| carto_catalog::census::archive(id));
-            if !requested.is_empty()
-                && (requested.len() != 1
+            if !request.dataset_ids.is_empty()
+                && (request.dataset_ids.len() != 1
                     || supplied.is_none_or(|a| {
                         a.level != intent.level
                             || !intent.years.is_empty() && !intent.years.contains(&a.vintage)
@@ -275,26 +237,79 @@ impl Session {
                 product: product.into(),
                 table: None,
             })?;
-            requested = vec![review.selected_id];
+            request.dataset_ids = vec![review.selected_id];
         }
-        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> = if requested.is_empty() {
-            choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
-                .into_iter()
-                .map(|h| (h.dataset_id.clone(), h.matched.clone()))
-                .collect()
-        } else {
-            requested
-                .iter()
-                .map(|id| {
-                    let matched = hits
-                        .iter()
-                        .find(|h| &h.dataset_id == id)
-                        .map(|h| h.matched.clone())
-                        .unwrap_or_default();
-                    (id.clone(), matched)
-                })
-                .collect()
+        let mut seen = BTreeSet::new();
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if !seen.insert(id.as_str()) {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    format!("{id} is already in the proposal"),
+                ));
+            }
+            if self.catalog().describe(id).is_none() {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "missing_target",
+                    format!("no catalog dataset {id}; catalog.dataset.query lists them"),
+                ));
+            }
+        }
+        // The area once, before any plan: a view snapshot that is not one
+        // lon/lat rectangle is refused here as catalog_plan refuses it.
+        let frozen = match self.freeze_area(request.area.clone())? {
+            Frozen::Area(area) => area,
+            // An unsupported map extent has a placeholder envelope for
+            // blocked plans. It cannot provide footprint evidence.
+            Frozen::Unsupported { .. } if request.filters.intersects_area => {
+                return Err(invalid(
+                    "/filters",
+                    "range",
+                    "choose one supported area to filter by footprint",
+                ));
+            }
+            Frozen::Unsupported { envelope, .. } => envelope,
         };
+        let words = proposal_words(&request.text);
+        request
+            .filters
+            .validate(Some(&frozen))
+            .map_err(|reason| invalid("/filters", "range", reason))?;
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && !request.filters.matches(d, Some(&frozen))
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "dataset excluded by filters",
+                ));
+            }
+        }
+        let hits =
+            self.catalog()
+                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
+        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
+            if request.dataset_ids.is_empty() {
+                choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+                    .into_iter()
+                    .map(|h| (h.dataset_id.clone(), h.matched.clone()))
+                    .collect()
+            } else {
+                request
+                    .dataset_ids
+                    .iter()
+                    .map(|id| {
+                        let matched = hits
+                            .iter()
+                            .find(|h| &h.dataset_id == id)
+                            .map(|h| h.matched.clone())
+                            .unwrap_or_default();
+                        (id.clone(), matched)
+                    })
+                    .collect()
+            };
         let mut candidates = Vec::with_capacity(chosen.len());
         for (dataset_id, matched) in chosen {
             // What the catalog sends for a selected dataset: the area, clip
@@ -344,6 +359,7 @@ impl Session {
             not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
+            filters: request.filters,
             area_request: request.area,
             area: frozen,
             cached_on: self.catalog().cached_on().to_string(),
@@ -430,6 +446,12 @@ mod tests {
             wrong.dataset_ids = vec![id.into()];
             assert!(session.catalog_propose(wrong).is_err(), "{id}");
         }
+        let mut excluded = request("county population map");
+        excluded.filters.role = Some(carto_catalog::SearchRole::NaturalEarth);
+        assert!(session.catalog_propose(excluded).is_err());
+        let mut filtered = request("2024 county population map at 1:20,000,000");
+        filtered.filters.dataset_ids = vec!["census.state-2024-20m".into()];
+        assert!(session.catalog_propose(filtered).is_err());
         let mut matching = request("2024 county population map at 1:20,000,000");
         matching.dataset_ids = vec!["census.county-2024-20m".into()];
         assert_eq!(
@@ -441,6 +463,7 @@ mod tests {
 
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
+            filters: Default::default(),
             text: text.into(),
             area: AreaKind::MapExtent,
             dataset_ids: vec![],

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "style_simple_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "width": 2
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "style.simple.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "outcome": "done",
+          "summary": "Countries has a 2 pt stroke."
+        }
+      }
+    ]
+  ]
+}
