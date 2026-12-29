@@ -240,6 +240,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.landCover.title).tag(CatalogCollection.landCover)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
                     Text(CatalogCollection.services.title).tag(CatalogCollection.services)
