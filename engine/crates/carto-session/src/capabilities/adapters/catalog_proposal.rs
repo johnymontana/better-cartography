@@ -89,6 +89,7 @@ mod tests {
         s.set_crs("EPSG:4326").unwrap();
         s.set_view_extent(Bbox::new(-110.85, 43.65, -110.70, 43.8))
             .unwrap();
+        s.take_change_events();
         let text = "rivers and lakes in this watershed";
         let proposal = |s: &Session, text: &str| {
             s.catalog_propose(ProposalRequest {

@@ -180,39 +180,43 @@ pub(super) fn annotate(
         ));
     }
     let mut steps = vec![];
+    // DuckDB cannot commit an UPDATE followed by more ALTERs on the same
+    // table. Finish the schema first and annotate both fields in one pass.
     let mut sql = String::new();
+    let mut assignments = Vec::new();
     match a.family() {
         Family::Rivers => {
             sql.push_str(&format!(
-                "ALTER TABLE {t} ADD COLUMN river_style_role VARCHAR;
-                 UPDATE {t} SET river_style_role=CASE WHEN ORD_FLOW <= 4 THEN 'large' WHEN ORD_FLOW <= 6 THEN 'medium' ELSE 'small' END;"
+                "ALTER TABLE {t} ADD COLUMN river_style_role VARCHAR;"
             ));
+            assignments.push("river_style_role=CASE WHEN ORD_FLOW <= 4 THEN 'large' WHEN ORD_FLOW <= 6 THEN 'medium' ELSE 'small' END".to_owned());
             steps.push("Display roles use ORD_FLOW classes 1–4, 5–6 and 7–10. Keep all raw orders, original lengths (km), areas (km²), mean flow (m³/s) and HYBAS_L12.".into());
         }
         Family::Basins(level) => {
             sql.push_str(&format!(
                 "ALTER TABLE {t} ALTER COLUMN PFAF_ID SET DATA TYPE VARCHAR;
-                 ALTER TABLE {t} ADD COLUMN basin_level INTEGER;
-                 UPDATE {t} SET basin_level={level};"
+                 ALTER TABLE {t} ADD COLUMN basin_level INTEGER;"
             ));
+            assignments.push(format!("basin_level={level}"));
             steps.push(format!("Keep standard level {level:02} Pfafstetter codes as text, distances in km and areas in km². ENDO=2 with a positive NEXT_DOWN indicates a virtual link."));
         }
         Family::Lakes => {
-            sql.push_str(&format!(
-                "ALTER TABLE {t} ADD COLUMN depth_basis VARCHAR;
-                 UPDATE {t} SET depth_basis=CASE Vol_src WHEN 3 THEN 'modelled volume' WHEN 1 THEN 'reported lake volume' WHEN 2 THEN 'reported reservoir volume' ELSE 'unknown' END;"
-            ));
+            sql.push_str(&format!("ALTER TABLE {t} ADD COLUMN depth_basis VARCHAR;"));
+            assignments.push("depth_basis=CASE Vol_src WHEN 3 THEN 'modelled volume' WHEN 1 THEN 'reported lake volume' WHEN 2 THEN 'reported reservoir volume' ELSE 'unknown' END".to_owned());
             steps.push("Pour points only. Depth_avg (m) is derived from reported or modelled volume divided by area (km²). No soundings or shoreline geometry.".into());
         }
     }
     if a.family() != Family::Lakes {
         sql.push_str(&format!(
-            "ALTER TABLE {t} ADD COLUMN downstream_link VARCHAR;
-             UPDATE {t} SET downstream_link=CASE WHEN NEXT_DOWN = 0 THEN 'terminal'
-             WHEN NEXT_DOWN IN (SELECT {k} FROM {t}) THEN 'internal' ELSE 'external' END;"
+            "ALTER TABLE {t} ADD COLUMN downstream_link VARCHAR;"
+        ));
+        assignments.push(format!(
+            "downstream_link=CASE WHEN NEXT_DOWN = 0 THEN 'terminal'
+             WHEN NEXT_DOWN IN (SELECT {k} FROM {t}) THEN 'internal' ELSE 'external' END"
         ));
         steps.push("Mark NEXT_DOWN as terminal, internal or external to this selection. Preserve the original IDs without routing or repair.".into());
     }
+    sql.push_str(&format!("UPDATE {t} SET {};", assignments.join(", ")));
     db.alter_table(table, &sql)?;
     Ok(steps)
 }
