@@ -69,6 +69,8 @@ class MapDocument: DraftAwareDocument {
     /// Catalog acquisition jobs for the toolbar pill and job card (#336).
     @MainActor lazy var studioActivity = StudioActivity(document: self)
     @MainActor lazy var catalogJobs = CatalogJobModel(document: self)
+    /// Native job and review callbacks must never create a chat session.
+    @MainActor var activeChat: AgentChatModel? { agentChat }
     @MainActor var chatModel: AgentChatModel {
         if let agentChat { return agentChat }
         let chat = AgentChatModel(backend: NativeAgentChatBackend.product(document: self))
@@ -362,6 +364,9 @@ class MapDocument: DraftAwareDocument {
         let copy = try super.duplicate()
         if let copy = copy as? MapDocument {
             if DocumentIdentitySaves.didDuplicate(copy.engine, of: engine) {
+                let sourceFolders = try copy.engine.preparePackageWrite().catalogFolderBookmarks()
+                try LinkedImageGrantStore.catalogFolders.copyGrants(sourceFolders, from: engine.documentId(),
+                                                                  to: copy.engine.documentId())
                 let inventory = try LinkedImageInventory.read(copy.engine)
                 try linkedImages.store.copyGrants(inventory.links.map(\.bookmark),
                                                  from: engine.documentId(), to: inventory.documentId)

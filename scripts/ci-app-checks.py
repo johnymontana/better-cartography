@@ -39,6 +39,7 @@ def eval_commands(carto, out):
     yield "feedback-controls", [sys.executable, controls / "test-fast-feedback.py", *python,
                                 "--artifacts-dir", out / "fast-feedback-controls"]
     yield "m5", [sys.executable, controls / "test-m5-evals.py", *python, "--out", out / "m5"]
+    yield "skill-evals", [sys.executable, controls / "test-skill-evals.py", *python, "--out", out / "skills"]
     suite = [integrity, "--mock-config-dir", integrity / "mocks"]
     yield "integrity", [*cli, *suite, "--out", out / "integrity"]
     yield "integrity-controls", [sys.executable, controls / "test-integrity.py", *python,
