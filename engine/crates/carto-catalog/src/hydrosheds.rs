@@ -15,8 +15,7 @@ const HOST: &str = "data.hydrosheds.org";
 const AGREEMENT: &str =
     "https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf";
 const WWF: &str = "This product Better Cartography incorporates data from the HydroSHEDS version 1 database which is © World Wildlife Fund, Inc. (2006-2022) and has been used herein under license. WWF has not evaluated the data as altered and incorporated within Better Cartography, and therefore gives no warranty regarding its accuracy, completeness, currency or suitability for any particular purpose. Portions of the HydroSHEDS v1 database incorporate data which are the intellectual property rights of © USGS (2006-2008), NASA (2000-2005), ESRI (1992-1998), CIAT (2004-2006), UNEP-WCMC (1993), WWF (2004), Commonwealth of Australia (2007), and Her Royal Majesty and the British Crown and are used under license. The HydroSHEDS v1 database and more information are available at https://www.hydrosheds.org.";
-pub const LINK_LIMIT: &str =
-    "Link compatibility is unknown. Keep editions separate. No HydroATLAS joins or navigation.";
+pub const LINK_LIMIT: &str = "Link compatibility is unknown. Keep mismatched releases separate. No HydroATLAS joins or navigation.";
 const REGIONS: &[(&str, &str)] = &[
     ("af", "Africa"),
     ("eu", "Europe and Middle East"),
@@ -291,3 +290,58 @@ const LAKES: &[(&str, &str)] = &[
     ("Pour_long", "Outlet longitude (degrees)"),
     ("Pour_lat", "Outlet latitude (degrees)"),
 ];
+
+/// Pick a regional source only where one archive uniquely covers the
+/// requested envelope. Overlapping regional envelopes are not geography.
+pub fn watershed_products(
+    words: &[String],
+    bounds: GeographicBounds,
+) -> Result<Option<Vec<String>>, &'static str> {
+    let has = |names: &[&str]| words.iter().any(|word| names.contains(&word.as_str()));
+    let rivers = has(&["hydrorivers", "river", "rivers", "stream", "streams"]);
+    let lakes = has(&["hydrolakes", "lake", "lakes", "pond", "ponds"]);
+    if (!rivers && !lakes)
+        || !has(&[
+            "watershed",
+            "hydrosheds",
+            "hydrorivers",
+            "hydrolakes",
+            "pond",
+            "ponds",
+            "stream",
+            "streams",
+        ])
+        || has(&[
+            "overture",
+            "natural",
+            "atlas",
+            "hydroatlas",
+            "basin",
+            "basins",
+            "hydrobasins",
+        ])
+    {
+        return Ok(None);
+    }
+    let mut products = Vec::new();
+    if rivers {
+        let mut regions = archives()
+            .iter()
+            .filter(|(_, a)| a.family() == Family::Rivers && a.coverage().intersects(&bounds));
+        let Some((product, archive)) = regions.next() else {
+            return Err(
+                "No HydroRIVERS archive overlaps this area. Choose another area in Catalog.",
+            );
+        };
+        if regions.next().is_some() || !archive.coverage().contains(&bounds) {
+            return Err(
+                "Choose a HydroSHEDS region in Catalog. This area spans or overlaps regional archive extents.",
+            );
+        }
+        products.push(format!("{PROVIDER}.{product}"));
+    }
+    if lakes {
+        products.push(format!("{PROVIDER}.lakes"));
+    }
+    Ok(Some(products))
+}

@@ -83,6 +83,45 @@ mod tests {
     const TEXT: &str = "Get trails and huts for this valley";
 
     #[test]
+    fn hydrosheds_proposal_is_offline_bounded_and_reports_unknown_links() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Water");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-110.85, 43.65, -110.70, 43.8))
+            .unwrap();
+        let text = "rivers and lakes in this watershed";
+        let proposal = |s: &Session, text: &str| {
+            s.catalog_propose(ProposalRequest {
+                text: text.into(),
+                area: AreaKind::MapExtent,
+                dataset_ids: vec![],
+            })
+        };
+        let p = proposal(&s, text).unwrap();
+        let ids: Vec<_> = p.candidates.iter().map(|c| c.dataset_id.as_str()).collect();
+        assert_eq!(ids, ["hydrosheds.rivers-na", "hydrosheds.lakes"]);
+        assert!(p.candidates.iter().all(|c| c.acquirable
+            && c.summary.contains("unknown")
+            && c.attribution.as_ref().unwrap().contains("doi:")));
+        assert!(p.candidates[0].summary.contains("external"));
+        let encoded = serde_json::to_string(&p).unwrap();
+        assert!(
+            encoded.len() < 8192 && !encoded.contains("/Users/") && !encoded.contains("Bearer")
+        );
+        assert_eq!(rule_for(find(GET).unwrap()), Rule::Allow);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&p).unwrap(),
+        );
+        let small = proposal(&s, "Get small streams and ponds").unwrap();
+        assert!(small.candidates[0].summary.contains("0.1 m³/s"));
+        assert!(small.candidates[1].summary.contains("10 ha"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_proposal_get_matches_session() {
         let mut s = Session::new("Propose");
         let direct = s

@@ -504,6 +504,10 @@ pub(crate) fn planned_delivery(
                 Estimate::known(copernicus::GLO30_DELIVERED_DETAIL.to_string())
             }
         }
+        carto_catalog::hydrosheds::PROVIDER => match &descriptor.detail {
+            Some(detail) => Estimate::known_with(detail.clone(), descriptor.summary.clone()),
+            None => Estimate::unknown(DELIVERY_MEASURED_DURING_ADD),
+        },
         "overture" => Estimate::known_with(
             overture::OVERTURE_DELIVERED_CLAUSE.to_string(),
             "the bytes read are measured from the parts' footers during the add",

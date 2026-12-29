@@ -101,6 +101,17 @@ impl Session {
             Frozen::Unsupported { envelope, .. } => envelope,
         };
         let words = proposal_words(&request.text);
+        let mut request = request;
+        if request.dataset_ids.is_empty()
+            && self
+                .catalog()
+                .provider(carto_catalog::hydrosheds::PROVIDER)
+                .is_some()
+            && let Some(ids) = carto_catalog::hydrosheds::watershed_products(&words, frozen.bounds)
+                .map_err(|reason| invalid("/area", "conflict", reason))?
+        {
+            request.dataset_ids = ids;
+        }
         let hits: Vec<SearchHit> = if words.is_empty() {
             Vec::new()
         } else {
