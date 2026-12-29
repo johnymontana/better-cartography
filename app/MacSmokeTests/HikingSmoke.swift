@@ -71,7 +71,7 @@ extension Journey {
               {"operation":"layer.style.set_patch","arguments":{"layer_id":"\##(site.id)","patch":[
                  {"op":"replace","path":"/rules/0/symbol/layers","value":[
                    {"type":"marker","size":8,"shape":"circle","fill":"#113c51","stroke":{"color":"#ffffff","width":1}},
-                   {"type":"label","text":{"sql":"name"},"size":11,"color":"#113c51"}]}]}}
+                   {"type":"label","text":{"sql":"name"},"size":11,"color":"#113c51","halo":{"color":"#ffffff","width":1}}]}]}}
             ]}
             """##
         }
@@ -210,6 +210,18 @@ extension Journey {
                 _ = document.performEngineEdit("Place above contours") { try $0.moveLayer(id: id, parentId: nil, index: UInt32(end - 1)) }
             }
         }
+        // The trail leaves P1 to the north-east, crossing the default point
+        // label. Pin its baseline about 18 m south in the source GeoJSON CRS.
+        // The design proposal must keep both the pin and the original point.
+        let p1 = try engine.queryTable(layerId: sites, query: .init(offset: 0, limit: 2, sort: nil, filter: "site_id = 'P1'"))
+        XCTAssertEqual(p1.total, 1)
+        let trailhead = try XCTUnwrap(p1.rows.first).featureId
+        try nativeEdit(document) {
+            XCTAssertTrue(document.performEngineEdit("Place Trailhead below the trail") { engine in
+                try engine.setLabelOverride(layerId: sites, featureId: trailhead, labelOverride:
+                    .init(position: .init(x: -99.99932, y: 40.49596), rotationDeg: nil, hidden: false, text: nil))
+            })
+        }
         try await confirm(.elevation, elevation)
         try await confirm(.contours, lines)
         try await confirm(.trails, trail)
@@ -304,6 +316,9 @@ extension Journey {
         defer { copy.close() }
         XCTAssertFalse(existing)
         XCTAssertEqual(try copy.engine.describeLayer(layerId: trail).rowCount, 2)
+        let pin = try XCTUnwrap(copy.engine.labelOverrides(layerId: sites).first { $0.featureId == trailhead }?.labelOverride.position)
+        XCTAssertEqual(pin.x, -99.99932, accuracy: 1e-8)
+        XCTAssertEqual(pin.y, 40.49596, accuracy: 1e-8)
         XCTAssertEqual(try copy.engine.terrainVectorLineage(layerId: lines)?.sourceLayerId, elevation)
         let items = try XCTUnwrap(JSONValue.parse(copy.engine.artList(pageId: frame.pageID)).arrayValue)
         XCTAssertTrue(items.contains { $0["node"]?["kind"]?["type"] == .string("legend") })
