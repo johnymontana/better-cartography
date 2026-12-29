@@ -141,6 +141,21 @@ final class AttributeTableModel {
     /// snapshot, so its selection stays: the same fids are the same
     /// features until a read finds the snapshot stale (a pan commit
     /// reloads, and Refresh then still keeps the unchanged selection).
+    func refresh(afterViewportRevision revision: UInt64?) {
+        guard let revision, !isTileLayer, !loading, !rows.isEmpty, error == nil,
+              let scope = reader.readScope?(), scope.revision == revision, !scope.history.isClosed(),
+              let first = rows.first?.readScope, !first.history.isClosed(),
+              first.history.incarnationId() == scope.history.incarnationId(),
+              first.revision <= revision, revision - first.revision <= 1,
+              rows.allSatisfy({ $0.readScope?.revision == first.revision }) else {
+            reload()
+            return
+        }
+        // Manual edits publish both an immediate refresh and a later
+        // reconciled snapshot at the same revision. Both are view-only.
+        if first.revision != revision { rows = rows.map { $0.rebound(to: scope) } }
+    }
+
     func reload() {
         pageTask?.cancel()
         generation += 1

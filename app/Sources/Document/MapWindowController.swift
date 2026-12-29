@@ -129,6 +129,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         center.addSplitViewItem(canvasItem)
         let model = AttributeTableModel(reader: .init(engine: document.engine))
         tableModel = model
+        canvas.table = model
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document, model: model)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table

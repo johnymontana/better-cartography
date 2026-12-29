@@ -22,6 +22,30 @@ struct AttributeTableTests {
         Issue.record("The table operation did not settle")
     }
 
+    @Test func viewportRefreshThenHistorySnapshotKeepTheSelectedFeature() async throws {
+        let engine = Engine()
+        var reader = AttributeTableReader(engine: engine)
+        reader.schema = Self.schema
+        reader.page = { _, _ in
+            TablePage(columns: Self.columns, rows: [.init(featureId: 7, cells: [.integer(12)])], total: 1)
+        }
+        let model = AttributeTableModel(reader: reader)
+        model.show(layerID: "roads")
+        try await settle { !model.loading }
+        model.selection = [7]
+        try engine.setViewExtent(extent: ViewExtent(minX: -1, minY: -1, maxX: 1, maxY: 1))
+        let revision = engine.revision()
+        for _ in 0..<2 {
+            model.refresh(afterViewportRevision: revision)
+            #expect(model.selection == [7])
+            #expect(model.rows.first?.readScope?.revision == revision)
+        }
+        _ = try engine.setCrs(crs: "EPSG:32612")
+        model.refresh(afterViewportRevision: revision)
+        #expect(model.selection.isEmpty)
+        try await settle { !model.loading }
+    }
+
     @Test func representationUsesTheRevisionOfTheDisplayedRowUntilTheTableReloads() async throws {
         let engine = Engine()
         var reader = AttributeTableReader(engine: engine)

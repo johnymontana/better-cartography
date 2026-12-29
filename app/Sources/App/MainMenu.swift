@@ -111,6 +111,7 @@ enum MainMenu {
         }
         m.addItem(.separator())
         m.addItem(withTitle: "Zoom to Fit", action: #selector(MapCanvasViewController.zoomToFit(_:)), keyEquivalent: "0")
+        m.addItem(withTitle: "Zoom to Selection", action: #selector(MapWindowController.zoomToSelection(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Zoom In", action: #selector(MapCanvasViewController.zoomIn(_:)), keyEquivalent: "+")
         m.addItem(withTitle: "Zoom Out", action: #selector(MapCanvasViewController.zoomOut(_:)), keyEquivalent: "-")
         m.addItem(withTitle: "Go to Place…", action: #selector(MapWindowController.goToPlace(_:)), keyEquivalent: "G")

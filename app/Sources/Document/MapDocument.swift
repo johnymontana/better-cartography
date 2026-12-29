@@ -578,7 +578,13 @@ class MapDocument: DraftAwareDocument {
         }
     }
 
+    /// Only a contiguous, viewport-only revision can keep imported table
+    /// identities without another read. A replacement clears this proof.
+    @MainActor private(set) var viewportRevision: UInt64?
+
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
+        viewportRevision = receipt.document == [.view] && receipt.layers.isEmpty &&
+            !receipt.integrityFailure ? receipt.revision : nil
         inspectorHistory.append(receipt)
         if receipt.document.contains(.page) { state.pagesChanged(); state.pruneSelectedArt(engine) }
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
@@ -599,6 +605,7 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        viewportRevision = nil
         studioActivity.detach()
         studioActivity.attach()
         agentChat?.refreshBinding()
@@ -641,6 +648,10 @@ class MapDocument: DraftAwareDocument {
                     DocumentStateSnapshot.capture(engine: engine, size: size)
                 }.value
                 guard !current.isClosed(), current.incarnationId() == engine.documentLifecycleControl().incarnationId() else { return }
+                // An asynchronous history snapshot may finish on another
+                // display or after a divider drag. Its scale and hidden-layer
+                // set belong to the original logical canvas dimensions.
+                if size != self.state.canvasSize { continue }
                 if let snapshot { self.state.apply(snapshot) }
                 if self.nativeRefreshGeneration == generation { return }
             } while !Task.isCancelled

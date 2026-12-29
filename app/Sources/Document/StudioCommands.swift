@@ -29,6 +29,11 @@ extension MapWindowController {
         return allowsCanvasTool
     }
 
+    @IBAction func zoomToSelection(_ sender: Any?) {
+        guard allowsViewportCommand, !isLayoutVisible else { return }
+        canvas?.zoomToSelection()
+    }
+
     @IBAction func choosePan(_ sender: Any?) {
         guard allowsCanvasTool else { return }
         canvas?.setLabelsMode(false)
@@ -47,6 +52,8 @@ extension MapWindowController {
             item.state = canvas?.labelsMode == true ? .on : .off
         case #selector(chooseAnchors(_:)):
             item.state = canvas?.anchorsMode == true ? .on : .off
+        case #selector(zoomToSelection(_:)):
+            return allowsViewportCommand && !isLayoutVisible && canvas?.canZoomToSelection == true
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomToFit(_:)):
             return allowsViewportCommand
         default:

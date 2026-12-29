@@ -19,12 +19,12 @@ import sys
 
 root = Path(sys.argv[1])
 summary = json.loads((root / "summary.json").read_text())
-if (summary["result"] != "Passed" or summary["passedTests"] < 8
+if (summary["result"] != "Passed" or summary["passedTests"] < 9
         or summary["failedTests"] or summary["skippedTests"]):
     sys.exit("Studio checks did not pass")
 for state in ("draft-800", "draft-1100", "draft-1280", "stroke-light", "stroke-dark", "stroke-contrast", "stroke-compact",
               "welcome", "welcome-compact", "help", "missing-recent", "file-original", "file-copy", "command-labels",
-              "activity-detail", "activity-proof", "layers", "layers-compact"):
+              "activity-detail", "activity-proof", "layers", "layers-compact", "map-selection", "map-compact"):
     path = root / f"studio-{state}.png"
     if not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Invalid screenshot {path}")

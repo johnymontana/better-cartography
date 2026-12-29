@@ -20,6 +20,9 @@ recovery and reopening a copied sample package through the isolated recent-docum
 It saves a fresh Tetons map in Workbench, forks it in Drawing Board, reverts the child
 and saves again in Proof Room. Duplicate and both reopened files must preserve distinct
 identities and layer names. The original project bytes must stay unchanged.
+The canvas check locates one real Rivers feature through the attribute table. It
+compares its selection outline to the engine extent at the settled scale. A cancelled
+pinch, a resize and switching to Drawing Board must preserve the project revision.
 The command check uses the View menu, types into the label sheet and checks its own
 Undo. It cancels one placement before committing another and traverses Move Label
 with the document’s Undo manager.
