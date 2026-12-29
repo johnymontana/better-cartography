@@ -28,6 +28,7 @@ import http.server
 import json
 import re
 import socketserver
+import sys
 import time
 from pathlib import Path
 
@@ -175,11 +176,11 @@ def main():
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     args = parser.parse_args()
-    print("fixture-start: bind loopback", flush=True)
+    print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key))
     if args.port_file:
-        print("fixture-start: publish port", flush=True)
+        print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
