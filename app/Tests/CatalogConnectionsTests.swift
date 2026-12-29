@@ -65,10 +65,44 @@ struct CatalogConnectionsTests {
         #expect(!text.contains("fixture-key"))
         let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)
         #expect(plan.credential == .profile(profileId: "fixture"))
+        #expect(plan.rights?.printing == .allowed)
+        #expect(plan.connectionScope?.cost == "no_charge")
+        #expect(plan.connectionScope?.destinationHost == "127.0.0.1:9")
         let transfer = try #require(plan.transfer)
         #expect(transfer.checkpointBudget == nil)
         #expect(CatalogText.credential(plan.credential) == "Profile “fixture” · key hidden")
         #expect(!plan.blockers.contains(.credentialMissing(providerProfile: "fixture")))
+    }
+
+    @Test func rotationKeepsTheAccountAndFailedReplacementPreservesTheOldKey() throws {
+        let engine = Engine()
+        let store = MemoryStore()
+        let connections = CatalogConnections(store: store)
+        let profile = "rotation-1144"
+        let host = "127.0.0.1:8765"
+        let revision = engine.revision()
+        try connections.connect(providerProfile: "fixture-stac", profileId: profile, destinationHost: host,
+                                secret: "first-key", engine: engine)
+        defer { _ = try? engine.removeCatalogCredential(profileId: profile) }
+        let account = try #require(connections.profiles.first { $0.profileId == profile })
+        #expect(account.destinationHost == host)
+        try connections.test(account, engine: engine)
+        #expect(throws: (any Error).self) {
+            try connections.connect(providerProfile: "fixture-stac", profileId: profile, destinationHost: host,
+                                    secret: "invalid\nkey", engine: engine)
+        }
+        #expect(try store.secret(profileId: profile) == "first-key")
+        #expect(throws: (any Error).self) {
+            try connections.connect(providerProfile: "fixture-stac", profileId: profile, destinationHost: "127.0.0.1:9",
+                                    secret: "second-key", engine: engine)
+        }
+        try connections.connect(providerProfile: "fixture-stac", profileId: profile, destinationHost: host,
+                                secret: "second-key", engine: engine)
+        #expect(try store.secret(profileId: profile) == "second-key")
+        #expect(!(try engine.catalogConnections()).contains("second-key"))
+        try connections.disconnect(profileId: profile, engine: engine)
+        #expect(throws: (any Error).self) { try connections.test(account, engine: engine) }
+        #expect(engine.revision() == revision)
     }
 
     @Test func sheetTextsFollowTheBoard() {

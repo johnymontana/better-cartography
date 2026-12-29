@@ -196,6 +196,7 @@ impl Session {
                     "Select local table-backed vector or attribute layers",
                 ));
             };
+            self.require_layer_use(layer, crate::catalog_rights::CatalogUse::Redistribution)?;
             sources.push(ExportSource {
                 table: table.clone(),
                 geometry: geometry_column.clone(),
