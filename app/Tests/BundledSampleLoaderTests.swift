@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import Foundation
 import Observation
@@ -31,6 +32,74 @@ struct BundledSampleLoaderTests {
                 else { continuation.resume() }
             }
         }
+    }
+
+    @Test func reviewedRiverWeightPreservesTownCorrectionsAcrossUndoAndReopen() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = try await BundledSampleLoader.makeDocument(sampleURL: sample())
+        defer { document.close() }
+        let engine = document.engine
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        let river = try #require(engine.listLayers().first { $0.name == "Rivers" }).id
+        let town = try #require(engine.listLayers().first { $0.name == "Towns" }).id
+        let pins = try engine.labelOverrides(layerId: town)
+        try #require(pins.contains { $0.labelOverride.position != nil })
+        let features = try engine.queryTable(layerId: town, query: TableQuery(offset: 0, limit: 10, sort: nil, filter: nil))
+            .rows.map(\.featureId).filter { id in !pins.contains { $0.featureId == id } }
+        try #require(features.count >= 2)
+        manager.beginUndoGrouping()
+        let prepared = document.performEngineEdit("Correct names", onError: { Issue.record($0) }) { engine in
+            _ = try engine.setLabelOverride(layerId: town, featureId: features[0],
+                labelOverride: .init(position: nil, rotationDeg: nil, hidden: true, text: nil))
+            return try engine.setLabelOverride(layerId: town, featureId: features[1],
+                labelOverride: .init(position: nil, rotationDeg: nil, hidden: false, text: "Visitor center"))
+        }
+        manager.endUndoGrouping()
+        try #require(prepared)
+        func overrides(_ engine: Engine) throws -> JSONValue {
+            let request = JSONValue.object(["layer_id": .string(town)])
+            let outcome = Outcome.decode(try engine.invoke(operationId: "label.override.list", argumentsJson: request.jsonText,
+                                                          expectedRevision: nil, idempotencyKey: nil))
+            guard case .success(_, let result, _) = outcome else { throw CocoaError(.coderInvalidValue) }
+            return result
+        }
+        let names = try overrides(engine)
+        let townStyle = try engine.getStyle(layerId: town)
+        let before = try engine.getStyle(layerId: river)
+        let revision = engine.revision()
+        let request: JSONValue = .object([
+            "operation_id": .string("river-emphasis"), "title": .string("Stronger rivers"),
+            "rationale": .string("Increase line weight without moving names."), "base_revision": .integer(Int64(revision)),
+            "steps": .array([.object(["operation": .string("style.simple.set"),
+                "arguments": .object(["layer_id": .string(river), "width": .number(1.1)])])])])
+        let outcome = Outcome.decode(try engine.invoke(operationId: "agent.proposal.begin", argumentsJson: request.jsonText,
+                                                      expectedRevision: revision, idempotencyKey: nil))
+        let model = document.proposalModel
+        model.accept(.init(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin",
+                           arguments: request, expectedRevision: revision, outcome: outcome))
+        // The real Tetons comparison prepares and renders both relief surfaces.
+        let deadline = Date().addingTimeInterval(300)
+        while model.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(model.canApply && model.isCardVisible)
+        #expect(engine.revision() == revision)
+        await model.apply()
+        #expect(engine.revision() == revision + 1)
+        let after = try engine.getStyle(layerId: river)
+        #expect(try JSONValue.parse(after) == JSONValue.parse(before.replacingOccurrences(of: "0.8", with: "1.1")))
+        #expect(try overrides(engine) == names)
+        manager.undo()
+        #expect(try engine.getStyle(layerId: river) == before)
+        #expect(try overrides(engine) == names)
+        manager.redo()
+        let file = root.appendingPathComponent("Edited.bcarto")
+        try await save(document, to: file)
+        let reopened = Engine()
+        try reopened.openPackage(path: file.path)
+        #expect(try reopened.getStyle(layerId: river) == after)
+        #expect(try reopened.getStyle(layerId: town) == townStyle)
+        #expect(try overrides(reopened) == names)
     }
 
     @Test func realSampleOpensAsIndependentUntitledDocumentsAndSavesAfterItsTemplateIsRemoved() async throws {

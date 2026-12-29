@@ -199,7 +199,24 @@ fn catalog_cli_connect_reads_env_and_plans_with_profile() {
         plan["credential"],
         serde_json::json!({"kind":"profile","profile_id":"fixture-two"})
     );
+    assert_eq!(plan["rights"]["printing"], "allowed");
+    assert_eq!(plan["connection_scope"]["cost"], "no_charge");
     assert!(server.requests().is_empty(), "planning sent nothing");
+    let check = carto(
+        &config,
+        None,
+        None,
+        &[
+            "catalog",
+            "connections",
+            "--test",
+            "fixture",
+            "--fixture-base-url",
+            &base,
+        ],
+    );
+    assert_absent(&all_text(&check), &[SECRET]);
+    assert!(ok_lines(&check)[0].contains("verified"));
 
     // Add: the key reaches the fixture host (redacted in its log), the
     // layer is added and the saved package holds no key.

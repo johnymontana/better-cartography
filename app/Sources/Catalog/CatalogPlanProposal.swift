@@ -27,6 +27,7 @@ struct CatalogProposalValue: Codable, Equatable, Sendable {
     var area: CatalogArea
     var cachedOn: String
     var candidates: [CatalogProposalCandidate]
+    var filters: CatalogSearchFilters?
 }
 
 /// Codable mirror of `catalog.schema.json#/$defs/ProposalCandidate`.
@@ -50,6 +51,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var acquirable: Bool
     var blockers: [CatalogBlocker]
+    var releaseReview: CatalogOvertureReleaseReview?
     var id: String { datasetId }
 }
 
@@ -90,6 +92,7 @@ final class CatalogPlanProposal {
     private weak var document: MapDocument?
     private(set) var proposal: CatalogProposalValue?
     private(set) var revision: UInt64?
+    private(set) var runID: UUID?
     var isCardVisible = false
     /// Why Open in Catalog did nothing (an unfinished field), shown on the card.
     private(set) var message: String?
@@ -111,7 +114,7 @@ final class CatalogPlanProposal {
         guard let document, let next = Self.decode(completion) else { return }
         let lifecycle = document.engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.incarnationId() == expectedIncarnation else { return }
-        proposal = next.proposal; revision = next.revision; incarnation = expectedIncarnation
+        proposal = next.proposal; revision = next.revision; runID = completion.key.runID; incarnation = expectedIncarnation
         message = nil; isCardVisible = true
     }
 
@@ -126,7 +129,10 @@ final class CatalogPlanProposal {
 
     func showCard() { if hasCard { isCardVisible = true } }
     func hideCard() { isCardVisible = false }
-    func dismiss() { proposal = nil; revision = nil; message = nil; isCardVisible = false }
+    func dismiss() {
+        if let proposal, let runID { document?.activeChat?.workflowDeclined(proposal.proposalId, run: runID) }
+        proposal = nil; runID = nil; revision = nil; message = nil; isCardVisible = false
+    }
 
     /// The document closed or was replaced: an old proposal never opens.
     func invalidate() { dismiss(); incarnation = nil }
@@ -144,13 +150,24 @@ final class CatalogPlanProposal {
             return false
         }
         Self.apply(proposal, to: catalog)
+        catalog.workflowSource = nil
+        if let review = document.activeChat?.workflow, review.runID == runID,
+           review.catalogProposalID == proposal.proposalId, review.phase == .suggested {
+            catalog.workflowSource = (review.id, proposal.proposalId)
+        }
         message = nil; isCardVisible = false
         return true
     }
 
     /// The one mapping from a proposal onto the catalog (tests call it).
     static func apply(_ proposal: CatalogProposalValue, to catalog: CatalogSearchModel) {
-        catalog.applyInterpretation(CatalogProposalChips.interpretation(of: proposal))
+        // Keep the exact IDs and scope, even when a named candidate comes
+        // from another collection or a later page. A new query releases them.
+        catalog.manualCollection = false
+        catalog.collection = .suggested
+        catalog.filters = proposal.filters ?? CatalogSearchFilters()
+        catalog.filters.datasetIds = proposal.candidates.map(\.datasetId)
+        catalog.applyInterpretation(CatalogProposalChips.interpretation(of: proposal), resolve: false)
         // Every area but the map extent is set exactly, never rebuilt from the
         // current selection or view.
         if catalog.areaKind != proposal.areaRequest { catalog.chooseArea(proposal.areaRequest) }
@@ -159,6 +176,8 @@ final class CatalogPlanProposal {
         if let first = proposal.candidates.first {
             catalog.clip = first.planRequest.clip
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
+            catalog.select(nil)
+            catalog.resetImagery()
             catalog.select(first.datasetId)
         }
     }
