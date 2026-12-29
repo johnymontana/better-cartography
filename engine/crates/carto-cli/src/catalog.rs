@@ -1914,6 +1914,9 @@ fn prepare_offline_lines(o: &carto_session::OfflineOutcome) -> Vec<String> {
             .iter()
             .map(|p| format!("pinned {} {} bytes", p.path, p.bytes)),
     );
+    if let Some(hash) = &o.verified_subset_sha256 {
+        out.push(format!("local subset verified SHA-256 {hash}"));
+    }
     out.push(format!("already pinned {}", o.already_pinned));
     out.extend(o.gaps.iter().map(gap_line));
     out.push(format!(
@@ -2048,6 +2051,13 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
             c.unkeyed_live, c.unkeyed_candidate
         ),
     ];
+    if p.provider_id == "overture" && !p.same_release {
+        out.extend(
+            p.removed
+                .iter()
+                .map(|id| format!("missing in new area or retired {id}")),
+        );
+    }
     for m in &p.schema.mapping {
         match (m.kind.as_str(), &m.to) {
             ("same", _) => {}

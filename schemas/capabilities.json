@@ -10019,7 +10019,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "The user's request, verbatim, 1 to 500 characters."
+          "doc": "The user's request, verbatim, 1 to 500 characters. For building outlines in a district, use selected_polygon with the single current host feature."
         },
         {
           "name": "area",

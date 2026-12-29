@@ -96,6 +96,17 @@ struct LayerRefreshSheet: View {
                         LabeledContent(row.0, value: row.1)
                     }
                 }
+                if preview.providerId == "overture", !preview.sameRelease, !preview.removed.isEmpty {
+                    Section(preview.datasetId == "overture.addresses" ? "Missing address IDs" : "Missing GERS IDs") {
+                        Text("Absent from this area in the new release. These features may have moved or been retired.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        DisclosureGroup("Review missing IDs (\(preview.removed.count))") {
+                            LazyVStack(alignment: .leading) {
+                                ForEach(preview.removed, id: \.self) { Text($0).textSelection(.enabled) }
+                            }
+                        }
+                    }
+                }
                 if let edits = preview.overrides?.geometryChanged, !edits.isEmpty {
                     Section {
                         ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in

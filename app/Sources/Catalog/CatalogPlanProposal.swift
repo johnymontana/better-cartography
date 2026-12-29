@@ -161,6 +161,7 @@ final class CatalogPlanProposal {
             catalog.clip = first.planRequest.clip
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
             catalog.select(first.datasetId)
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }

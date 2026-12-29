@@ -107,6 +107,8 @@ final class CatalogSearchModel {
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
+    /// Nil retains the full schema and the original plan identity.
+    private(set) var overture: CatalogOvertureOptions?
     /// The latest scene search, after the user clicked Find Scenes….
     private(set) var sceneSearch: CatalogSceneSearch?
     private(set) var sceneSearchError: String?
@@ -358,6 +360,7 @@ final class CatalogSearchModel {
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        if datasetId != selectedDatasetId { overture = nil }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -389,6 +392,15 @@ final class CatalogSearchModel {
             }
             await self.performPlan()
         }
+    }
+
+    func setOverture(_ options: CatalogOvertureOptions?) {
+        guard selectedDatasetId?.hasPrefix("overture.") == true, overture != options else { return }
+        overture = options
+        // Block Add immediately, even before the queued planner starts.
+        planSequence &+= 1
+        isPlanning = true
+        replan()
     }
 
     func chooseArea(_ kind: CatalogAreaKind) {
@@ -444,6 +456,8 @@ final class CatalogSearchModel {
                                          areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
         if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
+        } else if let overture, datasetId.hasPrefix("overture.") {
+            request.serviceOptions = CatalogServiceOptions(overture: overture)
         }
         let client = client
         let reply: Result<(String, CatalogAcquisitionPlan), Error>

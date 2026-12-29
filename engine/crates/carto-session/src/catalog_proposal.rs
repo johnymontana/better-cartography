@@ -43,6 +43,18 @@ fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
     })
 }
 
+pub(crate) fn district_outlines(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.contains(&"district")
+        && words
+            .windows(2)
+            .any(|pair| pair == ["building", "outlines"])
+}
+
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
     /// `request.text`, the bundled datasets that match them (or
@@ -77,13 +89,7 @@ impl Session {
                 ),
             ));
         }
-        let district_outlines = {
-            let words = request.text.to_lowercase();
-            words.contains("building outlines")
-                && words
-                    .split(|c: char| !c.is_alphanumeric())
-                    .any(|w| w == "district")
-        };
+        let district_outlines = district_outlines(&request.text);
         if district_outlines {
             if !matches!(
                 &request.area,
@@ -201,7 +207,7 @@ impl Session {
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
             if district_outlines {
                 candidate.summary = format!(
-                    "Outlines for the selected polygon. Keep id and geometry. Split local batches.                      Up to {} MiB including metadata. The total is unknown until Add checks                      the footers. Ask before changing any limit.",
+                    "Outlines for the selected polygon. Keep id and geometry. Split local batches. Up to {} MiB including metadata. The total is unknown until Add checks the footers. Ask before changing any limit.",
                     carto_catalog::DEFAULT_TRANSFER_CAP / (1024 * 1024)
                 );
             }

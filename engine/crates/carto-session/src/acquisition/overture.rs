@@ -172,7 +172,7 @@ pub(super) fn subset_checksum(
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
-        "SELECT system.main.sha256(system.main.concat({columns}))         FROM {} ORDER BY id",
+        "SELECT system.main.sha256(system.main.concat({columns})) FROM {} ORDER BY id",
         quote_ident(table)
     );
     let mut digest = Sha256::new();

@@ -73,7 +73,8 @@ def handler(rate: int, key):
                 self.send_error(412)
                 return False
             self.send_response(status)
-            self.send_header("Content-Type", "application/geo+json")
+            mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
+            self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(end - start))

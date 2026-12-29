@@ -139,7 +139,7 @@ pub(crate) fn guide_plan(descriptor: &DatasetDescriptor, plan: &mut crate::Acqui
         return;
     };
     plan.estimates.download_bytes = crate::Estimate::unknown(format!(
-        "{metadata} bytes of pinned metadata. Measured mean per candidate row group:          {mean} bytes with these fields, {outlines} bytes for outlines only.          Add checks the total against the cap before reading any group."
+        "{metadata} bytes of pinned metadata. Measured mean per candidate row group: {mean} bytes with these fields, {outlines} bytes for outlines only. Add checks the total against the cap before reading any group."
     ));
     // Existing uncustomized plans retain their legacy identities. Refuse
     // impossible explicit projections before starting even a metadata read.

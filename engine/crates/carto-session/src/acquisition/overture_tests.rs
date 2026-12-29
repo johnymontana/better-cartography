@@ -1103,6 +1103,7 @@ fn district_setup(server: &FaultServer) -> (Session, tempfile::TempDir, PlanRequ
 fn overture_district_proposal_uses_the_selected_polygon_and_never_starts_add() {
     let server = FaultServer::start();
     let (s, _dir, r) = district_setup(&server);
+    let before = s.job_list().len();
     let propose = |area| {
         s.catalog_propose(carto_catalog::ProposalRequest {
             text: "Get building outlines for this district".into(),
@@ -1122,7 +1123,8 @@ fn overture_district_proposal_uses_the_selected_polygon_and_never_starts_add() {
     assert!(p.overture_options().unwrap().split);
     assert!(c.summary.contains("256 MiB") && c.summary.contains("unknown"));
     assert_eq!(c.release_id, OVERTURE_RELEASE);
-    assert!(server.requests().is_empty() && s.job_list().is_empty());
+    assert!(server.requests().is_empty());
+    assert_eq!(s.job_list().len(), before);
 }
 
 #[test]
