@@ -74,10 +74,10 @@ extension ThematicInspectorModel {
 
 struct ThematicAssistant: View {
     @Bindable var model: ThematicInspectorModel
-    @State private var pending: SavedThematicPreset?
-    @State private var field = ""
-    @State private var denominator = ""
-    @State private var policy = "fixed"
+    @Binding var pending: SavedThematicPreset?
+    @Binding var field: String
+    @Binding var denominator: String
+    @Binding var policy: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

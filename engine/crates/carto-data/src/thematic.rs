@@ -189,11 +189,27 @@ pub fn read(
     density: Option<&Density>,
     cancel: &AtomicBool,
 ) -> Result<Vec<Observation>, DataError> {
+    Ok(read_keyed(snapshot, table, spec, density, cancel)?.0)
+}
+
+/// Fetch row identifiers in the same SELECT as the observations. Parallel
+/// scans need not yield the same physical order as a second query.
+pub fn read_keyed(
+    snapshot: &DatabaseReadSnapshot,
+    table: &str,
+    spec: &ThematicSpec,
+    density: Option<&Density>,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Observation>, Vec<i64>), DataError> {
     spec.validate().map_err(DataError::Other)?;
     let db = snapshot.database();
     scalar(db, table, &spec.value_sql)?;
     if let Some(den) = &spec.denominator_sql {
-        scalar(db, table, den)?;
+        scalar(db, table, den).map_err(|error| {
+            DataError::Other(format!(
+                "Check the denominator field or expression. {error}"
+            ))
+        })?;
     }
     let limit = if density.is_some() {
         DENSITY_ROWS
@@ -223,7 +239,7 @@ pub fn read(
         format!("{missing},{numerator},{denominator},{value}{geom}")
     };
     let sql = format!(
-        "SELECT {fields} FROM {} LIMIT {}",
+        "SELECT {fields}, rowid FROM {} LIMIT {}",
         quote_ident(table),
         limit + 1
     );
@@ -231,6 +247,14 @@ pub fn read(
     let mut stmt = db.conn().prepare(&sql)?;
     let mut rows = stmt.query([])?;
     let mut observations = Vec::new();
+    let mut ids = Vec::new();
+    let id_column = if spec.method == Method::Categorical {
+        1
+    } else if density.is_some() {
+        5
+    } else {
+        4
+    };
     while let Some(row) = rows.next()? {
         if cancel.load(Ordering::Acquire) {
             return Err(DataError::Other("Classification cancelled.".into()));
@@ -267,6 +291,7 @@ pub fn read(
                 _ => Observation::NonFinite,
             }
         };
+        ids.push(row.get::<_, i64>(id_column)?);
         observations.push(observation);
     }
     if observations.len() as i64 != count {
@@ -274,7 +299,7 @@ pub fn read(
             "Expression must produce exactly one value per feature.".into(),
         ));
     }
-    Ok(observations)
+    Ok((observations, ids))
 }
 
 /// Emit one ordinary marker-size expression. Do the physical-unit conversion
