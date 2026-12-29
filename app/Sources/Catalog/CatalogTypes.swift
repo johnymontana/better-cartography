@@ -244,6 +244,14 @@ enum CatalogCoverage: Codable, Equatable, Sendable {
     }
 }
 
+struct CatalogOvertureReleaseReview: Codable, Equatable, Sendable {
+    var retired: String
+    var replacement: String
+    var checkedOn: String
+    var replacementLicence: String
+    var message: String
+}
+
 struct CatalogRelease: Codable, Equatable, Sendable {
     var id: String
     var date: String?
@@ -278,7 +286,43 @@ enum CatalogLicenceStatus: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+struct CatalogPublicationReview: Codable, Equatable, Sendable {
+    var releaseId: String
+    var printing: Bool?
+    var embedding: Bool?
+    var redistribution: Bool?
+}
+
+enum CatalogUseDecision: String, Codable, Sendable {
+    case allowed, conditional, blocked, unknown
+}
+
+struct CatalogEditionRights: Codable, Equatable, Sendable {
+    var viewing: CatalogUseDecision
+    var processing: CatalogUseDecision
+    var caching: CatalogUseDecision
+    var printing: CatalogUseDecision
+    var embedding: CatalogUseDecision
+    var redistribution: CatalogUseDecision
+    var notice: String?
+
+    var rows: [(String, String)] {
+        [("Viewing", viewing), ("Processing", processing), ("Caching", caching),
+         ("Printing", printing), ("Embedding", embedding), ("Redistribution", redistribution)]
+            .map { ($0.0, $0.1.rawValue.capitalized) }
+    }
+}
+
+struct CatalogConnectionScope: Codable, Equatable, Sendable {
+    var profileId: String
+    var providerProfile: String
+    var destinationHost: String
+    var intendedUse: String
+    var cost: String
+}
+
 struct CatalogLicence: Codable, Equatable, Sendable {
+    var publication: CatalogPublicationReview?
     var status: CatalogLicenceStatus
     var name: String?
     var url: String?
@@ -294,6 +338,7 @@ struct CatalogLicence: Codable, Equatable, Sendable {
     }
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        publication = try c.decodeIfPresent(CatalogPublicationReview.self, forKey: .publication)
         status = try c.decode(CatalogLicenceStatus.self, forKey: .status)
         name = try c.decodeIfPresent(String.self, forKey: .name)
         url = try c.decodeIfPresent(String.self, forKey: .url)
@@ -736,6 +781,8 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var areaRule: CatalogAreaRule?
     /// A corridor or polygon in the map CRS, for the coverage preview (#778).
     var areaOutline: CatalogAreaOutline?
+    var rights: CatalogEditionRights?
+    var connectionScope: CatalogConnectionScope?
 }
 
 // MARK: Source records (#57)
@@ -808,7 +855,9 @@ struct CatalogLayerSourceReport: Codable, Equatable, Sendable {
     var layerName: String
     var providerName: String?
     var attributionText: String?
+    var releaseReview: CatalogOvertureReleaseReview?
     var snapshot: CatalogSourceSnapshot
+    var rights: CatalogEditionRights?
 }
 
 /// The engine owns transfer limits, observed counts and resume eligibility.

@@ -142,6 +142,15 @@ impl Session {
     /// snapshot that is not one lon/lat rectangle (`/view_extent`, `range`)
     /// is refused. Offline; commits nothing.
     pub fn catalog_plan(&self, request: PlanRequest) -> Result<AcquisitionPlan, SessionError> {
+        if let CredentialRef::Profile { profile_id } = &request.credential
+            && !carto_catalog::is_profile_id(profile_id)
+        {
+            return Err(invalid(
+                "/credential",
+                "format",
+                "Choose a valid account in Catalog > Connections.",
+            ));
+        }
         if request
             .layer_name
             .as_deref()

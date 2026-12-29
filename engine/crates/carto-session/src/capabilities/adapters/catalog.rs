@@ -1564,7 +1564,11 @@ mod tests {
         assert!(!listed.to_json().to_string().contains(secret));
         let row = find("catalog.connection.list").unwrap();
         assert_eq!(rule_for(row), Rule::Allow);
-        for id in ["catalog.connection.set", "catalog.connection.remove"] {
+        for id in [
+            "catalog.connection.set",
+            "catalog.connection.remove",
+            "catalog.connection.check",
+        ] {
             let row = find(id).unwrap();
             assert!(row.arguments.iter().all(|a| !a.name.contains("secret")
                 && !a.name.contains("key")

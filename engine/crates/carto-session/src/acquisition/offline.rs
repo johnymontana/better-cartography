@@ -278,6 +278,9 @@ impl Session {
                 AssetPlan::Gap(gap) => gaps.push(gap),
             }
         }
+        if !wanted.is_empty() {
+            self.require_snapshot_use(&snapshot, crate::catalog_rights::CatalogUse::Caching)?;
+        }
         let descriptor = self.catalog().describe(&snapshot.dataset_id).cloned();
         // A key is resolved only when a file will be requested, and only
         // for the descriptor's declared host (`StageContext::bearer_for`).

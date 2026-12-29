@@ -275,6 +275,16 @@ struct CatalogShellTests {
         model.interpreter = nil
         let chat = document.chatModel
         let rows = chat.rows
+        for draft in ["Find my saved station collection", "Find my paused download",
+                      "Find editable trails", "Add data: editable trails",
+                      "Find streamflow in this watershed last month", "Add data: streamflow last month in this watershed"] {
+            chat.composer = draft
+            #expect(controller.composerPresentation.catalogQuery(chat) == nil)
+            #expect(!controller.composerPresentation.submitCatalogRoute(chat))
+            #expect(!controller.isCatalogVisible && chat.composer == draft && chat.rows == rows)
+        }
+        chat.composer = "Find streamflow"
+        #expect(controller.composerPresentation.catalogQuery(chat) == "streamflow")
         chat.composer = "Find rivers and lakes…"
         #expect(controller.composerPresentation.catalogQuery(chat) == "rivers and lakes")
         #expect(controller.composerPresentation.submitCatalogRoute(chat))

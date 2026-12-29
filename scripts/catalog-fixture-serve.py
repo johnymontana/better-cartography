@@ -26,8 +26,9 @@ import hashlib
 import hmac
 import http.server
 import json
-import socketserver
 import re
+import socketserver
+import sys
 import time
 from pathlib import Path
 
@@ -133,15 +134,16 @@ def main():
     if args.water:
         data = json.loads((PACK.parent / "water" / "pages.json").read_text(encoding="utf-8"))
         water = {url: json.dumps(page).encode() for url, page in data.items()}
-    print("fixture-start: bind loopback", flush=True)
+    print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key, water))
     if args.port_file:
-        print("fixture-start: publish port", flush=True)
+        print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
-    print(f"serving {PACK} on http://127.0.0.1:{server.server_port} at {args.rate} B/s{keyed}")
+    print(f"serving {PACK} at {args.rate} B/s{keyed}", file=sys.stderr)
+    print(f"http://127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()
 
 
