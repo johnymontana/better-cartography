@@ -12058,10 +12058,11 @@ pub use offline::{
 // Refresh a catalog layer with a preview (#360).
 pub use acquisition::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
-    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
-    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
+    RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
+    RefreshConflict, RefreshCounts, RefreshEdits, RefreshFieldDelta, RefreshHistory,
     RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshSchema, RefreshSnapshot,
+    RefreshResolution, RefreshSchema, RefreshSnapshot,
 };
 pub use acquisition::{RefreshFeatureOverride, RefreshFeatureOverrides};
 

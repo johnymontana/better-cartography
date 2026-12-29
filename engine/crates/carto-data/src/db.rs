@@ -446,7 +446,9 @@ impl Database {
             tables
                 .into_iter()
                 .filter(|t| {
-                    !generalization::is_derived(&t.name) && !t.name.starts_with("__carto_gpx_")
+                    !generalization::is_derived(&t.name)
+                        && !t.name.starts_with("__carto_gpx_")
+                        && !t.name.starts_with("__carto_refresh_")
                 })
                 .collect()
         })

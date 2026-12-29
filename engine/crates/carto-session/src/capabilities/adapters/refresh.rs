@@ -110,6 +110,7 @@ fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let mapping: Option<Vec<RefreshMappingChoice>> = a.opt("mapping")?;
     let request = super::data::job_request(a);
     let apply = RefreshApplyRequest {
+        review: None,
         refresh_id: refresh_id.clone().unwrap_or_default(),
         edits,
         mapping,
@@ -341,6 +342,7 @@ mod tests {
             .run_refresh(
                 &direct_layer,
                 crate::RefreshApplyRequest {
+                    review: None,
                     refresh_id: String::new(),
                     edits: crate::EditPolicy::KeepMine,
                     mapping: None,

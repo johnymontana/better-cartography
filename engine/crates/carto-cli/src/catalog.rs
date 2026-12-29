@@ -1991,6 +1991,7 @@ pub(crate) fn refresh(
     }
     let outcome = session
         .apply_refresh(carto_session::RefreshApplyRequest {
+            review: None,
             refresh_id: preview.refresh_id.clone(),
             edits: if take_theirs {
                 carto_session::EditPolicy::TakeTheirs

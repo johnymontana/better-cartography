@@ -29,16 +29,11 @@
 //! a row without a key is *unkeyed*: neither is ever merged, the
 //! candidate's rows replace them.
 //!
-//! The engine keeps no per-feature edit history (data commands rewrite
-//! whole columns and the write journal is not saved) and no copy of the
-//! rows an add delivered, so a hand edit cannot be told from a provider
-//! update: `edits.detection` is `unknown` and every changed key is a
-//! candidate edit. Keep my edits (the default) keeps the live row's values
-//! of the mapped columns and geometry for every changed key, which also
-//! keeps the provider's update of those keys out; Take new values takes the
-//! candidate's. Label overrides are hand edits the engine does know: they
-//! are re-keyed old rowid → feature key → new rowid, and those whose key
-//! is gone, ambiguous or missing are reported lost.
+//! Newly acquired layers retain the selected provider rows. A refresh
+//! compares each field and geometry to this baseline. Local edits and
+//! independent upstream changes coexist. Every conflicting cell needs a
+//! reviewed decision. Older packages without a baseline disclose uncertain
+//! history and retain the explicit whole-row policy for their first refresh.
 //!
 //! A column the provider renamed is proposed as a rename when its values
 //! agree on at least 90 % of the matched features; applying renames the
@@ -89,6 +84,21 @@ use super::{
 };
 use crate::jobs::{JobRequest, JobSpec, JobTicket, Started};
 use crate::{JobHandle, JobId, PreparedVectorImport, Session, SessionError, VectorImportSnapshot};
+
+mod baseline;
+mod cells;
+pub use baseline::RefreshHistory;
+pub use cells::{
+    RefreshAnalysis, RefreshApproval, RefreshConflict, RefreshFieldDelta, RefreshResolution,
+};
+
+pub(super) fn retain_baseline(
+    db: &Database,
+    table: &str,
+    snapshot: &SourceSnapshot,
+) -> Result<(), SessionError> {
+    baseline::capture(db, table, snapshot)
+}
 
 /// The preview's capability row and job operation id.
 pub const REFRESH_PREVIEW_OPERATION: &str = "catalog.refresh.preview";
@@ -167,7 +177,7 @@ pub struct RefreshChange {
 /// What is known about hand edits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RefreshEdits {
-    /// Always `unknown` in this build.
+    /// `three_way` for retained provider rows or `unknown` for a legacy package.
     pub detection: String,
     pub reason: String,
     /// The changed keys (at most fifty).
@@ -300,6 +310,7 @@ pub struct RefreshPreview {
     pub ambiguous: Vec<String>,
     pub changed: Vec<RefreshChange>,
     pub edits: RefreshEdits,
+    pub analysis: RefreshAnalysis,
     pub schema: RefreshSchema,
     pub references: Vec<RefreshReference>,
     pub label_overrides: RefreshLabelOverrides,
@@ -327,6 +338,8 @@ pub struct RefreshApplyRequest {
     /// Overrides of the proposed mapping; `None` keeps it.
     #[serde(default)]
     pub mapping: Option<Vec<RefreshMappingChoice>>,
+    #[serde(default)]
+    pub review: Option<RefreshApproval>,
 }
 
 /// A published refresh.
@@ -404,6 +417,7 @@ pub struct PreparedRefresh {
     live: Live,
     /// The candidate's source record, before the refresh's notes.
     delivered: SourceSnapshot,
+    descriptor: DatasetDescriptor,
     candidate_table: String,
     candidate_columns: Vec<carto_data::ColumnInfo>,
     /// Every changed key, not only the listed ones.
@@ -446,6 +460,16 @@ fn stale() -> SessionError {
 }
 
 impl Session {
+    /// Inspect the retained table generation without contacting a provider.
+    pub fn refresh_history(&self, layer_id: &str) -> Result<Option<RefreshHistory>, SessionError> {
+        let live = self.refresh_live(layer_id)?;
+        baseline::history(
+            self.db.as_ref().ok_or(SessionError::NoDatabase)?,
+            &live.table,
+            &live.snapshot,
+        )
+    }
+
     /// The live layer `layer_id` and its source record, refused as the
     /// contract says: `no_source`, `unavailable` (terrain or raster),
     /// `no_feature_key`.
@@ -698,6 +722,7 @@ impl Session {
             && prepared.basis.instance == self.terrain_instance()
             && prepared.prepared.basis_matches(self)
             && prepared.preview.revision == self.revision()
+            && self.catalog().describe(&prepared.preview.dataset_id) == Some(&prepared.descriptor)
     }
 
     /// The staged preview, if any.
@@ -761,10 +786,32 @@ impl Session {
             };
             return Err(problem(path, &blocker.code, blocker.reason.clone()));
         }
+        if let Some(blocker) = staged
+            .preview
+            .blockers
+            .iter()
+            .find(|b| b.code != "missing_columns")
+        {
+            return Err(problem("/layer_id", &blocker.code, blocker.reason.clone()));
+        }
+        if staged.preview.analysis.has_baseline
+            && mapping
+                .iter()
+                .zip(&staged.preview.schema.mapping)
+                .any(|(a, b)| a.to != b.to)
+        {
+            return Err(problem(
+                "/mapping",
+                "stale_preview",
+                "Mapping changes require a fresh comparison. Do not apply decisions to unreviewed fields.",
+            ));
+        }
+        staged.preview.analysis.validate(request.review.as_ref())?;
         let Some(staged) = self.staged_refresh.take() else {
             return Err(SessionError::Other("the staged refresh went away".into()));
         };
-        self.publish_refresh(*staged, &mapping, request.edits)
+        let decisions = request.review.map(|r| r.decisions).unwrap_or_default();
+        self.publish_refresh(*staged, &mapping, request.edits, decisions)
     }
 
     fn publish_refresh(
@@ -772,6 +819,7 @@ impl Session {
         staged: PreparedRefresh,
         mapping: &[RefreshColumnMapping],
         edits: EditPolicy,
+        decisions: Vec<RefreshResolution>,
     ) -> Result<RefreshOutcome, SessionError> {
         let PreparedRefresh {
             job: _,
@@ -780,6 +828,7 @@ impl Session {
             preview,
             live,
             delivered,
+            descriptor: _,
             candidate_table,
             candidate_columns,
             changed_keys,
@@ -794,6 +843,11 @@ impl Session {
             &candidate_columns,
             mapping,
             edits,
+            &delivered,
+            preview
+                .analysis
+                .has_baseline
+                .then_some(decisions.as_slice()),
         )?;
         let (overrides, label_overrides) = remap_overrides(db, &live, &candidate_table)?;
         let feature_overrides = carry_overrides(
@@ -803,19 +857,43 @@ impl Session {
             &live.geometry_column,
             &live.crs,
         )?;
-        let kept = match edits {
-            EditPolicy::KeepMine => changed_keys,
-            EditPolicy::TakeTheirs => Vec::new(),
+        let kept = if preview.analysis.has_baseline {
+            cells::kept_keys(db, &live, &candidate_table, &delivered, mapping)?
+        } else if edits == EditPolicy::KeepMine {
+            changed_keys
+        } else {
+            Vec::new()
         };
+        baseline::record(
+            db,
+            &RefreshHistory {
+                previous_table: live.table.clone(),
+                current_table: candidate_table.clone(),
+                previous_release: live.snapshot.release.clone(),
+                current_release: delivered.release.clone(),
+                previous_area: live.snapshot.delivered_area,
+                current_area: delivered.delivered_area,
+                previous_detail: live.snapshot.delivered_detail.clone(),
+                current_detail: delivered.delivered_detail.clone(),
+                revision: preview.revision,
+                counts: preview.counts.clone(),
+                review_id: preview.analysis.review_id.clone(),
+                decisions,
+                label_overrides: label_overrides.clone(),
+            },
+            &delivered,
+        )?;
         let mut snapshot = delivered;
         snapshot.transformations.push(format!(
             "refreshed from release {} (plan {})",
             live.snapshot.release.id, live.snapshot.plan_id
         ));
         if !kept.is_empty() {
-            snapshot
-                .transformations
-                .push(format!("kept your values for {} features", kept.len()));
+            snapshot.transformations.push(format!(
+                "kept your values for {} feature{}",
+                kept.len(),
+                if kept.len() == 1 { "" } else { "s" }
+            ));
         }
         for m in mapping.iter().filter(|m| m.kind == "renamed") {
             if let Some(to) = &m.to {
@@ -1019,11 +1097,23 @@ impl RefreshSnapshot {
             }
         };
         let old = &live.snapshot;
-        let blockers = blockers_for_parts(
+        let mut blockers = blockers_for_parts(
             &comparison.schema,
             &comparison.references,
             &comparison.candidate_geometry,
         );
+        let (analysis, local_keys) = match cells::analyze(
+            prepared.candidate(),
+            &live,
+            &delivered,
+            &comparison,
+            revision,
+            &mut blockers,
+        ) {
+            Ok(result) if !cancel.load(Ordering::Acquire) => result,
+            Ok(_) => return job.finish(Err(SessionError::Cancelled), Vec::new(), None),
+            Err(error) => return job.finish(Err(error), Vec::new(), None),
+        };
         let preview = RefreshPreview {
             refresh_id: uuid::Uuid::new_v4().to_string(),
             job_id: job.id().to_string(),
@@ -1045,12 +1135,20 @@ impl RefreshSnapshot {
             added: comparison.added,
             removed: comparison.removed,
             ambiguous: comparison.ambiguous,
-            edits: RefreshEdits {
-                detection: "unknown".into(),
-                reason: EDITS_REASON.into(),
-                candidates: comparison.changed.iter().map(|c| c.key.clone()).collect(),
-                default: EditPolicy::KeepMine,
+            edits: if analysis.has_baseline {
+                RefreshEdits{
+                detection:"three_way".into(),reason:"Compare each field with the original provider value. Keep independent local and provider changes. Resolve conflicts individually.".into(),
+                candidates:local_keys,default:EditPolicy::KeepMine,
+            }
+            } else {
+                RefreshEdits {
+                    detection: "unknown".into(),
+                    reason: EDITS_REASON.into(),
+                    candidates: comparison.changed.iter().map(|c| c.key.clone()).collect(),
+                    default: EditPolicy::KeepMine,
+                }
             },
+            analysis,
             changed: comparison.changed,
             schema: comparison.schema,
             references: comparison.references,
@@ -1069,6 +1167,7 @@ impl RefreshSnapshot {
             preview,
             live,
             delivered,
+            descriptor,
             basis,
             _staging: staging,
         })
@@ -1235,7 +1334,18 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         .cloned()
         .collect();
     let with = with_unique(l, c, key);
+    let original = baseline::base(l, &live.snapshot);
+    let baseline_columns = if baseline::present(db, &original)? {
+        db.describe(&original)?
+    } else {
+        Vec::new()
+    };
     for col in gone {
+        let with = if baseline_columns.iter().any(|b| b.name == col.name) {
+            with_unique(&original, c, key)
+        } else {
+            with.clone()
+        };
         let mut best: Option<(usize, u64, u64)> = None;
         for (i, candidate) in new_columns.iter().enumerate() {
             if candidate.data_type != col.data_type {
@@ -1621,6 +1731,7 @@ fn resolve_mapping(
 /// every uniquely matched key. One transaction; never `CREATE TABLE AS`,
 /// so rowids stay. The table's indexes are dropped first and made again
 /// after, so an update keeps each row in place.
+#[allow(clippy::too_many_arguments)]
 fn merge(
     db: &Database,
     live: &Live,
@@ -1628,8 +1739,11 @@ fn merge(
     candidate_columns: &[carto_data::ColumnInfo],
     mapping: &[RefreshColumnMapping],
     edits: EditPolicy,
+    incoming: &SourceSnapshot,
+    reviewed: Option<&[RefreshResolution]>,
 ) -> Result<(), SessionError> {
     let t = quote_ident(table);
+    let baseline = quote_ident(&baseline::base(table, incoming));
     let indexes = rows(
         db,
         &format!(
@@ -1648,13 +1762,15 @@ fn merge(
     for m in mapping.iter().filter(|m| m.kind == "renamed") {
         if let Some(to) = &m.to {
             sql.push_str(&format!(
-                "ALTER TABLE {t} RENAME COLUMN {} TO {};\n",
-                quote_ident(to),
-                quote_ident(&m.from)
+                "ALTER TABLE {t} RENAME COLUMN {a} TO {b};\nALTER TABLE {baseline} RENAME COLUMN {a} TO {b};\n",
+                a=quote_ident(to),
+                b=quote_ident(&m.from)
             ));
         }
     }
-    if edits == EditPolicy::KeepMine {
+    if let Some(decisions) = reviewed {
+        sql.push_str(&cells::merge_sql(live, table, mapping, decisions));
+    } else if edits == EditPolicy::KeepMine {
         let key = &live.key.column;
         let k = format!("CAST({} AS VARCHAR)", quote_ident(key));
         let g = quote_ident(&live.geometry_column);
