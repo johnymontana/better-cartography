@@ -114,16 +114,20 @@ struct LayoutPageCanvas: View {
         VStack(spacing: 0) {
             if let page = model.selectedPage {
                 StudioPageBar(model: model, page: page, custom: { addingCustom = true })
-                if model.activeFrameContents == nil {
-                    ViewThatFits(in: .horizontal) {
-                        pageTools.fixedSize()
-                        ScrollView(.horizontal) { pageTools.fixedSize() }
+                Group {
+                    if let contents = model.activeFrameContents {
+                        StudioFrameBar(model: model, contents: contents)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            pageTools.fixedSize()
+                            ScrollView(.horizontal) { pageTools.fixedSize() }
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 38)
-                    .background(.bar).overlay(alignment: .bottom) { Divider() }
                 }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 38)
+                .background(.bar).overlay(alignment: .bottom) { Divider() }
             }
             pasteboardContent
         }
@@ -132,6 +136,17 @@ struct LayoutPageCanvas: View {
     private var pageTools: some View {
         HStack(spacing: 8) {
             LayoutToolPalette(model: model)
+            Menu {
+                Button("Add Map Frame") { model.addMapFrame() }
+                Button("Add Locator Frame") { model.addLocatorFrame() }
+                    .disabled(!model.canAddLocatorFrame)
+                    .help("Create an overview from the first map frame on this page")
+            } label: {
+                Label("Add Frame", systemImage: "map")
+            }
+            .fixedSize()
+            .controlSize(.small)
+            .disabled(!model.canSwitchSheet)
             Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
                 .toggleStyle(.button)
                 .accessibilityLabel("Snap to artwork and guides")
@@ -215,8 +230,8 @@ struct LayoutPageCanvas: View {
                             }
                             .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                             .padding(.top, 28)
-                        } else if let contents = model.activeFrameContents {
-                            FrameContentsControls(model: model, contents: contents).padding(.top, 16)
+                        } else if let editor = model.activeFrameAnchorEditor {
+                            RepresentationAnchorBar(editor: editor).padding(.top, 16)
                         }
                     }
                     .overlay(alignment: .topTrailing) {
@@ -378,59 +393,5 @@ struct LayoutZoomControl: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .cartoFloatingSurface(in: Capsule())
-    }
-}
-
-@MainActor
-private struct FrameContentsControls: View {
-    @Bindable var model: LayoutWorkspaceModel
-    let contents: LayoutFrameContents
-
-    var body: some View {
-        VStack(spacing: 4) {
-            Picker("Frame contents tool", selection: Binding(
-                get: { model.activeFrameAnchorEditor != nil },
-                set: { active in
-                    if active { model.beginFrameAnchorEditing() } else { model.endFrameAnchorEditing() }
-                }
-            )) {
-                Text("Pan Map").tag(false)
-                Text("Edit Feature Anchors").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            if let editor = model.activeFrameAnchorEditor {
-                RepresentationAnchorBar(editor: editor)
-            } else {
-                LayoutFrameContentsBadge(contents: contents)
-            }
-        }
-    }
-}
-
-/// Board 19's contents-mode badge (#852), top centre over the canvas: a
-/// glass capsule tinted with the accent colour, "Editing contents of Main
-/// Map — drag pans the map, Escape returns", and while a drag or pinch runs
-/// the centre and scale it would send (the map itself redraws on release).
-@MainActor
-struct LayoutFrameContentsBadge: View {
-    let contents: LayoutFrameContents
-
-    var body: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 8) {
-                Image(systemName: "map").accessibilityHidden(true)
-                Text(LayoutWorkspaceModel.frameContentsBadge(contents.name))
-            }
-            .font(.callout)
-            if let readout = contents.readout {
-                Text(readout).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Color.accentColor.opacity(0.18), in: Capsule())
-        .cartoFloatingSurface(in: Capsule())
-        .accessibilityElement(children: .combine)
-        .allowsHitTesting(false)
     }
 }

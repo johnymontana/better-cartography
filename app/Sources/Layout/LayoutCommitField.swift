@@ -19,6 +19,8 @@ struct LayoutCommitField: NSViewRepresentable {
     let commit: (String) -> Bool
     /// Called after a commit or a cancel ends the edit.
     var onEnd: () -> Void = {}
+    /// Return or Escape may return keys to a canvas. Clicking another field never does.
+    var onKeyboardExit: (() -> Void)?
     var focusOnAppear = false
     /// The document session the field edits (`DocumentLifecycleControl`'s
     /// incarnation): a draft begun in one session is never handed to a
@@ -116,9 +118,11 @@ struct LayoutCommitField: NSViewRepresentable {
                 send()
                 // End editing so ⌘Z reaches the document.
                 if let window = control.window { window.makeFirstResponder(window.contentView) }
+                parent.onKeyboardExit?()
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
                 cancel()
+                parent.onKeyboardExit?()
                 return true
             default:
                 return false
