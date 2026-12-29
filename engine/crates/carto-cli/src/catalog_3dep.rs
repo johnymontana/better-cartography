@@ -42,6 +42,12 @@ pub(crate) struct ThreeDepArgs {
     /// vertical_reference_outside_conus; repeatable.
     #[arg(long = "accept")]
     accept: Vec<String>,
+    /// Select a 1 m survey by its exact project ID from query.
+    #[arg(long)]
+    project_id: Option<String>,
+    /// The survey's NAD83 UTM zone, required for multi-zone projects.
+    #[arg(long, requires = "project_id")]
+    utm_zone: Option<u8>,
     #[arg(long)]
     json: bool,
     /// Search The National Map at `<url>/api/v1/products` and read files
@@ -112,6 +118,8 @@ fn query(session: &mut Session, args: &ThreeDepArgs) -> Result<ElevationProductS
             dataset_id: args.dataset.clone(),
             area: area(args)?,
             accept: args.accept.clone(),
+            project_id: args.project_id.clone(),
+            utm_zone: args.utm_zone,
         })
         .context("searching The National Map")
 }
@@ -139,6 +147,28 @@ pub(crate) fn search_lines(s: &ElevationProductSearch) -> Vec<String> {
                 .map_or_else(|| "unknown".to_string(), |n| format!("{n} bytes")),
             c.cell.as_deref().unwrap_or("-"),
             c.title
+        ));
+    }
+    for survey in &s.surveys {
+        out.push(format!(
+            "survey --project-id {} --utm-zone {} {} {} {} {} to {}. {} {}",
+            survey.project_id,
+            survey.utm_zone,
+            survey.horizontal_crs,
+            survey.vertical_reference,
+            survey.vertical_unit,
+            survey.acquired_from,
+            survey.acquired_through,
+            survey.overlap_priority,
+            survey
+                .blocker
+                .as_deref()
+                .unwrap_or("Add checks actual pixel coverage.")
+        ));
+    }
+    if let Some(other) = &s.coarser_alternative {
+        out.push(format!(
+            "coarser alternative --dataset {other} (separate search)"
         ));
     }
     for x in &s.excluded {
@@ -169,6 +199,9 @@ pub(crate) fn search_lines(s: &ElevationProductSearch) -> Vec<String> {
             sel.assets.len(),
             if s.stored { "" } else { " (not stored)" }
         ),
+        None if s.coarser_alternative.is_some() => {
+            "selection none: choose a verified survey with --project-id and --utm-zone".into()
+        }
         None if s.conflicts.iter().any(|c| c.blocking && !c.accepted) => {
             "selection none: a blocking conflict is not accepted".into()
         }

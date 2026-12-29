@@ -60,6 +60,8 @@ fn searched(server: &FaultServer) -> Session {
     let mut s = session_at(server, NARROW);
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -210,6 +212,8 @@ fn usgs_13as_over_cap_is_blocked() {
     let mut s = session_at(&server, area);
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: "usgs.3dep-13as".into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -381,6 +385,8 @@ fn usgs_coverage_gap_is_partial_and_named() {
     let mut s = session_at(&server, COASTAL);
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -683,6 +689,8 @@ fn usgs_newer_selection_replaces_dem_via_terrain_source_set() {
         ],
     );
     s.catalog_query_elevation_products(ElevationProductQuery {
+        project_id: None,
+        utm_zone: None,
         dataset_id: DATASET.into(),
         area: AreaKind::MapExtent,
         accept: Vec::new(),
@@ -927,6 +935,8 @@ fn usgs_live_smoke_tetons() {
         .unwrap();
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),

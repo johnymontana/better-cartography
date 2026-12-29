@@ -6,14 +6,13 @@
 //! reads is not known until the user searches The National Map for the area
 //! (`catalog.elevation_products.query`, carto-session's `tnm` module): that
 //! search is the only request before Add, and it is policy.download. Its
-//! result, a [`TnmSelection`], pins the newest publication per 1° cell by
+//! result, a [`TnmSelection`], pins the explicitly chosen survey or newest publication per 1° cell by
 //! sourceId and URL; [`UsgsProvider::with_selection`] makes it the
 //! descriptor's release and pinned files, so the plan id, the job and the
 //! snapshot name exactly those files.
 //!
 //! The supported subset is the [`THREE_DEP_PRODUCTS`] table: 1 and 1/3
-//! arc-second seamless GeoTIFFs, and 1 m project tiles listed for
-//! comparison only. Every product's native resolution, CRS, vertical unit,
+//! arc-second seamless GeoTIFFs, and explicitly selected 1 m project COGs. Every product's native resolution, CRS, vertical unit,
 //! vertical reference and nodata are recorded here and checked against the
 //! delivered files; nothing returned by the search is taken as equivalent to
 //! another product. 1/9 arc-second, 2 arc-second (Alaska) and IFSAR products
@@ -80,7 +79,7 @@ pub struct ThreeDepProduct {
     pub vertical_unit: &'static str,
     pub vertical_reference: &'static str,
     pub nodata: f64,
-    /// Whether this build adds it (1 m tiles are listed only).
+    /// Whether this build has a runner for validated selections.
     pub addable: bool,
 }
 
@@ -124,7 +123,7 @@ pub const THREE_DEP_PRODUCTS: &[ThreeDepProduct] = &[
         vertical_unit: "metres",
         vertical_reference: "NAVD88 (CONUS; varies elsewhere)",
         nodata: -999_999.0,
-        addable: false,
+        addable: true,
     },
 ];
 
@@ -390,6 +389,19 @@ impl UsgsProvider {
         self.selections.get(dataset_id)
     }
 
+    /// Clear the session's previous project when a search requires a fresh
+    /// choice. Other products keep their pinned releases.
+    pub fn without_project(&self) -> UsgsProvider {
+        let mut next = self.clone();
+        next.selections.remove(crate::PROJECT_1M);
+        for (slot, base) in next.descriptors.iter_mut().zip(&self.base) {
+            if slot.id == crate::PROJECT_1M {
+                *slot = base.clone();
+            }
+        }
+        next
+    }
+
     /// This provider with `s` as its dataset's release and files (a newer
     /// selection replaces an older one). Refused for an unknown or pinned
     /// dataset, a product this build does not add, no files, a release id
@@ -433,13 +445,17 @@ impl UsgsProvider {
                 a.location, product.native_resolution, base.source_location
             ));
         }
-        if base.id == crate::PROJECT_1M {
-            crate::selected_project(&base.source_location, &s.assets)
-                .map_err(|reason| CatalogError::InvalidRequest(reason.into()))?;
-        }
         let mut next = self.clone();
         let mut d = base.clone();
         d.release = s.release.clone();
+        if base.id == crate::PROJECT_1M {
+            let tile = crate::selected_project(&base.source_location, &s.assets)
+                .map_err(|reason| CatalogError::InvalidRequest(reason.into()))?;
+            d.title = format!(
+                "3DEP 1 m • {} • UTM {}N",
+                tile.footprint.project_id, tile.footprint.utm_zone
+            );
+        }
         d.pinned_assets = s.assets.clone();
         if s.accepted
             .iter()
@@ -571,6 +587,9 @@ impl Provider for UsgsProvider {
             );
         }
         let files = &descriptor.pinned_assets;
+        if files.is_empty() && descriptor.id == crate::PROJECT_1M {
+            return blocked("Find surveys for this area and choose a project and UTM zone, or search usgs.3dep-13as separately.".into());
+        }
         if files.is_empty() {
             return blocked(
                 "search The National Map for this area first (catalog.elevation_products.query)"
@@ -682,7 +701,7 @@ mod tests {
             "3dep-1as"
         );
         assert_eq!(three_dep_product("3dep-13as").unwrap().url_segment, "13");
-        assert!(!three_dep_product("3dep-1m").unwrap().addable);
+        assert!(three_dep_product("3dep-1m").unwrap().addable);
         assert!(three_dep_product("3dep-19as").is_none());
         let b = |w: f64, s: f64, e: f64, n: f64| GeographicBounds {
             west: w,

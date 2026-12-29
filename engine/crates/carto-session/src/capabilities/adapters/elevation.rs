@@ -15,6 +15,8 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let accept: Vec<String> = a.opt("accept")?.unwrap_or_default();
     let search = s.catalog_query_elevation_products(ElevationProductQuery {
         dataset_id,
+        project_id: a.opt("project_id")?,
+        utm_zone: a.opt("utm_zone")?,
         area,
         accept,
     })?;
@@ -38,6 +40,11 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         search.excluded.len(),
         if search.stored {
             "the selection is the dataset's release now; preview the plan".to_string()
+        } else if search.coarser_alternative.is_some() {
+            format!(
+                "{} survey choices. Ask for a project and UTM zone, then preview. Coarser coverage requires a separate search for usgs.3dep-13as.",
+                search.surveys.len()
+            )
         } else if !blocking.is_empty() {
             format!("nothing stored until {} is accepted", blocking.join(", "))
         } else {
@@ -71,6 +78,8 @@ mod tests {
         let mut direct_session = session_over(&server);
         let direct = direct_session
             .catalog_query_elevation_products(ElevationProductQuery {
+                project_id: None,
+                utm_zone: None,
                 dataset_id: "usgs.3dep-1as".into(),
                 area: AreaKind::MapExtent,
                 accept: vec!["metadata_missing".into()],
@@ -94,7 +103,7 @@ mod tests {
             &mut s,
             QUERY,
             json!({"dataset_id": "usgs.3dep-1as", "area": "current_view",
-                   "view_extent": extent, "accept": []}),
+                   "view_extent": extent, "accept": [], "project_id": "Survey", "utm_zone": 13}),
         );
     }
 

@@ -1,9 +1,10 @@
 //! Find 3DEP products for an area in The National Map (#354).
 //!
-//! The one request of the USGS datasets before Add: TNM Access's products
+//! The authorized USGS search before Add: TNM Access's products
 //! search, `GET <api>?datasets=<name>&bbox=<minX>,<minY>,<maxX>,<maxY>
 //! &prodFormats=GeoTIFF&max=50&offset=<n>` (unauthenticated; the bbox is the
-//! frozen EPSG:4326 lon/lat area). Three steps, as Connect a Service
+//! frozen EPSG:4326 lon/lat area). 1 m also checks FGDC tile records.
+//! Three steps, as Connect a Service
 //! (#349) does, so no lock is held across the network:
 //!
 //! 1. [`Session::prepare_elevation_query`], under the lock: the dataset is a
@@ -25,6 +26,9 @@
 //! `.tif`). For arc-second products the newest `publicationDate` of each 1°
 //! cell is selected; older versions stay listed, superseded. `lastUpdated`
 //! is shown but never ranks: it changes on metadata-only edits.
+
+#[path = "tnm_project.rs"]
+pub(crate) mod project;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +80,10 @@ pub struct ElevationProductQuery {
     /// `vertical_reference_outside_conus`.
     #[serde(default)]
     pub accept: Vec<String>,
+    /// Exact project id returned by the survey search. Never a title, tile or date.
+    pub project_id: Option<String>,
+    /// Required to disambiguate a project published in more than one zone.
+    pub utm_zone: Option<u8>,
 }
 
 /// A search, frozen under the lock: what [`query_elevation_products`] reads.
@@ -86,6 +94,9 @@ pub struct PreparedElevationQuery {
     area: Area,
     api_url: String,
     destination_host: String,
+    prefix: String,
+    project_id: Option<String>,
+    utm_zone: Option<u8>,
     accept: Vec<String>,
 }
 
@@ -159,6 +170,20 @@ impl Session {
                 ),
             ));
         }
+        if q.project_id
+            .as_ref()
+            .is_some_and(|s| !carto_catalog::valid_project_id(s))
+            || q.utm_zone
+                .is_some_and(|zone| !(1..=23).contains(&zone) || q.project_id.is_none())
+            || (q.project_id.is_some() && q.dataset_id != carto_catalog::PROJECT_1M)
+            || (!q.accept.is_empty() && q.dataset_id == carto_catalog::PROJECT_1M)
+        {
+            return Err(invalid(
+                "/project_id",
+                "range",
+                "Choose a listed 1 m project ID and NAD83 UTM zone. Survey conflicts cannot be accepted.",
+            ));
+        }
         let area = match self.freeze_area(q.area)? {
             Frozen::Area(area) => area,
             Frozen::Unsupported { reason, .. } => return Err(invalid("/area", "range", reason)),
@@ -175,6 +200,9 @@ impl Session {
                 .clone()
                 .unwrap_or_else(|| TNM_PRODUCTS_URL.to_string()),
             destination_host: descriptor.network.destination_host.clone(),
+            prefix: descriptor.source_location.clone(),
+            project_id: q.project_id,
+            utm_zone: q.utm_zone,
             accept,
         })
     }
@@ -189,30 +217,37 @@ impl Session {
         mut search: ElevationProductSearch,
     ) -> Result<ElevationProductSearch, SessionError> {
         search.stored = false;
-        let Some(selection) = search.selection.clone() else {
+        if search.selection.is_none() && search.dataset_id != carto_catalog::PROJECT_1M {
             return Ok(search);
-        };
-        if let Some(c) = search.conflicts.iter().find(|c| c.blocking && !c.accepted) {
-            return Err(invalid(
-                "/accept",
-                "conflict",
-                format!("{}: {}; nothing is stored", c.code, c.reason),
-            ));
         }
-        if selection.dataset_id != search.dataset_id {
-            return Err(invalid(
-                "/selection",
-                "mismatch",
-                "the selection is for another dataset",
-            ));
-        }
-        let usgs = self
+        // A fresh project search must not silently leave an older overlapping
+        // survey acquirable while the user is choosing again.
+        let provider = self
             .catalog()
             .provider(USGS_PROVIDER_ID)
             .and_then(|p| p.as_usgs())
-            .ok_or_else(|| SessionError::Other("this catalog has no USGS provider".into()))?
-            .with_selection(selection)
-            .map_err(|e| invalid("/selection", "range", e.to_string()))?;
+            .ok_or_else(|| SessionError::Other("this catalog has no USGS provider".into()))?;
+        let usgs = if let Some(selection) = search.selection.clone() {
+            if let Some(c) = search.conflicts.iter().find(|c| c.blocking && !c.accepted) {
+                return Err(invalid(
+                    "/accept",
+                    "conflict",
+                    format!("{}: {}; nothing is stored", c.code, c.reason),
+                ));
+            }
+            if selection.dataset_id != search.dataset_id {
+                return Err(invalid(
+                    "/selection",
+                    "mismatch",
+                    "the selection is for another dataset",
+                ));
+            }
+            provider
+                .with_selection(selection)
+                .map_err(|e| invalid("/selection", "range", e.to_string()))?
+        } else {
+            provider.without_project()
+        };
         let base = match &self.acquisition_catalog {
             Some(catalog) => catalog.clone(),
             None => std::sync::Arc::new(
@@ -223,7 +258,7 @@ impl Session {
         let catalog = carto_catalog::Catalog::with_replaced_provider(&base, Box::new(usgs))
             .map_err(|e| SessionError::Other(e.to_string()))?;
         self.acquisition_catalog = Some(std::sync::Arc::new(catalog));
-        search.stored = true;
+        search.stored = search.selection.is_some();
         Ok(search)
     }
 
@@ -498,14 +533,15 @@ pub(crate) fn query_with(
             ));
         }
     }
-    Ok(classify(
+    classify(
         p,
         today,
         request_url,
         pages,
         total.unwrap_or(0),
         items,
-    ))
+        fetch,
+    )
 }
 
 /// The product of a download path: the segment after
@@ -551,14 +587,6 @@ fn metre_tile(title: &str) -> (Option<u32>, Option<String>) {
     (None, None)
 }
 
-/// The project of a 1 m download path (`…/1m/Projects/<project>/…`).
-fn metre_project(path: &str) -> Option<String> {
-    path.split("/Projects/")
-        .nth(1)
-        .and_then(|rest| rest.split('/').next())
-        .map(str::to_owned)
-}
-
 /// Whether `b`'s centre lies in the conterminous United States, where
 /// NAVD88 is 3DEP's vertical datum.
 fn in_conus(b: &GeographicBounds) -> bool {
@@ -591,7 +619,7 @@ fn bounds_of(item: &Map<String, Value>) -> Option<GeographicBounds> {
 fn candidate(
     p: &PreparedElevationQuery,
     item: &Map<String, Value>,
-) -> Result<(ElevationCandidate, Option<String>), ExcludedProduct> {
+) -> Result<ElevationCandidate, ExcludedProduct> {
     let source_id = text(item, "sourceId");
     let title = text(item, "title").unwrap_or_else(|| "untitled".into());
     let exclude = |reason: String| ExcludedProduct {
@@ -639,36 +667,33 @@ fn candidate(
     if !bounds.intersects(&p.area.bounds) {
         return Err(exclude("its bounding box does not meet the area".into()));
     }
-    let (horizontal_crs, cell, project) = if product.pixel_deg.is_some() {
-        (product.horizontal_crs.to_string(), arc_cell(&path), None)
+    let (horizontal_crs, cell) = if product.pixel_deg.is_some() {
+        (product.horizontal_crs.to_string(), arc_cell(&path))
     } else {
         let (zone, cell) = metre_tile(&title);
         let crs = zone.map_or_else(
             || "NAD83 / UTM, zone not in the title".to_string(),
             |z| format!("EPSG:269{z:02}"),
         );
-        (crs, cell, metre_project(&path))
+        (crs, cell)
     };
-    Ok((
-        ElevationCandidate {
-            source_id: id,
-            title,
-            publication_date: text(item, "publicationDate"),
-            last_updated: text(item, "lastUpdated"),
-            download_url: url,
-            size_bytes: item.get("sizeInBytes").and_then(Value::as_u64),
-            bounds,
-            format: text(item, "format").unwrap_or_else(|| "GeoTIFF".into()),
-            metadata_url: text(item, "metaUrl").map(|u| without_query(&u)),
-            cell,
-            horizontal_crs,
-            native_resolution: product.native_resolution.to_string(),
-            survey: None,
-            selected: false,
-            superseded_by: None,
-        },
-        project,
-    ))
+    Ok(ElevationCandidate {
+        source_id: id,
+        title,
+        publication_date: text(item, "publicationDate"),
+        last_updated: text(item, "lastUpdated"),
+        download_url: url,
+        size_bytes: item.get("sizeInBytes").and_then(Value::as_u64),
+        bounds,
+        format: text(item, "format").unwrap_or_else(|| "GeoTIFF".into()),
+        metadata_url: text(item, "metaUrl").map(|u| without_query(&u)),
+        cell,
+        horizontal_crs,
+        native_resolution: product.native_resolution.to_string(),
+        survey: None,
+        selected: false,
+        superseded_by: None,
+    })
 }
 
 fn classify(
@@ -678,16 +703,13 @@ fn classify(
     pages: Vec<ResolvedAsset>,
     total: u64,
     items: Vec<Map<String, Value>>,
-) -> ElevationProductSearch {
+    fetch: &mut Fetch<'_>,
+) -> Result<ElevationProductSearch, SessionError> {
     let mut candidates = Vec::new();
-    let mut projects: Vec<Option<String>> = Vec::new();
     let mut excluded = Vec::new();
     for item in &items {
         match candidate(p, item) {
-            Ok((c, project)) => {
-                candidates.push(c);
-                projects.push(project);
-            }
+            Ok(c) => candidates.push(c),
             Err(x) => excluded.push(x),
         }
     }
@@ -697,6 +719,8 @@ fn classify(
         reason: "not supported in this build; not searched".into(),
     });
     let mut conflicts = Vec::new();
+    let mut surveys = Vec::new();
+    let mut project_note = None;
     // The 1° cells of the area no selected file covers (`coverage_gap`).
     let mut gap_note: Option<String> = None;
     let accepted = |code: &str| p.accept.iter().any(|a| a == code);
@@ -794,28 +818,46 @@ fn classify(
             }
         }
     } else {
-        let mut distinct: Vec<(&Option<String>, &str)> = projects
+        surveys = project::choices(p, &mut candidates, fetch)?;
+        let choices: Vec<_> = surveys
             .iter()
-            .zip(&candidates)
-            .map(|(project, c)| (project, c.horizontal_crs.as_str()))
+            .filter(|s| {
+                Some(&s.project_id) == p.project_id.as_ref()
+                    && p.utm_zone.is_none_or(|zone| zone == s.utm_zone)
+            })
             .collect();
-        distinct.sort();
-        distinct.dedup();
-        if distinct.len() > 1 {
-            let named: Vec<String> = distinct
-                .iter()
-                .map(|(project, crs)| format!("{} ({crs})", project.as_deref().unwrap_or("?")))
-                .collect();
-            conflict(
-                "mixed_projects",
-                true,
-                format!(
-                    "1 m tiles of {} projects or UTM zones: {}; they are not mosaicked in this \
-                     build",
-                    distinct.len(),
-                    named.join(", ")
-                ),
-            );
+        match choices.as_slice() {
+            [chosen] if chosen.blocker.is_none() => {
+                for c in &mut candidates {
+                    c.selected = c.survey.as_ref().is_some_and(|s| {
+                        s.footprint.project_id == chosen.project_id
+                            && s.footprint.utm_zone == chosen.utm_zone
+                    });
+                }
+                project_note = Some(format!(
+                    "{} ({}, 1 m). Reported period {} to {} (exact capture day unknown). NAVD88 metres. {} Add checks actual coverage and stops if no usable cells remain.",
+                    chosen.project_id,
+                    chosen.horizontal_crs,
+                    chosen.acquired_from,
+                    chosen.acquired_through,
+                    chosen.overlap_priority
+                ));
+            }
+            [chosen] => conflict("project_unavailable", true, chosen.blocker.clone().unwrap()),
+            _ => {
+                let names = surveys
+                    .iter()
+                    .map(|s| format!("{} ({})", s.project_id, s.horizontal_crs))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                conflict(
+                    "mixed_projects",
+                    true,
+                    format!(
+                        "Choose a listed project ID and UTM zone explicitly. Surveys: {names}. Footprints do not guarantee usable cells. For coarser coverage search usgs.3dep-13as separately."
+                    ),
+                );
+            }
         }
     }
     let blocked = conflicts.iter().any(|c| c.blocking && !c.accepted);
@@ -872,16 +914,16 @@ fn classify(
                 date,
                 pinned: true,
                 verified_on: Some(today.into()),
-                note: Some(match &gap_note {
+                note: Some(project_note.unwrap_or_else(|| match &gap_note {
                     Some(gap) => format!("{}; {gap}", selection_note(older, today)),
                     None => selection_note(older, today),
-                }),
+                })),
             },
             assets,
             accepted: accepted_codes,
         }
     });
-    ElevationProductSearch {
+    Ok(ElevationProductSearch {
         dataset_id: p.dataset_id.clone(),
         tnm_dataset: p.product.tnm_dataset.into(),
         area: p.area.clone(),
@@ -889,13 +931,14 @@ fn classify(
         pages,
         total,
         candidates,
-        surveys: Vec::new(),
-        coarser_alternative: None,
+        surveys,
+        coarser_alternative: (p.dataset_id == carto_catalog::PROJECT_1M)
+            .then(|| carto_catalog::COARSER_3DEP.into()),
         excluded,
         conflicts,
         selection,
         stored: false,
-    }
+    })
 }
 
 #[cfg(test)]

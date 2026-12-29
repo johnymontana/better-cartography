@@ -2059,15 +2059,15 @@
       "provider_id": "usgs",
       "provider_name": "U.S. Geological Survey (3DEP)",
       "product": "3dep-1m",
-      "title": "USGS 3DEP 1 meter (listed only)",
-      "summary": "Bare-earth elevation at 1 m from 3DEP lidar projects, as 10 km tiles in each project's NAD83 UTM zone. Find Products lists them for comparison; adding them is not in this build.",
+      "title": "USGS 3DEP project 1 m",
+      "summary": "Find a bare-earth lidar survey by project and UTM zone. Review dates, overlaps and missing tiles before adding a 1 m native window. Use 1/3 arc-second for wider coverage.",
       "geometry": {
         "raster": {
           "bands": 1
         }
       },
       "coverage": {
-        "described": "Lidar project areas of the United States; Find Products lists what covers the area"
+        "described": "Verified NAD83 / UTM project tiles in the conterminous United States"
       },
       "release": {
         "id": "unpinned",

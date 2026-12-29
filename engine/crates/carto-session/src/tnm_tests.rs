@@ -101,6 +101,8 @@ pub(crate) fn session_over(server: &FaultServer) -> Session {
 
 fn query(dataset: &str, accept: &[&str]) -> ElevationProductQuery {
     ElevationProductQuery {
+        project_id: None,
+        utm_zone: None,
         dataset_id: dataset.into(),
         area: AreaKind::MapExtent,
         accept: accept.iter().map(|a| a.to_string()).collect(),
@@ -467,7 +469,7 @@ fn tnm_query_1m_mixed_projects_listed_not_addable() {
     assert!(
         plan.blockers[0]
             .reason()
-            .contains("1-meter project tiles are listed for comparison only in this build")
+            .contains("Find surveys for this area and choose a project")
     );
 }
 
