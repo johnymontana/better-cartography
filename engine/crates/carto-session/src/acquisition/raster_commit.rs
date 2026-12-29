@@ -93,7 +93,7 @@ pub(crate) struct RasterDelivered {
 
 /// A verified composite installed in a private store, not yet published.
 pub(crate) struct PreparedRasterAcquisition {
-    file: ManagedTerrainFile,
+    pub(super) file: ManagedTerrainFile,
     store: TerrainAssetStore,
     style: RasterStyle,
     /// The layer's extent in lon/lat, for the first layer's view.
@@ -230,6 +230,7 @@ pub(crate) fn commit_raster_acquisition(
     prepared: PreparedRasterAcquisition,
     snapshot: &SourceSnapshot,
     layer_name: &str,
+    publication: Option<&carto_core::command::CommitControl>,
 ) -> Result<LayerSummary, SessionError> {
     let PreparedRasterAcquisition {
         file,
@@ -258,10 +259,11 @@ pub(crate) fn commit_raster_acquisition(
             .prepare_adoption(&store, std::slice::from_ref(&file))?,
     );
     let current_assets = &mut session.terrain_assets;
-    let result = session.history.transaction_for_with_publication(
+    let result = session.history.transaction_for_with_job_publication(
         &mut session.project,
         format!("Add “{layer_name}”"),
         None,
+        publication,
         |h, p| {
             h.execute(p, Box::new(AddLayer { layer, index: None }))?;
             if let Some(view) = view {
