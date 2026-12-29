@@ -114,7 +114,18 @@ final class CatalogSearchModel {
         directory.invalidate()
         directory.terms = terms
         directory.useArea = false
-        directory.area = plan.flatMap { $0.area.frozenAtRevision == document.engine.revision() ? $0.area.bounds : nil }
+        // The directory can be the first action on a map. Freeze the
+        // visible view independently of any selected dataset or plan.
+        let e = document.state.extent
+        let extent = CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY)
+        do {
+            let json = try document.engine.catalogDirectoryViewBounds(extentJson: CatalogJSON.encodeText(extent))
+            directory.area = try CatalogJSON.decode(CatalogGeographicBounds.self, from: json)
+            directory.areaMessage = nil
+        } catch {
+            directory.area = nil
+            directory.areaMessage = CatalogText.message(error)
+        }
         showingDirectory = true
         if !directory.query.terms.isEmpty { directory.search(document.engine) }
     }

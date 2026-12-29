@@ -177,6 +177,22 @@ fn cached(
     }
 }
 
+impl crate::Session {
+    /// Freeze an explicit view locally even when no dataset is selected.
+    /// Never substitute a worldwide box for an unsupported footprint.
+    pub fn catalog_directory_view_bounds(
+        &self,
+        extent: crate::Bbox,
+    ) -> Result<carto_catalog::GeographicBounds, SessionError> {
+        match self.freeze_area(carto_catalog::AreaKind::CurrentView { extent })? {
+            crate::catalog::Frozen::Area(area) => Ok(area.bounds),
+            crate::catalog::Frozen::Unsupported { reason, .. } => {
+                Err(invalid("/view_extent", "range", reason))
+            }
+        }
+    }
+}
+
 /// Local-only lookup. Saved references constitute a separate review list.
 pub fn lookup(
     query: &DirectoryQuery,

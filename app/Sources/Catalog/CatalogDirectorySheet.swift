@@ -67,6 +67,7 @@ final class CatalogDirectoryReview {
     var portals = Set(PublicPortal.allCases) { didSet { if portals != oldValue { invalidate() } } }
     var useArea = false { didSet { if useArea != oldValue { invalidate() } } }
     var area: CatalogGeographicBounds? { didSet { if area != oldValue { invalidate() } } }
+    var areaMessage: String?
     var pages: [CatalogDirectoryPage.Page] = []
     var error: String?
     var control: ServiceDescribeControl?
@@ -191,8 +192,9 @@ struct CatalogDirectorySheet: View {
                     Spacer()
                 }
             }
-            Toggle("Include a coarse area from the current plan", isOn: $review.useArea)
+            Toggle("Include a coarse area from the current view", isOn: $review.useArea)
                 .disabled(review.area == nil)
+            if let reason = review.areaMessage { Text(reason).font(.caption).foregroundStyle(.secondary) }
             if let b = review.coarse {
                 Text("West \(b.west, format: .number)°  South \(b.south, format: .number)°  East \(b.east, format: .number)°  North \(b.north, format: .number)°")
             }

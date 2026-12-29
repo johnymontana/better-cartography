@@ -27,6 +27,17 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    /// The host may offer these bounds for local review. No network access.
+    pub fn catalog_directory_view_bounds(
+        &self,
+        extent_json: String,
+    ) -> Result<String, EngineError> {
+        let extent = serde_json::from_str(&extent_json)
+            .map_err(|_| EngineError::Failed("Invalid view extent.".into()))?;
+        let bounds = self.with(|s| s.catalog_directory_view_bounds(extent))?;
+        encoded(serde_json::to_string(&bounds))
+    }
+
     /// Read cached metadata without any network authority.
     pub fn catalog_directory_lookup(
         &self,
@@ -588,6 +599,13 @@ mod tests {
         )
         .unwrap();
         let engine = Engine::new();
+        let bounds = engine
+            .catalog_directory_view_bounds(
+                json!({"min_x":-1., "max_x":1., "min_y":-1., "max_y":1.}).to_string(),
+            )
+            .unwrap();
+        let b: serde_json::Value = serde_json::from_str(&bounds).unwrap();
+        assert!(b["west"].as_f64().unwrap() < b["east"].as_f64().unwrap());
         let invoke =
             |v: serde_json::Value| engine.catalog_directory_lookup(v.to_string(), 0, false);
         let text = invoke(query).unwrap();
