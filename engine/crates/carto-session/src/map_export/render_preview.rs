@@ -235,7 +235,7 @@ impl Session {
             _ => return Err(SessionError::Other(
                 "a read-only preview is an 8-bit PNG or self-contained SVG, with no companion files".into())),
         }
-        self.capture_map_export_unrecorded(options, control)
+        self.capture_map_for_use(options, control, crate::catalog_rights::CatalogUse::Viewing)
             .map(MapExportCapture::for_preview)
     }
 }
