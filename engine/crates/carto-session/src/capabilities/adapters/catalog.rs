@@ -84,6 +84,27 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&page)?, summary))
 }
 
+fn terrain(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let bounds: Option<GeographicBounds> = a.opt("bounds")?;
+    let options = s.catalog_terrain_options(carto_catalog::TerrainOptionsRequest {
+        area: bounds.map_or(AreaKind::MapExtent, |bounds| AreaKind::TypedBounds {
+            bounds,
+        }),
+        max_download_bytes: a.opt_u64("max_download_bytes")?,
+        zoom: a.opt("zoom")?,
+        bare_earth: a.opt_bool("bare_earth")?.unwrap_or(false),
+        require_known_datum: a.opt_bool("require_known_datum")?.unwrap_or(false),
+    })?;
+    let summary = match &options.recommended_dataset_id {
+        Some(id) => format!("Review {id} within the estimated budget. Nothing downloaded."),
+        None => {
+            "No eligible global terrain source for the requested constraints. Nothing downloaded."
+                .to_string()
+        }
+    };
+    Ok(Reply::value(result_json(&options)?, summary))
+}
+
 fn registry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("dataset_id")?;
     if carto_catalog::Catalog::bundled().describe(&id).is_none() {
@@ -365,7 +386,17 @@ pub(super) fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
     Ok(Reply::Outcome(outcome))
 }
 
-/// `catalog.connection.list` (#338): profile names, never a secret.
+fn places(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let query = crate::PlaceQuery {
+        text: a.str("text")?,
+        offset: a.opt::<usize>("offset")?.unwrap_or_default(),
+        ..Default::default()
+    };
+    let page = s.catalog_place_store().query(&query)?.candidates();
+    let summary = format!("{} offline place matches. {}", page.total, page.guidance);
+    Ok(Reply::value(result_json(&page)?, summary))
+}
+
 fn library(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let scope = a.str("scope")?;
     let text = a.str("text")?;
@@ -400,11 +431,13 @@ fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.library.query", library),
+    ("catalog.place.query", places),
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
     ("catalog.lookout.describe", lookouts),
+    ("catalog.terrain.get", terrain),
     ("catalog.transfer.get", transfer),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
@@ -504,6 +537,74 @@ mod tests {
     const RUN: &str = "catalog.acquisition.run";
 
     #[test]
+    fn catalog_place_query_is_a_redacted_offline_inspection() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let mut session = Session::new("Place names");
+            let store = session.catalog_place_store();
+            let inputs: Vec<crate::PlaceExtract> =
+                serde_json::from_value(gazetteer::extracts().into()).unwrap();
+            let page = store.prepare("empty", &inputs).unwrap();
+            store
+                .label(&page.version, "gnis:1001", Some("Private wording".into()))
+                .unwrap();
+            let op = "catalog.place.query";
+            let args = json!({"text":"Springfield","offset":0});
+            let query: crate::PlaceQuery = serde_json::from_value(args.clone()).unwrap();
+            let local = store.query(&query).unwrap();
+            let revision = session.revision();
+            let plan = session
+                .catalog_plan(PlanRequest {
+                    area_rule: Default::default(),
+                    dataset_id: "overture.places".into(),
+                    area: local.hits[0].review_area.clone(),
+                    clip: true,
+                    layer_name: None,
+                    credential: Default::default(),
+                    zoom: None,
+                    service_options: None,
+                    ogc_imagery: None,
+                })
+                .unwrap();
+            assert_eq!(plan.area.kind, local.hits[0].review_area);
+            assert!(
+                !serde_json::to_string(&plan)
+                    .unwrap()
+                    .contains("Private wording")
+            );
+            assert_eq!(session.revision(), revision);
+            let result = local.candidates();
+            assert_eq!(result.total, 2);
+            assert_eq!(result.candidates[0].source_id, "gnis:1001");
+            assert!(result.guidance.contains("Ask which"));
+            let direct = result_json(&result).unwrap();
+            assert!(!direct.to_string().contains("Private wording"));
+            assert_inspect_matches(&mut session, op, args.clone(), direct);
+            assert_reads_every_argument(&mut session, op, args);
+            assert_eq!(rule_for(find(op).unwrap()), Rule::Allow);
+            for (id, input) in [
+                ("catalog.place.set", json!({"version":page.version})),
+                (op, json!({"text":"name","path":"private.txt"})),
+                (op, json!({"text":"name","offset":-1})),
+            ] {
+                assert!(!matches!(
+                    session.invoke(InvokeRequest::new(id, input)),
+                    Outcome::Success { .. }
+                ));
+            }
+            assert_eq!(
+                session
+                    .catalog_lookout_inventory(None)
+                    .unwrap()
+                    .accepted_rows,
+                82
+            );
+        });
+    }
+
+    #[test]
     fn catalog_library_query_is_an_offline_inspection() {
         let _offline = carto_data::http::NetworkDenied::enter();
         let mut s = Session::new("Library");
@@ -548,6 +649,56 @@ mod tests {
             }
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn catalog_terrain_inspection_preserves_limits_and_redaction() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Private test project");
+        let id = "catalog.terrain.get";
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        let bounds = json!({"west":7.52,"south":46.10,"east":7.62,"north":46.22});
+        let args = json!({"bounds":bounds,"max_download_bytes":33554432,"zoom":11,"bare_earth":true,"require_known_datum":true});
+        let direct = s
+            .catalog_terrain_options(carto_catalog::TerrainOptionsRequest {
+                area: AreaKind::TypedBounds {
+                    bounds: serde_json::from_value(bounds).unwrap(),
+                },
+                max_download_bytes: Some(33554432),
+                zoom: Some(11),
+                bare_earth: true,
+                require_known_datum: true,
+            })
+            .unwrap();
+        assert!(direct.recommended_dataset_id.is_none());
+        assert!(
+            direct
+                .choices
+                .iter()
+                .all(|c| !c.eligible && !c.reasons.is_empty())
+        );
+        let text = serde_json::to_string(&direct).unwrap();
+        for secret in [
+            "Private test project",
+            "https://",
+            "s3://",
+            "profile_id",
+            "credential",
+            "ETag",
+            "source_location",
+        ] {
+            assert!(!text.contains(secret));
+        }
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&direct).unwrap());
+        assert!(matches!(
+            s.invoke(InvokeRequest::new("catalog.terrain.preview", json!({
+                "request":{"dataset_id":"copernicus.glo-30", "area":{"kind":"map_extent"}},
+                "max_download_bytes":33554432
+            }))),
+            Outcome::Unavailable{ref state,..} if state == "host-only"
+        ));
+        assert_reads_every_argument(&mut s, id, args);
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

@@ -449,6 +449,7 @@ struct CatalogResolvedAsset: Codable, Equatable, Sendable {
 
 /// One bundled dataset, as `catalog_describe` returns it.
 struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
+    var naturalEarth: CatalogNaturalEarthEdition?
     var id: String
     var providerId: String
     var providerName: String
@@ -485,6 +486,7 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         providerId = try c.decode(String.self, forKey: .providerId)
+        naturalEarth = try c.decodeIfPresent(CatalogNaturalEarthEdition.self, forKey: .naturalEarth)
         providerName = try c.decode(String.self, forKey: .providerName)
         product = try c.decode(String.self, forKey: .product)
         title = try c.decode(String.self, forKey: .title)
@@ -867,6 +869,7 @@ struct CatalogTransferPlan: Codable, Equatable, Sendable {
     }
     var unit: String
     var checkpointBudget: Budget?
+    var maxDownloadBytes: UInt64?
 }
 
 struct CatalogTransferStatus: Decodable, Sendable {
@@ -911,12 +914,19 @@ struct CatalogTransferStatus: Decodable, Sendable {
     /// Offline receipt check for a host waiting on a reviewed single-source
     /// Add. The caller owns the set of job IDs it has already accepted.
     func verifiedDelivery(plan: String, job: String, role: String, revision: UInt64,
-                          acceptedJobs: Set<String>) -> Delivery? {
-        guard planId == plan, attempt?.jobId == job, attempt?.state == "committed",
+                          acceptedJobs: Set<String>, reviewedTransfer: CatalogTransferPlan? = nil) -> Delivery? {
+        guard planId == plan, !canResume,
               !acceptedJobs.contains(job), let delivery,
               delivery.planId == plan, delivery.jobId == job, delivery.roleId == role,
               delivery.datasetId == role, delivery.revision == revision,
               !delivery.layerId.isEmpty, !delivery.snapshotId.isEmpty else { return nil }
+        // Only an explicit plan without checkpoint storage can rely on the
+        // engine's completed-job receipt alone. Missing plan data stays strict.
+        if let reviewedTransfer, reviewedTransfer.checkpointBudget == nil {
+            guard attempt == nil else { return nil }
+        } else {
+            guard attempt?.jobId == job, attempt?.state == "committed" else { return nil }
+        }
         return delivery
     }
 

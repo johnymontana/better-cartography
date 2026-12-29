@@ -16,6 +16,12 @@
     "descriptor": {
       "$ref": "#/$defs/DatasetDescriptor"
     },
+    "natural_earth_request": {
+      "$ref": "#/$defs/NaturalEarthRequest"
+    },
+    "natural_earth_comparison": {
+      "$ref": "#/$defs/NaturalEarthComparison"
+    },
     "area": {
       "$ref": "#/$defs/Area"
     },
@@ -31,6 +37,9 @@
     "transfer_status": {
       "$ref": "#/$defs/TransferStatus"
     },
+    "gebco_evidence": {
+      "$ref": "#/$defs/GebcoEvidence"
+    },
     "snapshot": {
       "$ref": "#/$defs/SourceSnapshot"
     },
@@ -42,6 +51,18 @@
     },
     "search_page": {
       "$ref": "#/$defs/SearchPage"
+    },
+    "place_extract": {
+      "$ref": "#/$defs/PlaceExtract"
+    },
+    "place_query": {
+      "$ref": "#/$defs/PlaceQuery"
+    },
+    "place_page": {
+      "$ref": "#/$defs/PlacePage"
+    },
+    "place_candidates": {
+      "$ref": "#/$defs/PlaceCandidates"
     },
     "estimates": {
       "$ref": "#/$defs/Estimates"
@@ -79,6 +100,9 @@
     "service_description": {
       "$ref": "#/$defs/ServiceDescription"
     },
+    "service_inspection": {
+      "$ref": "#/$defs/ServiceInspection"
+    },
     "stac_collection": {
       "$ref": "#/$defs/StacCollection"
     },
@@ -112,6 +136,12 @@
     "area_outline": {
       "$ref": "#/$defs/AreaOutline"
     },
+    "terrain_options_request": {
+      "$ref": "#/$defs/TerrainOptionsRequest"
+    },
+    "terrain_options": {
+      "$ref": "#/$defs/TerrainOptions"
+    },
     "compare_request": {
       "$ref": "#/$defs/CompareRequest"
     },
@@ -136,15 +166,22 @@
     "registry_record",
     "registry_review",
     "descriptor",
+    "natural_earth_request",
+    "natural_earth_comparison",
     "area",
     "area_kind",
     "plan_request",
     "plan",
     "transfer_status",
+    "gebco_evidence",
     "snapshot",
     "lookout_inventory",
     "search_request",
     "search_page",
+    "place_extract",
+    "place_query",
+    "place_page",
+    "place_candidates",
     "estimates",
     "stage",
     "blocker",
@@ -157,6 +194,7 @@
     "recipe_summary",
     "recipe_plan",
     "service_description",
+    "service_inspection",
     "stac_collection",
     "service_options",
     "scene_search",
@@ -168,6 +206,8 @@
     "area_footprint",
     "area_rule",
     "area_outline",
+    "terrain_options_request",
+    "terrain_options",
     "compare_request",
     "comparison",
     "library_page",
@@ -212,6 +252,17 @@
           "description": "`<provider_id>.<product>`, e.g. `overture.buildings`.",
           "type": "string",
           "pattern": "^[a-z0-9-]+\\.[a-z0-9_-]+$"
+        },
+        "natural_earth": {
+          "description": "The per-layer release and viewpoint within a Natural Earth distribution.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NaturalEarthEdition"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "provider_id": {
           "description": "`overture`, `natural-earth`, `copernicus`, `aws`.",
@@ -391,6 +442,63 @@
         "credential",
         "keywords",
         "estimate_basis"
+      ]
+    },
+    "NaturalEarthEdition": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "$ref": "#/$defs/NaturalEarthTheme"
+        },
+        "scale_millions": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "version": {
+          "type": "string"
+        },
+        "boundary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundaryPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "theme",
+        "scale_millions",
+        "version"
+      ]
+    },
+    "NaturalEarthTheme": {
+      "type": "string",
+      "enum": [
+        "boundaries",
+        "places",
+        "roads",
+        "rail",
+        "coastline",
+        "rivers",
+        "lakes",
+        "land",
+        "ocean",
+        "physical_labels",
+        "shaded_relief"
+      ]
+    },
+    "BoundaryPolicy": {
+      "type": "string",
+      "enum": [
+        "de_facto",
+        "iso",
+        "united_kingdom"
       ]
     },
     "Geometry": {
@@ -930,11 +1038,271 @@
             "string",
             "null"
           ]
+        },
+        "survey": {
+          "description": "Native survey identity and FGDC time period of a 3DEP 1 m tile.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurveyTile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seamless": {
+          "description": "A seamless tile with verified object identity and native cell evidence.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/S1mTile"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "id"
+      ]
+    },
+    "SurveyTile": {
+      "description": "Per-tile FGDC time period, distinct from TNM publication and retrieval.\nPreserve the reported interval, never invent a day of capture.",
+      "type": "object",
+      "properties": {
+        "footprint": {
+          "$ref": "#/$defs/ProjectFootprint"
+        },
+        "acquired_from": {
+          "type": "string"
+        },
+        "acquired_through": {
+          "type": "string"
+        },
+        "time_basis": {
+          "type": "string"
+        },
+        "metadata_location": {
+          "type": "string"
+        },
+        "metadata_sha256": {
+          "type": "string"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "vertical_unit": {
+          "type": "string"
+        },
+        "object_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "footprint",
+        "acquired_from",
+        "acquired_through",
+        "time_basis",
+        "metadata_location",
+        "metadata_sha256",
+        "vertical_reference",
+        "vertical_unit",
+        "object_bytes"
+      ]
+    },
+    "ProjectFootprint": {
+      "description": "The tile's nominal north-west corner in 10 km units of its native grid.",
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "utm_zone": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "x": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "utm_zone",
+        "x",
+        "y"
+      ]
+    },
+    "S1mTile": {
+      "type": "object",
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/S1mGrid"
+        },
+        "window": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "production_date": {
+          "type": "string"
+        },
+        "tile_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "spec": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "listed_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "verified_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "footprint_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "footprints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/S1mFootprint"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grid",
+        "window",
+        "production_date",
+        "tile_version",
+        "spec",
+        "listed_bytes",
+        "verified_bytes",
+        "footprints"
+      ]
+    },
+    "S1mGrid": {
+      "description": "A 10 km tile with nominal north-west corner in NAD83(2011) Conus Albers.\nTile names give signed kilometres. East and south boundaries are exclusive.",
+      "type": "object",
+      "properties": {
+        "west": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "north": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "west",
+        "north"
+      ]
+    },
+    "S1mFootprint": {
+      "description": "Native cell-edge rectangles, [west,south,east,north), rasterized at\ncell centres from the source GeoPackage. Excludes neighboring cells.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/S1mKind"
+        },
+        "workunit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secondary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolution_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "quality_level": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "collected_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "collected_through": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rectangles": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "rectangles"
+      ]
+    },
+    "S1mKind": {
+      "type": "string",
+      "enum": [
+        "survey",
+        "blend",
+        "backfill_blend",
+        "interpolated",
+        "backfill",
+        "unknown"
       ]
     },
     "XyzTiles": {
@@ -2099,6 +2467,144 @@
         "review_id"
       ]
     },
+    "NaturalEarthRequest": {
+      "description": "Print intent is independent of the zoom level. Explicit source choices\nsurvive later adjustments to the width or extent of the printed map.",
+      "type": "object",
+      "properties": {
+        "theme": {
+          "$ref": "#/$defs/NaturalEarthTheme"
+        },
+        "ground_width_km": {
+          "type": "number",
+          "format": "double"
+        },
+        "print_width_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "scale_millions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "boundary": {
+          "description": "None omits political boundaries from a pack and never guesses a\nviewpoint for a Countries layer.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundaryPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "theme",
+        "ground_width_km",
+        "print_width_mm"
+      ]
+    },
+    "NaturalEarthComparison": {
+      "type": "object",
+      "properties": {
+        "intended_denominator": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "recommended_millions": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "selected_millions": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "boundary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundaryPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NaturalEarthChoice"
+          }
+        }
+      },
+      "required": [
+        "intended_denominator",
+        "recommended_millions",
+        "selected_millions",
+        "rationale",
+        "choices"
+      ]
+    },
+    "NaturalEarthChoice": {
+      "type": "object",
+      "properties": {
+        "scale_millions": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unavailable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pack_id": {
+          "description": "A separately reviewed, fixed group of world layers.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scale_millions"
+      ]
+    },
     "Area": {
       "description": "An area frozen at plan time.",
       "type": "object",
@@ -3085,6 +3591,15 @@
         "unit": {
           "$ref": "#/$defs/TransferUnit"
         },
+        "max_download_bytes": {
+          "description": "A lower terrain download cap applies with or without a job journal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "checkpoint_budget": {
           "anyOf": [
             {
@@ -3248,7 +3763,7 @@
       "additionalProperties": false
     },
     "EditionRights": {
-      "description": "The accompanying release and licence hold the edition, terms, credit,\nreview date, restrictions and evidence. A conditional print needs the\nexact credit on the exported page. Conditional data uses stay unavailable.",
+      "description": "The accompanying release and licence hold the edition, terms, credit,\nreview date, restrictions and evidence. A conditional print needs the\nexact credit on the exported page. Conditional data uses require\nverification of the specific export conditions.",
       "type": "object",
       "properties": {
         "viewing": {
@@ -3630,7 +4145,7 @@
       ]
     },
     "TransferStatus": {
-      "description": "Local inspection. No URL, path, credential, remote text, or reusable grant.\nAn absent attempt means no matching record in this document.",
+      "description": "Local inspection. No URL, path, credential, remote text, or reusable grant.\nAn attempt describes a checkpoint record. For plans without checkpoint storage,\nthe current session can verify delivery from the completed Add and live layer alone.",
       "type": "object",
       "properties": {
         "plan_id": {
@@ -3846,6 +4361,100 @@
         "role_id",
         "layer_id",
         "revision"
+      ]
+    },
+    "GebcoEvidence": {
+      "description": "Report only the complete native window. No file path, source URL,\nproject-authored text, selected coordinates or inference from height sign.",
+      "type": "object",
+      "properties": {
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Variant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matched": {
+          "type": "boolean"
+        },
+        "cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing_elevations": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceTypeCount"
+          }
+        },
+        "interpretation": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched",
+        "cells",
+        "missing_elevations",
+        "source_types",
+        "interpretation",
+        "warning"
+      ]
+    },
+    "Variant": {
+      "type": "string",
+      "enum": [
+        "surface",
+        "sub_ice"
+      ]
+    },
+    "SourceTypeCount": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int8",
+          "minimum": -128,
+          "maximum": 127
+        },
+        "label": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "category",
+        "cells"
       ]
     },
     "SourceSnapshot": {
@@ -4875,6 +5484,299 @@
         "unknown"
       ]
     },
+    "PlaceExtract": {
+      "description": "Host-only authorization to open a selected local file. The request is\nnever returned as a result, persisted or exposed to an Assistant tool.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/PlaceFormat"
+        },
+        "edition": {
+          "description": "Source edition supplied by the user, not the file modification time.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "format",
+        "edition"
+      ]
+    },
+    "PlaceFormat": {
+      "type": "string",
+      "enum": [
+        "gnis",
+        "geonames",
+        "geonames_aliases"
+      ]
+    },
+    "PlaceQuery": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "Empty text inspects source summaries without listing the entire index.",
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
+        },
+        "source_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "feature_class": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "jurisdiction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacePage": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceSource"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceHit"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "sources",
+        "total",
+        "offset",
+        "hits"
+      ]
+    },
+    "PlaceSource": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/PlaceFormat"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Hash of the uncompressed source text including original line endings.",
+          "type": "string"
+        },
+        "indexed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "format",
+        "edition",
+        "credit",
+        "sha256",
+        "indexed",
+        "skipped"
+      ]
+    },
+    "PlaceHit": {
+      "type": "object",
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/PlaceCandidate"
+        },
+        "title": {
+          "type": "string"
+        },
+        "matched": {
+          "$ref": "#/$defs/PlaceSpelling"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "latitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "longitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "datum": {
+          "type": "string"
+        },
+        "manual_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review_area": {
+          "description": "Approximate search window, never an administrative boundary. Present\nto the user before passing it into any dataset plan.",
+          "$ref": "#/$defs/AreaKind"
+        }
+      },
+      "required": [
+        "candidate",
+        "title",
+        "matched",
+        "credit",
+        "latitude",
+        "longitude",
+        "datum",
+        "review_area"
+      ]
+    },
+    "PlaceCandidate": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string"
+        },
+        "feature_class": {
+          "type": "string"
+        },
+        "jurisdiction": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source_id",
+        "feature_class",
+        "jurisdiction",
+        "edition"
+      ]
+    },
+    "PlaceSpelling": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "alternate_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used_to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "script",
+        "status"
+      ]
+    },
+    "PlaceCandidates": {
+      "description": "The Assistant sees only bounded distinguishing fields. In particular\nit never receives free-form imported names, labels, coordinates or paths.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceCandidate"
+          }
+        },
+        "guidance": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "total",
+        "candidates",
+        "guidance"
+      ]
+    },
     "CatalogConnections": {
       "description": "The connected profiles, names only, sorted by `profile_id`:\n`{\"profiles\":[{\"profile_id\":\"opentopography\",\"provider_profile\":\"opentopography\"}]}`.",
       "type": "object",
@@ -5294,6 +6196,52 @@
         "reason"
       ]
     },
+    "ServiceInspection": {
+      "description": "A single read-only Add Source response. Only inspected descriptors can\nbe selected for registration. A partial list is never interpreted as a\nreplacement for a previously saved source.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/ServiceDescription"
+        },
+        "uninspected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListedCollection"
+          }
+        },
+        "incomplete": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "uninspected",
+        "incomplete"
+      ]
+    },
+    "ListedCollection": {
+      "description": "A provider's listing, before asking for a schema or sampling a feature.\nNeither field is an instruction, an address, or evidence of compatibility.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
     "SceneSearch": {
       "description": "What a scene search found.",
       "type": "object",
@@ -5531,6 +6479,25 @@
             "$ref": "#/$defs/ElevationCandidate"
           }
         },
+        "surveys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SurveyChoice"
+          }
+        },
+        "seamless_evidence": {
+          "description": "Compact per-tile source evidence. Selection assets retain the exact masks.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "coarser_alternative": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "excluded": {
           "type": "array",
           "items": {
@@ -5637,8 +6604,19 @@
         "native_resolution": {
           "type": "string"
         },
+        "survey": {
+          "description": "The project tile when its path, grid and metadata agree.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurveyTile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "selected": {
-          "description": "The newest publication of its cell: what an add reads.",
+          "description": "The publication or explicit project choice an add reads.",
           "type": "boolean"
         },
         "superseded_by": {
@@ -5659,6 +6637,70 @@
         "horizontal_crs",
         "native_resolution",
         "selected"
+      ]
+    },
+    "SurveyChoice": {
+      "description": "An explicit choice in a products search. Source ids join to candidates\nfor each footprint, object length, publication and reported time period.",
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "utm_zone": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "horizontal_crs": {
+          "type": "string"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "vertical_unit": {
+          "type": "string"
+        },
+        "acquired_from": {
+          "type": "string"
+        },
+        "acquired_through": {
+          "type": "string"
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uncovered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "overlap_priority": {
+          "type": "string"
+        },
+        "blocker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "utm_zone",
+        "horizontal_crs",
+        "vertical_reference",
+        "vertical_unit",
+        "acquired_from",
+        "acquired_through",
+        "source_ids",
+        "uncovered",
+        "overlap_priority"
       ]
     },
     "ExcludedProduct": {
@@ -5751,6 +6793,155 @@
         "release",
         "assets",
         "accepted"
+      ]
+    },
+    "TerrainOptionsRequest": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "max_download_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "zoom": {
+          "description": "None chooses the finest Terrarium zoom within the tile and byte budgets.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "bare_earth": {
+          "type": "boolean",
+          "default": false
+        },
+        "require_known_datum": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area"
+      ]
+    },
+    "TerrainOptions": {
+      "type": "object",
+      "properties": {
+        "frozen_at_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_download_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "parts": {
+          "description": "A crossing yields two separately reviewable rectangles.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GeographicBounds"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainChoice"
+          }
+        },
+        "recommended_dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frozen_at_revision",
+        "max_download_bytes",
+        "parts",
+        "choices",
+        "notice"
+      ]
+    },
+    "TerrainChoice": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "spacing": {
+          "type": "string"
+        },
+        "zoom": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "tiles": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing_cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "download_bytes": {
+          "$ref": "#/$defs/Estimate"
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "surface",
+        "vertical_reference",
+        "spacing",
+        "tiles",
+        "missing_cells",
+        "download_bytes",
+        "eligible",
+        "reasons"
       ]
     },
     "CompareRequest": {
@@ -6244,6 +7435,17 @@
       "description": "A proposed set of acquisition plans, none of them run.",
       "type": "object",
       "properties": {
+        "natural_earth": {
+          "description": "Intended print scale, independent layer edition and alternatives.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NaturalEarthComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "proposal_id": {
           "description": "Lowercase hex SHA-256 of `{area, candidates (their plan ids), text,\nwords}` ([`proposal_id`]).",
           "type": "string"

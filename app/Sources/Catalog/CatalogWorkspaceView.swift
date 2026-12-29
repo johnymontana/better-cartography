@@ -22,7 +22,9 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.collection == .mySources || model.collection == .projectFolder {
+            if model.collection == .placeNames {
+                CatalogPlaceNamesView(catalog: model, places: model.places)
+            } else if model.collection == .mySources || model.collection == .projectFolder {
                 CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
                     .id(model.collection)
             } else {
@@ -247,6 +249,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.placeNames.title).tag(CatalogCollection.placeNames)
                 Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
@@ -267,6 +270,7 @@ private struct CatalogChipView: View {
                     }
                     switch name {
                     case "current_view": model.chooseCurrentView(); editing = false
+                    case CatalogAreaPicker.offlinePlace: editing = false; model.browse(.placeNames)
                     case CatalogAreaPicker.findPlace: findingPlace = true
                     case "place": editing = false
                     default: model.chooseArea(.mapExtent); editing = false
@@ -421,7 +425,7 @@ struct CatalogResultRow: View {
 @MainActor
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
-    @State private var connectingService = false
+    @State private var localSource: CatalogLocalSource?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -442,14 +446,15 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
-                    Button { connectingService = true } label: {
-                        Label("Connect a Service…", systemImage: "plus.circle")
+                    Button { model.sourceCandidate = ""; model.addingSource = true } label: {
+                        Label("Add Source…", systemImage: "plus.circle")
                     }
                     .buttonStyle(.plain)
                     .selectionDisabled()
-                    .accessibilityHint("Describe a WFS or OGC API Features service by URL")
+                    .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
+                    Label(CatalogCollection.placeNames.title, systemImage: "mappin.and.ellipse").tag(CatalogCollection.placeNames)
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
                 }
                 Section("This Project") {
@@ -461,8 +466,12 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
-        .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
+        .sheet(isPresented: $model.addingSource, onDismiss: {
+            model.sourceCandidate = ""
+            localSource?.inspect(in: model.document)
+            localSource = nil
+        }) {
+            CatalogServiceSheet(document: model.document, initialURL: model.sourceCandidate, local: $localSource, review: model.sourceReview) { model.servicesDescribed(kind: $0.kind, selected: $1) }
         }
     }
 

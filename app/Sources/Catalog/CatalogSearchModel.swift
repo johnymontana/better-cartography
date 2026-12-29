@@ -13,6 +13,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// any STAC collection described in this window.
     case imagery
     case mySources
+    case placeNames
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -25,6 +26,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .mySources: "My Sources"
+        case .placeNames: "Place names"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
@@ -33,7 +35,7 @@ enum CatalogCollection: Hashable, Sendable {
     func applying(to filters: CatalogSearchFilters) -> CatalogSearchFilters {
         var result = filters
         switch self {
-        case .suggested, .mySources, .projectFolder: break
+        case .suggested, .mySources, .projectFolder, .placeNames: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
@@ -51,9 +53,9 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
-        case .mySources, .projectFolder: false
+        case .mySources, .projectFolder, .placeNames: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
@@ -105,7 +107,24 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 /// nothing and starts nothing: Add goes to `launcher`, the single call site.
 @MainActor @Observable
 final class CatalogSearchModel {
+    // Ephemeral host-only handoff. Never part of Catalog search, map state,
+    // a model prompt or a request until the user chooses Inspect.
+    var sourceCandidate = ""
+    var addingSource = false {
+        didSet {
+            guard oldValue && !addingSource else { return }
+            // Invalidate the ticket when the presenter closes, even if
+            // AppKit is still animating a change in sheet height.
+            sourceReview.clearReport()
+            sourceReview.url = ""
+            sourceCandidate = ""
+        }
+    }
+    let sourceReview = CatalogSourceReview()
+
     let document: MapDocument
+    let places: CatalogPlacesModel
+    private var placeTargetDatasetId: String?
     @ObservationIgnored private let client: any CatalogEngineClient
     @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
@@ -126,6 +145,17 @@ final class CatalogSearchModel {
     /// With clip: intersect or cut (#778); each change plans again.
     var areaRule: CatalogAreaRule = .intersect { didSet { if areaRule != oldValue { replan() } } }
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
+    var terrainPreferences = CatalogTerrainPreferences() {
+        didSet {
+            if terrainPreferences != oldValue {
+                terrainChoice = nil
+                terrainCrossing = nil
+                if let id = selectedDatasetId, CatalogTerrainOptions.includes(id) { replan() }
+            }
+        }
+    }
+    private(set) var terrainChoice: CatalogTerrainOptions.Choice?
+    private(set) var terrainCrossing: CatalogAreaKind?
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
     /// Nil retains the full schema and the original plan identity.
@@ -137,6 +167,11 @@ final class CatalogSearchModel {
     @ObservationIgnored private var sceneControl: ServiceDescribeControl?
     @ObservationIgnored private var sceneSequence: UInt64 = 0
     @ObservationIgnored private var imageryDatasetId: String?
+    private(set) var surveySearch: CatalogElevationProductSearch?
+    private(set) var surveyError: String?
+    private(set) var findingSurveys = false
+    @ObservationIgnored private var surveyControl: ServiceDescribeControl?
+
     /// A WMS/WMTS dataset's options (#348); each change plans again.
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
@@ -148,6 +183,16 @@ final class CatalogSearchModel {
     @ObservationIgnored private var indexLoad: Task<Void, Never>?
     private(set) var searchError: String?
     private(set) var descriptor: CatalogDatasetDescriptor?
+    // Print intent lives on the document's workspace, independent of canvas
+    // zoom and of asynchronous plan refreshes for another map extent.
+    var earth = CatalogNaturalEarthIntent()
+    var earthReviewReason: String? {
+        guard let edition = descriptor?.naturalEarth else { return nil }
+        if earth.theme != edition.theme || (edition.theme == "boundaries" && earth.boundary != edition.boundary) {
+            return "Choose an available layer in Compare scales before adding."
+        }
+        return nil
+    }
     private(set) var describeError: String?
     private(set) var plan: CatalogAcquisitionPlan?
     /// The plan exactly as the engine returned it: what Add hands on.
@@ -176,18 +221,19 @@ final class CatalogSearchModel {
     init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher,
          pageSize: UInt32 = 50) {
         self.pageSize = pageSize
+        places = CatalogPlacesModel(engine: document.engine)
         self.document = document; self.client = client; self.launcher = launcher
     }
 
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { showingLibrary ? [] : page?.hits ?? [] }
+    var visibleHits: [CatalogSearchHit] { showingLocalCollection ? [] : page?.hits ?? [] }
 
-    private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
+    private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
     func chooseCollection(_ value: CatalogCollection) {
-        if value == .mySources || value == .projectFolder { browse(value); return }
+        if value == .mySources || value == .projectFolder || value == .placeNames { browse(value); return }
         interpretationState.userEdited = true
         collection = value
         manualCollection = value != .suggested
@@ -212,7 +258,12 @@ final class CatalogSearchModel {
     /// A service was described (#349): its datasets are in the engine's
     /// catalog now; browse them. A STAC catalog's collections are imagery
     /// (#835), listed under Open Data → Imagery beside the bundled ones.
-    func servicesDescribed(kind: String? = nil) {
+    func servicesDescribed(kind: String? = nil, selected: String? = nil) {
+        if let selected {
+            if kind != "stac" { hasServices = true }
+            reviewSavedSource(selected)
+            return
+        }
         if kind == "stac" {
             browse(.imagery)
             return
@@ -297,7 +348,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -314,18 +365,34 @@ final class CatalogSearchModel {
         }
     }
 
+    private var requiresSurveyChoice: Bool {
+        guard selectedDatasetId == CatalogSurveyChoice.dataset || selectedDatasetId == CatalogSeamlessTile.dataset else { return false }
+        guard !findingSurveys, surveyError == nil, let found = surveySearch, found.datasetId == selectedDatasetId, found.stored,
+              let selection = found.selection, let plan, found.area.bounds == plan.area.bounds,
+              plan.release.id == selection.release.id else { return true }
+        return false
+    }
+
     var canAdd: Bool {
+        guard earthReviewReason == nil, !requiresSurveyChoice else { return false }
         guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
-        return launcher.availability == .available
+        return terrainReviewReason(plan) == nil && launcher.availability == .available
     }
 
     /// Why Add is disabled: the plan's refusal, its first blocker, or this
     /// build's missing acquisition job; `nil` when Add is enabled or nothing
     /// is selected.
     var addDisabledReason: String? {
+        if let earthReviewReason { return earthReviewReason }
         if let planError { return planError }
+        if requiresSurveyChoice {
+            return selectedDatasetId == CatalogSeamlessTile.dataset
+                ? "Show source footprints to check S1M coverage for this area."
+                : "Find surveys and choose a project for this area."
+        }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if let reason = terrainReviewReason(plan) { return reason }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
         return nil
     }
@@ -336,12 +403,15 @@ final class CatalogSearchModel {
     /// cleared, so a collection is never emptied by an earlier query), then
     /// select its first dataset as the engine ordered them.
     func browse(_ collection: CatalogCollection) {
+        if collection == .placeNames, self.collection != collection {
+            placeTargetDatasetId = selectedDatasetId
+        }
         self.collection = collection
         manualCollection = collection != .suggested
         filters.datasetIds = []; filters.role = nil
         query = ""; categoryWords = ""
         resetInterpretation()
-        if showingLibrary {
+        if showingLocalCollection {
             searchSequence &+= 1
             isSearching = false
             select(nil)
@@ -373,8 +443,8 @@ final class CatalogSearchModel {
     }
 
     func search() {
-        if showingLibrary {
-            // The library has its own search field. A submitted catalog
+        if showingLocalCollection {
+            // Local collections have their own search fields. A submitted catalog
             // query here comes from the command bar.
             guard !query.isEmpty else { return }
             collection = .suggested
@@ -385,7 +455,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLocalCollection && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -486,7 +556,12 @@ final class CatalogSearchModel {
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
-        if datasetId != selectedDatasetId { overture = nil }
+        resetSurvey()
+        if datasetId != selectedDatasetId {
+            overture = nil
+            terrainChoice = nil
+            terrainCrossing = nil
+        }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -513,7 +588,12 @@ final class CatalogSearchModel {
             } catch { reply = .failure(error) }
             guard let self, sequence == self.selectSequence else { return }
             switch reply {
-            case .success(let descriptor): self.descriptor = descriptor
+            case .success(let descriptor):
+                self.descriptor = descriptor
+                if let edition = descriptor.naturalEarth {
+                    self.earth.theme = edition.theme
+                    if edition.theme == "boundaries" { self.earth.boundary = edition.boundary }
+                }
             case .failure(let error): self.describeError = CatalogText.message(error)
             }
             await self.performPlan()
@@ -528,6 +608,9 @@ final class CatalogSearchModel {
 
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        resetSurvey()
+        terrainChoice = nil
+        terrainCrossing = nil
         areaKind = kind
         search()
         replan()
@@ -536,7 +619,10 @@ final class CatalogSearchModel {
     /// Current view: a snapshot of what the map shows now, kept until chosen
     /// again; panning later never changes it.
     func chooseCurrentView() {
+        resetSurvey()
         let e = document.state.extent
+        terrainChoice = nil
+        terrainCrossing = nil
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
         search()
         replan()
@@ -549,6 +635,16 @@ final class CatalogSearchModel {
         chooseArea(.place(name: candidate.title, provider: "apple_maps", bounds: candidate.bounds))
     }
 
+    /// Return from local label review to the dataset whose area picker
+    /// opened it. No plan or provider request runs until the user chooses.
+    func useOfflineArea(_ area: CatalogAreaKind) {
+        guard collection == .placeNames else { return }
+        chooseArea(area)
+        if let id = placeTargetDatasetId { reviewSavedSource(id) }
+        else { browse(.suggested) }
+        placeTargetDatasetId = nil
+    }
+
     /// The document moved on: a plan is frozen at a revision, so plan again
     /// (the map extent follows the document; a view snapshot is resent).
     func documentChanged() {
@@ -558,7 +654,41 @@ final class CatalogSearchModel {
         let revision = UInt64(clamping: document.state.revision)
         if let plan, plan.area.frozenAtRevision == revision { return }
         if isSearching || page != nil { search() }
+        terrainChoice = nil
         replan()
+    }
+
+    /// The download limit is part of the engine plan. Picking a comparison
+    /// row never starts a job. A date-line crossing remains two distinct Adds.
+    func reviewTerrain(_ options: CatalogTerrainOptions, request: CatalogTerrainRequest,
+                       datasetId: String, part: Int = 0) {
+        guard request == terrainRequest, options.frozenAtRevision == document.engine.revision(),
+              options.maxDownloadBytes == request.maxDownloadBytes, options.parts.indices.contains(part),
+              let choice = options.choices.first(where: { $0.datasetId == datasetId }), choice.eligible else { return }
+        let crossing = options.parts.count > 1 ? areaKind : nil
+        select(datasetId)
+        if crossing != nil { chooseTypedBounds(options.parts[part]) }
+        terrainCrossing = crossing
+        terrainChoice = choice
+        clip = true
+        planSequence &+= 1
+        plan = nil; planJSON = nil; planError = nil; addError = nil
+        replan()
+    }
+
+    var terrainRequest: CatalogTerrainRequest {
+        CatalogTerrainRequest(area: areaKind, preferences: terrainPreferences,
+                              revision: UInt64(clamping: document.state.revision))
+    }
+
+    private func terrainReviewReason(_ plan: CatalogAcquisitionPlan) -> String? {
+        guard CatalogTerrainOptions.includes(plan.datasetId) else { return nil }
+        guard let choice = terrainChoice, plan.datasetId == choice.datasetId,
+              plan.zoom == choice.zoom, plan.clip, clip,
+              plan.transfer?.maxDownloadBytes == terrainRequest.maxDownloadBytes else {
+            return "Review a resolution and download limit in Compare Elevation."
+        }
+        return nil
     }
 
     func replan() {
@@ -591,10 +721,16 @@ final class CatalogSearchModel {
             request.serviceOptions = CatalogServiceOptions(overture: overture)
         }
         let client = client
+        let engine = document.engine
+        let limit = terrainChoice?.datasetId == datasetId ? terrainRequest.maxDownloadBytes : nil
+        if limit != nil { request.zoom = terrainChoice?.zoom }
         let reply: Result<(String, CatalogAcquisitionPlan), Error>
         do {
             let json = try CatalogJSON.encodeText(request)
-            let text = try await Task.detached { try client.catalogPlan(requestJson: json) }.value
+            let text = try await Task.detached {
+                if let limit { return try engine.catalogTerrainPlan(requestJson: json, maxDownloadBytes: limit) }
+                return try client.catalogPlan(requestJson: json)
+            }.value
             reply = .success((text, try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)))
         } catch { reply = .failure(error) }
         guard sequence == planSequence, datasetId == selectedDatasetId else { return }
@@ -613,6 +749,7 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
             if let source = workflowSource {
                 document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
                     plan: plan, jobID: jobID, document: document)
@@ -626,9 +763,14 @@ final class CatalogSearchModel {
     /// job. A stale reply must never turn into an ordinary Add.
     @discardableResult
     func resume(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
+        do {
+            addError = nil
+            let jobID = try launcher.resume(planJson: planJSON, priorJobId: id)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 
@@ -636,10 +778,82 @@ final class CatalogSearchModel {
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.restartJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
+        do {
+            addError = nil
+            let jobID = try launcher.restart(planJson: planJSON, priorJobId: id)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
+    }
+
+    // MARK: USGS 1 m project selection and seamless coverage
+
+    func showSourceFootprints() {
+        searchMetreProduct(CatalogSeamlessTile.dataset, choosing: nil)
+    }
+
+    /// Find and Choose are separate authorized searches. Recheck metadata
+    /// for the exact chosen id and zone, then preview the returned selection.
+    func findSurveys(choosing choice: CatalogSurveyChoice? = nil) {
+        searchMetreProduct(CatalogSurveyChoice.dataset, choosing: choice)
+    }
+
+    private func searchMetreProduct(_ dataset: String, choosing choice: CatalogSurveyChoice?) {
+        guard selectedDatasetId == dataset, !findingSurveys else { return }
+        if let choice {
+            guard choice.blocker == nil, surveySearch?.surveys?.contains(choice) == true else { return }
+        }
+        let previous = surveySearch
+        let control = ServiceDescribeControl()
+        surveyControl = control
+        surveyError = nil
+        findingSurveys = true
+        surveySearch = nil
+        let query = CatalogElevationProductQuery(datasetId: dataset, area: areaKind,
+                                                 accept: [], projectId: choice?.projectId, utmZone: choice?.utmZone)
+        let engine = document.engine
+        track { [weak self] in
+            let reply: Result<(CatalogElevationProductSearch, CatalogDatasetDescriptor), Error>
+            do {
+                let json = try CatalogJSON.encodeText(query)
+                let (text, details) = try await Task.detached {
+                    let text = try engine.catalogQueryElevationProducts(requestJson: json, control: control)
+                    return (text, try engine.catalogDescribe(datasetId: query.datasetId))
+                }.value
+                reply = .success((try CatalogJSON.decode(CatalogElevationProductSearch.self, from: text),
+                                  try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: details)))
+            } catch { reply = .failure(error) }
+            guard let self, !control.isCancelled(), self.surveyControl === control,
+                  self.selectedDatasetId == query.datasetId, self.areaKind == query.area else { return }
+            self.surveyControl = nil
+            self.findingSurveys = false
+            switch reply {
+            case .success(let (found, descriptor)):
+                self.surveySearch = found
+                self.descriptor = descriptor
+                if let choice, let previous, !found.confirms(choice, from: previous) {
+                    self.surveyError = "The survey changed. Review the updated records and choose again."
+                }
+                await self.performPlan()
+            case .failure(let error):
+                self.surveyError = CatalogText.message(error)
+            }
+        }
+    }
+
+    func cancelSurveySearch() {
+        surveyControl?.cancel()
+        surveyControl = nil
+        findingSurveys = false
+    }
+
+    private func resetSurvey() {
+        cancelSurveySearch()
+        surveySearch = nil
+        surveyError = nil
     }
 
     // MARK: STAC scenes (#347)

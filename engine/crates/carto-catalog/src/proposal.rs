@@ -155,6 +155,9 @@ pub struct ProposalRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogProposal {
+    /// Intended print scale, independent layer edition and alternatives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natural_earth: Option<crate::natural_earth::NaturalEarthComparison>,
     /// Lowercase hex SHA-256 of `{area, candidates (their plan ids), text,
     /// words}` ([`proposal_id`]).
     pub proposal_id: String,

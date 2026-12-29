@@ -43,9 +43,43 @@ fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
     })
 }
 
+/// Match PhaseRouter.catalogRequestText: quoted names do not select a
+/// provider or require a polygon. Keep the original text in the proposal.
+fn unquoted_goal(text: &str) -> String {
+    let mut goal = String::with_capacity(text.len());
+    let mut rest = text.chars();
+    'scan: while let Some(open) = rest.next() {
+        let close = match open {
+            '“' => '”',
+            '‘' => '’',
+            '"' | '\'' | '`' => open,
+            _ => {
+                goal.push(open);
+                continue;
+            }
+        };
+        let mut quoted = rest.clone();
+        while let Some(c) = quoted.next() {
+            if c == close {
+                rest = quoted;
+                goal.push(' ');
+                continue 'scan;
+            }
+            if c == '\\' && matches!(open, '"' | '\'') {
+                let _ = quoted.next();
+            }
+        }
+        goal.push(open);
+    }
+    goal.to_lowercase()
+}
+
 pub(crate) fn district_outlines(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let words: Vec<_> = lower
+    district_goal(&unquoted_goal(text))
+}
+
+fn district_goal(goal: &str) -> bool {
+    let words: Vec<_> = goal
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
@@ -89,7 +123,8 @@ impl Session {
                 ),
             ));
         }
-        let district_outlines = district_outlines(&request.text);
+        let goal = unquoted_goal(&request.text);
+        let district_outlines = district_goal(&goal);
         if district_outlines {
             if !matches!(
                 &request.area,
@@ -112,6 +147,39 @@ impl Session {
                     "Choose Overture Buildings for district outlines.",
                 ));
             }
+        }
+        // A global Overture request is not a request for a generalized
+        // Natural Earth layer. Keep explicit scale and viewpoint checks.
+        let names_overture = goal
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == carto_catalog::OVERTURE_PROVIDER_ID);
+        let natural_earth = if names_overture && !goal.contains("natural earth") {
+            None
+        } else {
+            self.natural_earth_intent(&goal)?
+        };
+        if let Some(comparison) = &natural_earth {
+            let choice = comparison.selected();
+            if let Some(reason) = choice.unavailable.as_ref() {
+                return Err(invalid("/text", "conflict", reason.clone()));
+            }
+            let id = choice.dataset_id.clone().ok_or_else(|| {
+                invalid(
+                    "/text",
+                    "missing_target",
+                    "Choose an available Natural Earth edition.",
+                )
+            })?;
+            if !request.dataset_ids.is_empty()
+                && request.dataset_ids.as_slice() != std::slice::from_ref(&id)
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "The named layer does not match the requested Natural Earth theme, scale and viewpoint.",
+                ));
+            }
+            request.dataset_ids = vec![id];
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -239,6 +307,7 @@ impl Session {
             .flat_map(|c| c.matched.iter().cloned())
             .collect();
         Ok(CatalogProposal {
+            natural_earth,
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
             uncovered: uncovered_words(&words, &hits, &reasons),
@@ -292,6 +361,50 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn quoted_names_do_not_select_a_district_or_provider() {
+        let s = Session::new("Names");
+        let text = r#"Get trails for the valley named "building outlines district""#;
+        let p = s.catalog_propose(request(text)).unwrap();
+        assert_eq!(p.text, text);
+        assert!(!super::district_outlines(text));
+        assert!(super::district_outlines(
+            "Get building outlines for this district named ‘West’"
+        ));
+        let goal = r#"Get places for a world map named "An \"Overture\"""#;
+        let p = s.catalog_propose(request(goal)).unwrap();
+        assert_eq!(
+            p.candidates[0].dataset_id,
+            "natural-earth.ne_110m_populated_places"
+        );
+        for name in ["`global roads`", "“Natural Earth roads”", "'world roads'"] {
+            let goal = format!("Get trails for the valley named {name}");
+            let p = s.catalog_propose(request(&goal)).unwrap();
+            assert!(p.natural_earth.is_none());
+        }
+    }
+
+    #[test]
+    fn global_overture_goals_keep_the_named_provider() {
+        let s = Session::new("Global");
+        for (goal, id) in [
+            ("Get global Overture places", "overture.places"),
+            ("Get global Overture roads", "overture.transportation"),
+        ] {
+            let mut query = request(goal);
+            let found = s.catalog_propose(query.clone()).unwrap();
+            assert!(found.natural_earth.is_none());
+            assert_eq!(found.candidates[0].dataset_id, id);
+            query.dataset_ids.push(id.into());
+            let named = s.catalog_propose(query).unwrap();
+            assert_eq!(named.candidates[0].dataset_id, id);
+        }
+        let mut conflict = request("Get Natural Earth places for a world map");
+        conflict.dataset_ids.push("overture.places".into());
+        assert!(s.catalog_propose(conflict).is_err());
+        assert!(s.job_list().is_empty());
     }
 
     /// #362's acceptance in the engine: "Get trails and huts for this

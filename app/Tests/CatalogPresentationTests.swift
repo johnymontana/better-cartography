@@ -62,7 +62,8 @@ struct CatalogPresentationTests {
     }
 
     @Test func resultRowsSpeakProviderGeometryLicenceEstimateAndMatch() throws {
-        let hits = try page("").hits
+        let pages = try bundledCatalogPages(Engine())
+        let hits = pages.flatMap(\.hits)
         let buildings = try #require(try page("buildings").hits.first)
         let row = CatalogResultRow(hit: buildings)
         #expect(row.accessibilityLabelText == "Buildings, Overture Maps Foundation")
@@ -77,8 +78,12 @@ struct CatalogPresentationTests {
         let tiles = try #require(hits.first { $0.datasetId == "aws.terrain-tiles" })
         #expect(CatalogResultRow(hit: tiles).accessibilityValueText.contains("Mixed open sources"))
         #expect(CatalogResultRow(hit: tiles).accessibilityValueText.hasPrefix("Raster · 1 band"))
-        let list = VStack(alignment: .leading) { ForEach(hits) { CatalogResultRow(hit: $0); Divider() } }
-        _ = try render(list, width: 320, name: "rows-all")
+        for page in pages {
+            let list = VStack(alignment: .leading) {
+                ForEach(page.hits) { CatalogResultRow(hit: $0); Divider() }
+            }
+            _ = try render(list, width: 320, name: "rows-\(page.offset)")
+        }
     }
 
     /// Board 14: AWS Terrain Tiles says it has no fixed release, gives the

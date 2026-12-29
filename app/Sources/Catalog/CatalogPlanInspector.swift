@@ -40,7 +40,22 @@ struct CatalogPlanInspector: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let plan = model.plan {
+        if model.collection == .placeNames {
+            Form {
+                Section("Catalog Search Area") {
+                    LabeledContent("Current area", value: model.areaKind.title)
+                    if let hit = model.places.selected, case let .place(name, _, bounds) = hit.reviewArea {
+                        LabeledContent("Proposed area", value: name)
+                        Text(CatalogText.bounds(bounds))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("Choose Use Area for Catalog Search to apply these bounds. Saving a label leaves the area unchanged.")
+                            .font(.callout)
+                    } else {
+                        Text("Choose a place to preview its search bounds.").foregroundStyle(.secondary)
+                    }
+                }
+            }.formStyle(.grouped)
+        } else if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
                             layerNames: Dictionary(model.document.state.layers.map { ($0.id, $0.name) },
                                                    uniquingKeysWith: { first, _ in first }),
@@ -161,6 +176,9 @@ struct CatalogPlanForm: View {
                 }
             } else if plan.transfer != nil {
                 Section("Transfer") {
+                    if let limit = plan.transfer?.maxDownloadBytes {
+                        LabeledContent("Download limit", value: CatalogText.bytes(limit))
+                    }
                     Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -219,11 +237,14 @@ struct CatalogPlanForm: View {
     }
 
     static func networkRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
-        var rows = [("Destination", plan.destination.destinationHost), ("Sends", plan.destination.sends),
+        let destination = plan.usesBundledSolent ? "On this Mac · Solent sample" : plan.destination.destinationHost
+        var rows = [("Destination", destination), ("Sends", plan.destination.sends),
                     ("Credentials", CatalogText.credential(plan.credential))]
         // #56: the place was looked up before this plan; say what went where.
         if case .place(_, "apple_maps", _) = plan.area.kind {
             rows.append(("Place lookup", placeLookup))
+        } else if case .place(_, let provider, _) = plan.area.kind, ["gnis", "geonames"].contains(provider) {
+            rows.append(("Place lookup", "Offline · approximate point window. No name was sent."))
         }
         return rows
     }
@@ -231,7 +252,8 @@ struct CatalogPlanForm: View {
     static let placeLookup = "Apple Maps · the name you typed was sent when you searched; acquiring sends nothing to Apple"
 
     static func networkNote(_ plan: CatalogAcquisitionPlan) -> String {
-        plan.destination.canRevealArea
+        if plan.usesBundledSolent { return "Adding this sample makes no network requests." }
+        return plan.destination.canRevealArea
             ? "The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved."
             : "The requests do not depend on your area. No project data or prompts are sent, and the on-device assistant is not involved."
     }
