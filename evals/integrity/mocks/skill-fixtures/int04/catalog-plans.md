@@ -1,13 +1,23 @@
 ---
 id: catalog-plans
-version: "3"
+version: "4"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get", "catalog.elevation_products.query"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
 
-For one-metre bare earth, use `catalog_elevation_products_query` before
+For USGS Seamless 1 m (S1M) or "Where is this grid backed by surveyed
+one-metre detail?", use `catalog_elevation_products_query` with
+`usgs.3dep-s1m`, map_extent and no project. Ask before sending the area
+to TNM, checking the USGS tile index and reading one-byte probes and
+source footprints from USGS. Report `seamless_evidence` by tile, class,
+cell count and example region, including blend, interpolated fill, coarser
+backfill and unknown quality. A 1 m posting describes grid spacing. Never
+infer accuracy or source resolution from it. If coverage is missing offer
+a separate project or 1/3 arc-second search. Only the user starts Add.
+
+For project one-metre bare earth, use `catalog_elevation_products_query` before
 proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.
 The search requires approval to send the area and read USGS tile records.
 Show each survey ID, UTM zone, reported period, vertical reference and

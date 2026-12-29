@@ -75,7 +75,7 @@ pub(crate) const DEFAULT_RETRY_WAIT_S: u64 = 1;
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElevationProductQuery {
-    /// `usgs.3dep-1as`, `usgs.3dep-13as` or `usgs.3dep-1m`.
+    /// `usgs.3dep-1as`, `usgs.3dep-13as` `usgs.3dep-1m` or `usgs.3dep-s1m`.
     pub dataset_id: String,
     pub area: AreaKind,
     /// Blocking conflict codes the user accepts: `metadata_missing`,
@@ -967,6 +967,24 @@ fn classify(
             accepted: accepted_codes,
         }
     });
+    let mut seamless_evidence = Vec::new();
+    if p.dataset_id == carto_catalog::SEAMLESS_1M {
+        use carto_catalog::{S1M_ALTERNATIVES, S1M_CRS, S1M_DATUM, S1M_RULE};
+        seamless_evidence.push(format!(
+            "{S1M_RULE} {S1M_CRS} metre edges [west, south, east, north], {S1M_DATUM}."
+        ));
+        if let Some(s) = &selection {
+            for tile in s
+                .assets
+                .iter()
+                .filter_map(|a| a.item.as_ref()?.seamless.as_ref())
+            {
+                seamless_evidence.extend(tile.evidence_lines());
+            }
+        } else {
+            seamless_evidence.push(S1M_ALTERNATIVES.to_string());
+        }
+    }
     Ok(ElevationProductSearch {
         dataset_id: p.dataset_id.clone(),
         tnm_dataset: p.product.tnm_dataset.into(),
@@ -976,6 +994,7 @@ fn classify(
         total,
         candidates,
         surveys,
+        seamless_evidence,
         coarser_alternative: carto_catalog::is_usgs_window(&p.dataset_id)
             .then(|| carto_catalog::COARSER_3DEP.into()),
         excluded,

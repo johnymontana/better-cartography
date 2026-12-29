@@ -364,8 +364,8 @@ extension PhaseRouter {
             zip(words, words.dropFirst()).contains { number, unit in
                 ["1", "one"].contains(number) && ["m", "meter", "metre"].contains(unit)
             }
-        return metre && (terms.isSuperset(of: ["bare", "earth"]) ||
-            !terms.isDisjoint(with: ["3dep", "dem", "dtm", "elevation", "lidar", "survey", "surveys"]))
+        return (terms.contains("s1m") || (metre && (terms.isSuperset(of: ["bare", "earth"]) ||
+            !terms.isDisjoint(with: ["3dep", "dem", "dtm", "elevation", "lidar", "survey", "surveys", "surveyed", "seamless"]))))
             && !asksForTransfer(words)
     }
 
@@ -388,6 +388,8 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForTransfer(words) { return true }
+        if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),
+           words.contains("grid") || words.contains("s1m") { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }

@@ -266,6 +266,9 @@ pub struct ElevationProductSearch {
     pub candidates: Vec<ElevationCandidate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub surveys: Vec<crate::SurveyChoice>,
+    /// Compact per-tile source evidence. Selection assets retain the exact masks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seamless_evidence: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coarser_alternative: Option<String>,
     pub excluded: Vec<ExcludedProduct>,

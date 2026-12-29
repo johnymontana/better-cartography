@@ -258,7 +258,8 @@ struct ProposalRoutingTests {
     }
 
     @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
-        for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map"] {
+        for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map",
+                     "Where is this grid backed by surveyed one-metre detail?", "Get S1M for this site"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
             #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_elevation_products_query"))
@@ -281,6 +282,15 @@ struct ProposalRoutingTests {
         let reply = OutcomeRepresentation(operationID: "catalog.elevation_products.query",
             toolName: "catalog_elevation_products_query", outcome: .success(revision: 0, result: result, summary: ""))
         #expect(reply.delivery.status == .complete)
+        let footprints: JSONValue = .object([
+            "dataset_id": .string("usgs.3dep-s1m"),
+            "seamless_evidence": .array([.string("lidar blend backfill unknown")]),
+            "selection": .string(String(repeating: "private", count: 4000)),
+        ])
+        let compact = OutcomeRepresentation(operationID: "catalog.elevation_products.query",
+            toolName: "catalog_elevation_products_query", outcome: .success(revision: 0, result: footprints, summary: ""))
+        #expect(compact.delivery.status == .complete)
+        #expect(compact.text.contains("lidar blend backfill unknown") && !compact.text.contains("private"))
         #expect(reply.text.contains("D23") && reply.text.contains("B20") && !reply.text.contains("candidates"))
     }
 

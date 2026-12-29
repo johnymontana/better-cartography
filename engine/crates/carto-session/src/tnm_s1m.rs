@@ -189,6 +189,7 @@ pub(super) fn search(
     if list.truncated {
         return Ok(blocked("USGS returned an incomplete tile index."));
     }
+    let mut source_ids = std::collections::BTreeSet::new();
     let mut chosen = Vec::new();
     let mut files = Vec::new();
     let mut notes = vec![format!("S1M · {S1M_CRS} · {S1M_DATUM}. {S1M_RULE}")];
@@ -232,6 +233,7 @@ pub(super) fn search(
             || c.format != "GeoTIFF"
             || c.size_bytes.is_none_or(|v| v == 0)
             || !carto_catalog::valid_project_id(&c.source_id)
+            || !source_ids.insert(c.source_id.as_str())
         {
             return Ok(blocked(format!("Unverified S1M listing for {name}.")));
         }

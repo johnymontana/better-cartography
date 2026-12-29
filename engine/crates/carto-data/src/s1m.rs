@@ -179,6 +179,18 @@ pub fn footprints(mut bytes: Vec<u8>, window: [i32; 4]) -> Result<Vec<Footprint>
     mask.set_geo_transform(&[w as f64, 1., 0., n as f64, 0., -1.])?;
     gdal::raster::rasterize(&mut mask, &[1], &geometries, &values, None)?;
     let ids = mask.rasterband(1)?.read_band_as::<u16>()?;
+    // Include holes in the summary and the offline inspection mask.
+    // Empty metadata still returns no footprints (all quality unknown).
+    records.push(Footprint {
+        evidence: Evidence::Unknown,
+        primary: None,
+        secondary: None,
+        resolution: None,
+        level: None,
+        start: None,
+        end: None,
+        rectangles: Vec::new(),
+    });
     let mut previous = BTreeMap::<(usize, usize, usize), usize>::new();
     let mut total = 0;
     for (row, line) in ids.data().chunks_exact(width).enumerate() {
@@ -191,9 +203,7 @@ pub fn footprints(mut bytes: Vec<u8>, window: [i32; 4]) -> Result<Vec<Footprint>
             while x < width && line[x] as usize == id {
                 x += 1;
             }
-            if id == 0 {
-                continue;
-            }
+            let id = if id == 0 { records.len() } else { id };
             let key = (id, start, x);
             let rects = &mut records.get_mut(id - 1).ok_or_else(invalid)?.rectangles;
             let ix = if let Some(&ix) = previous.get(&key) {

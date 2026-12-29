@@ -130,6 +130,52 @@ pub struct S1mCell {
 }
 
 impl S1mTile {
+    /// A bounded overview for text clients. A representative region names
+    /// one real strip of each class, never the union bounding box (which
+    /// could contain other classes). Exact coverage stays in footprints.
+    pub fn evidence_lines(&self) -> Vec<String> {
+        let name = self.grid.name();
+        let mut lines = vec![format!(
+            "{name} v{} produced {}, {} listed / {} verified bytes.",
+            self.tile_version, self.production_date, self.listed_bytes, self.verified_bytes
+        )];
+        if self.footprints.is_empty() {
+            lines.push(format!(
+                "{name} source quality unknown throughout {:?}.",
+                self.window
+            ));
+            return lines;
+        }
+        for (kind, label) in [
+            (S1mKind::Survey, "survey (lidar)"),
+            (S1mKind::Blend, "blend"),
+            (S1mKind::Interpolated, "interpolated fill"),
+            (S1mKind::Backfill, "coarser backfill"),
+            (S1mKind::Unknown, "unknown"),
+        ] {
+            let mut count = 0_u64;
+            let mut sample = None;
+            for f in self.footprints.iter().filter(|f| f.kind == kind) {
+                for &[w, s, e, n] in &f.rectangles {
+                    let cells = u64::from(e.abs_diff(w)) * u64::from(n.abs_diff(s));
+                    count = count.saturating_add(cells);
+                    sample.get_or_insert((f, [w, s, e, n]));
+                }
+            }
+            if let Some((f, rect)) = sample {
+                let mut line = format!("{name} {label}, {count} cells, example region {rect:?}");
+                for unit in [&f.workunit, &f.secondary].into_iter().flatten() {
+                    line.push_str(&format!(" · {unit}"));
+                }
+                if let Some(resolution) = f.resolution_m {
+                    line.push_str(&format!(" · source resolution {resolution} m"));
+                }
+                lines.push(line);
+            }
+        }
+        lines
+    }
+
     /// Outside the reviewed window returns None. A posting inside without
     /// matching evidence is explicitly unknown, never a presumed survey.
     pub fn cell(&self, x: i32, y: i32) -> Option<S1mCell> {
