@@ -25,6 +25,12 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         window.setContentSize(NSSize(width: 1440, height: 960))
         document.showWindows()
         window.makeKeyAndOrderFront(nil)
+        // This is a full-world sheet. The default Web Mercator projection
+        // cannot include either pole and correctly refuses those bounds.
+        guard document.performEngineEdit("Change Projection", onError: { XCTFail(String(describing: $0)) }, {
+            try $0.setCrs(crs: "EPSG:4326")
+        }) else { return XCTFail("Expected a new Web Mercator document") }
+        document.catalogJobs.attach()
         controller.showCatalog()
         let model = try XCTUnwrap(controller.catalogWorkspace?.model)
         model.browse(.naturalEarth)
@@ -39,7 +45,8 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         XCTAssertNil(comparison.selected?.datasetId)
         XCTAssertFalse(model.canAdd)
         model.earth.boundary = "de_facto"
-        XCTAssertTrue(model.canAdd)
+        XCTAssertEqual(model.plan?.area.sourceCrs, "EPSG:4326")
+        XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "Missing world plan")
         XCTAssertTrue(document.engine.jobList().isEmpty)
         try await capture(window, "natural-earth-scales", output)
         model.earth.theme = "rivers"
@@ -52,7 +59,7 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         guard FileManager.default.fileExists(atPath: path + "/config/natural-earth-cache-v1/" + digest) else {
             return XCTFail("Seeded source is missing")
         }
-        let job = try XCTUnwrap(model.add(), model.addError ?? "Add to Map did not start")
+        let job = try XCTUnwrap(model.add(), model.addError ?? model.addDisabledReason ?? "Add to Map did not start")
         let deadline = ContinuousClock.now.advanced(by: .seconds(75))
         while ContinuousClock.now < deadline {
             if let record = document.engine.jobRecord(jobId: job), record.state == .failed {
