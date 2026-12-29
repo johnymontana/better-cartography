@@ -126,6 +126,17 @@ final class CatalogSearchModel {
     /// With clip: intersect or cut (#778); each change plans again.
     var areaRule: CatalogAreaRule = .intersect { didSet { if areaRule != oldValue { replan() } } }
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
+    var terrainPreferences = CatalogTerrainPreferences() {
+        didSet {
+            if terrainPreferences != oldValue {
+                terrainChoice = nil
+                terrainCrossing = nil
+                if let id = selectedDatasetId, CatalogTerrainOptions.includes(id) { replan() }
+            }
+        }
+    }
+    private(set) var terrainChoice: CatalogTerrainOptions.Choice?
+    private(set) var terrainCrossing: CatalogAreaKind?
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
     /// The latest scene search, after the user clicked Find Scenes….
@@ -328,7 +339,7 @@ final class CatalogSearchModel {
     var canAdd: Bool {
         guard !requiresSurveyChoice else { return false }
         guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
-        return launcher.availability == .available
+        return terrainReviewReason(plan) == nil && launcher.availability == .available
     }
 
     /// Why Add is disabled: the plan's refusal, its first blocker, or this
@@ -339,6 +350,7 @@ final class CatalogSearchModel {
         if requiresSurveyChoice { return "Find surveys and choose a project for this area." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if let reason = terrainReviewReason(plan) { return reason }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
         return nil
     }
@@ -500,6 +512,7 @@ final class CatalogSearchModel {
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
         resetSurvey()
+        if datasetId != selectedDatasetId { terrainChoice = nil; terrainCrossing = nil }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -536,6 +549,8 @@ final class CatalogSearchModel {
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
         resetSurvey()
+        terrainChoice = nil
+        terrainCrossing = nil
         areaKind = kind
         search()
         replan()
@@ -546,6 +561,8 @@ final class CatalogSearchModel {
     func chooseCurrentView() {
         resetSurvey()
         let e = document.state.extent
+        terrainChoice = nil
+        terrainCrossing = nil
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
         search()
         replan()
@@ -567,7 +584,41 @@ final class CatalogSearchModel {
         let revision = UInt64(clamping: document.state.revision)
         if let plan, plan.area.frozenAtRevision == revision { return }
         if isSearching || page != nil { search() }
+        terrainChoice = nil
         replan()
+    }
+
+    /// The download limit is part of the engine plan. Picking a comparison
+    /// row never starts a job. A date-line crossing remains two distinct Adds.
+    func reviewTerrain(_ options: CatalogTerrainOptions, request: CatalogTerrainRequest,
+                       datasetId: String, part: Int = 0) {
+        guard request == terrainRequest, options.frozenAtRevision == document.engine.revision(),
+              options.maxDownloadBytes == request.maxDownloadBytes, options.parts.indices.contains(part),
+              let choice = options.choices.first(where: { $0.datasetId == datasetId }), choice.eligible else { return }
+        let crossing = options.parts.count > 1 ? areaKind : nil
+        select(datasetId)
+        if crossing != nil { chooseTypedBounds(options.parts[part]) }
+        terrainCrossing = crossing
+        terrainChoice = choice
+        clip = true
+        planSequence &+= 1
+        plan = nil; planJSON = nil; planError = nil; addError = nil
+        replan()
+    }
+
+    var terrainRequest: CatalogTerrainRequest {
+        CatalogTerrainRequest(area: areaKind, preferences: terrainPreferences,
+                              revision: UInt64(clamping: document.state.revision))
+    }
+
+    private func terrainReviewReason(_ plan: CatalogAcquisitionPlan) -> String? {
+        guard CatalogTerrainOptions.includes(plan.datasetId) else { return nil }
+        guard let choice = terrainChoice, plan.datasetId == choice.datasetId,
+              plan.zoom == choice.zoom, plan.clip, clip,
+              plan.transfer?.maxDownloadBytes == terrainRequest.maxDownloadBytes else {
+            return "Review a resolution and download limit in Compare Elevation."
+        }
+        return nil
     }
 
     func replan() {
@@ -598,10 +649,16 @@ final class CatalogSearchModel {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
         }
         let client = client
+        let engine = document.engine
+        let limit = terrainChoice?.datasetId == datasetId ? terrainRequest.maxDownloadBytes : nil
+        if limit != nil { request.zoom = terrainChoice?.zoom }
         let reply: Result<(String, CatalogAcquisitionPlan), Error>
         do {
             let json = try CatalogJSON.encodeText(request)
-            let text = try await Task.detached { try client.catalogPlan(requestJson: json) }.value
+            let text = try await Task.detached {
+                if let limit { return try engine.catalogTerrainPlan(requestJson: json, maxDownloadBytes: limit) }
+                return try client.catalogPlan(requestJson: json)
+            }.value
             reply = .success((text, try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)))
         } catch { reply = .failure(error) }
         guard sequence == planSequence, datasetId == selectedDatasetId else { return }

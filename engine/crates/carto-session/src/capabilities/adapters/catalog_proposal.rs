@@ -118,7 +118,7 @@ mod tests {
                    "dataset_ids": ["overture.places"]}),
             result_json(&direct).unwrap(),
         );
-        let filtered = json!({"text":"Get 1m DEM","area":{"kind":"map_extent"},"filters":{"role":"elevation","availability":"blocked"}});
+        let filtered = json!({"text":"Get 1m DEM","area":{"kind":"map_extent"},"filters":{"role":"elevation","availability":"supported"}});
         let direct = s
             .catalog_propose(serde_json::from_value(filtered.clone()).unwrap())
             .unwrap();
