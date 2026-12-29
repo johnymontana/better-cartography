@@ -652,8 +652,24 @@ private struct Journey {
         let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.featureId == label.featureId })
         XCTAssertEqual(pin.labelOverride.position?.x, label.labelOverride.position?.x)
         XCTAssertEqual(pin.labelOverride.position?.y, label.labelOverride.position?.y)
-        document.undoManager?.undo()
-        try await wait("Undo river weight") { engine.revision() == revision + 2 }
+        // Applying a proposal publishes engine history before the mounted
+        // document finishes its native refresh. Never undo the previous edit.
+        let undo = try XCTUnwrap(document.undoManager)
+        let action = "Assistant: Stronger rivers"
+        do {
+            try await wait("River proposal in native history") {
+                document.state.revision == Int(clamping: revision + 1)
+                    && undo.canUndo && undo.undoActionName == action && undo.groupingLevel == 0
+            }
+            XCTAssertEqual(engine.revision(), revision + 1)
+            undo.undo()
+            try await wait("Undo river weight") {
+                engine.revision() == revision + 2 && document.state.revision == Int(clamping: revision + 2)
+            }
+        } catch {
+            try log("River Undo: base=\(revision), engine=\(engine.revision()), view=\(document.state.revision), ready=\(undo.canUndo), target=\(undo.undoActionName == action), groups=\(undo.groupingLevel).")
+            throw error
+        }
         XCTAssertEqual(try engine.getStyle(layerId: rivers), before)
         try log("Scripted river proposal applied once, retained the town pin and restored the original style on Undo.")
         controller.showStyle(nil)
