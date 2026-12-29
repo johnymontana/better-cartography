@@ -21,6 +21,7 @@ final class MapCanvasViewController: NSViewController {
     private var observing = false
     weak var table: AttributeTableModel?
     let inspection = CanvasInspection()
+    let board = BoardPresentation()
     private var lastCanvasSize: CGSize = .zero
     private var labelEditor: CanvasLabelEditor?
     private(set) lazy var anchorEditor = RepresentationAnchorEditor(document: document, followsCanvasFrames: true)
@@ -78,6 +79,21 @@ final class MapCanvasViewController: NSViewController {
         let map = self.view
         map.translatesAutoresizingMaskIntoConstraints = false
         surface.view.addSubview(map)
+        let header = NSHostingView(rootView: BoardContext(board: board, document: document, inspection: inspection))
+        header.sizingOptions = []
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.setAccessibilityIdentifier("board-context")
+        header.isHidden = true
+        surface.view.addSubview(header)
+        let height = header.heightAnchor.constraint(equalToConstant: 0)
+        board.header = header
+        board.headerHeight = height
+        board.focus = { [weak self] in
+            guard let self, board.active else { return }
+            view.window?.makeFirstResponder(view)
+        }
+        board.locate = { [weak self] in self?.studioWindow?.zoomToSelection(nil) }
+        board.choose = { [weak self] tool in self?.chooseBoardTool(tool) }
         let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection,
             zoom: { [weak self] step in
                 if step == 0 { self?.zoomToFit(nil) }
@@ -89,7 +105,11 @@ final class MapCanvasViewController: NSViewController {
         hud.setAccessibilityIdentifier("map-status")
         surface.view.addSubview(hud)
         NSLayoutConstraint.activate([
-            map.topAnchor.constraint(equalTo: surface.view.topAnchor),
+            header.topAnchor.constraint(equalTo: surface.view.topAnchor),
+            header.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            height,
+            map.topAnchor.constraint(equalTo: header.bottomAnchor),
             map.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
             map.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
             map.bottomAnchor.constraint(equalTo: hud.topAnchor),
@@ -138,6 +158,7 @@ final class MapCanvasViewController: NSViewController {
         marquee.autoresizingMask = [.width, .height]
         v.addSubview(marquee)
         inspection.overlay = marquee
+        marquee.didChange = { [weak self] in self?.placeBoardTools() }
         v.onPointer = { [weak self] point in self?.inspection.pointer = point }
         v.onInspect = { [weak self] point in self?.inspect(point) }
         v.onBackingChanged = { [weak self] in
@@ -146,6 +167,10 @@ final class MapCanvasViewController: NSViewController {
         }
         let overlay = LabelOverlayView(frame: v.bounds)
         overlay.autoresizingMask = [.width, .height]
+        overlay.onBounds = { [weak self] bounds in
+            self?.board.labelBounds = bounds
+            self?.placeBoardTools()
+        }
         v.addSubview(overlay)
         let nodes = MapRepresentationOverlayHost(rootView: MapRepresentationDrawing(editor:anchorEditor))
         nodes.frame = v.bounds; nodes.autoresizingMask = [.width, .height]
@@ -242,6 +267,12 @@ final class MapCanvasViewController: NSViewController {
             guard let self, gestureActive else { return }
             if allowsInput { commitExtent() } else { cancelCanvasGesture() }
         }
+        let rail = NSHostingView(rootView: BoardTools(board: board, document: document, vertical: true))
+        rail.sizingOptions = []
+        rail.setAccessibilityIdentifier("board-rail")
+        rail.isHidden = true
+        v.addSubview(rail, positioned: .below, relativeTo: resourceStatus)
+        board.rail = rail
         let assistantOverlay = AgentCanvasOverlayHostingView(rootView: AgentCanvasOverlay(document: document, presentation: composerPresentation))
         assistantOverlay.frame = v.bounds
         assistantOverlay.autoresizingMask = [.width, .height]
@@ -293,6 +324,7 @@ final class MapCanvasViewController: NSViewController {
         // depends on the canvas size.
         guard lastCanvasSize != view.bounds.size else { return }
         lastCanvasSize = view.bounds.size
+        placeBoardTools()
         inspection.pointer = nil
         suspendFrame()
         document.state.setCanvasSize(view.bounds.size, engine: document.engine)
@@ -454,6 +486,8 @@ final class MapCanvasViewController: NSViewController {
         anchorsMode = true; canvas?.anchorsMode = true; anchorBar?.isHidden = false
         if let surface = anchorSurface { anchorEditor.activate(surface) }
         canvas?.toolTip = "Edit the drawn feature only. Click its line and drag a square. Escape cancels a drag."
+        board.tool = .anchors
+        placeBoardTools()
         onLabelsModeChanged?(false)
     }
 
@@ -484,8 +518,35 @@ final class MapCanvasViewController: NSViewController {
         canvas?.toolTip = enabled
             ? "Click a label to select; drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
             : "Drag or scroll to pan. Pinch to zoom. Option-click to inspect an imported feature. L edits labels."
+        board.tool = enabled ? .labels : .pan
+        placeBoardTools()
         onLabelsModeChanged?(enabled)
         redraw()
+    }
+
+    func showBoard(_ active: Bool) {
+        guard board.active != active else { return }
+        board.active = active
+        board.headerHeight?.constant = active ? 42 : 0
+        board.header?.isHidden = !active
+        placeBoardTools()
+    }
+
+    private func placeBoardTools() {
+        guard let canvas else { return }
+        board.update(canvas.bounds.size, selection: inspection.overlay?.selection, probe: inspection.overlay?.probe)
+    }
+
+    private func chooseBoardTool(_ tool: BoardTool) {
+        guard board.active, let owner = studioWindow, owner.canvas === self, owner.allowsCanvasTool else { return }
+        if board.tool != tool {
+            switch tool {
+            case .pan: owner.choosePan(nil)
+            case .labels: setLabelsMode(true)
+            case .anchors: owner.chooseAnchors(nil)
+            }
+        }
+        board.focus()
     }
 
     // MARK: - Viewport
