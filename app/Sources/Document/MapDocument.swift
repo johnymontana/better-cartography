@@ -608,7 +608,7 @@ class MapDocument: DraftAwareDocument {
         }
         if receipt.integrityFailure || receipt.document.contains(.data) ||
             receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.sourcesChanged() }
-        inspectorHistory.append(receipt)
+        inspectorHistory.append(receipt, layers: state.layers)
         if receipt.document.contains(.page) { state.pagesChanged(); state.pruneSelectedArt(engine) }
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
         switch receipt.stackChange {
