@@ -566,6 +566,12 @@ class MapDocument: DraftAwareDocument {
             let result = undo ? try engine.undoNativeStep(admission: admission, stepId: step)
                               : try engine.redoNativeStep(admission: admission, stepId: step)
             guard result != nil else { return }
+            // The synchronous refresh below must see this traversal's facets.
+            // Otherwise the table can discard valid IDs before the observer's
+            // asynchronous refresh. Only .added receipts register new steps.
+            let current = engine.documentLifecycleControl()
+            nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+            nativeHistory.consume()
             if let target = nativeUndoTargets[step] {
                 registerDocumentUndo(actionName: actionName) { manager in
                     manager.registerUndo(withTarget: target) { target in target.invoke(undo: !undo) }
@@ -578,13 +584,15 @@ class MapDocument: DraftAwareDocument {
         }
     }
 
-    /// Only a contiguous, viewport-only revision can keep imported table
-    /// identities without another read. A replacement clears this proof.
-    @MainActor private(set) var viewportRevision: UInt64?
+    /// A single view or style revision never changes imported table rows.
+    /// SetStyle can also redraw a page legend. Replacement clears this proof.
+    @MainActor private(set) var rowPreservingRevision: UInt64?
 
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
-        viewportRevision = receipt.document == [.view] && receipt.layers.isEmpty &&
-            !receipt.integrityFailure ? receipt.revision : nil
+        let viewOnly = receipt.document == [.view] && receipt.layers.isEmpty
+        let styleOnly = (receipt.document.isEmpty || receipt.document == [.page]) &&
+            !receipt.layers.isEmpty && receipt.layers.allSatisfy { $0.facets == [.style] }
+        rowPreservingRevision = (viewOnly || styleOnly) && !receipt.integrityFailure ? receipt.revision : nil
         if let layer = state.selectedFeatureLayerID,
            receipt.integrityFailure || receipt.document.contains(.data) ||
             receipt.layers.contains(where: { $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree)) }) {
@@ -611,7 +619,7 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
-        viewportRevision = nil
+        rowPreservingRevision = nil
         state.selectedFeatureLayerID = nil
         state.selectedFeatureIDs = []
         studioActivity.detach()

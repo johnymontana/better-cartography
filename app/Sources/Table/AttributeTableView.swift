@@ -77,7 +77,7 @@ struct AttributeTableView: View {
         }
         .onChange(of: documentSelection) { _, _ in followDocumentSelection() }
         .onChange(of: document.state.refreshGeneration) { _, _ in
-            model.refresh(afterViewportRevision: document.viewportRevision)
+            model.refresh(rowPreservingRevision: document.rowPreservingRevision)
         }
         .onChange(of: model.sortOrder) { _, _ in model.reload(keepingSelection: true) }
         .onChange(of: summary, initial: true) { _, value in document.state.tableSummary = value }

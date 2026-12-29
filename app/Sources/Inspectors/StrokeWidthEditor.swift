@@ -170,11 +170,15 @@ struct StrokeWidthEditor: View {
                 Text("Selected (\(review.selected.count))").tag(StrokeWidthReview.Scope.selection)
             }.pickerStyle(.segmented).labelsHidden()
             if review.input.scope == .name {
-                TextField("Exact name", text: $review.input.name).textFieldStyle(.roundedBorder)
+                HStack {
+                    Text("Exact name").frame(width: 78, alignment: .leading)
+                    TextField("Exact name", text: $review.input.name).textFieldStyle(.roundedBorder)
+                }
             }
             HStack {
+                Text("New width").frame(width: 78, alignment: .leading)
                 TextField("New width", text: $review.input.width).textFieldStyle(.roundedBorder)
-                    .frame(width: 166).focused($editingWidth)
+                    .frame(width: 84).focused($editingWidth)
                 Text("pt").foregroundStyle(.secondary)
                 Spacer()
                 if let preview = review.preview {

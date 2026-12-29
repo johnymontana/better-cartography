@@ -21,6 +21,8 @@ pub struct StrokeWidthPlan {
     document: carto_core::DocumentId,
     layer: String,
     revision: u64,
+    database_id: u64,
+    data_revision: u64,
     before: VectorStyle,
     after: VectorStyle,
     pub matched: i64,
@@ -118,9 +120,12 @@ impl Session {
             // A newline ends any trailing single-line comment in the old SQL.
             let otherwise = match &stroke.width {
                 Expr::Constant(n) => n.to_string(),
-                Expr::Sql { sql } => format!("(\n{sql}\n)"),
+                // Match the renderer before CASE infers a common type. A text
+                // width like '0.85' otherwise rounds to DECIMAL(2,1) for 1.2.
+                Expr::Sql { sql } => format!("TRY_CAST((\n{sql}\n) AS DOUBLE)"),
             };
-            let sql = format!("CASE WHEN {predicate} THEN {width} ELSE {otherwise} END");
+            let sql =
+                format!("CASE WHEN {predicate} THEN CAST({width} AS DOUBLE) ELSE {otherwise} END");
             if sql.len() > 65536 {
                 return Err(refuse("The resulting width expression would be too long."));
             }
@@ -139,6 +144,8 @@ impl Session {
             document: self.document_id(),
             layer: id.into(),
             revision,
+            database_id: self.database().ok_or(SessionError::NoDatabase)?.id(),
+            data_revision: self.data_revision,
             before,
             after,
             matched,
@@ -154,6 +161,11 @@ impl Session {
             || self.agent_document_control().incarnation_id() != plan.incarnation
         {
             return Err(refuse("This width was reviewed in another map."));
+        }
+        if self.data_revision != plan.data_revision
+            || self.database().map(|db| db.id()) != Some(plan.database_id)
+        {
+            return Err(refuse("The source data changed after review."));
         }
         self.set_style_if_current(&plan.layer, &plan.before, plan.after.clone())
     }
@@ -185,17 +197,46 @@ impl Session {
         {
             return Err(refuse("Some selected features are no longer present."));
         }
-        // Prefer an explicit public key. A named stream may have a single
-        // GNIS identifier across many watersheds, requiring both columns.
-        for candidate in [
-            &["globalid"][..],
-            &["geoid"],
-            &["feature_id"],
-            &["id"],
-            &["osm_id"],
-            &["gnis_id", "huc8"],
-            &["gnis_id"],
-        ] {
+        // A declared refresh key is authoritative, even when it is missing
+        // or ambiguous. Only unkeyed imports may try a known natural key.
+        let layer = self
+            .project
+            .layer(self.existing_layer(id)?)
+            .ok_or_else(|| SessionError::LayerNotFound(id.into()))?;
+        let declared = if let Some(result) = &layer.derived_result {
+            Some(result.recipe.output_key().to_owned())
+        } else {
+            self.layer_source(id)?
+                .and_then(|r| r.snapshot.feature_key)
+                .map(|k| k.column)
+                .or_else(|| layer.feature_overrides.key_column.clone())
+        };
+        self.resolve_stroke_rows(id, &rows, &expected, declared.as_deref())
+    }
+
+    fn resolve_stroke_rows(
+        &self,
+        id: &str,
+        rows: &crate::TablePage,
+        expected: &BTreeSet<i64>,
+        declared: Option<&str>,
+    ) -> Result<(String, String), SessionError> {
+        let declared_column = [declared.unwrap_or_default()];
+        let candidates: &[&[&str]] = if declared.is_some() {
+            &[&declared_column]
+        } else {
+            &[
+                &["gnis_id", "huc8"],
+                &["gnis_id"],
+                &["globalid"],
+                &["geoid"],
+                &["feature_id"],
+                &["ne_id"],
+                &["osm_id"],
+                &["id"],
+            ]
+        };
+        for candidate in candidates {
             let Some(indices) = candidate
                 .iter()
                 .map(|name| {
@@ -234,7 +275,7 @@ impl Session {
             let Some(predicates) = predicates else {
                 continue;
             };
-            if predicates.len() != ids.len() {
+            if predicates.len() != expected.len() {
                 continue;
             }
             let condition = predicates.into_iter().collect::<Vec<_>>().join(" OR ");
@@ -249,13 +290,13 @@ impl Session {
                     ..Default::default()
                 },
             )?;
-            if checked.total == ids.len() as i64
+            if checked.total == expected.len() as i64
                 && checked
                     .rows
                     .iter()
                     .map(|r| r.feature_id)
                     .collect::<BTreeSet<_>>()
-                    == expected
+                    == *expected
             {
                 return Ok((
                     condition,
@@ -374,6 +415,85 @@ mod tests {
             assert_eq!(edited, baseline);
             s.undo().unwrap();
             assert_eq!(s.style(&id).unwrap(), baseline);
+        }
+    }
+
+    #[test]
+    fn declared_keys_do_not_fall_back_and_a_database_swap_invalidates_review() {
+        let (mut s, id, tmp) = rivers(false);
+        let page = s
+            .query_table(
+                &id,
+                &TableQuery {
+                    filter: Some("rowid = 22".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let ids = BTreeSet::from([22]);
+        for declared in ["gnis_id", "missing"] {
+            assert!(
+                s.resolve_stroke_rows(&id, &page, &ids, Some(declared))
+                    .is_err()
+            );
+        }
+        let (_, key) = s
+            .resolve_stroke_rows(&id, &page, &ids, Some("huc8"))
+            .unwrap();
+        assert_eq!(key, "huc8");
+        let plan = s
+            .plan_stroke_width(
+                &id,
+                s.revision(),
+                0,
+                0,
+                StrokeScope::Selected(vec![22]),
+                1.2,
+            )
+            .unwrap();
+        let database = tmp.path().join("swap.duckdb");
+        assert!(s.export_database(&database).unwrap());
+        s.attach_database(&database).unwrap();
+        assert!(s.apply_stroke_width(&plan).is_err());
+        assert_eq!(s.style(&id).unwrap(), plan.before);
+    }
+
+    #[test]
+    fn numeric_text_keeps_renderer_precision_outside_the_scope() {
+        let (mut s, id, _tmp) = rivers(false);
+        for old in ["'0.85'", "CAST(0.85 AS VARCHAR) -- comment"] {
+            let mut rules = s.style(&id).unwrap();
+            let SymbolLayer::Stroke(stroke) = &mut rules.rules[0].symbol.layers[0] else {
+                panic!("stroke")
+            };
+            stroke.width = Expr::Sql { sql: old.into() };
+            s.set_style(&id, rules).unwrap();
+            let plan = s
+                .plan_stroke_width(
+                    &id,
+                    s.revision(),
+                    0,
+                    0,
+                    StrokeScope::ByName("Snake River".into()),
+                    1.2,
+                )
+                .unwrap();
+            assert!(s.apply_stroke_width(&plan).unwrap());
+            for (value, count) in [(0.85, 22), (1.2, 2)] {
+                let filter = format!("TRY_CAST(({}) AS DOUBLE) = {value}", plan.expression);
+                assert_eq!(
+                    s.query_table(
+                        &id,
+                        &TableQuery {
+                            filter: Some(filter),
+                            ..Default::default()
+                        }
+                    )
+                    .unwrap()
+                    .total,
+                    count
+                );
+            }
         }
     }
 

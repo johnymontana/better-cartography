@@ -73,11 +73,18 @@ extension StudioSmokeTests {
             return updated
         }
 
-        _ = try await present(all, "name", count: 2)
+        model.selection = [selected]
+        try await wait("Selected before style") { document.state.tableSummary?.confirmedIDs == [selected] }
+        let byName = makeReview()
+        byName.input = all.input
+        _ = try await present(byName, "name", count: 2)
         try await sample.settle()
+        XCTAssertEqual(model.selection, [selected])
+        XCTAssertEqual(document.state.selectedFeatureIDs, [selected])
         document.undoManager?.undo()
         try await wait("Undo") { (try? engine.styleRules(layerId: layer)) == original && !model.loading && model.total == 2 }
-        model.selection = [selected]
+        try await sample.settle()
+        XCTAssertEqual(model.selection, [selected], "History revision \(String(describing: document.rowPreservingRevision)), current \(engine.revision()), \(model.selectionNotice ?? "no notice")")
         try await wait("Read selection") { document.state.tableSummary?.confirmedIDs == [selected] }
         let one = makeReview()
         one.input.scope = .selection
@@ -94,6 +101,8 @@ extension StudioSmokeTests {
         single.input.width = "1.2"
         let expected = try await present(single, "selected", count: 1)
         try await sample.settle()
+        XCTAssertEqual(model.selection, [selected])
+        XCTAssertEqual(document.state.selectedFeatureIDs, [selected])
         model.clearFilter()
         try await wait("Restore full table") { !model.loading && model.total == 24 }
         let url = sample.output.appending(path: "Scoped.bcarto", directoryHint: .isDirectory)
