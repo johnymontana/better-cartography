@@ -10,10 +10,9 @@
 //!   or WMTS descriptor is made only by an explicit describe
 //!   ([`describe_imagery`], from `catalog_service::describe_with`), kept in
 //!   the session only, with `release.verified_on` the retrieval date.
-//! - The licence starts as `check`, or `varies` with the AccessConstraints
-//!   and Fees text in its note. Either blocks Add until the user records a
-//!   licence (`catalog.service_licence.set`, host-only). Nothing generic
-//!   clears it.
+//! - Paid or unresolved Fees leave the named layers available only for
+//!   inspection. For other services a licence starts as `check` or `varies`,
+//!   blocking Add until the user records it (`catalog.service_licence.set`).
 //! - The area is frozen at plan time as EPSG:4326 `lon_lat`; it is turned
 //!   into the service CRS ([`carto_data::layer_window`]) and axis order
 //!   only when a request is built (`acquisition::ogc_imagery`).
@@ -54,6 +53,7 @@ use carto_catalog::{
 
 use crate::catalog_service::{
     CAPABILITIES_LIMIT, Fetch, ServiceFault, authority_of, check_response, document_asset,
+    fee_notice,
     intake::{licence_href, public_path},
     invalid, parse_xml, without_query,
 };
@@ -100,6 +100,7 @@ pub(crate) struct WmsCapabilities {
     pub title: Option<String>,
     pub access_constraints: Option<String>,
     pub fees: Option<String>,
+    pub fee_notice: Option<&'static str>,
     pub max_width: Option<u32>,
     pub max_height: Option<u32>,
     pub formats: Vec<String>,
@@ -114,6 +115,7 @@ pub(crate) struct WmtsCapabilities {
     pub title: Option<String>,
     pub access_constraints: Option<String>,
     pub fees: Option<String>,
+    pub fee_notice: Option<&'static str>,
     pub get_tile_url: Option<String>,
     pub layers: Vec<WmtsLayer>,
     /// By identifier; corners as written, normalised later.
@@ -257,6 +259,7 @@ pub(crate) fn parse_wms_capabilities(bytes: &[u8]) -> Result<WmsCapabilities, St
         title: text(service.and_then(|s| kid(s, "Title"))),
         access_constraints: text(service.and_then(|s| kid(s, "AccessConstraints"))),
         fees: text(service.and_then(|s| kid(s, "Fees"))),
+        fee_notice: fee_notice(root),
         max_width: size("MaxWidth"),
         max_height: size("MaxHeight"),
         formats,
@@ -629,6 +632,7 @@ pub(crate) fn parse_wmts_capabilities(bytes: &[u8]) -> Result<WmtsCapabilities, 
         title: text(ident.and_then(|i| kid(i, "Title"))),
         access_constraints: text(ident.and_then(|i| kid(i, "AccessConstraints"))),
         fees: text(ident.and_then(|i| kid(i, "Fees"))),
+        fee_notice: fee_notice(root),
         get_tile_url,
         layers,
         sets,
@@ -1060,6 +1064,10 @@ fn describe_wms(
             name: name.clone(),
             reason,
         };
+        if let Some(notice) = caps.fee_notice {
+            unsupported.push(skip(notice.into()));
+            continue;
+        }
         if i >= MAX_IMAGERY_LAYERS {
             unsupported.push(skip(format!(
                 "not described: this build describes the first {MAX_IMAGERY_LAYERS} named \
@@ -1152,7 +1160,10 @@ fn describe_wms(
         version: caps.version.clone(),
         title: caps.title.clone(),
         retrieved_on: today.into(),
-        licence_text: licence_text(caps.access_constraints.as_deref(), caps.fees.as_deref()),
+        licence_text: caps
+            .fee_notice
+            .map(str::to_owned)
+            .or_else(|| licence_text(caps.access_constraints.as_deref(), caps.fees.as_deref())),
         output_formats: formats,
         datasets,
         unsupported,
@@ -1200,6 +1211,10 @@ fn describe_wmts(
             name: layer.identifier.clone(),
             reason,
         };
+        if let Some(notice) = caps.fee_notice {
+            unsupported.push(skip(notice.into()));
+            continue;
+        }
         if i >= MAX_IMAGERY_LAYERS {
             unsupported.push(skip(format!(
                 "not described: this build describes the first {MAX_IMAGERY_LAYERS} layers of \
@@ -1377,7 +1392,10 @@ fn describe_wmts(
         version: "1.0.0".into(),
         title: caps.title.clone(),
         retrieved_on: today.into(),
-        licence_text: licence_text(caps.access_constraints.as_deref(), caps.fees.as_deref()),
+        licence_text: caps
+            .fee_notice
+            .map(str::to_owned)
+            .or_else(|| licence_text(caps.access_constraints.as_deref(), caps.fees.as_deref())),
         output_formats: all_formats,
         datasets,
         unsupported,
