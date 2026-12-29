@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+OUT="${1:-$PWD/.build/Cartography Studio.app}"
+DEST="$OUT/Contents"
+mkdir -p "$DEST/MacOS" "$DEST/Resources"
+CACHE="$(mktemp -d)/ModuleCache"
+export CLANG_MODULE_CACHE_PATH="${SWIFT_MODULE_CACHE_PATH:-$CACHE}"
+nice -n 10 xcrun swiftc -swift-version 6 -parse-as-library -module-name Studio -target "$(uname -m)-apple-macosx27.0" -j 5 Sources/Studio/*.swift -o "$DEST/MacOS/Studio"
+cp Sources/Studio/Resources/* "$DEST/Resources/"
+cp Studio.icns "$DEST/Resources/"
+cp Info.plist "$DEST/Info.plist"
+codesign --force --sign - --timestamp=none "$OUT"
+codesign --verify --deep --strict "$OUT"
+echo "Built $OUT"
