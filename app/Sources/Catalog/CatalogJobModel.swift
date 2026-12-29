@@ -13,10 +13,28 @@ final class CatalogJobModel {
     private(set) var transfers: [String: StudioTransfer] = [:]
     private var latest: [String: String] = [:]
 
-    func remember(id: String, plan: CatalogAcquisitionPlan) {
+    // These guards outlive the recent-activity display limit. Keep the
+    // plan keyed to a verified engine layer ID so Undo permits re-adding
+    // and Redo protects the restored copy.
+    private var delivered: [String: CatalogAcquisitionPlan] = [:]
+    private var unresolved = Set<String>()
+
+    func remember(id: String, offer: StudioTransferOffer) {
         guard transfers[id] == nil else { return }
-        transfers[id] = StudioTransfer(id: id, plan: plan)
-        latest[plan.datasetId] = id
+        transfers[id] = StudioTransfer(id: id, offer: offer)
+        latest[offer.plan.datasetId] = id
+    }
+
+    func notice(for plan: CatalogAcquisitionPlan) -> String? {
+        if unresolved.contains(plan.datasetId) {
+            return "Unknown transfer outcome. Check the map and Activity before trying again."
+        }
+        if let message = transfer(for: plan.datasetId)?.notice(for: plan) { return message }
+        if let document, document.state.layers.contains(where: { layer in
+            guard let previous = delivered[layer.id] else { return false }
+            return StudioTransfer.sameCopy(previous, plan)
+        }) { return "This copy is already in the map. Inspect its source in Data." }
+        return nil
     }
 
     func transfer(for dataset: String?) -> StudioTransfer? {
@@ -50,6 +68,8 @@ final class CatalogJobModel {
         terminalStates.removeAll()
         transfers.removeAll()
         latest.removeAll()
+        delivered.removeAll()
+        unresolved.removeAll()
         live = nil
         last = nil
     }
@@ -75,6 +95,10 @@ final class CatalogJobModel {
             return
         }
         transfers[record.id]?.accept(record)
+        if let transfer = transfers[record.id] {
+            if let layer = transfer.layerID, transfer.complete { delivered[layer] = transfer.plan }
+            if record.state == .unknownEffect { unresolved.insert(transfer.plan.datasetId) }
+        }
         switch record.state {
         case .queued, .running, .cancelling:
             live = record

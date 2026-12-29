@@ -346,8 +346,7 @@ final class CatalogSearchModel {
 
     func offer() -> StudioTransferOffer? {
         guard canAdd, let plan else { return nil }
-        let sheet = StudioTransferOffer(plan: plan, raster: CatalogAreaChoices.isRaster(descriptor),
-                                        attributionRequired: descriptor?.attributionRequired)
+        let sheet = transferOffer(plan)
         issuedPlan = (sheet.id, planSequence, document.engine.documentLifecycleControl().documentId(), document.state.revision)
         addError = nil
         return sheet
@@ -367,9 +366,15 @@ final class CatalogSearchModel {
         return add()
     }
 
+    private func transferOffer(_ plan: CatalogAcquisitionPlan) -> StudioTransferOffer {
+        StudioTransferOffer(plan: plan, raster: CatalogAreaChoices.isRaster(descriptor),
+                            attributionRequired: descriptor?.attributionRequired,
+                            fees: descriptor?.service?.ogcImagery?.fees)
+    }
+
     private var transferNotice: String? {
-        guard let plan, let item = document.catalogJobs.transfer(for: plan.datasetId) else { return nil }
-        return item.notice(for: plan, present: document.state.layers.contains { $0.id == item.layerID })
+        guard let plan else { return nil }
+        return document.catalogJobs.notice(for: plan)
     }
 
     var canAdd: Bool {
@@ -663,7 +668,7 @@ final class CatalogSearchModel {
             addError = nil
             let id = try launcher.run(planJson: planJSON, planId: plan.planId)
             issuedPlan = nil
-            document.catalogJobs.remember(id: id, plan: plan)
+            document.catalogJobs.remember(id: id, offer: transferOffer(plan))
             let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
                                 clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
                                 collection: collection, query: query, category: categoryWords)
@@ -674,7 +679,7 @@ final class CatalogSearchModel {
     }
 
     struct Review {
-        let dataset: String
+        let dataset: String?
         let area: CatalogAreaKind
         let name: String?
         let clip: Bool
@@ -689,6 +694,23 @@ final class CatalogSearchModel {
     /// Return to the original inputs. A fresh inspection is mandatory, and
     /// never sends a request to a provider or automatically presses Add.
     func review(_ inputs: Review) {
+        if previousDraft == nil {
+            previousDraft = Review(dataset: selectedDatasetId, area: areaKind, name: layerName,
+                                   clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                                   collection: collection, query: query, category: categoryWords)
+        }
+        applyReview(inputs)
+    }
+
+    private(set) var previousDraft: Review?
+
+    func restoreDraft() {
+        guard let previousDraft else { return }
+        self.previousDraft = nil
+        applyReview(previousDraft)
+    }
+
+    private func applyReview(_ inputs: Review) {
         reviewRequest &+= 1
         cancelSceneSearch()
         select(nil)

@@ -6,8 +6,12 @@ import Observation
 
 extension CatalogArea {
     var reviewArea: CatalogAreaKind {
-        if case .mapExtent = kind { return .typedBounds(bounds: bounds) }
-        return kind
+        switch kind {
+        case .mapExtent, .currentView: return .typedBounds(bounds: bounds)
+        case .routeCorridor(_, let distance, let feature?):
+            return .routeCorridor(line: [], distanceM: distance, feature: feature)
+        default: return kind
+        }
     }
 }
 

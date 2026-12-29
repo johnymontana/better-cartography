@@ -25,6 +25,13 @@ struct CatalogWorkspaceView: View {
             if model.collection == .projectFolder {
                 projectFolder
             } else {
+                if model.previousDraft != nil {
+                    HStack {
+                        Text("Reviewing a transfer").font(.callout)
+                        Spacer()
+                        Button("Restore Previous Search") { model.restoreDraft() }
+                    }.padding(.horizontal, 12).padding(.top, 6)
+                }
                 header
                 Divider()
                 GeometryReader { proxy in

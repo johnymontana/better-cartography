@@ -165,6 +165,17 @@ private struct StudioActivityView: View {
                         Text("\(plan.destination.destinationHost) · \(CatalogText.credential(plan.credential))")
                         Text("Planned · " + CatalogText.estimate(plan.estimates.downloadBytes, unit: CatalogText.bytes))
                         Text(CatalogText.licence(plan.licence))
+                        DisclosureGroup("Submitted Plan") {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(transfer.offer.effects)
+                                Text("Provider fees · \(transfer.offer.fees ?? "Unknown")")
+                                if let credit = plan.attribution { Text("Credit · \(credit)") }
+                                let lines = CatalogPlanForm.lines(plan,
+                                    attributionRequired: transfer.offer.attributionRequired,
+                                    isRaster: transfer.offer.raster)
+                                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line) }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         if let id = transfer.layerID {
                             if document.state.layers.contains(where: { $0.id == id }) {
                                 Button("Inspect Added Source") {
