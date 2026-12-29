@@ -39,8 +39,13 @@ pub(super) fn describe(s: &mut Session, base: &str) -> String {
 fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> String {
     let d = s.catalog_describe_service(base).unwrap();
     let id = d.datasets[0].id.clone();
+    record_licence(s, &id, permits_storage);
+    id
+}
+
+fn record_licence(s: &mut Session, id: &str, permits_storage: bool) {
     s.set_service_licence(
-        &id,
+        id,
         ServiceLicence {
             publication: None,
             name: "CC0-1.0".into(),
@@ -51,11 +56,13 @@ fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> 
         },
     )
     .unwrap();
-    id
 }
 
 pub(super) fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
     Some(ServiceOptions {
+        water: None,
+        survey: None,
+        overture: None,
         imagery: Some(request),
     })
 }
@@ -196,12 +203,11 @@ fn stac_add_is_one_undo_step_with_managed_composite_and_snapshot() {
         ]
     );
     let outcome = run(&mut s, p.clone()).unwrap();
-    assert!(
-        s.catalog_transfer_status(&p.plan_id)
-            .unwrap()
-            .attempt
-            .is_none()
-    );
+    let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(status.attempt.is_none() && !status.can_resume);
+    let delivery = status.delivery.unwrap();
+    assert_eq!(delivery.layer_id, outcome.layer.id);
+    assert_eq!(delivery.job_id, outcome.job_id.as_str());
     assert_eq!(s.undo_label(), Some("Add “Imagery”"));
     let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
     let LayerKind::Raster { source, style } = &layer.kind else {
@@ -740,6 +746,37 @@ fn pause_windows(s: &mut Session, plan: &AcquisitionPlan) -> String {
 }
 
 #[test]
+fn fresh_add_after_storage_revocation_outranks_an_old_pause() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe_with_storage(&mut s, &base, true);
+    let dir = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let prior = pause_windows(&mut s, &p);
+    record_licence(&mut s, &id, false);
+    let fresh = plan(&s, &id, scenes(&["s2-32632"]));
+    assert_eq!(fresh.plan_id, p.plan_id);
+    assert!(fresh.transfer.as_ref().unwrap().checkpoint_budget.is_none());
+    assert!(
+        s.resume_acquisition(fresh.clone(), &prior, Default::default())
+            .is_err()
+    );
+    let outcome = run(&mut s, fresh).unwrap();
+    assert_ne!(outcome.job_id.as_str(), prior);
+    let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(status.attempt.is_none() && !status.can_resume);
+    let delivery = status.delivery.unwrap();
+    assert_eq!(delivery.layer_id, outcome.layer.id);
+    assert_eq!(delivery.job_id, outcome.job_id.as_str());
+    s.undo().unwrap();
+    let stale = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(stale.delivery.is_none() && !stale.can_resume);
+    assert_eq!(stale.attempt.unwrap().job_id, prior);
+}
+
+#[test]
 fn cog_interruption_keeps_progress_and_fetches_only_unfinished_windows() {
     let server = FaultServer::start();
     let base = serve_api(&server);
@@ -879,6 +916,47 @@ fn untracked_band_probe_and_head_fallback_stay_on_the_reviewed_origin() {
         }
         assert!(other.requests().is_empty());
     }
+}
+
+#[test]
+fn stac_failed_page_keeps_picker_results_but_cannot_authorize_automatic_selection() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    server.script(
+        "/stac/api/search?page=2",
+        vec![Fault::Status {
+            code: 401,
+            body: vec![],
+            headers: vec![],
+        }],
+    );
+    let search = s
+        .catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: view(),
+            datetime: None,
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap();
+    assert!(!search.candidates.is_empty());
+    assert!(search.truncated.as_deref().unwrap().contains("Page 2"));
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p.clone(), "auth_required", "sign-in required");
+
+    // An unusable next link also leaves the ranking incomplete.
+    server.set_resource(
+        &crate::stac::tests::search_route(&server, AREA, None),
+        carto_testkit::catalog::server::Resource::new(
+            doc(&server, "stac/api/search-malformed-next.json"),
+            "\"partial\"",
+            "application/json",
+        ),
+    );
+    refused(&mut s, p, "verify", "incomplete");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
 }
 
 #[test]
@@ -1641,6 +1719,8 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            aws_payer: None,
+            natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
                 ..AcquisitionLimits::default()
@@ -1997,7 +2077,7 @@ fn live_earth_search_sentinel2_composite() {
 #[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
 fn live_earth_search_landsat_composite() {
     if live() {
-        live_composite("landsat-c2-l2");
+        landsat::approved_live_pinned();
     }
 }
 
@@ -2182,3 +2262,9 @@ fn live_earth_search_sentinel2_pinned_composite_is_reproducible() {
         serde_json::to_string(&first.grid).unwrap()
     );
 }
+
+#[path = "stac_imagery_tests_landsat.rs"]
+mod landsat;
+
+#[path = "stac_imagery_tests_naip.rs"]
+mod naip_tests;

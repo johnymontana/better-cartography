@@ -63,12 +63,23 @@ pub struct OutdoorComparison {
     pub overlap: String,
 }
 
+/// Identify the curated record from the installed descriptor, never
+/// from the saved project. Direct ArcGIS layers keep ordinary review rules.
+pub(crate) fn curated(d: &crate::DatasetDescriptor) -> bool {
+    d.provider_id == "arcgis"
+        && d.release
+            .note
+            .as_deref()
+            .is_some_and(|note| note.starts_with("Portal item "))
+}
+
 /// A newly inspected curated layer can have later discovery and review
 /// stamps. Require the original metadata document (including its URL and
 /// digest), item, selected fields, credit and every grant. The document
 /// alone grants nothing. Only the current host's review is authoritative.
-pub(crate) fn reviewed_again(saved: &crate::SourceSnapshot, d: &crate::DatasetDescriptor) -> bool {
+pub(crate) fn review_matches(saved: &crate::SourceSnapshot, d: &crate::DatasetDescriptor) -> bool {
     use OutdoorSource::*;
+    let same = d.release == saved.release && d.licence == saved.licence;
     let Some(ep) = d.service.as_ref() else {
         return false;
     };
@@ -96,10 +107,11 @@ pub(crate) fn reviewed_again(saved: &crate::SourceSnapshot, d: &crate::DatasetDe
             .as_deref()
             .is_some_and(|credit| credit.ends_with(note))
         || saved.credential != crate::CredentialRef::None
-        || d.licence
-            .publication
-            .as_ref()
-            .is_none_or(|p| p.release_id != d.release.id)
+        || (!same
+            && d.licence
+                .publication
+                .as_ref()
+                .is_none_or(|p| p.release_id != d.release.id))
     {
         return false;
     }
@@ -112,7 +124,12 @@ pub(crate) fn reviewed_again(saved: &crate::SourceSnapshot, d: &crate::DatasetDe
         return false;
     };
     let dates = [read, checked, &saved.retrieved_on, new_read, new_checked];
-    if dates.windows(2).any(|w| w[0] > w[1])
+    // Add can follow the original review on another day. Only a new
+    // review must also postdate the acquisition of the saved copy.
+    if read > checked
+        || checked > saved.retrieved_on.as_str()
+        || (!same && saved.retrieved_on.as_str() > new_read)
+        || new_read > new_checked
         || dates.iter().any(|day| {
             day.len() != 10
                 || !day.is_ascii()
@@ -123,6 +140,9 @@ pub(crate) fn reviewed_again(saved: &crate::SourceSnapshot, d: &crate::DatasetDe
         || d.release.pinned
     {
         return false;
+    }
+    if same {
+        return true;
     }
     let mut release = saved.release.clone();
     release.date.clone_from(&d.release.date);

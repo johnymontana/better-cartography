@@ -37,7 +37,7 @@ pub(crate) fn response(r: &HttpResponse) -> Result<Value, SessionError> {
             "ArcGIS service unavailable (HTTP 503). Keep the item and retry.",
         ));
     }
-    if r.status != 200 || error.is_some() {
+    if r.status != 200 || r.headers.contains_key("content-range") || error.is_some() {
         return Err(unavail());
     }
     body.filter(Value::is_object).ok_or_else(unavail)
@@ -116,10 +116,11 @@ pub fn inspect(
 
 /// A portal listing and its layer can advertise different restrictions.
 /// Check both before following the item or issuing any feature query.
-fn restricted(data: &Value) -> bool {
-    if ["premium", "requiresSubscription", "requiresCredits", "paid"]
-        .iter()
-        .any(|key| data.get(*key).is_some_and(|v| v != false))
+pub(crate) fn restricted(data: &Value) -> bool {
+    if data.get("access").is_some_and(|v| v != "public")
+        || ["premium", "requiresSubscription", "requiresCredits", "paid"]
+            .iter()
+            .any(|key| data.get(*key).is_some_and(|v| v != false))
     {
         return true;
     }
@@ -346,6 +347,9 @@ fn describe(
 ) -> Result<ServiceDescription, SessionError> {
     let raw = fetch(&metadata(&base), CAPABILITIES_LIMIT)?;
     let data = response(&raw)?;
+    if restricted(&data) {
+        return Err(refused(PRICE));
+    }
     let has = |key: &str, expected: &str| {
         data[key]
             .as_str()
@@ -374,9 +378,6 @@ fn describe(
         || data["uniqueIdField"]["isSystemMaintained"] == false
     {
         return Err(refused(FEATURES));
-    }
-    if restricted(&data) {
-        return Err(refused(PRICE));
     }
     let geometry = match data["geometryType"].as_str() {
         Some("esriGeometryPoint") => Geometry::Points,
@@ -659,6 +660,7 @@ mod tests {
         // Either document can declare a charge or subscription. Refuse at
         // that document, even if the other one claims public access.
         for (key, value) in [
+            ("access", json!("private")),
             ("requiresSubscription", json!(true)),
             ("requiresCredits", json!(true)),
             ("typeKeywords", json!(["Requires Credits"])),
@@ -751,6 +753,11 @@ mod tests {
             assert!(inspect(&item, &layer).is_err());
             layer = fixture["?f=json"].clone();
         }
+        let mut partial = reply(&json!({"count": 1}));
+        partial
+            .headers
+            .insert("content-range".into(), vec!["bytes 0-10/99".into()]);
+        assert!(response(&partial).is_err());
         for code in [400, 498, 499] {
             let error = response(&reply(
                 &json!({"error":{"code":code,"message":"token=secret"}}),

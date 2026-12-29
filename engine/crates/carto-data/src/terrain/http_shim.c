@@ -21,6 +21,8 @@ struct Request {
     void *progress_arg;
     size_t header_bytes;
     size_t header_count;
+    CURL *require_partial;
+    int rejected_full;
 };
 
 static pthread_once_t curl_once = PTHREAD_ONCE_INIT;
@@ -53,6 +55,19 @@ static size_t header_callback(char *bytes, size_t size, size_t count, void *user
         }
         request->header_count = 0;
         return length;
+    }
+    /* Window reads must never deliver an unsolicited full body to the
+     * write callback, even for a short object. Keep the response headers
+     * so the caller can explain the changed budget. */
+    if (request->require_partial &&
+        ((length == 2 && memcmp(bytes, "\r\n", 2) == 0) ||
+         (length == 1 && bytes[0] == '\n'))) {
+        long status = 0;
+        curl_easy_getinfo(request->require_partial, CURLINFO_RESPONSE_CODE, &status);
+        if (status == 200) {
+            request->rejected_full = 1;
+            return 0;
+        }
     }
     const char *colon = memchr(bytes, ':', length);
     if (!colon) {
@@ -87,7 +102,8 @@ static size_t header_callback(char *bytes, size_t size, size_t count, void *user
 CPLHTTPResult *carto_http_fetch(
     const char *url, const char *headers, GDALProgressFunc progress,
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
-    long *http_status, int head, int follow, long *sent, long *received) {
+    long *http_status, int head, int follow, long *sent, long *received, int require_partial,
+    const char *aws_userpwd, const char *aws_scope) {
     *http_status = 0;
     pthread_once(&curl_once, initialize_curl);
     if (curl_initialization != CURLE_OK) return NULL;
@@ -95,7 +111,7 @@ CPLHTTPResult *carto_http_fetch(
     if (!result) return NULL;
     result->papszHeaders = calloc(HEADER_COUNT + 1, sizeof(char *));
     if (!result->papszHeaders) { free(result); return NULL; }
-    struct Request request = {result, progress, progress_arg, 0, 0};
+    struct Request request = {result, progress, progress_arg, 0, 0, NULL, 0};
     CURL *curl = curl_easy_init();
     struct curl_slist *request_headers = NULL;
     if (!curl) { CPLHTTPDestroyResult(result); return NULL; }
@@ -132,9 +148,22 @@ CPLHTTPResult *carto_http_fetch(
     SET(CURLOPT_WRITEDATA, write_arg);
     SET(CURLOPT_HEADERFUNCTION, header_callback);
     SET(CURLOPT_HEADERDATA, &request);
+    /* S3 Requester Pays. Use curl's SigV4 implementation for both HEAD
+     * and GET. Never replay a signed operation at a redirect target. */
+    if (aws_userpwd) {
+        if (follow || !aws_scope) goto setup_failed;
+        SET(CURLOPT_AWS_SIGV4, aws_scope);
+        SET(CURLOPT_USERPWD, aws_userpwd);
+    }
     if (head) SET(CURLOPT_NOBODY, 1L);
+    if (require_partial) {
+        SET(CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
+        request.require_partial = curl;
+    }
     result->nStatus = (int)curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, http_status);
+    if (request.rejected_full && *http_status == 200 && result->nStatus == CURLE_WRITE_ERROR)
+        result->nStatus = 0;
     if (sent) curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, sent);
     if (received) curl_easy_getinfo(curl, CURLINFO_HEADER_SIZE, received);
     if (*http_status >= 400) {
@@ -160,5 +189,5 @@ CPLHTTPResult *carto_terrain_http_fetch(
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
     long *http_status) {
     return carto_http_fetch(url, headers, progress, progress_arg, write,
-                            write_arg, http_status, 0, 1, NULL, NULL);
+                            write_arg, http_status, 0, 1, NULL, NULL, 0, NULL, NULL);
 }

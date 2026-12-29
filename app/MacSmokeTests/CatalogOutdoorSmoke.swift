@@ -68,12 +68,12 @@ final class CatalogOutdoorSmoke: XCTestCase {
                               access: report.access, overlap: report.overlap)
         let id = try XCTUnwrap(verified.reviewID)
         review.selected = "blm"
-        model.reviewOutdoorLayers(id)
+        model.reviewOutdoorLayers(verified)
         XCTAssertTrue(model.showingOutdoors, "A stale selection should not open a plan")
         review.selected = trails.id
         try await Task.sleep(for: .milliseconds(400))
         try journey.capture(XCTUnwrap(window.attachedSheet), "catalog-outdoors-review")
-        model.reviewOutdoorLayers(id)
+        model.reviewOutdoorLayers(verified)
         try await journey.wait("Dismiss outdoor comparison") { window.attachedSheet == nil }
         await model.settle()
         XCTAssertEqual(model.selectedDatasetId, id)
@@ -97,12 +97,21 @@ final class CatalogOutdoorSmoke: XCTestCase {
         XCTAssertTrue(document.state.layers.isEmpty)
         let job = try XCTUnwrap(model.add(), model.addError ?? "Outdoor Add did not start")
         try await journey.wait("Add the local trail") { document.catalogJobs.last?.id == job }
-        guard document.catalogJobs.last?.state == .completed else { return XCTFail("Outdoor Add failed") }
+        let record = try XCTUnwrap(document.catalogJobs.last)
+        XCTAssertEqual(record.state, .completed, record.diagnostic ?? "")
+        let status = await document.catalogJobs.completedTransfer(record)
+        let delivery = try XCTUnwrap(status?.delivery)
+        XCTAssertEqual(delivery.planId, plan.planId)
+        XCTAssertEqual(delivery.jobId, job)
+        XCTAssertEqual(delivery.datasetId, id)
+        XCTAssertEqual(engine.revision(), revision + 1)
         try await journey.wait("Publish trail layer") { document.state.layers.first?.kind == "vector" }
         XCTAssertEqual(document.state.layers.count, 1)
         let added = try XCTUnwrap(document.state.layers.first?.id)
+        XCTAssertEqual(added, delivery.layerId)
         let source = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: XCTUnwrap(engine.layerSource(layerId: added)))
         XCTAssertEqual(source.snapshot.planId, plan.planId)
+        XCTAssertEqual(source.snapshot.release.id, verified.releaseId)
         XCTAssertEqual(source.snapshot.featureKey?.column, "globalid")
         XCTAssertEqual(source.snapshot.deliveredCount, 1)
         XCTAssertEqual(source.attributionText, credit)

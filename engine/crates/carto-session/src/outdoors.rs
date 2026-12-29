@@ -148,7 +148,16 @@ fn inspect_with(source: &Source, fetch: &mut Fetch<'_>) -> Result<OutdoorInspect
         {
             return Err(changed());
         }
-        listing.item_date = civil_date((modified / 86_400_000) as i64);
+        let item_date = civil_date((modified / 86_400_000) as i64);
+        if item_date.as_str() < source.item_date
+            || listing
+                .checked_on
+                .as_ref()
+                .is_none_or(|checked| &item_date > checked)
+        {
+            return Err(changed());
+        }
+        listing.item_date = item_date;
         let request = arcgis::ItemRequest {
             item_id: listing.item_id.clone(),
             owner: source.publisher.into(),
@@ -161,7 +170,8 @@ fn inspect_with(source: &Source, fetch: &mut Fetch<'_>) -> Result<OutdoorInspect
             let response = fetch(url, limit)?;
             if url.ends_with("/0?f=json") {
                 let v = arcgis::response(&response)?;
-                display_only = v["id"] == 0
+                display_only = !arcgis::restricted(&v)
+                    && v["id"] == 0
                     && (matches!(v["type"].as_str(), Some("Raster Layer" | "Image Layer"))
                         || v["capabilities"].as_str().is_some_and(|c| {
                             c.split(',').any(|s| s.trim().eq_ignore_ascii_case("Map"))

@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 
 struct CatalogOutdoorComparison: Decodable, Sendable {
-    struct Listing: Decodable, Sendable, Identifiable {
+    struct Listing: Decodable, Equatable, Sendable, Identifiable {
         enum Status: String, Decodable, Sendable {
             case unchecked, unavailable, empty
             case displayOnly = "display_only"
@@ -39,7 +39,11 @@ struct CatalogOutdoorComparison: Decodable, Sendable {
         let releaseId: String?
 
         var id: String { source }
-        var reviewID: String? { status == .queryVerified ? datasetId : nil }
+        var reviewID: String? {
+            guard status == .queryVerified, let datasetId, !datasetId.isEmpty,
+                  let releaseId, !releaseId.isEmpty else { return nil }
+            return datasetId
+        }
         var publicItem: URL? {
             guard itemId.count == 32, itemId.allSatisfy(\.isHexDigit) else { return nil }
             return URL(string: "https://www.arcgis.com/home/item.html?id=\(itemId)")
@@ -85,20 +89,25 @@ final class CatalogOutdoorReview {
     }
 
     func cancel() {
-        control?.cancel()
+        guard let ticket = control else { return }
+        ticket.cancel()
         control = nil
+        // The engine may have recorded an inspection before Stop arrived.
+        // Reload local evidence before offering an earlier edition again.
+        report = nil
     }
 }
 
 extension CatalogSearchModel {
     /// Recheck the selected listing when handling Review Layers. A delayed
     /// button action must not open a different or superseded inspection.
-    func reviewOutdoorLayers(_ id: String) {
+    func reviewOutdoorLayers(_ reviewed: CatalogOutdoorComparison.Listing) {
         guard showingOutdoors, outdoors.control == nil, outdoors.error == nil,
-              outdoors.report?.listings.first(where: { $0.id == outdoors.selected })?.reviewID == id
+              let id = reviewed.reviewID, let release = reviewed.releaseId,
+              outdoors.report?.listings.first(where: { $0.id == outdoors.selected }) == reviewed
         else { return }
         showingOutdoors = false
-        servicesDescribed(kind: "arcgis", selected: id)
+        servicesDescribed(kind: "arcgis", selected: id, expectedRelease: release)
     }
 }
 
@@ -106,7 +115,7 @@ extension CatalogSearchModel {
 struct CatalogOutdoorsSheet: View {
     let engine: Engine
     @Bindable var review: CatalogOutdoorReview
-    let select: (String) -> Void
+    let select: (CatalogOutdoorComparison.Listing) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -154,8 +163,8 @@ struct CatalogOutdoorsSheet: View {
                     Button(row.status == .unavailable ? "Retry Inspection" : "Inspect Layer") {
                         review.load(engine, inspect: true)
                     }.disabled(review.control != nil)
-                    if let id = row.reviewID {
-                        Button("Review Layers") { select(id) }.disabled(review.control != nil || review.error != nil)
+                    if row.reviewID != nil {
+                        Button("Review Layers") { select(row) }.disabled(review.control != nil || review.error != nil)
                     }
                 } else if review.control == nil {
                     Button("Reload Comparison") { review.load(engine) }

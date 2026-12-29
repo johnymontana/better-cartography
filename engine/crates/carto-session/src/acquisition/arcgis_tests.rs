@@ -5,6 +5,30 @@ const AREA_FILTER: &str = "&geometry=10,50,10.1,50.08&geometryType=esriGeometryE
 const FIELDS: &str = "OBJECTID,GLOBALID,CLASS,UPDATED";
 
 #[test]
+fn arcgis_redirect_cannot_change_the_reviewed_operation_on_the_same_host() {
+    let server = FaultServer::start();
+    let base = arcgis(&server, "FeatureServer");
+    let (mut s, dir) = session();
+    let description = s.catalog_describe_service(&base).unwrap();
+    let plan = licence_and_plan(&mut s, &description.datasets[0].id);
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let before = server.requests().len();
+    server.script(
+        &route(&format!("{base}?f=json")),
+        vec![Fault::Redirect {
+            code: 302,
+            location: server.url("/other-layer"),
+        }],
+    );
+    refused_and_nothing_added(&mut s, plan.clone(), "redirected");
+    assert_eq!(server.requests().len(), before + 1);
+    assert!(server.requests_for("/other-layer").is_empty());
+    let status = s.catalog_transfer_status(&plan.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.requests, 1);
+    assert!(status.delivery.is_none());
+}
+
+#[test]
 fn arcgis_feature_server_splits_and_map_layer_retries_without_publishing_a_partial_result() {
     for server_kind in ["FeatureServer", "MapServer"] {
         let server = FaultServer::start();

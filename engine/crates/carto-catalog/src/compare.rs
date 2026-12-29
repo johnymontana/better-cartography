@@ -49,6 +49,8 @@ pub struct Comparison {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComparisonEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<crate::boundary::BoundaryEdition>,
     pub dataset_id: String,
     pub title: String,
     pub provider_name: String,
@@ -114,9 +116,11 @@ fn native_resolution(d: &DatasetDescriptor) -> Estimate<String> {
     }
 }
 
-/// The observation date or temporal extent: only a STAC collection's
-/// declared extent is one; every bundled descriptor has none.
+/// Observation date, reference year or collection extent, never the build date.
 fn observed(d: &DatasetDescriptor) -> Estimate<String> {
+    if let Some(year) = d.boundary.as_ref().and_then(|b| b.year) {
+        return Estimate::known_with(year.to_string(), "boundary reference year");
+    }
     let extent = d
         .service
         .as_ref()
@@ -144,6 +148,7 @@ pub fn comparison_entry(
     delivery: Estimate<String>,
 ) -> ComparisonEntry {
     ComparisonEntry {
+        boundary: d.boundary.clone(),
         dataset_id: d.id.clone(),
         title: d.title.clone(),
         provider_name: d.provider_name.clone(),

@@ -377,6 +377,16 @@
     "RasterPreparation": {
       "type": "object",
       "properties": {
+        "class_legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "request": {
           "$ref": "#/$defs/RasterRequest"
         },
@@ -418,6 +428,42 @@
         "output_sha256",
         "valid_pixels",
         "rounded_samples"
+      ]
+    },
+    "ClassLegend": {
+      "description": "Class identity travels with the raw first band. Style changes may update\nthe displayed swatches but never change these source values or labels.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "classes"
       ]
     },
     "ResolvedHorizontalOperation": {

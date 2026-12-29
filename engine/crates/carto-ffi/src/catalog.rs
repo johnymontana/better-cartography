@@ -25,6 +25,43 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
     result.map_err(|e| EngineError::from(SessionError::from(e)))
 }
 
+/// Owned by a qualification run, isolated from every open map.
+#[derive(uniffi::Object)]
+pub struct CatalogReplayIndex(std::sync::Mutex<carto_session::CatalogReplay>);
+
+impl CatalogReplayIndex {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, carto_session::CatalogReplay>, EngineError> {
+        self.0
+            .lock()
+            .map_err(|_| EngineError::Failed("The catalog replay stopped.".into()))
+    }
+}
+
+#[uniffi::export]
+impl CatalogReplayIndex {
+    #[uniffi::constructor]
+    pub fn new(rows: u32) -> Result<Arc<Self>, EngineError> {
+        Ok(Arc::new(Self(std::sync::Mutex::new(
+            carto_session::CatalogReplay::new(rows)?,
+        ))))
+    }
+
+    pub fn questions_json(&self) -> String {
+        carto_session::CatalogReplay::QUESTIONS.to_owned()
+    }
+
+    pub fn rejected_requests(&self) -> Result<u64, EngineError> {
+        Ok(self.lock()?.rejected_requests())
+    }
+
+    pub fn catalog_search(&self, request_json: String) -> Result<String, EngineError> {
+        let request: CatalogSearchRequest =
+            serde_json::from_str(&request_json).map_err(|e| invalid("catalog replay", e))?;
+        let page = self.lock()?.search(request)?;
+        encoded(serde_json::to_string(&page))
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     pub fn catalog_outdoors(&self) -> Result<String, EngineError> {
@@ -122,6 +159,15 @@ impl Engine {
         )?)
     }
 
+    pub fn catalog_gebco_evidence(&self, layer_id: String) -> Result<String, EngineError> {
+        let evidence = self.with(|s| s.gebco_evidence(&layer_id))?;
+        encoded(serde_json::to_string(&evidence))
+    }
+
+    pub fn catalog_export_gebco(&self, layer_id: String, path: String) -> Result<(), EngineError> {
+        self.with(|s| s.export_gebco(&layer_id, std::path::Path::new(&path)))
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -141,6 +187,100 @@ impl Engine {
             )
         })?;
         encoded(serde_json::to_string(&report))
+    }
+
+    pub fn catalog_acs_describe(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Choose ACS fields without credentials.".into()))?;
+        let status = self.with(|s| s.catalog_acs_describe(request))?;
+        encoded(serde_json::to_string(&status))
+    }
+
+    /// Explicit user action only. The network call runs outside the session lock.
+    pub fn catalog_acs_preview(
+        &self,
+        request_json: String,
+        layer_id: String,
+        example: bool,
+        authorize: bool,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Choose ACS fields without credentials.".into()))?;
+        let source = if example {
+            carto_session::acs::Source::Example
+        } else {
+            carto_session::acs::Source::Api
+        };
+        let fetch = self.with(|s| s.prepare_acs_fetch(request, &layer_id, source, authorize))?;
+        let response = fetch
+            .run_cancellable(&control.cancelled)
+            .map_err(EngineError::from)?;
+        let review = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.preview_acs(response)
+        })?;
+        encoded(serde_json::to_string(&review))
+    }
+
+    /// The review identifier can only apply the retained in-memory preview.
+    pub fn catalog_acs_apply(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        review_id: String,
+    ) -> Result<String, EngineError> {
+        let result = self.with_native_edit(&admission, |s| s.apply_acs(&review_id))?;
+        encoded(serde_json::to_string(&result))
+    }
+
+    /// Offline product and statistics key review. Never contacts the provider.
+    pub fn catalog_census_review(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(|_| {
+            EngineError::Failed(
+                "Expected a Census boundary request and optional table metadata.".into(),
+            )
+        })?;
+        let result = self.with(|s| s.catalog_census_review(request))?;
+        encoded(serde_json::to_string(&result))
+    }
+
+    /// Only the QA loopback origin is accepted. Digest checks always run.
+    pub fn set_catalog_census_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_census_base_url(url.as_deref()))
+    }
+
+    pub fn catalog_osm(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(|e| invalid("OSM review", e))?;
+        let result = self.with(|s| s.catalog_osm(request))?;
+        encoded(serde_json::to_string(&result))
+    }
+
+    /// Host-only file selection. No path enters a plan or Assistant tool.
+    pub fn catalog_osm_files(
+        &self,
+        paths: Vec<String>,
+        preset: String,
+        confirm_odbl: bool,
+    ) -> Result<String, EngineError> {
+        let preset = serde_json::from_value(serde_json::Value::String(preset))
+            .map_err(|e| invalid("OSM preset", e))?;
+        let owner = self.with(|s| Ok(s.document_id()))?;
+        let prepared = carto_session::Session::prepare_osm_files(
+            paths.into_iter().map(Into::into).collect(),
+            preset,
+            confirm_odbl,
+        )?;
+        let result = self.with(|s| {
+            if s.document_id() != owner {
+                return Err(SessionError::Other(
+                    "The document changed. Choose the PBF files again.".into(),
+                ));
+            }
+            Ok(s.install_osm_files(prepared))
+        })?;
+        encoded(serde_json::to_string(&result))
     }
 
     pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
@@ -169,6 +309,26 @@ impl Engine {
         encoded(serde_json::to_string(&descriptor))
     }
 
+    /// Inspect global terrain choices and split review bounds without downloading.
+    pub fn catalog_terrain_options(&self, request_json: String) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain options", e))?;
+        let options = self.with(|s| s.catalog_terrain_options(request))?;
+        encoded(serde_json::to_string(&options))
+    }
+
+    /// Freeze a reviewed terrain transfer with an explicit body ceiling.
+    pub fn catalog_terrain_plan(
+        &self,
+        request_json: String,
+        max_download_bytes: u64,
+    ) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain plan", e))?;
+        let plan = self.with(|s| s.catalog_plan_with_limit(request, Some(max_download_bytes)))?;
+        encoded(serde_json::to_string(&plan))
+    }
+
     /// An `AcquisitionPlan` for `request_json`, a `PlanRequest`
     /// (`{"dataset_id": …, "area": {"kind": "current_view", "extent": …}}`);
     /// the area is frozen at the document's current revision.
@@ -177,6 +337,61 @@ impl Engine {
             serde_json::from_str(&request_json).map_err(|e| invalid("catalog plan request", e))?;
         let plan = self.with(|s| s.catalog_plan(request))?;
         encoded(serde_json::to_string(&plan))
+    }
+
+    /// Read-only recipe for a new, independent edition. Sends nothing.
+    pub fn catalog_swiss_refresh(&self, layer_id: String) -> Result<String, EngineError> {
+        let request = self.with(|s| s.swiss_refresh_request(&layer_id))?;
+        encoded(serde_json::to_string(&request))
+    }
+
+    /// Host only, after the user approves sending the area for survey discovery.
+    pub fn catalog_swiss_find(
+        &self,
+        request_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request: PlanRequest = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Invalid swissALTI3D survey options.".into()))?;
+        let search = self.with(|s| s.prepare_swiss_search(request))?;
+        let request = search.run(&control.cancelled).map_err(EngineError::from)?;
+        let plan = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(carto_session::SessionError::Cancelled);
+            }
+            s.finish_swiss_search(search.area(), request)
+        })?;
+        encoded(serde_json::to_string(&plan))
+    }
+
+    /// Offline names use their own index. Hold no engine lock during disk I/O.
+    pub fn catalog_place_query(&self, query_json: String) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid place query.".into()))?;
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        encoded(serde_json::to_string(&store.query(&query)?))
+    }
+
+    /// Called only after the host grants the selected extracts.
+    pub fn catalog_place_prepare(
+        &self,
+        version: String,
+        extracts_json: String,
+    ) -> Result<String, EngineError> {
+        let files: Vec<carto_session::PlaceExtract> = serde_json::from_str(&extracts_json)
+            .map_err(|_| EngineError::Failed("Invalid extract selection.".into()))?;
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        encoded(serde_json::to_string(&store.prepare(&version, &files)?))
+    }
+
+    pub fn catalog_place_label(
+        &self,
+        version: String,
+        source_id: String,
+        label: Option<String>,
+    ) -> Result<String, EngineError> {
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        Ok(store.label(&version, &source_id, label)?)
     }
 
     /// Offline library references. No grant, path, URL or credential.
@@ -251,15 +466,33 @@ impl Engine {
         plan_json: String,
         idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
-        let plan: AcquisitionPlan =
-            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        self.catalog_acquisition_run_with_approval(plan_json, idempotency_key, None)
+    }
+
+    /// Host only. Fresh approval names the payer separately from all plan
+    /// and model input. The engine checks the reviewed account and origin.
+    pub fn catalog_acquisition_run_with_approval(
+        self: Arc<Self>,
+        plan_json: String,
+        idempotency_key: Option<String>,
+        aws_payer: Option<String>,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan = serde_json::from_str(&plan_json)
+            .map_err(|_| EngineError::Failed("Invalid acquisition plan".into()))?;
         let request = JobRequest {
             idempotency_key,
             label: None,
         };
         let snapshot = match self.with(|s| {
             let request = s.acquisition_retry_request(request);
-            s.begin_acquisition(plan, request, AcquisitionOptions::default())
+            s.begin_acquisition(
+                plan,
+                request,
+                AcquisitionOptions {
+                    aws_payer,
+                    ..Default::default()
+                },
+            )
         })? {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(record.id.to_string()),
@@ -303,11 +536,53 @@ impl Engine {
         self.spawn_catalog_transfer(snapshot)
     }
 
+    /// Debug QA only. Change the Water Data origin to an HTTP loopback
+    /// fixture without accepting any paths, queries or credentials.
+    pub fn set_catalog_water_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_water_base_url(url.as_deref()))
+    }
+
+    /// Explicit QA fixture, restricted to this process's loopback
+    /// interface. The host supplies only the ephemeral server port.
+    pub fn set_catalog_overture_fixture_port(&self, port: u16) -> Result<(), EngineError> {
+        self.with(|s| {
+            if port == 0 {
+                return Err(SessionError::Other("Missing loopback fixture port.".into()));
+            }
+            s.set_catalog_overture_base_url(Some(&format!("http://127.0.0.1:{port}/district-v1")))
+        })
+    }
+
     /// Debug QA only: add the loopback fixture provider served from `url`
     /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
     /// (`None`). Kept when another document is opened.
     pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
         self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
+    }
+}
+
+#[cfg(feature = "mac-smoke")]
+#[uniffi::export]
+impl Engine {
+    /// Replace this smoke engine's catalog with the pinned HydroRIVERS fixture.
+    /// Only the local listener port varies. Planning and Add remain separate.
+    pub fn install_hydro_smoke_river(&self, port: u16) -> Result<(), EngineError> {
+        if port == 0 {
+            return Err(EngineError::Failed("Missing loopback fixture port.".into()));
+        }
+        self.with(|s| {
+            // The test helper assumes an intact bundled descriptor. Check it
+            // under the same lock and refuse a missing or rebound dataset.
+            let id = "hydrosheds.rivers-na";
+            let current = s.catalog_describe(id)?;
+            if Some(&current) != carto_session::Catalog::bundled().describe(id) {
+                return Err(SessionError::Other(
+                    "Expected the bundled North American HydroRIVERS edition.".into(),
+                ));
+            }
+            let _ = s.hydro_fixture_for_test("rivers-na", &format!("http://127.0.0.1:{port}"));
+            Ok(())
+        })
     }
 }
 
@@ -388,6 +663,12 @@ impl Engine {
         secret: String,
         destination_host: Option<String>,
     ) -> Result<(), EngineError> {
+        if provider_profile == carto_session::opentopography::PROVIDER {
+            return Err(EngineError::Failed(
+                "OpenTopography integration is disabled. A key cannot authorize commercial access."
+                    .into(),
+            ));
+        }
         let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
         CREDENTIALS
             .set_scoped(
@@ -564,6 +845,14 @@ impl Engine {
     }
 }
 
+/// A staged, immutable raster chip. Only its originating document can accept it.
+#[derive(uniffi::Object)]
+pub struct CatalogCoverChip {
+    document: String,
+    prepared: std::sync::Mutex<Option<carto_session::LocalCover>>,
+    control: Arc<ServiceDescribeControl>,
+}
+
 /// Cancels one Connect a Service describe (#349) without the engine lock:
 /// the sheet's Cancel. A cancelled describe stops its request and adds
 /// nothing to the catalog.
@@ -642,8 +931,86 @@ impl Engine {
         self.catalog_stac_search_cancellable(request_json, ServiceDescribeControl::new())
     }
 
+    pub fn catalog_naip(
+        &self,
+        dataset_id: String,
+        rendered: bool,
+        nir: bool,
+    ) -> Result<String, EngineError> {
+        let review = self.with_infallible(|s| s.catalog_naip(&dataset_id, rendered, nir))?;
+        encoded(serde_json::to_string(&review))
+    }
+
+    /// The selected file is verified and copied off the document lock.
+    pub fn prepare_cover_chip(
+        &self,
+        dataset_id: String,
+        path: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<Arc<CatalogCoverChip>, EngineError> {
+        let document = self.document_id();
+        let revision = self.with_infallible(|s| s.revision());
+        let chip = carto_session::LocalCover::prepare(
+            std::path::Path::new(&path),
+            &dataset_id,
+            revision,
+            control.cancelled.clone(),
+        )?;
+        Ok(Arc::new(CatalogCoverChip {
+            document,
+            prepared: std::sync::Mutex::new(Some(chip)),
+            control,
+        }))
+    }
+    pub fn commit_cover_chip_native(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        chip: Arc<CatalogCoverChip>,
+        confirm_print_terms: bool,
+    ) -> Result<String, EngineError> {
+        if chip.document != self.document_id() {
+            return Err(EngineError::Failed(
+                "The document changed. Review the chip again.".into(),
+            ));
+        }
+        let staged = chip
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("Cannot open the prepared chip.".into()))?
+            .take()
+            .ok_or_else(|| EngineError::Failed("Choose the chip again.".into()))?;
+        self.with_native_edit(&admission, |s| {
+            if chip.control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            let staged = if confirm_print_terms {
+                staged.confirm_print_terms()?
+            } else {
+                staged
+            };
+            s.add_local_cover(staged).map(|layer| layer.id)
+        })
+    }
+
+    /// Offline class definitions and comparability for one edition.
+    pub fn catalog_land_cover(
+        &self,
+        dataset_id: String,
+        compare_with: Option<String>,
+    ) -> Result<String, EngineError> {
+        let result =
+            self.with_infallible(|s| s.catalog_land_cover(&dataset_id, compare_with.as_deref()))?;
+        encoded(serde_json::to_string(&result))
+    }
+
     pub fn catalog_scene_evidence(&self, offset: u32) -> Result<String, EngineError> {
         let page = self.with_infallible(|s| s.catalog_scene_evidence(offset));
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// Offline only. No account identifiers, credentials, pixels or payment.
+    pub fn catalog_landsat_evidence(&self, offset: u32) -> Result<String, EngineError> {
+        let page = self.with_infallible(|s| s.catalog_scene_evidence_for(offset, true));
         encoded(serde_json::to_string(&page))
     }
 
@@ -725,7 +1092,22 @@ mod tests {
     use carto_session::{AcquisitionPlan, CatalogSearchPage, DatasetDescriptor};
     use serde_json::json;
 
+    use super::CatalogReplayIndex;
     use crate::Engine;
+
+    include!("../../../../testdata/catalog-directory/check_feed.rs");
+
+    #[test]
+    fn catalog_ffi_directory_feeds_same_records_and_refusal() {
+        check_feed(
+            "catalog_ffi_directory_feeds_same_records_and_refusal",
+            |text| {
+                Engine::new()
+                    .catalog_directory_lookup(text.into(), 0, false)
+                    .map_err(|e| e.to_string())
+            },
+        );
+    }
 
     #[test]
     fn outdoor_ffi_and_refusal() {
@@ -797,6 +1179,96 @@ mod tests {
     }
 
     #[test]
+    fn catalog_gebco_ffi_and_export() {
+        let engine = Engine::new();
+        let plan=engine.catalog_plan(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}}).to_string()).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        assert_eq!(plan.estimates.requests.value, Some(0));
+        let layer = engine
+            .with(|s| {
+                Ok(
+                    s.run_acquisition(plan, Default::default(), Default::default())?
+                        .into_new()
+                        .unwrap()
+                        .layer
+                        .id,
+                )
+            })
+            .unwrap();
+        let expected = engine.with(|s| s.gebco_evidence(&layer)).unwrap();
+        assert!(expected.matched);
+        assert_eq!(
+            serde_json::from_str::<carto_catalog::gebco::GebcoEvidence>(
+                &engine.catalog_gebco_evidence(layer.clone()).unwrap()
+            )
+            .unwrap(),
+            expected
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("numeric.tif").to_str().unwrap().to_owned();
+        engine
+            .catalog_export_gebco(layer.clone(), out.clone())
+            .unwrap();
+        assert!(engine.catalog_export_gebco(layer, out).is_err());
+    }
+
+    #[test]
+    fn catalog_terrain_ffi_matches_session() {
+        let engine = Engine::new();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":7.52,"south":46.10,"east":7.62,"north":46.22}});
+        for bare in [true, false] {
+            let req = json!({"area":area,"max_download_bytes":33554432,"zoom":11,"bare_earth":bare,"require_known_datum":true});
+            let direct = engine
+                .with(|s| s.catalog_terrain_options(serde_json::from_value(req.clone()).unwrap()))
+                .unwrap();
+            assert_eq!(
+                engine.catalog_terrain_options(req.to_string()).unwrap(),
+                serde_json::to_string(&direct).unwrap()
+            );
+            assert_eq!(direct.recommended_dataset_id.is_none(), bare);
+        }
+        let req = json!({"area":area,"dataset_id":"copernicus.glo-90"});
+        let capped = engine
+            .catalog_terrain_plan(req.to_string(), 33554432)
+            .unwrap();
+        let plan: carto_session::AcquisitionPlan = serde_json::from_str(&capped).unwrap();
+        assert_eq!(plan.transfer.unwrap().max_download_bytes, Some(33554432));
+        assert!(engine.catalog_terrain_plan(req.to_string(), 0).is_err());
+    }
+
+    #[test]
+    fn opentopography_ffi_rejects_add_without_resolving_a_profile() {
+        let engine = Engine::new();
+        let denied = engine
+            .set_catalog_credential(
+                "private".into(),
+                "opentopography".into(),
+                "test-secret".into(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(denied.contains("disabled") && !denied.contains("test-secret"));
+        for (east, north, within) in [(-105.26, 40.01, true), (-105., 40.3, false)] {
+            let request = json!({"dataset_id":"opentopography.usgs-1m","area":{"kind":"typed_bounds",
+                "bounds":{"west":-105.27,"south":40.,"east":east,"north":north}}});
+            let json = engine.catalog_plan(request.to_string()).unwrap();
+            let plan: AcquisitionPlan = serde_json::from_str(&json).unwrap();
+            assert!(!plan.acquirable && plan.transfer.is_none());
+            let review = plan.opentopography.unwrap();
+            assert_eq!(review.limit_km2, 250);
+            assert_eq!(review.within_limit, Some(within));
+            assert_eq!(review.direct_dataset_id, "usgs.3dep-1m");
+            assert!(engine.clone().catalog_acquisition_run(json, None).is_err());
+        }
+        engine
+            .with(|s| {
+                assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {
         let engine = Engine::new();
         let plan_id = "a".repeat(64);
@@ -821,6 +1293,150 @@ mod tests {
     }
 
     #[test]
+    fn catalog_ffi_acs_refuses_mismatch_and_applies_the_same_offline_preview() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let engine = Engine::new();
+        let input =
+            json!({"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}).to_string();
+        let status: serde_json::Value =
+            serde_json::from_str(&engine.catalog_acs_describe(input.clone()).unwrap()).unwrap();
+        assert_eq!(status["plan"]["variable"]["margin"], "B01003_001M");
+        assert!(
+            engine
+                .catalog_acs_describe(input.replace("2024", "2025"))
+                .is_err()
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2024_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for ACS integration");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2024_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2024""#, "application/zip"),
+        );
+
+        engine
+            .set_catalog_census_base_url(Some(server.base_url()))
+            .unwrap();
+        let plan=engine.catalog_plan(json!({"dataset_id":"census.county-2024-20m","area":{"kind":"typed_bounds","bounds":{"west":-88.6,"south":30.0,"east":-84.7,"north":35.2}}}).to_string()).unwrap();
+        let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let done = wait_for(&engine, &job);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        drop(server);
+        let id = engine.with(|s| Ok(s.list_layers()[0].id.clone())).unwrap();
+        assert!(
+            engine
+                .catalog_acs_preview(
+                    input.clone(),
+                    id.clone(),
+                    false,
+                    false,
+                    super::ServiceDescribeControl::new()
+                )
+                .is_err()
+        );
+        let cancelled = super::ServiceDescribeControl::new();
+        cancelled.cancel();
+        assert!(
+            engine
+                .catalog_acs_preview(input.clone(), id.clone(), true, false, cancelled)
+                .is_err()
+        );
+        let reply = engine
+            .catalog_acs_preview(input, id, true, false, super::ServiceDescribeControl::new())
+            .unwrap();
+        let admission = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        let preview: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(preview["counts"]["matched"], 9);
+        assert_eq!(preview["counts"]["suppressed"], 1);
+        assert_eq!(
+            engine
+                .catalog_acs_apply(admission.clone(), preview["id"].as_str().unwrap().into())
+                .unwrap(),
+            reply
+        );
+        admission.finish();
+    }
+
+    #[test]
+    fn catalog_ffi_census_matches_review_refusal_and_visible_delivery() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let engine = Engine::new();
+        let mut input = json!({"level":"county","vintage":2025,"product":"20m"});
+        let reply = engine.catalog_census_review(input.to_string()).unwrap();
+        let expected =
+            carto_catalog::census::review(&serde_json::from_value(input.clone()).unwrap()).unwrap();
+        assert_eq!(reply, serde_json::to_string(&expected).unwrap());
+        input["table"] =
+            json!({"level":"county","vintage":2024,"geoid_text_width":5,"has_measure":true});
+        assert!(
+            engine
+                .catalog_census_review(input.to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("GEOID")
+        );
+        assert!(
+            engine
+                .set_catalog_census_base_url(Some("https://invalid.example/?token=secret".into()))
+                .is_err()
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2025_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for the Add check");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2025_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2025""#, "application/zip"),
+        );
+        engine
+            .set_catalog_census_base_url(Some(server.base_url()))
+            .unwrap();
+        let plan=engine.catalog_plan(json!({"dataset_id":expected.selected_id,"area":{"kind":"typed_bounds","bounds":{"west":-86.70,"south":32.47,"east":-86.65,"north":32.51}}}).to_string()).unwrap();
+        assert!(server.requests().is_empty());
+        let id = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let done = wait_for(&engine, &id);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        assert_eq!(result["snapshot"]["dataset_id"], expected.selected_id);
+        assert_eq!(result["snapshot"]["delivered_count"], 1);
+        assert_eq!(result["snapshot"]["feature_key"]["column"], "GEOID");
+    }
+
+    #[test]
+    fn catalog_ffi_osm_requires_odbl_and_does_not_return_paths() {
+        let engine = Engine::new();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/osm/border-v1.osm.pbf")
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            engine
+                .catalog_osm_files(vec![path.clone()], "trails".into(), false)
+                .is_err()
+        );
+        let descriptor = engine
+            .catalog_osm_files(vec![path], "trails".into(), true)
+            .unwrap();
+        assert!(descriptor.contains("osm-local.trails") && !descriptor.contains("border-v1"));
+        let req = r#"{"region":"liechtenstein","budget_bytes":10}"#;
+        let report: carto_catalog::osm::OsmReview =
+            serde_json::from_str(&engine.catalog_osm(req.into()).unwrap()).unwrap();
+        assert_eq!(report.whole_file_bytes, Some(carto_catalog::osm::BYTES));
+        assert!(report.blocker.is_some());
+    }
+
+    #[test]
     fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {
         let engine = Engine::new();
         let report: serde_json::Value =
@@ -833,6 +1449,31 @@ mod tests {
                 .catalog_layer_lookout_inventory("missing".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn catalog_replay_ffi_matches_session_and_denies_unbounded_queries() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let mut session = carto_session::CatalogReplay::new(1000).unwrap();
+        let replay = CatalogReplayIndex::new(1000).unwrap();
+        let questions = carto_catalog::replay::questions().unwrap();
+        assert_eq!(replay.questions_json(), carto_catalog::replay::QUESTIONS);
+        for q in questions {
+            let input = serde_json::json!({"text":q.text});
+            let expected = session
+                .search(serde_json::from_value(input.clone()).unwrap())
+                .unwrap();
+            let actual = replay.catalog_search(input.to_string()).unwrap();
+            assert_eq!(actual, serde_json::to_string(&expected).unwrap());
+        }
+        assert!(CatalogReplayIndex::new(1001).is_err());
+        assert!(replay.catalog_search(r#"{"limit":51}"#.into()).is_err());
+        assert!(
+            replay
+                .catalog_search(r#"{"endpoint":"https://invalid.test/"}"#.into())
+                .is_err()
+        );
+        assert_eq!(replay.rejected_requests().unwrap(), 0);
     }
 
     #[test]
@@ -849,6 +1490,28 @@ mod tests {
                 .catalog_registry_status("unknown.product".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn overture_district_ffi_matches_the_projected_plan_and_refuses_unknown_columns() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/overture-district.json"))
+                .unwrap();
+        let e = Engine::new();
+        let mut request = fixture["request"].clone();
+        let plan = e.catalog_plan(request.to_string()).unwrap();
+        let direct = e
+            .with(|s| s.catalog_plan(serde_json::from_value(request.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(serde_json::to_string(&direct).unwrap(), plan);
+        assert_eq!(
+            direct.overture_options().unwrap().fields,
+            ["id", "height", "geometry"]
+        );
+        request["service_options"]["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let err = e.catalog_plan(request.to_string()).unwrap_err().to_string();
+        assert!(!err.contains("not-a-field"));
+        assert!(e.set_catalog_overture_fixture_port(0).is_err());
     }
 
     #[test]
@@ -870,6 +1533,89 @@ mod tests {
         assert!(engine.catalog_search(request.to_string()).is_err());
         assert_eq!(engine.revision(), revision);
         assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_ffi_places_match_local_index() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let e = Engine::new();
+            let files = serde_json::to_string(&gazetteer::extracts()).unwrap();
+            let query = |text: &str| {
+                serde_json::from_str::<carto_catalog::places::PlacePage>(
+                    &e.catalog_place_query(json!({"text":text}).to_string())
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            let version = query("").version;
+            e.catalog_place_prepare(version.clone(), files.clone())
+                .unwrap();
+            assert_eq!(query("Springfield").total, 2);
+            let page = query("Munchen");
+            assert_eq!(page.hits[0].title, "München");
+            assert_eq!(
+                query("慕尼黑").hits[0].matched.language.as_deref(),
+                Some("zh")
+            );
+            assert_eq!(query("Monachium").hits[0].matched.status, "historical");
+            assert!(
+                e.catalog_place_label(version, "gnis:1001".into(), None)
+                    .is_err()
+            );
+            let latest = e
+                .catalog_place_label(page.version, "geonames:1001".into(), Some("Home".into()))
+                .unwrap();
+            assert_eq!(
+                query("Munchen").hits[0].manual_label.as_deref(),
+                Some("Home")
+            );
+            let refused = files.replace("gnis.txt", "refused.txt");
+            assert!(e.catalog_place_prepare(latest, refused).is_err());
+            assert_eq!(query("Springfield").total, 2);
+        });
+    }
+
+    #[test]
+    fn catalog_ffi_swiss_review_and_preflight_are_offline() {
+        use carto_session::{
+            AreaKind, Session,
+            swiss::{ALPS, Choice},
+        };
+        let e = Engine::new();
+        let mut req = Session::swiss_recipe(
+            AreaKind::Place {
+                name: "Matterhorn".into(),
+                provider: "manual".into(),
+                bounds: ALPS,
+            },
+            Choice::default(),
+        );
+        let plan = e.with(|s| s.catalog_plan(req.clone())).unwrap();
+        assert!(plan.acquirable);
+        assert_eq!(
+            e.catalog_plan(serde_json::to_string(&req).unwrap())
+                .unwrap(),
+            serde_json::to_string(&plan).unwrap()
+        );
+        req.service_options
+            .as_mut()
+            .unwrap()
+            .survey
+            .as_mut()
+            .unwrap()
+            .choice
+            .year = 2018;
+        assert!(
+            e.catalog_swiss_find(
+                serde_json::to_string(&req).unwrap(),
+                ServiceDescribeControl::new()
+            )
+            .is_err()
+        );
+        assert!(e.job_list().is_empty());
     }
 
     #[test]
@@ -1032,6 +1778,60 @@ mod tests {
             )
             .unwrap();
         (engine, plan)
+    }
+
+    #[test]
+    fn water_ffi_uses_the_reviewed_station_and_date_selection() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        carto_testkit::catalog::fixtures::serve_water(&server);
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        assert!(
+            engine
+                .set_catalog_water_base_url(Some("https://example.invalid".into()))
+                .is_err()
+        );
+        engine
+            .set_catalog_water_base_url(Some(server.base_url()))
+            .unwrap();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":-105.18,"south":40.05,"east":-105.17,"north":40.06}});
+        let observations = || {
+            engine.catalog_plan(json!({"dataset_id":"usgs-water.continuous","area":area,"service_options":{"water":{
+            "station_ids":["USGS-00000001","USGS-00000002"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"
+        }}}).to_string()).unwrap()
+        };
+        let blocked: AcquisitionPlan = serde_json::from_str(&observations()).unwrap();
+        assert!(!blocked.acquirable);
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(observations(), None)
+                .is_err()
+        );
+        let sites = engine
+            .catalog_plan(
+                json!({"dataset_id":"usgs-water.monitoring-locations","area":area}).to_string(),
+            )
+            .unwrap();
+        assert!(server.requests().is_empty());
+        let run = |plan| {
+            let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+            let record = wait_for(&engine, &job);
+            assert_eq!(record.state, crate::jobs::JobState::Completed, "{record:?}");
+        };
+        run(sites);
+        let plan: AcquisitionPlan = serde_json::from_str(&observations()).unwrap();
+        assert!(plan.acquirable);
+        let review = plan.water.unwrap();
+        assert_eq!(review.collections[20], "coordinate-accuracy-codes");
+        assert_eq!(review.station_ids.len(), 2);
+        run(observations());
+        assert_eq!(engine.list_layers().len(), 2);
+        assert!(engine.list_layers().iter().any(|l| {
+            let source = engine.layer_source(l.id.clone()).unwrap().unwrap();
+            let data: serde_json::Value = serde_json::from_str(&source).unwrap();
+            data["snapshot"]["delivered_count"] == 3
+        }));
     }
 
     /// #349 through the FFI: describe an OGC API Features fixture service,
@@ -1225,6 +2025,61 @@ mod tests {
         assert_eq!(server.requests().len(), requests);
     }
 
+    #[test]
+    fn catalog_ffi_cover_chip_requires_explicit_eligible_print_confirmation() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cover.tif");
+        for (edition, code, confirm, expected) in [
+            ("annual-nlcd.conus-2023", 41, false, "unknown"),
+            ("annual-nlcd.conus-2023", 41, true, "conditional"),
+            ("worldcover.map-2021-v200", 10, false, "unknown"),
+            ("worldcover.map-2021-v200", 10, true, "conditional"),
+            ("worldcover.map-2020-v100", 30, true, "conditional"),
+        ] {
+            carto_data::raster_crop::write_worldcover(&path, [-105., 40.], [2, 2], vec![code; 4])
+                .unwrap();
+            let engine = Engine::new();
+            let chip = engine
+                .prepare_cover_chip(
+                    edition.into(),
+                    path.to_str().unwrap().into(),
+                    ServiceDescribeControl::new(),
+                )
+                .unwrap();
+            let before = engine.revision();
+            let admission = engine
+                .document_lifecycle_control()
+                .begin_native_edit()
+                .unwrap();
+            let id = engine
+                .commit_cover_chip_native(admission, chip, confirm)
+                .unwrap();
+            assert!(engine.revision() > before);
+            let report = engine.layer_source(id).unwrap().unwrap();
+            let source: serde_json::Value = serde_json::from_str(&report).unwrap();
+            assert_eq!(source["rights"]["printing"], expected);
+            assert_eq!(source["rights"]["embedding"], "unknown");
+            assert_eq!(source["rights"]["redistribution"], "unknown");
+        }
+    }
+
+    #[test]
+    fn catalog_ffi_worldcover_legend_matches_and_rejects_unknown_editions() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let e = Engine::new();
+        let id = "worldcover.map-2021-v200";
+        let other = "worldcover.map-2020-v100";
+        let got: serde_json::Value =
+            serde_json::from_str(&e.catalog_land_cover(id.into(), Some(other.into())).unwrap())
+                .unwrap();
+        let expected = carto_session::Session::new("Forest")
+            .catalog_land_cover(id, Some(other))
+            .unwrap();
+        assert_eq!(got, serde_json::to_value(expected).unwrap());
+        assert!(e.catalog_land_cover("missing".into(), None).is_err());
+    }
+
     /// #347 through the FFI: describe a STAC fixture API, search its scenes
     /// off the lock (kept in the engine, a plan pins them), record the
     /// licence and add one composite off the lock as one undoable layer.
@@ -1243,6 +2098,66 @@ mod tests {
             )
             .unwrap_err();
         assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn naip_ffi_analytic_and_preview_refusal_are_offline() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        let id = "naip.co-2023-30cm";
+        let result: serde_json::Value =
+            serde_json::from_str(&engine.catalog_naip(id.into(), false, true).unwrap()).unwrap();
+        assert_eq!(
+            result,
+            serde_json::to_value(
+                carto_session::Session::new("Survey")
+                    .catalog_naip(id, false, true)
+                    .unwrap()
+            )
+            .unwrap()
+        );
+        assert!(engine.catalog_naip(id.into(), true, true).is_err());
+    }
+
+    #[test]
+    fn catalog_ffi_landsat_plan_and_refusal_are_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        engine
+            .set_view_extent(crate::ViewExtent {
+                min_x: -105.3,
+                min_y: 40.,
+                max_x: -105.28,
+                max_y: 40.02,
+            })
+            .unwrap();
+        let expected = carto_session::Session::new("Landsat").catalog_scene_evidence_for(0, true);
+        let report: serde_json::Value =
+            serde_json::from_str(&engine.catalog_landsat_evidence(0).unwrap()).unwrap();
+        assert_eq!(report, serde_json::to_value(expected).unwrap());
+        let request = json!({"dataset_id":carto_session::LANDSAT_DATASET,
+            "area":{"kind":"map_extent"},"credential":{"kind":"profile","profile_id":"survey"},
+            "service_options":{"imagery":{"scenes":["LC09_L2SP_033032_20261227_02_T1"]}}});
+        let wire = engine.catalog_plan(request.to_string()).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&wire).unwrap();
+        assert!(plan.acquirable);
+        assert_eq!(
+            plan.destination.destination_host,
+            carto_session::LANDSAT_HOST
+        );
+        assert_eq!(plan.connection_scope.unwrap().profile_id, "survey");
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(wire.clone(), None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_acquisition_run_with_approval(wire, None, Some("another".into()))
+                .is_err()
+        );
     }
 
     #[test]
@@ -1357,6 +2272,111 @@ mod tests {
             }
             assert!(std::time::Instant::now() < deadline, "{record:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn hydro_smoke_installs_only_the_pinned_river_without_network_or_credentials() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let e = Engine::new();
+        let id = "hydrosheds.rivers-na";
+        let revision = e.revision();
+        let mut expected: DatasetDescriptor =
+            serde_json::from_str(&e.catalog_describe(id.into()).unwrap()).unwrap();
+        assert!(e.install_hydro_smoke_river(0).is_err());
+        e.install_hydro_smoke_river(49321).unwrap();
+        assert!(e.install_hydro_smoke_river(49322).is_err());
+        assert!(e.catalog_describe("hydrosheds.lakes".into()).is_err());
+        expected.network.destination_host = "127.0.0.1:49321".into();
+        let actual: DatasetDescriptor =
+            serde_json::from_str(&e.catalog_describe(id.into()).unwrap()).unwrap();
+        assert_eq!(actual, expected);
+        let request = json!({
+            "dataset_id": id, "credential": {"kind":"profile", "profile_id":"smoke"},
+            "area": {"kind":"typed_bounds","bounds":{
+                "west":-110.9,"south":43.6,"east":-110.7,"north":43.8
+            }}
+        });
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&e.catalog_plan(request.to_string()).unwrap()).unwrap();
+        assert!(plan.acquirable && plan.connection_scope.is_none());
+        assert_eq!(plan.credential, carto_session::CredentialRef::None);
+        assert_eq!(plan.destination.destination_host, "127.0.0.1:49321");
+        assert_eq!(e.revision(), revision);
+        assert!(e.job_list().is_empty());
+    }
+
+    #[test]
+    fn ffi_hydrosheds_clips_pinned_products_and_refuses_a_changed_zip() {
+        use crate::jobs::JobState;
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+
+        for (product, damaged) in [("rivers-na", false), ("lakes", false), ("rivers-na", true)] {
+            let server = FaultServer::start();
+            let engine = Engine::new();
+            let mut bytes = engine
+                .with(|s| Ok(s.hydro_fixture_for_test(product, &server.base_url())))
+                .unwrap();
+            if damaged {
+                bytes[80] ^= 1;
+            }
+            server.set_resource(
+                &format!("/{product}.zip"),
+                Resource::new(bytes, "\"v1\"", "application/zip"),
+            );
+            let id = format!("hydrosheds.{product}");
+            let request = json!({
+                "dataset_id":id, "area_rule":"clip", "clip":true,
+                "area":{"kind":"typed_bounds","bounds":{
+                    "west":-110.9,"south":43.6,"east":-110.7,"north":43.8
+                }}
+            });
+            let plan = engine.catalog_plan(request.to_string()).unwrap();
+            let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+            assert!(reviewed.acquirable && server.requests().is_empty());
+            let before = engine.project_json().unwrap();
+            let revision = engine.revision();
+            let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+            let record = wait_for(&engine, &job);
+            assert!(!server.requests().is_empty());
+            if damaged {
+                assert_eq!(record.state, JobState::Failed, "{record:?}");
+                assert!(
+                    record
+                        .diagnostic
+                        .as_deref()
+                        .is_some_and(|s| s.contains("checksum")),
+                    "{record:?}"
+                );
+                assert!(engine.list_layers().is_empty());
+                assert_eq!(engine.revision(), revision);
+                assert_eq!(engine.project_json().unwrap(), before);
+                continue;
+            }
+            assert_eq!(record.state, JobState::Completed, "{record:?}");
+            let layers = engine.list_layers();
+            assert_eq!(layers.len(), 1);
+            let layer = &layers[0].id;
+            let source = engine.layer_source(layer.clone()).unwrap().unwrap();
+            let report: carto_session::LayerSourceReport = serde_json::from_str(&source).unwrap();
+            assert_eq!(report.snapshot.dataset_id, id);
+            assert_eq!(report.snapshot.plan_id, reviewed.plan_id);
+            assert_eq!(report.snapshot.release, reviewed.release);
+            assert_eq!(report.snapshot.licence, reviewed.licence);
+            assert_eq!(report.snapshot.delivered_count, Some(1));
+            let filter = match product {
+                "rivers-na" => "HYRIV_ID = 70000001 AND downstream_link = 'external'",
+                "lakes" => "Hylak_id = 1188 AND depth_basis = 'modelled volume'",
+                _ => unreachable!(),
+            };
+            let query = crate::table::TableQuery {
+                offset: 0,
+                limit: 1,
+                sort: None,
+                filter: Some(filter.into()),
+            };
+            assert_eq!(engine.query_table(layer.clone(), query).unwrap().total, 1);
         }
     }
 

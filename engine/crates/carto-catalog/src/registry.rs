@@ -43,6 +43,13 @@ impl Identity {
         for asset in d.pinned_assets.iter().chain(&d.part_index) {
             assets.update(Sha256::digest(serde_json::to_vec(asset).expect("asset")));
         }
+        if let Some(boundary) = &d.boundary {
+            // Commit to the viewpoint and source columns as well as the
+            // pinned bytes. Preserve existing identities for other families.
+            assets.update(Sha256::digest(
+                serde_json::to_vec(boundary).expect("boundary edition"),
+            ));
+        }
         Identity {
             publisher: d.provider_id.clone(),
             product: d.id.clone(),

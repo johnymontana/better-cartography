@@ -177,8 +177,7 @@ pub struct ImageryRecipe {
 /// in the collection's `item_assets` (its items since processing baseline
 /// 04.00 declare their own offset −0.1, which the job applies per scene and
 /// records), Landsat C2 L2 scale 0.0000275 offset −0.2. Earth Search's Landsat band hrefs are `s3://usgs-landsat`
-/// requester-pays objects, which this build cannot read; describing it
-/// says so.
+/// Requester Pays objects. The reviewed 8/9 route uses a separate signed Add.
 ///
 /// Each recipe has a bundled descriptor in `assets/descriptors.json`
 /// (#835), checked against it when the bundle loads
@@ -238,16 +237,18 @@ pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
         info_assets: &["qa_pixel"],
         processing_level: "L2SP",
         doc_url: "https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products",
-        verified_on: "2026-10-22",
+        verified_on: "2026-12-29",
     },
 ];
 
 /// The Earth Search API root the bundled STAC descriptors name (#835).
 pub const EARTH_SEARCH_API: &str = "https://earth-search.aws.element84.com/v1";
 
-/// Why the bundled Earth Search Landsat descriptor cannot be added (#835,
-/// deferred to #834).
-pub const LANDSAT_UNAVAILABLE: &str = "bands are requester-pays on s3://usgs-landsat; see #834";
+/// The only paid route. Searching this collection still uses public
+/// Earth Search metadata, without sending the AWS profile.
+pub const LANDSAT_DATASET: &str = "stac.landsat-c2-l2-4f81f7d4";
+pub const LANDSAT_HOST: &str = "usgs-landsat.s3.us-west-2.amazonaws.com";
+pub const LANDSAT_PROFILE: &str = "landsat-aws";
 
 /// `Ok` when the bundled STAC descriptor `d` (in `assets/descriptors.json`,
 /// #835) is what its [`ImageryRecipe`] says: the same API host and
@@ -283,6 +284,14 @@ pub fn check_bundled_stac(d: &crate::DatasetDescriptor) -> Result<(), String> {
     let product = crate::service_product_id(&endpoint.service_url, &endpoint.collection);
     if d.provider_id != STAC_PROVIDER_ID || d.product != product {
         return differs("the product", d.product.clone(), product);
+    }
+    if d.id == LANDSAT_DATASET
+        && (stac.asset_host != LANDSAT_HOST
+            || endpoint.service_url != EARTH_SEARCH_API
+            || !matches!(&d.credential, crate::CredentialNeed::ApiKey { provider_profile } if provider_profile == LANDSAT_PROFILE)
+            || d.unavailable.is_some())
+    {
+        return Err("Landsat requires the reviewed Earth Search and Requester Pays route".into());
     }
     if stac.collection_id != recipe.collection {
         return differs(
@@ -488,13 +497,22 @@ pub struct ImagerySelection {
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<crate::water::WaterSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::swiss::Survey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imagery: Option<ImageryRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overture: Option<crate::OvertureOptions>,
 }
 
 impl ServiceOptions {
     /// No option is set.
     pub fn is_empty(&self) -> bool {
         self.imagery.is_none()
+            && self.overture.is_none()
+            && self.survey.is_none()
+            && self.water.is_none()
     }
 }
 
@@ -611,10 +629,26 @@ pub struct SceneReadResult {
     pub band_ranges: Option<[[f64; 2]; 3]>,
 }
 
-/// One scene of a composite.
+/// Landsat sensor, processing edition, footprint and delivered contribution.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LandsatLineage {
+    pub platform: String,
+    pub product_id: String,
+    pub level: String,
+    pub processed: String,
+    /// Closed WGS84 scene polygon. Valid pixels are recorded as alpha,
+    /// independently of the provider's scene footprint.
+    pub footprint: Vec<[f64; 2]>,
+    /// Final pixels contributed after QA, nodata and priority.
+    pub valid_pixels: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landsat: Option<LandsatLineage>,
     pub item_id: String,
     pub collection: String,
     pub datetime: Option<String>,
@@ -688,6 +722,8 @@ pub struct SearchRequestRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landsat: Option<LandsatLineage>,
     pub item_id: String,
     pub collection: String,
     pub datetime: Option<String>,
@@ -729,6 +765,8 @@ pub fn compare_scene_coverage(a: &SceneCandidate, b: &SceneCandidate) -> std::cm
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<GeographicBounds>,
     pub item_id: String,
     pub datetime: Option<String>,
     pub global_cloud_percent: Option<f64>,
@@ -1084,6 +1122,8 @@ mod tests {
     fn descriptor() -> DatasetDescriptor {
         let product = service_product_id(API, "sentinel-2-l2a");
         DatasetDescriptor {
+            natural_earth: None,
+            boundary: None,
             id: format!("stac.{product}"),
             provider_id: STAC_PROVIDER_ID.into(),
             provider_name: "Earth Search".into(),
@@ -1202,6 +1242,9 @@ mod tests {
 
     fn scenes(ids: &[&str]) -> ServiceOptions {
         ServiceOptions {
+            water: None,
+            survey: None,
+            overture: None,
             imagery: Some(ImageryRequest {
                 scenes: ids.iter().map(|s| s.to_string()).collect(),
                 ..ImageryRequest::default()
@@ -1238,6 +1281,9 @@ mod tests {
             selection: None,
         };
         let json = serde_json::to_value(ServiceOptions {
+            water: None,
+            survey: None,
+            overture: None,
             imagery: Some(request.clone()),
         })
         .unwrap();
@@ -1371,6 +1417,9 @@ mod tests {
             },
         ] {
             let r = request(Some(ServiceOptions {
+                water: None,
+                survey: None,
+                overture: None,
                 imagery: Some(bad.clone()),
             }));
             assert!(c.plan(&r, a.clone()).is_err(), "{bad:?}");

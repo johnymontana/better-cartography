@@ -19,6 +19,15 @@ fn fixture(source: OutdoorSource) -> Value {
 }
 
 fn review(source: &Source, status: u16, display: bool) -> OutdoorInspection {
+    review_with(source, status, display, |_, _| {})
+}
+
+fn review_with(
+    source: &Source,
+    status: u16,
+    display: bool,
+    mut edit: impl FnMut(&str, &mut Value),
+) -> OutdoorInspection {
     let fixture = fixture(source.source);
     let mut layer = fixture["metadata"].clone();
     if display {
@@ -32,7 +41,7 @@ fn review(source: &Source, status: u16, display: bool) -> OutdoorInspection {
     };
     inspect_with(&synthetic, &mut |url, _| {
         let portal = url.starts_with("https://www.arcgis.com/");
-        let data = if portal {
+        let mut data = if portal {
             json!({
                 "id":source.item, "url":source.endpoint, "modified":fixture["modified"],
                 "owner":"synthetic","access":"public","type":"Feature Service"
@@ -47,6 +56,7 @@ fn review(source: &Source, status: u16, display: bool) -> OutdoorInspection {
             assert!(url.contains("where=1%3D0"));
             json!({"type":"FeatureCollection","features":[]})
         };
+        edit(url, &mut data);
         Ok(HttpResponse {
             status: if portal { 200 } else { status },
             bytes: serde_json::to_vec(&data).unwrap(),
@@ -136,6 +146,28 @@ fn install(s: &mut Session, source: &Source, server: &FaultServer) -> String {
 }
 
 #[test]
+fn outdoor_refuses_stale_portal_dates_and_restricted_display_before_queries() {
+    let source = &SOURCES[0];
+    for modified in [1_660_000_000_000u64, 4_102_444_799_000] {
+        let result = review_with(source, 200, false, |url, item| {
+            assert!(url.starts_with("https://www.arcgis.com/"));
+            item["modified"] = json!(modified);
+        });
+        assert_eq!(result.listing.status, OutdoorStatus::Unavailable);
+        assert!(result.description.is_none());
+    }
+    let result = review_with(source, 200, true, |url, layer| {
+        if !url.starts_with("https://www.arcgis.com/") {
+            assert!(url.ends_with("/MapServer/0?f=json"));
+            layer["access"] = json!("private");
+        }
+    });
+    assert_eq!(result.listing.status, OutdoorStatus::Unavailable);
+    assert!(result.listing.message.contains("restricted access"));
+    assert!(result.description.is_none());
+}
+
+#[test]
 fn outdoor_status_retries_503_and_keeps_map_images_out_of_feature_plans() {
     let mut s = Session::new("Hiking");
     let initial = s.catalog_outdoors();
@@ -210,6 +242,12 @@ fn check_review_identity(s: &Session, saved: &SourceSnapshot) {
     changed.resolved_assets[0].location = "https://other.invalid/MapServer/0".into();
     assert_eq!(rights(&changed), UseDecision::Unknown);
     let mut changed = saved.clone();
+    changed.attribution = None;
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
+    changed.resolved_assets[0].sha256 = None;
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
     changed.licence.attribution = Some("Replacement credit".into());
     assert_eq!(rights(&changed), UseDecision::Unknown);
     let mut changed = saved.clone();
@@ -255,6 +293,8 @@ fn outdoor_retrieval_preserves_access_and_overlap() {
             .unwrap()
             .into_new()
             .unwrap();
+        // A same-day review must bind the saved metadata and credit too.
+        check_review_identity(&s, &result.snapshot);
         // Simulate a project saved the previous day. Neither the metadata
         // digest, the item edition nor the user's terms changed overnight.
         let now = carto_catalog::rfc3339_seconds(&format!("{}T00:00:00Z", utc_today())).unwrap();

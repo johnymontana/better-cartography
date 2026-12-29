@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+mod feeds;
 mod metadata;
 
 const FRESH: u64 = 24 * 3600;
@@ -31,6 +32,8 @@ struct Continuation {
     key: String,
     next: u32,
     expires: u64,
+    #[serde(default)]
+    pages_read: u32,
     visited: Vec<String>,
 }
 
@@ -146,7 +149,7 @@ fn cached(
         }
         if total >= offset && records.len() < PAGE_SIZE {
             let mut r = r.clone();
-            r.stale = now < r.retrieved_at || now - r.retrieved_at >= FRESH;
+            r.stale |= now < r.retrieved_at || now.saturating_sub(r.retrieved_at) >= FRESH;
             if saved {
                 r.distributions.retain(|d| d.saved);
             }
@@ -257,6 +260,7 @@ fn persist_page(
 ) -> Result<(), SessionError> {
     let hash = key(q, page.portal);
     let mut visited = Vec::new();
+    let mut pages_read = 1;
     if offset != 0 {
         let Some(ticket) = cache
             .pages
@@ -270,6 +274,7 @@ fn persist_page(
             ));
         };
         visited = ticket.visited.clone();
+        pages_read = ticket.pages_read.saturating_add(1);
         let count = page.records.len();
         page.records.retain(|r| !visited.contains(&r.id));
         if count > 0 && page.records.is_empty() {
@@ -282,19 +287,32 @@ fn persist_page(
     for latest in &mut page.records {
         visited.push(latest.id.clone());
         if let Some(prior) = cache.records.iter_mut().find(|r| r.id == latest.id) {
+            // A publisher can change a distribution's licence without
+            // revising the dataset. Keep withdrawn bookmarks out of the
+            // fresh response and flag the mixed cache record as stale.
+            let mut withdrawn = Vec::new();
             for old in prior.distributions.iter().filter(|d| d.saved) {
                 if let Some(d) = latest.distributions.iter_mut().find(|d| d.id == old.id) {
                     d.saved = true;
                 } else {
-                    latest.distributions.push(old.clone());
+                    withdrawn.push(old.clone());
                 }
             }
             *prior = latest.clone();
+            if !withdrawn.is_empty() {
+                prior.stale = true;
+                prior.distributions.extend(withdrawn);
+            }
         } else {
             cache.records.push(latest.clone());
         }
     }
     cache.pages.retain(|t| t.key != hash && t.expires > time);
+    if page.next.is_some() && pages_read >= PAGE_LIMIT {
+        page.next = None;
+        page.state = DirectoryState::Partial;
+        page.message = Some("Truncated at the page limit. Review the cached results.".into());
+    }
     if let Some(next) = page.next {
         if cache.pages.len() == MAX_QUERIES {
             cache.pages.remove(0);
@@ -303,6 +321,7 @@ fn persist_page(
             key: hash,
             next,
             expires: time + 900,
+            pages_read,
             visited,
         });
     }
@@ -376,7 +395,9 @@ fn search_at(
             Ok(page) => pages.push(page),
             Err(reason) => {
                 let mut page = cached(&cache, &q, p, time, 0, false);
-                page.state = if page.records.is_empty() {
+                page.state = if reason == feeds::UNSUPPORTED && page.records.is_empty() {
+                    DirectoryState::Unsupported
+                } else if page.records.is_empty() {
                     DirectoryState::Unavailable
                 } else {
                     DirectoryState::Stale
@@ -390,10 +411,12 @@ fn search_at(
             }
         }
     }
-    if pages
-        .iter()
-        .any(|p| !matches!(p.state, DirectoryState::Unavailable | DirectoryState::Stale))
-    {
+    if pages.iter().any(|p| {
+        !matches!(
+            p.state,
+            DirectoryState::Unavailable | DirectoryState::Stale | DirectoryState::Unsupported
+        )
+    }) {
         edit(path, |cache| {
             if cancel.load(Ordering::Acquire) {
                 return Err(SessionError::Cancelled);
@@ -401,7 +424,9 @@ fn search_at(
             for page in &mut pages {
                 if !matches!(
                     page.state,
-                    DirectoryState::Unavailable | DirectoryState::Stale
+                    DirectoryState::Unavailable
+                        | DirectoryState::Stale
+                        | DirectoryState::Unsupported
                 ) {
                     persist_page(cache, &q, page, offset, time)?;
                 }
@@ -434,7 +459,14 @@ pub fn search_online(
         )
         .map_err(|_| "Portal unavailable or response exceeded 4 MiB. Retry this catalog.")?;
         match r.status {
-            200 => Ok(r.bytes),
+            200 => {
+                for p in [Portal::OgcRecords, Portal::Dcat] {
+                    if url.starts_with(&format!("https://{}/", p.host())) {
+                        feeds::check_media(p, r.header("content-type"))?;
+                    }
+                }
+                Ok(r.bytes)
+            }
             429 => Err("Rate limit reached. Wait before retrying this catalog."),
             300..=399 => Err("The portal redirected the request. No second host was contacted."),
             _ => Err("The portal did not return records. Retry this catalog later."),
