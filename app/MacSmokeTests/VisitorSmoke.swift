@@ -6,6 +6,50 @@ import XCTest
 @testable import BetterCartography
 
 extension Journey {
+    func pageExportIDs(_ document: MapDocument) -> Set<String> {
+        Set(document.engine.jobList().filter { $0.operationId == "export.page.run" }.map(\.id))
+    }
+
+    /// Proof PNGs and delivered PDFs share the page export operation. On
+    /// reopen the document journal can still list both terminal records.
+    @MainActor
+    struct DeliveredPage {
+        let file: URL
+        let bytes: Data
+        let modified: Date
+        let fileNumber: NSNumber
+        let jobIDs: Set<String>
+
+        init(_ document: MapDocument, file: URL, after proofs: Set<String>) throws {
+            let exports = document.engine.jobList().filter { $0.operationId == "export.page.run" }
+            let added = exports.filter { !proofs.contains($0.id) }
+            XCTAssertEqual(added.count, 1, "Expected one PDF job after the page proof")
+            let job = try XCTUnwrap(added.first)
+            XCTAssertEqual(job.state, .completed)
+            XCTAssertNotNil(job.idempotencyKey)
+            let destination = file.resolvingSymlinksInPath().path
+            XCTAssertTrue(job.outputs.contains {
+                $0.published && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == destination
+            })
+            jobIDs = Set(exports.map(\.id))
+            self.file = file
+            bytes = try Data(contentsOf: file)
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            modified = try XCTUnwrap(attributes[.modificationDate] as? Date)
+            fileNumber = try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber)
+        }
+
+        func verifyReopen(_ document: MapDocument) throws {
+            let exports = document.engine.jobList().filter { $0.operationId == "export.page.run" }
+            XCTAssertTrue(exports.allSatisfy { jobIDs.contains($0.id) && $0.state == .completed },
+                          "Reopening may show retained receipts but must not start another export")
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            XCTAssertEqual(attributes[.modificationDate] as? Date, modified)
+            XCTAssertEqual(attributes[.systemFileNumber] as? NSNumber, fileNumber)
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+        }
+    }
+
     /// Script the model's skill choices only. The installed library, map,
     /// proposal, answers, job, history and PDF checks are real.
     func visitorPDF() async throws {
@@ -121,15 +165,15 @@ extension Journey {
         XCTAssertEqual(chat.visitor?.phase, .inspect)
         XCTAssertEqual(engine.revision(), revision + 1)
         chat.confirmVisitorProof(id, document: document)
+        let proofs = pageExportIDs(document)
         try await exportPage(document, chat: chat, controller: controller, window: window,
                              frame: frame, continuation: id)
         XCTAssertEqual(chat.visitor?.phase, .delivered("visitor-revised.pdf"))
         let deliveryConversation = try XCTUnwrap(chat.conversationID)
         let file = evidence.appending(path: "visitor-revised.pdf")
-        let delivered = try Data(contentsOf: file)
-        let digest = SHA256.hash(data: delivered).map { String(format: "%02x", $0) }.joined()
-        try log("Verified visitor-revised.pdf · \(delivered.count) bytes · SHA-256 \(digest)")
-        let modified = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        let delivered = try DeliveredPage(document, file: file, after: proofs)
+        let digest = SHA256.hash(data: delivered.bytes).map { String(format: "%02x", $0) }.joined()
+        try log("Verified visitor-revised.pdf · \(delivered.bytes.count) bytes · SHA-256 \(digest)")
         let current = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.featureId == pin.featureId })
         XCTAssertEqual(current.labelOverride.position?.x, pin.labelOverride.position?.x)
         XCTAssertEqual(current.labelOverride.position?.y, pin.labelOverride.position?.y)
@@ -152,17 +196,17 @@ extension Journey {
         chat.stop()
         try await wait("Stop before file approval") { !chat.busy }
         XCTAssertNil(chat.approval)
-        XCTAssertEqual(try Data(contentsOf: file), delivered)
+        XCTAssertEqual(try Data(contentsOf: file), delivered.bytes)
         XCTAssertEqual(engine.jobList().count, jobs)
+        XCTAssertEqual(pageExportIDs(document), delivered.jobIDs)
         try log("Scripted visitor PDF · preserved pin, discarded first comparison, revised title, reproofed and stopped an overwrite.")
 
-        try await reopenVisitorMap(document, frame: frame, conversation: deliveryConversation)
-        XCTAssertEqual(try Data(contentsOf: file), delivered)
-        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, modified)
+        try await reopenVisitorMap(document, frame: frame, conversation: deliveryConversation, delivered: delivered)
         try log("Reopened the editable visitor page and delivery history without a second export or PDF modification.")
     }
 
-    private func reopenVisitorMap(_ document: MapDocument, frame: AgentPageResult, conversation: UUID) async throws {
+    private func reopenVisitorMap(_ document: MapDocument, frame: AgentPageResult, conversation: UUID,
+                                  delivered: DeliveredPage) async throws {
         let package = root.appending(path: "Visitor.bcarto", directoryHint: .isDirectory)
         let identity = document.engine.documentId()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
@@ -194,6 +238,6 @@ extension Journey {
         XCTAssertNil(history.visitor)
         XCTAssertNil(history.approval)
         XCTAssertNil(history.question)
-        XCTAssertFalse(reopened.engine.jobList().contains { $0.operationId == "export.page.run" })
+        try delivered.verifyReopen(reopened)
     }
 }

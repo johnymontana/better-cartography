@@ -276,8 +276,8 @@ extension Journey {
         frame.open(document)
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         try await wait("Selected hiking frame") { layout.selectedFrameItem?.id == frame.frameID }
-        try await hikingProof(document, guide: guide, chat: chat, frame: frame, controller: controller,
-                               window: window, destination: destination)
+        let delivered = try await hikingProof(document, guide: guide, chat: chat, frame: frame, controller: controller,
+                                              window: window, destination: destination)
         // A fresh composer request in the same conversation is independent,
         // even when it asks for precisely the same advice as a guide button.
         XCTAssertTrue(chat.hike === guide)
@@ -291,6 +291,7 @@ extension Journey {
         await chat.hikingStep(.local, guide: guide, document: document)
         XCTAssertFalse(chat.busy)
         XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(pageExportIDs(document), delivered.jobIDs)
         let file = root.appending(path: "Hiking.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             document.save(to: file, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
@@ -306,12 +307,13 @@ extension Journey {
         XCTAssertEqual(try copy.engine.terrainVectorLineage(layerId: lines)?.sourceLayerId, elevation)
         let items = try XCTUnwrap(JSONValue.parse(copy.engine.artList(pageId: frame.pageID)).arrayValue)
         XCTAssertTrue(items.contains { $0["node"]?["kind"]?["type"] == .string("legend") })
+        try delivered.verifyReopen(copy)
         try log("Declined live acquisition. Verified local trail, landmarks, DEM, edited trail review, print proof, explicit PDF approval and reopened editable page.")
     }
 
     private func hikingProof(_ document: MapDocument, guide: AgentHikingGuide, chat: AgentChatModel,
                              frame: AgentPageResult, controller: MapWindowController,
-                             window: NSWindow, destination: URL) async throws {
+                             window: NSWindow, destination: URL) async throws -> DeliveredPage {
         let engine = document.engine
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         // Manual page edits. This very short walk calls for metres. The
@@ -348,7 +350,10 @@ extension Journey {
         let legend = try JSONValue.parse(engine.pageLegendGet(artId: key.id))
         XCTAssertEqual(legend["overflow"], .array([]))
         layout.selectItems([frame.frameID])
+        let beforeProof = pageExportIDs(document)
         try await pageProof(document, pageID: frame.pageID, name: "hiking-proof")
+        let proofs = pageExportIDs(document)
+        XCTAssertEqual(proofs.subtracting(beforeProof).count, 1, "The proof PNG is itself a page export")
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "hiking-layout")
         controller.showAssistant(nil)
@@ -369,7 +374,7 @@ extension Journey {
                 chat.stop()
                 try await wait("Stopped before hiking export") { !chat.busy }
                 XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
-                XCTAssertFalse(engine.jobList().contains { $0.operationId == "export.page.run" })
+                XCTAssertEqual(pageExportIDs(document), proofs, "Stopping before the picker must add no PDF job")
                 continue
             }
             chat.acceptPageDestination(destination, for: picker)
@@ -379,6 +384,7 @@ extension Journey {
             XCTAssertEqual(approval.arguments["path"], .string(destination.path))
             XCTAssertEqual(approval.arguments["page_id"], .string(frame.pageID))
             XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertEqual(pageExportIDs(document), proofs, "The PDF must wait for approval")
             chat.allow()
             try await wait("Write approved hiking page", timeout: .seconds(300)) { !chat.busy }
             XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? chat.activity)
@@ -395,5 +401,6 @@ extension Journey {
         let image = page.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
         try write(bitmap, "hiking-pdf-readback")
+        return try DeliveredPage(document, file: destination, after: proofs)
     }
 }
