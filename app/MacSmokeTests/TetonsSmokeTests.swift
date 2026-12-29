@@ -197,19 +197,29 @@ private struct Journey {
         let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
         comparison.compareUSStates(area: catalog.areaKind)
         await comparison.settle()
-        let columns = try XCTUnwrap(comparison.comparison?.entries)
+        let report = try XCTUnwrap(comparison.comparison)
+        let columns = report.entries
         XCTAssertEqual(columns.map(\.datasetId), CatalogBoundaryEdition.editions)
         XCTAssertEqual(columns.map(\.acquirable), [true, true, false])
         XCTAssertEqual(columns.first?.boundary?.year, 2018)
+        let rights = try XCTUnwrap(CatalogCompareView.rows(report).first { $0.title == "Commercial use" })
+        let refusal = try XCTUnwrap(rights.values.last)
+        XCTAssertTrue(refusal.contains("permission") && refusal.contains("gbOpen"))
         try await wait("Boundary comparison sheet") { window.attachedSheet?.isVisible == true }
-        try await Task.sleep(for: .milliseconds(300))
-        try capture(try XCTUnwrap(window.attachedSheet), "catalog-boundaries")
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        sheet.setContentSize(NSSize(width: 1080, height: 720))
+        try await Task.sleep(for: .milliseconds(350))
+        let width = try XCTUnwrap(sheet.contentView).bounds.width
+        XCTAssertFalse(CatalogCompareView.Columns(sheetWidth: width, sources: columns.count).scrollHorizontally)
+        try capture(sheet, "catalog-boundaries")
         comparison.isPresented = false
         try await wait("Boundary comparison did not close") { window.attachedSheet == nil }
+        // Dismissing a sheet can constrain its parent to the runner display.
+        window.setContentSize(NSSize(width: 1440, height: 960))
         comparison.clear()
         catalog.select(CatalogBoundaryEdition.simplified)
         await catalog.settle()
-        XCTAssertEqual(catalog.plan?.acquirable, true)
+        XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Expected the reviewed gbOpen plan")
         XCTAssertEqual(catalog.descriptor?.boundary?.geometry, .simplified)
         XCTAssertEqual(sample.engine.revision(), beforeRegistry)
         try await Task.sleep(for: .milliseconds(300))
