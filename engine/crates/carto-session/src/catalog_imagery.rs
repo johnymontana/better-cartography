@@ -743,6 +743,7 @@ fn imagery_descriptor(service: &ServiceFacts<'_>, f: LayerFacts) -> DatasetDescr
     keywords.extend(f.keywords.iter().cloned());
     keywords.dedup();
     DatasetDescriptor {
+        natural_earth: None,
         id: format!("{provider_id}.{product}"),
         provider_id: provider_id.into(),
         provider_name: match service.title {

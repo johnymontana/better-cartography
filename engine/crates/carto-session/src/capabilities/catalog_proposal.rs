@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             "text",
             ValueType::String,
             Unit::None,
-            "The user's request, verbatim, 1 to 500 characters.",
+            "The user's request, verbatim, 1 to 500 characters. For building outlines in a district, use selected_polygon with the single current host feature.",
         ),
         arg(
             "area",

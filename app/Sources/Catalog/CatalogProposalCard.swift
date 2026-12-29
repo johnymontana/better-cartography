@@ -32,6 +32,12 @@ struct CatalogProposalCard: View {
                     Text("“\(proposal.text)”").font(.callout).foregroundStyle(.secondary).lineLimit(2)
                         .help(proposal.text)
                     Text(Self.areaLine(proposal)).font(.caption).foregroundStyle(.secondary)
+                    if let comparison = proposal.naturalEarth {
+                        Text(comparison.rationale).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        if let edition = comparison.selected?.edition {
+                            Text("Layer edition \(edition) · 1:\(comparison.selectedMillions)M").font(.caption.weight(.medium))
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(proposal.candidates) { candidate in row(candidate) }
@@ -82,6 +88,14 @@ struct CatalogProposalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 160).scrollBounceBehavior(.basedOnSize)
+            }
+            if c.planRequest.serviceOptions?.overture != nil {
+                Text("Release \(c.releaseId) · \(c.summary)")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let reason = c.estimates.downloadBytes.reason {
+                    Text(reason).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let review = c.releaseReview {
                 Label(review.message, systemImage: "clock.arrow.circlepath")
