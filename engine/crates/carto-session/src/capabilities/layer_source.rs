@@ -35,7 +35,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.layer_source"],
             ffi: &["Engine.layer_source"],
-            cli: &["catalog source"],
+            cli: &["catalog source", "catalog 3dep cell"],
             native: &["LayerSourceSection"],
         },
     },

@@ -10686,7 +10686,8 @@
           "Engine.layer_source"
         ],
         "cli": [
-          "catalog source"
+          "catalog source",
+          "catalog 3dep cell"
         ],
         "native": [
           "LayerSourceSection"
