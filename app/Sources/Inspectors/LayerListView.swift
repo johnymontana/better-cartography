@@ -21,7 +21,8 @@ struct LayerListView: View {
     @State private var query = ""
     @State private var retainedMatch: String?
     @FocusState private var searching: Bool
-    @State private var missing: [String: String] = [:]
+    @State private var missing: [String: LayerSourceNotice] = [:]
+    @State private var lostRename = false
     @Environment(\.inspectorPresentationContext) private var presentation
 
     init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil) {
@@ -32,13 +33,16 @@ struct LayerListView: View {
     var body: some View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let nodes = LayerNode.matching(LayerNode.tree(state.layers), query: query, keeping: renamingID ?? retainedMatch)
-        let shown = Set(nodes.flatMap(\.flattened).map(\.id))
+        let shown = LayerNode.actionableIDs(nodes)
         let rows = filtering ? nodes.flatMap(\.flattened).map { node in
             LayerNode(layer: node.layer, children: nil, inLockedGroup: node.inLockedGroup,
-                      inProtectedGroup: node.inProtectedGroup)
+                      inProtectedGroup: node.inProtectedGroup, contextOnly: node.contextOnly, hiddenParent: node.hiddenParent)
         } : nodes
         List(rows, children: \.children, selection: $state.selectedLayerIDs) { node in
-            row(node).padding(.leading, filtering ? CGFloat(min(3, node.layer.depth)) * 10 : 0)
+            row(node)
+                .padding(.leading, filtering ? CGFloat(min(3, node.layer.depth)) * 10 : 0)
+                .selectionDisabled(node.contextOnly)
+                .disabled(node.contextOnly)
         }
         .onKeyPress(keys: [.upArrow, .downArrow]) { key in
             guard key.modifiers.intersection([.shift, .command, .control, .option]) == .option, !searching,
@@ -50,13 +54,19 @@ struct LayerListView: View {
         // Edit › Delete and the Delete key, while the list has focus.
         .onDeleteCommand {
             guard renamingID == nil, !searching else { return }
-            document.deleteLayers(state.selectedLayerIDs.intersection(shown))
+            guard state.selectedLayerIDs.isSubset(of: shown),
+                  !state.selectedLayerIDs.contains(where: { state.isLocked($0) }) else { return }
+            document.deleteLayers(state.selectedLayerIDs)
         }
         .contextMenu(forSelectionType: String.self) { ids in
-            menu(for: ids.intersection(shown)).disabled(renamingID != nil)
+            if ids.isSubset(of: shown) {
+                menu(for: ids).disabled(renamingID != nil)
+            } else {
+                Text("Clear the filter to edit this group")
+            }
         } primaryAction: { ids in
             // Double-click renames.
-            if renamingID == nil, ids.count == 1, let id = ids.first, !state.isLocked(id) {
+            if renamingID == nil, ids.count == 1, let id = ids.first, shown.contains(id), !state.isLocked(id) {
                 renamingID = id
             }
         }
@@ -88,7 +98,14 @@ struct LayerListView: View {
             .disabled(renamingID != nil)
             .onChange(of: query) { retainedMatch = nil }
         }
-        .task(id: state.revision) {
+        .onChange(of: state.layers.map(\.id)) { _, ids in
+            if let id = renamingID, !ids.contains(id) {
+                renamingID = nil
+                lostRename = true
+            }
+            if let id = retainedMatch, !ids.contains(id) { retainedMatch = nil }
+        }
+        .task(id: "\(state.refreshGeneration)-\(document.studioActivity.recent.first(where: \.offline)?.id ?? "")") {
             let result = await Task.detached(priority: .utility) { [engine = document.engine] in
                 LayerNode.missingSources(engine)
             }.value
@@ -96,15 +113,23 @@ struct LayerListView: View {
         }
         // Layers added from the catalog (#57), under the tree.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            LayerSourcesList(state: state, document: document, visibleIDs: shown)
-                .disabled(renamingID != nil)
-                .background(.bar)
+            VStack(spacing: 0) {
+                if lostRename {
+                    HStack {
+                        Text("The layer being renamed was removed.").font(.caption)
+                        Button("Dismiss", systemImage: "xmark") { lostRename = false }
+                            .labelStyle(.iconOnly)
+                    }.padding(8)
+                }
+                LayerSourcesList(state: state, document: document, visibleIDs: shown)
+                    .disabled(renamingID != nil)
+            }.background(.bar)
         }
         .modifier(StudioPanel())
         .navigationTitle("Layers")
         .id(presentation?.editorID)
         .onChange(of: presentation?.editorID) { _, _ in
-            renamingID = nil; retainedMatch = nil; query = ""
+            renamingID = nil; retainedMatch = nil; query = ""; lostRename = false
         }
     }
 
@@ -335,6 +360,30 @@ struct LayerListView: View {
     }
 }
 
+/// An offline archive gap does not mean the map cannot draw. Inspect only
+/// absolute linked paths the engine lists, never contact service locations.
+struct LayerSourceNotice: Sendable {
+    let text: String
+    let unavailable: Bool
+
+    init?(_ row: CatalogLayerOfflineReadiness,
+          readable: (String) -> Bool = { FileManager.default.isReadableFile(atPath: $0) }) {
+        if row.linkedFiles.contains(where: { $0.hasPrefix("/") && !$0.hasPrefix("//") && !readable($0) }) {
+            text = "Linked file missing or unreadable"
+            unavailable = true
+            return
+        }
+        let gaps: [CatalogOfflineGap]
+        switch row.sourcePinning {
+        case .partial(_, _, let values), .notPinned(_, _, let values): gaps = values
+        default: return nil
+        }
+        guard let issue = gaps.first(where: { $0.code == "missing_in_package" }) else { return nil }
+        text = "Offline copy · " + issue.reason
+        unavailable = false
+    }
+}
+
 /// One row of the sidebar tree, built from the engine's flat layer list.
 struct LayerNode: Identifiable, Sendable {
     let layer: LayerSummary
@@ -346,6 +395,9 @@ struct LayerNode: Identifiable, Sendable {
     /// A group this layer is in is protected from the assistant, which
     /// protects the layer too (#508).
     var inProtectedGroup: Bool = false
+    /// An ancestor included only to explain a hit cannot act on hidden children.
+    var contextOnly = false
+    var hiddenParent: String? = nil
 
     var id: String { layer.id }
     var isGroup: Bool { layer.kind == "group" }
@@ -356,17 +408,23 @@ struct LayerNode: Identifiable, Sendable {
 
     var flattened: [LayerNode] { [self] + (children ?? []).flatMap(\.flattened) }
 
+    static func actionableIDs(_ nodes: [LayerNode]) -> Set<String> {
+        Set(nodes.flatMap(\.flattened).filter { !$0.contextOnly }.map(\.id))
+    }
+
     static func matching(_ nodes: [LayerNode], query: String, keeping: String? = nil) -> [LayerNode] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return nodes }
         return nodes.compactMap { node in
+            if node.id == keeping { return node }
             let source = node.layer.source
             if [node.layer.name, source?.datasetId, source?.providerName, source?.providerId]
                 .compactMap({ $0 }).contains(where: { $0.localizedStandardContains(term) }) { return node }
             let matches = matching(node.children ?? [], query: term, keeping: keeping)
-            guard node.id == keeping || !matches.isEmpty else { return nil }
+            guard !matches.isEmpty else { return nil }
             return LayerNode(layer: node.layer, children: node.isGroup ? matches : nil,
-                             inLockedGroup: node.inLockedGroup, inProtectedGroup: node.inProtectedGroup)
+                             inLockedGroup: node.inLockedGroup, inProtectedGroup: node.inProtectedGroup,
+                             contextOnly: true, hiddenParent: node.hiddenParent)
         }
     }
 
@@ -379,16 +437,11 @@ struct LayerNode: Identifiable, Sendable {
         return siblings[index + offset].id
     }
 
-    static func missingSources(_ engine: Engine) -> [String: String] {
+    static func missingSources(_ engine: Engine) -> [String: LayerSourceNotice] {
         guard let text = try? engine.catalogOfflineReadiness(layerId: nil),
               let report = try? CatalogJSON.decode(CatalogOfflineReport.self, from: text) else { return [:] }
-        var messages: [String: String] = [:]
-        for row in report.layers {
-            if case .partial(_, _, let gaps) = row.sourcePinning,
-               let gap = gaps.first(where: { $0.code == "missing_in_package" }) {
-                messages[row.layerId] = LayerOfflineText.gapLine(gap)
-            }
-        }
+        var messages: [String: LayerSourceNotice] = [:]
+        for row in report.layers { messages[row.layerId] = LayerSourceNotice(row) }
         return messages
     }
 
@@ -399,16 +452,17 @@ struct LayerNode: Identifiable, Sendable {
         for layer in layers {
             children[layer.parentId, default: []].append(layer)
         }
-        func build(_ parent: String?, locked: Bool, protected: Bool) -> [LayerNode] {
+        func build(_ parent: String?, locked: Bool, protected: Bool, hidden: String? = nil) -> [LayerNode] {
             (children[parent] ?? []).map { layer in
                 LayerNode(
                     layer: layer,
                     children: layer.kind == "group"
                         ? build(layer.id, locked: locked || layer.locked,
-                                protected: protected || layer.assistantProtected)
+                                protected: protected || layer.assistantProtected,
+                                hidden: hidden ?? (layer.visible ? nil : layer.name))
                         : nil,
                     inLockedGroup: locked,
-                    inProtectedGroup: protected)
+                    inProtectedGroup: protected, hiddenParent: hidden)
             }
         }
         return build(nil, locked: false, protected: false)
@@ -423,7 +477,7 @@ enum DropPlacement: Sendable {
 private struct LayerRow: View {
     let node: LayerNode
     let document: MapDocument
-    let missing: String?
+    let missing: LayerSourceNotice?
     let toggleProtection: () -> Void
     @State private var symbols: [SymbolLayerSpec] = []
     let isSelected: Bool
@@ -452,12 +506,14 @@ private struct LayerRow: View {
                     commitRename(name)
                 }
             } else {
-                let detail = missing ?? outOfScale ?? (layer.visible ? nil : "Hidden")
+                let visibilityReason = outOfScale ?? (layer.visible ? node.hiddenParent.map { "Hidden by " + $0 } : "Hidden")
+                let detail = node.contextOnly ? "Group · clear filter to edit" :
+                    (missing?.unavailable == true ? missing?.text : nil) ?? visibilityReason ?? missing?.text
                 CartoLayerRow(title: layer.name, subtitle: detail ?? layer.source.map(LayerSourcesList.subtitle)
                               ?? layer.kind.capitalized, systemImage: layer.kind == "terrain" ? "mountain.2" : "map",
                     isVisible: Binding(get: { layer.visible }, set: { _ in toggleVisibility() }),
                     isLocked: Binding(get: { node.isLocked }, set: { setLocked($0) }),
-                    isSelected: isSelected, isMissing: missing != nil, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
+                    isSelected: isSelected, isMissing: missing?.unavailable == true, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
                     isAssistantProtected: node.isAssistantProtected, preview: symbols,
                     inheritedProtection: node.inProtectedGroup, toggleProtection: toggleProtection)
                     .modifier(OutOfScale(help: outOfScale))

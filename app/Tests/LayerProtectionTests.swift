@@ -22,8 +22,12 @@ struct LayerProtectionTests {
         #expect(shown.first?.children?.map(\.id) == ["rivers"])
         #expect(shown.first?.children?.first?.isAssistantProtected == true)
         #expect(shown.last?.isLocked == true)
+        #expect(LayerNode.actionableIDs(shown) == ["rivers", "lakes"])
+        #expect(!LayerNode.actionableIDs(shown).contains("water"))
         #expect(LayerNode.matching(tree, query: "water").first?.children?.count == 2)
         #expect(LayerNode.matching(tree, query: "absent").isEmpty)
+        let renamed = LayerNode.matching(tree, query: "absent", keeping: "water")
+        #expect(LayerNode.actionableIDs(renamed) == ["water", "rivers", "ponds"])
     }
 
     @Test func keyboardMoveUsesRealAdjacentSiblingsEvenWithAFilter() {

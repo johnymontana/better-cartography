@@ -32,10 +32,11 @@ extension MapWindowController {
             guard canChangeStudioPresentation() else { return }
             switch review {
             case .source(let id):
-                guard document.state.layers.contains(where: { $0.id == id }) else { return }
-                showStyle(nil)
+                guard let layer = document.state.layers.first(where: { $0.id == id }) else { return }
+                let tab: MapInspectorTab = layer.kind == "terrain" ? .data : .style
+                showInspector(tab: tab)
                 guard studio.mode == .workbench, !isCatalogVisible, !isProcessingVisible,
-                      !isLayoutVisible, inspector?.selectedTab == .style else { return }
+                      !isLayoutVisible, inspector?.selectedTab == tab else { return }
                 document.state.selectedLayerIDs = [id]
             case .dataset(let inputs):
                 showCatalog()

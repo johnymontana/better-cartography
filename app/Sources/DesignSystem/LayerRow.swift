@@ -54,8 +54,8 @@ struct CartoLayerRow: View {
         HStack(spacing: 6) {
             if !preview.isEmpty {
                 SymbolPreview(layers: preview)
-                    .frame(width: 22).help("First symbol rule")
-                    .accessibilityLabel("First symbol rule")
+                    .frame(width: 22).help("Color sample from the first symbol rule")
+                    .accessibilityLabel("Color sample from the first symbol rule")
             } else {
                 Image(systemName: isGroup ? "folder" : systemImage)
                     .frame(width: 22).accessibilityHidden(true)
