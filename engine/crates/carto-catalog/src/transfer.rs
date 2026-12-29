@@ -180,7 +180,8 @@ pub struct TransferAttempt {
 }
 
 /// Local inspection. No URL, path, credential, remote text, or reusable grant.
-/// An absent attempt means no matching record in this document.
+/// An attempt describes a checkpoint record. For plans without checkpoint storage,
+/// the current session can verify delivery from the completed Add and live layer alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferStatus {
