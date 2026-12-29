@@ -198,7 +198,9 @@ pub(crate) enum CatalogAction {
         )]
         restart: Option<String>,
         /// A plan JSON file, or `-` for standard input.
-        #[arg(long)]
+        // Explicit defaults are overrides too. AreaChoiceArgs::given()
+        // cannot distinguish them from values supplied by the parser.
+        #[arg(long, conflicts_with_all = ["distance", "area_rule"])]
         plan: Option<String>,
         #[arg(long, value_enum, default_value_t = PlanArea::MapExtent, conflicts_with = "plan")]
         area: PlanArea,
@@ -320,6 +322,11 @@ pub(crate) enum CatalogAction {
     /// per line, then `store <path>`. --json prints the CatalogConnections
     /// JSON `catalog.connection.list` returns.
     Connections {
+        /// Test only this account against the named local fixture, without map data.
+        #[arg(long, requires = "fixture_base_url", conflicts_with = "json")]
+        test: Option<String>,
+        #[arg(long, requires = "test")]
+        fixture_base_url: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -681,7 +688,37 @@ pub(crate) enum ServiceAction {
         /// (#348).
         #[arg(long)]
         permits_storage: bool,
+        #[command(flatten)]
+        publication: PublicationArgs,
     },
+}
+
+/// A service edition's host-reviewed publication decisions. An omitted
+/// use remains unknown even after access and storage have been reviewed.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub(crate) struct PublicationArgs {
+    /// Release ID displayed by catalog service describe.
+    #[arg(long)]
+    licence_release: Option<String>,
+    #[arg(long, requires = "licence_release", action = clap::ArgAction::Set)]
+    licence_printing: Option<bool>,
+    #[arg(long, requires = "licence_release", action = clap::ArgAction::Set)]
+    licence_embedding: Option<bool>,
+    #[arg(long, requires = "licence_release", action = clap::ArgAction::Set)]
+    licence_redistribution: Option<bool>,
+}
+
+impl PublicationArgs {
+    fn review(&self) -> Option<carto_session::PublicationReview> {
+        self.licence_release
+            .as_ref()
+            .map(|id| carto_session::PublicationReview {
+                release_id: id.clone(),
+                printing: self.licence_printing,
+                embedding: self.licence_embedding,
+                redistribution: self.licence_redistribution,
+            })
+    }
 }
 
 /// The licence the user read for a service dataset, entered with
@@ -701,6 +738,8 @@ pub(crate) struct ServiceLicenceArgs {
     /// checkpoints. Record this only after reviewing the licence.
     #[arg(long, requires = "licence_name")]
     licence_permits_storage: bool,
+    #[command(flatten)]
+    publication: PublicationArgs,
 }
 
 /// WMS/WMTS options of `catalog plan` and `catalog add` (#348): they build
@@ -787,6 +826,9 @@ fn describe_into(
     dataset_id: Option<&str>,
     licence: &ServiceLicenceArgs,
 ) -> Result<Option<carto_session::ServiceDescription>> {
+    if licence.publication.licence_release.is_some() && licence.licence_name.is_none() {
+        bail!("--licence-release requires --licence-name and --licence-attribution");
+    }
     let Some(url) = service else {
         return Ok(None);
     };
@@ -801,6 +843,7 @@ fn describe_into(
             .set_service_licence(
                 dataset_id,
                 carto_session::ServiceLicence {
+                    publication: licence.publication.review(),
                     name: name.clone(),
                     attribution: attribution.clone(),
                     url: licence.licence_url.clone(),
@@ -1221,6 +1264,14 @@ pub(crate) fn add(
     else {
         unreachable!("add runs CatalogAction::Add")
     };
+    if plan.is_some() && choice.given() {
+        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
+    }
+    if plan.is_some() && (stac.service_options()?.is_some() || imagery.request().is_some()) {
+        bail!(
+            "--plan uses the reviewed imagery options. Create a new plan to change scenes or image settings."
+        );
+    }
     let mut session = open(&package)?;
     if let Some(url) = &fixture_base_url {
         session
@@ -1248,9 +1299,6 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
-    if plan.is_some() && choice.given() {
-        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
-    }
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
             let text = if file == "-" {
@@ -1260,6 +1308,15 @@ pub(crate) fn add(
             };
             let plan: AcquisitionPlan =
                 serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
+            if service.is_some()
+                && (carto_catalog::ServiceKind::of_provider(&plan.provider_id).is_none()
+                    || !carto_catalog::is_dataset_id(&plan.dataset_id)
+                    || !plan
+                        .dataset_id
+                        .starts_with(&format!("{}.", plan.provider_id)))
+            {
+                bail!("--service requires a saved plan for a service dataset");
+            }
             // The saved plan never supplies a URL or authorizes discovery.
             describe_into(
                 &mut session,
@@ -1421,6 +1478,10 @@ pub(crate) fn lines(
                 apply.or(rollback).as_deref(),
             )?,
         )?]),
+        CatalogAction::Transfer { package, plan_id } => {
+            let status = open(&package)?.catalog_transfer_status(&plan_id)?;
+            Ok(vec![serde_json::to_string(&status)?])
+        }
         CatalogAction::Library {
             package,
             scope,
@@ -1445,10 +1506,6 @@ pub(crate) fn lines(
                 crate::save_cli_session(&mut session, &package, false)?;
             }
             Ok(vec![changed.to_string()])
-        }
-        CatalogAction::Transfer { package, plan_id } => {
-            let status = open(&package)?.catalog_transfer_status(&plan_id)?;
-            Ok(vec![serde_json::to_string(&status)?])
         }
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
@@ -1617,7 +1674,28 @@ pub(crate) fn lines(
                 secret,
             )
         }
-        CatalogAction::Connections { json } => {
+        CatalogAction::Connections {
+            json,
+            test,
+            fixture_base_url,
+        } => {
+            if let (Some(id), Some(base)) = (test, fixture_base_url) {
+                let mut session = Session::new("Connection test");
+                session.set_catalog_fixture_base_url(Some(&base))?;
+                load_credentials(&mut session)?;
+                let destination = session
+                    .catalog_describe("fixture.places_keyed")?
+                    .network
+                    .destination_host;
+                if !session.prepare_connection_check(&id, &destination)?.run()? {
+                    bail!(
+                        "Access refused. Replace the expired or revoked key with carto catalog connect."
+                    );
+                }
+                return Ok(vec![format!(
+                    "Access verified for {id} at {destination}. No charge."
+                )]);
+            }
             connections_lines(&FileCredentialStore::default_path(), json)
         }
         CatalogAction::Disconnect { profile } => {
@@ -1770,6 +1848,7 @@ pub(crate) fn lines(
                     attribution,
                     url,
                     permits_storage,
+                    publication,
                 },
         } => {
             let mut session = open(&package)?;
@@ -1782,6 +1861,7 @@ pub(crate) fn lines(
                     licence_attribution: Some(attribution),
                     licence_url: url,
                     licence_permits_storage: permits_storage,
+                    publication,
                 },
             )?;
             let mut out = describe_lines(&session.catalog_describe(&dataset)?);
@@ -2275,6 +2355,9 @@ fn source_lines(r: &carto_session::LayerSourceReport) -> Vec<String> {
         ),
         format!("retrieved {}", s.retrieved_on),
     ];
+    if let Some(review) = &r.release_review {
+        out.push(format!("edition review  {}", review.message));
+    }
     for a in &s.resolved_assets {
         out.push(format!(
             "asset {} {} sha256 {}",
@@ -2283,6 +2366,15 @@ fn source_lines(r: &carto_session::LayerSourceReport) -> Vec<String> {
                 .map_or_else(|| "unknown bytes".into(), |n| format!("{n} bytes")),
             a.sha256.as_deref().unwrap_or("unknown")
         ));
+    }
+    let rights = &r.rights;
+    out.push(format!(
+        "usage viewing {} · processing {} · caching {} · printing {} · embedding {} · redistribution {}",
+        rights.viewing.as_str(), rights.processing.as_str(), rights.caching.as_str(),
+        rights.printing.as_str(), rights.embedding.as_str(), rights.redistribution.as_str()
+    ));
+    if let Some(notice) = &rights.notice {
+        out.push(format!("review {notice}"));
     }
     out
 }
@@ -2420,7 +2512,7 @@ fn connections_lines(path: &Path, json: bool) -> Result<Vec<String>> {
 fn disconnect(path: &Path, profile: &str) -> Result<Vec<String>> {
     let store = FileCredentialStore::open(path.to_path_buf())?;
     if !path.exists() || !store.remove(profile)? {
-        bail!("no connection profile {profile}");
+        bail!("no matching connection profile");
     }
     Ok(vec![format!("disconnected {profile}")])
 }
@@ -2445,7 +2537,7 @@ fn estimate(value: Option<u64>, reason: Option<&str>, unit: &str) -> String {
     }
 }
 
-/// `2026-09-23.1 (pinned, verified 2026-10-21)`: whether a live check has
+/// `2026-12-16.0 (pinned, verified 2026-12-28)`: whether a live check has
 /// confirmed the release; `none fixed (unpinned)` when the data has no
 /// fixed release (never an invented date).
 fn release_text(r: &Release) -> String {
@@ -2803,6 +2895,44 @@ mod tests {
     use super::*;
     use crate::{Cli, Command};
 
+    #[test]
+    fn saved_plan_rejects_even_explicit_area_defaults() {
+        for option in [
+            ["--area-rule", "clip"],
+            ["--area-rule", "intersect"],
+            ["--distance", "500"],
+        ] {
+            let mut args = vec![
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "--plan",
+                "plan.json",
+            ];
+            args.extend(option);
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+    }
+
+    #[test]
+    fn saved_plan_rejects_ignored_imagery_overrides_before_opening_a_document() {
+        for mode in [None, Some("--resume"), Some("--restart")] {
+            for option in [["--scenes", "other"], ["--storage", "live"]] {
+                let mut args = vec!["add", "map.bcarto", "--plan", "plan.json"];
+                if let Some(flag) = mode {
+                    args.extend([flag, "job"]);
+                }
+                args.extend(option);
+                let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+                assert!(
+                    error.to_string().contains("reviewed imagery options"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
     fn action(args: &[&str]) -> CatalogAction {
         let mut command = vec!["carto", "catalog"];
         command.extend_from_slice(args);
@@ -2829,69 +2959,6 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
-    }
-
-    #[test]
-    fn catalog_cli_paging_uses_the_same_filter_contract() {
-        let _denied = carto_data::http::NetworkDenied::enter();
-        let args = [
-            "search",
-            "1 m DEM",
-            "--filters",
-            r#"{"role":"elevation"}"#,
-            "--limit",
-            "1",
-            "--json",
-        ];
-        let first: CatalogSearchPage = serde_json::from_str(&run_lines(&args)[0]).unwrap();
-        assert_eq!(first.hits[0].dataset_id, "usgs.3dep-1m");
-        let cursor = first.next_cursor.unwrap();
-        let mut next = args.to_vec();
-        next.extend(["--cursor", &cursor]);
-        let page: CatalogSearchPage = serde_json::from_str(&run_lines(&next)[0]).unwrap();
-        assert_eq!(page.offset, 1);
-        assert_ne!(page.hits[0].dataset_id, first.hits[0].dataset_id);
-        next[1] = "satellite";
-        assert!(lines(action(&next), |_| unreachable!()).is_err());
-    }
-
-    #[test]
-    fn catalog_cli_library_reads_project_references() {
-        let dir = tempfile::tempdir().unwrap();
-        let package = dir.path().join("library.bcarto");
-        Session::new("Project").save_package(&package).unwrap();
-        let path = package.to_str().unwrap();
-        let query = || {
-            serde_json::from_str::<carto_catalog::library::LibraryPage>(
-                &run_lines(&["library", path])[0],
-            )
-            .unwrap()
-        };
-        let before = query();
-        let edit = json!({"operation":"save","dataset_ids":["overture.places"]}).to_string();
-        assert_eq!(
-            run_lines(&[
-                "library-edit",
-                path,
-                "--version",
-                &before.version,
-                "--edit",
-                &edit
-            ]),
-            ["true"]
-        );
-        let after = query();
-        assert_eq!(
-            after.items[0].dataset_id.as_deref(),
-            Some("overture.places")
-        );
-        assert_eq!(after.items[0].dependencies, 0);
-        assert!(
-            lines(action(&["library", path, "--scope", "other"]), |p| {
-                crate::open_cli_session_in(p, None)
-            })
-            .is_err()
-        );
     }
 
     #[test]
@@ -3073,6 +3140,69 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn catalog_cli_paging_uses_the_same_filter_contract() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let args = [
+            "search",
+            "1 m DEM",
+            "--filters",
+            r#"{"role":"elevation"}"#,
+            "--limit",
+            "1",
+            "--json",
+        ];
+        let first: CatalogSearchPage = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+        assert_eq!(first.hits[0].dataset_id, "usgs.3dep-1m");
+        let cursor = first.next_cursor.unwrap();
+        let mut next = args.to_vec();
+        next.extend(["--cursor", &cursor]);
+        let page: CatalogSearchPage = serde_json::from_str(&run_lines(&next)[0]).unwrap();
+        assert_eq!(page.offset, 1);
+        assert_ne!(page.hits[0].dataset_id, first.hits[0].dataset_id);
+        next[1] = "satellite";
+        assert!(lines(action(&next), |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn catalog_cli_library_reads_project_references() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("library.bcarto");
+        Session::new("Project").save_package(&package).unwrap();
+        let path = package.to_str().unwrap();
+        let query = || {
+            serde_json::from_str::<carto_catalog::library::LibraryPage>(
+                &run_lines(&["library", path])[0],
+            )
+            .unwrap()
+        };
+        let before = query();
+        let edit = json!({"operation":"save","dataset_ids":["overture.places"]}).to_string();
+        assert_eq!(
+            run_lines(&[
+                "library-edit",
+                path,
+                "--version",
+                &before.version,
+                "--edit",
+                &edit
+            ]),
+            ["true"]
+        );
+        let after = query();
+        assert_eq!(
+            after.items[0].dataset_id.as_deref(),
+            Some("overture.places")
+        );
+        assert_eq!(after.items[0].dependencies, 0);
+        assert!(
+            lines(action(&["library", path, "--scope", "other"]), |p| {
+                crate::open_cli_session_in(p, None)
+            })
+            .is_err()
+        );
+    }
+
     /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the
     /// bundled Earth Search Sentinel-2 descriptor with its licence and the
     /// estimate unknown until scenes are chosen, and `--json` is exactly the
@@ -3186,11 +3316,11 @@ mod tests {
         assert!(out[7].starts_with("features unknown: Overture publishes no per-area counts"));
         assert!(out[10].starts_with("project disk unknown: "));
         assert!(
-            out[1].starts_with("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            out[1].starts_with("release 2026-12-16.0 (pinned, verified 2026-12-28)"),
             "{}",
             out[1]
         );
-        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-10-21)");
+        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-12-28)");
         assert!(out[14].contains("4096 requests"));
         assert!(out[14].contains("0 cents authorized"));
         assert_eq!(
@@ -4380,6 +4510,72 @@ mod tests {
         let pages = server.requests_for("/ogc/n/2").len();
         assert_eq!(pages, 0);
 
+        // An explicit service URL cannot make an unreadable plan valid.
+        let plan_path = dir.path().join("service-plan.json");
+        std::fs::write(&plan_path, "{}").unwrap();
+        let reviewed = [
+            "add",
+            p,
+            "--plan",
+            plan_path.to_str().unwrap(),
+            "--service",
+            &base,
+            "--licence-name",
+            "CC0-1.0",
+            "--licence-attribution",
+            "Fixture service",
+            "--licence-release",
+            "stale-edition",
+            "--licence-printing",
+            "true",
+        ];
+        let requests = server.requests().len();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(format!("{error:#}").contains("not an AcquisitionPlan"));
+        assert_eq!(server.requests().len(), requests);
+
+        // A public service cannot replace the provider in a saved file plan.
+        let countries = run_lines(&[
+            "plan",
+            p,
+            "natural-earth.ne_110m_admin_0_countries",
+            "--json",
+        ]);
+        std::fs::write(&plan_path, &countries[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--service requires a saved plan"),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), requests);
+
+        // A provider label alone cannot turn a file plan into a service plan.
+        let mut edited: serde_json::Value = serde_json::from_str(&countries[0]).unwrap();
+        edited["provider_id"] = json!("wfs");
+        std::fs::write(&plan_path, edited.to_string()).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--service requires a saved plan"),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), requests);
+
+        // A saved plan supplies the dataset identity for the edition check,
+        // never the destination or publication permission.
+        let json = run_lines(&["plan", p, &id, "--service", &base, "--json"]);
+        std::fs::write(&plan_path, &json[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("service edition changed"),
+            "{error:#}"
+        );
+        assert_eq!(server.requests_for("/ogc/n/2").len(), 0);
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+
         // The licence recorded: shown, not saved.
         let recorded = run_lines(&[
             "service",
@@ -4653,7 +4849,7 @@ mod tests {
         let has = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
         assert!(has("source Places (overture.places)"), "{out:?}");
         assert!(
-            has("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            has("release 2026-12-16.0 (pinned, verified 2026-12-28)"),
             "{out:?}"
         );
         assert!(has("destination 127.0.0.1:"), "{out:?}");
@@ -4689,7 +4885,7 @@ mod tests {
         assert_eq!(layers[0].name, "Places");
         let source = lines(action(&["source", p, &layers[0].id]), open).unwrap();
         assert!(
-            source.iter().any(|l| l.starts_with("release 2026-09-23.1")),
+            source.iter().any(|l| l.starts_with("release 2026-12-16.0")),
             "{source:?}"
         );
         assert!(
@@ -4754,6 +4950,8 @@ mod tests {
             "attribution ",
             "retrieved ",
             "asset ",
+            "usage ",
+            "review ",
         ];
         assert_eq!(out.len(), keys.len(), "{out:?}");
         for (line, key) in out.iter().zip(keys) {
@@ -4792,6 +4990,8 @@ mod tests {
         // --json is the engine's report, exactly.
         let session = open(&package).unwrap();
         let direct = session.layer_source(&id).unwrap().unwrap();
+        assert_eq!(direct.rights.printing, carto_session::UseDecision::Unknown);
+        assert!(out[16].contains("printing unknown"));
         assert_eq!(
             run_lines(&["source", p, &id, "--json"]),
             [serde_json::to_string(&direct).unwrap()]
@@ -5113,7 +5313,7 @@ mod tests {
             assert!(lines(action(&args), open).is_err(), "{args:?}");
         }
         let error = lines(
-            action(&["add", p, "--plan", "-", "--area-rule", "clip"]),
+            action(&["add", p, "--plan", "-", "--bounds", "1,2,3,4"]),
             open,
         )
         .unwrap_err();

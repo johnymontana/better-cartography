@@ -27,6 +27,30 @@ pub struct CatalogConnections {
     pub profiles: Vec<ConnectionProfile>,
 }
 
+/// Disclosure only. The host must still start the operation and resolve this
+/// account against the installed destination. No paid requests are supported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionScope {
+    pub profile_id: String,
+    pub provider_profile: String,
+    pub destination_host: String,
+    pub intended_use: ConnectionUse,
+    pub cost: ConnectionCost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionUse {
+    AcquireSnapshot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionCost {
+    NoCharge,
+}
+
 /// Whether `id` is a profile id: 1 to 64 of `a-z 0-9 _ -`, starting with a
 /// letter or digit (`^[a-z0-9][a-z0-9_-]{0,63}$`).
 pub fn is_profile_id(id: &str) -> bool {

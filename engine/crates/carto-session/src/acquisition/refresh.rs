@@ -417,6 +417,8 @@ pub struct PreparedRefresh {
     live: Live,
     /// The candidate's source record, before the refresh's notes.
     delivered: SourceSnapshot,
+    // Memory only, excluded from every report, journal, debug view and receipt.
+    grant: Option<String>,
     descriptor: DatasetDescriptor,
     candidate_table: String,
     candidate_columns: Vec<carto_data::ColumnInfo>,
@@ -554,6 +556,17 @@ impl Session {
         })
     }
 
+    /// A reused column name does not imply the same identity domain.
+    /// Connected feature services bind the endpoint and collection in scope.
+    fn refresh_identity_matches(old: &SourceSnapshot, current: &DatasetDescriptor) -> bool {
+        old.provider_id == current.provider_id
+            && old
+                .feature_key
+                .as_ref()
+                .zip(current.feature_key.as_ref())
+                .is_some_and(|(a, b)| a.column == b.column && a.scope == b.scope)
+    }
+
     /// Check layer `layer_id` can be refreshed, plan its request again and
     /// register the preview job; see the module documentation. A retried
     /// idempotency key returns the recorded job.
@@ -615,6 +628,13 @@ impl Session {
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
+        if !Self::refresh_identity_matches(old, &descriptor) {
+            return Err(problem(
+                "/layer_id",
+                "key_changed",
+                "The provider or feature key scope changed. Review the new source separately.",
+            ));
+        }
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
         };
@@ -689,7 +709,7 @@ impl Session {
         } else if !self.refresh_basis_holds(&prepared) {
             Err(stale())
         } else {
-            Ok(())
+            self.check_refresh_grant(&prepared)
         };
         if let Err(error) = checked {
             drop(prepared);
@@ -722,6 +742,24 @@ impl Session {
             && prepared.prepared.basis_matches(self)
             && prepared.preview.revision == self.revision()
             && self.catalog().describe(&prepared.preview.dataset_id) == Some(&prepared.descriptor)
+    }
+
+    // Check the grant only at host-authorized boundaries. An offline
+    // inspection of a comparison must never resolve a saved credential.
+    fn check_refresh_grant(&self, prepared: &PreparedRefresh) -> Result<(), SessionError> {
+        let current = self.credential_for(&prepared.delivered.credential, &prepared.descriptor)?;
+        if current
+            .as_ref()
+            .map(|key| super::checkpoint::digest(key.expose()))
+            != prepared.grant
+        {
+            return Err(problem(
+                "/credential",
+                "stale",
+                "The connection changed. Review the source and compare versions again.",
+            ));
+        }
+        Ok(())
     }
 
     /// The staged preview, if any.
@@ -774,6 +812,10 @@ impl Session {
         if !self.refresh_basis_holds(staged) {
             self.staged_refresh = None;
             return Err(stale());
+        }
+        if let Err(error) = self.check_refresh_grant(staged) {
+            self.staged_refresh = None;
+            return Err(error);
         }
         let mapping = resolve_mapping(staged, request.mapping.as_deref())?;
         let blockers = blockers_for(staged, &mapping);
@@ -828,6 +870,7 @@ impl Session {
             live,
             delivered,
             descriptor: _,
+            grant: _,
             candidate_table,
             candidate_columns,
             changed_keys,
@@ -1169,6 +1212,9 @@ impl RefreshSnapshot {
             preview,
             live,
             delivered,
+            grant: credential
+                .as_ref()
+                .map(|key| super::checkpoint::digest(key.expose())),
             descriptor,
             basis,
             _staging: staging,

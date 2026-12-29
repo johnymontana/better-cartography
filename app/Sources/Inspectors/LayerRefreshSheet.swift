@@ -378,9 +378,16 @@ struct LayerRefreshSheet: View {
     }
 
     private func run() async {
+        guard !Task.isCancelled, case .inspecting(let reviewed) = phase else { return }
         let engine = document.engine
         let jobID: String
         do {
+            // The queued task may start after a catalog or document change.
+            let current = try CatalogJSON.decode(CatalogRefreshInspection.self, from: engine.catalogRefreshReview(layerId: report.layerId))
+            guard current.canCompare, current == reviewed else {
+                phase = .failed("The map or source changed. Reopen Preview Refresh to review the destination and terms.")
+                return
+            }
             jobID = try engine.catalogRefreshPreview(layerId: report.layerId, idempotencyKey: nil)
         } catch {
             phase = .failed(CatalogText.message(error))
@@ -424,7 +431,10 @@ struct LayerRefreshSheet: View {
             _ = try? document.engine.cancelJob(jobId: jobID)
         case .ready(let preview):
             _ = try? document.engine.catalogRefreshDiscard(refreshId: preview.refreshId)
-        case .starting, .failed, .inspecting:
+        case .inspecting:
+            // Revoke a queued comparison before the sheet finishes dismissing.
+            phase = .starting
+        case .starting, .failed:
             break
         }
         dismiss()

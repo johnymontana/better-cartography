@@ -67,6 +67,7 @@ struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
     var url: String?
     /// The terms permit storing copies of a WMS/WMTS layer's images (#348).
     var permitsStorage = false
+    var publication: CatalogPublicationReview?
 }
 
 /// One editable search chip (data, category, area, release). A submitted
@@ -121,6 +122,7 @@ final class CatalogSearchModel {
 
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
+    @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
 
     var query = ""
@@ -247,6 +249,7 @@ final class CatalogSearchModel {
               ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
               descriptor?.unavailable == nil,
               let plan else { return false }
+        if plan.licence.publication != nil { return true }
         return plan.blockers.contains {
             switch $0 {
             case .licenceToCheck, .licenceVaries: true
@@ -259,12 +262,16 @@ final class CatalogSearchModel {
     /// dataset, then describe and plan it again. Returns the engine's
     /// refusal as text, or `nil` when it was recorded.
     func recordServiceLicence(name: String, attribution: String, url: String?,
-                              permitsStorage: Bool = false) async -> String? {
+                              permitsStorage: Bool = false, publication: CatalogPublicationReview? = nil,
+                              expectedDataset: String? = nil) async -> String? {
         guard let datasetId = selectedDatasetId else { return "Choose a dataset first." }
+        if let expectedDataset, expectedDataset != datasetId {
+            return "The selected dataset changed. Review its terms again."
+        }
         let client = client
         do {
             let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url,
-                                                permitsStorage: permitsStorage)
+                                                permitsStorage: permitsStorage, publication: publication)
             let json = try CatalogJSON.encodeText(request)
             _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
         } catch { return CatalogText.message(error) }
@@ -396,7 +403,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -567,7 +574,15 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
-        track { [weak self] in await self?.performPlan() }
+        // A changed input invalidates Add and retry actions synchronously.
+        // Ignore any older reply even before the replacement task starts.
+        planSequence &+= 1
+        let requested = planSequence
+        isPlanning = true
+        track { [weak self] in
+            guard let self, self.planSequence == requested else { return }
+            await self.performPlan()
+        }
     }
 
     private func performPlan() async {
@@ -604,7 +619,15 @@ final class CatalogSearchModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
+        do {
+            addError = nil
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            if let source = workflowSource {
+                document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
+                    plan: plan, jobID: jobID, document: document)
+            }
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 
