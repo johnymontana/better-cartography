@@ -116,6 +116,30 @@ fn gebco_preserves_native_signed_cells_types_and_credits_after_reopen() {
 }
 
 #[test]
+fn gebco_changed_terms_preserve_evidence_but_prevent_numeric_export() {
+    let mut s = Session::new("Solent");
+    let id = acquire(&mut s, DATASET);
+    let mut bundle: carto_catalog::DescriptorBundle =
+        serde_json::from_str(carto_catalog::BUNDLED_DESCRIPTORS).unwrap();
+    let d = bundle
+        .descriptors
+        .iter_mut()
+        .find(|d| d.id == DATASET)
+        .unwrap();
+    d.licence.note = Some("Updated terms awaiting review".into());
+    s.set_acquisition_catalog(Arc::new(Catalog::from_bundle(bundle).unwrap()));
+    assert!(s.gebco_evidence(&id).unwrap().matched);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("refused.tif");
+    assert!(matches!(
+        s.export_gebco(&id, &out),
+        Err(SessionError::Validation(problems))
+            if problems.iter().any(|p| p.code == "catalog_use_restricted")
+    ));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn gebco_refuses_mismatched_or_absent_source_types_and_redacts_evidence() {
     let mut s = Session::new("Solent");
     let id = acquire(&mut s, "gebco.2026-sub-ice");

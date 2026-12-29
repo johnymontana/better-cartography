@@ -387,10 +387,16 @@ impl GebcoRunner {
     }
 }
 
+enum LocalUse {
+    Inspect,
+    Export,
+}
+
 /// An opaque managed lease, never a path obtained from the document.
 fn checked_local(
     s: &crate::Session,
     id: &str,
+    usage: LocalUse,
 ) -> Result<
     (
         Product,
@@ -406,6 +412,25 @@ fn checked_local(
         .describe(&snap.dataset_id)
         .ok_or_else(mismatch)?;
     let product = Product::for_id(&snap.dataset_id).ok_or_else(mismatch)?;
+    // The stored grid remains evidence of what was imported. Creating a new
+    // copy also needs the installed edition to match the reviewed terms.
+    if matches!(usage, LocalUse::Export)
+        && !s
+            .catalog()
+            .describe(&snap.dataset_id)
+            .is_some_and(|current| {
+                current.provider_id == d.provider_id
+                    && current.release == d.release
+                    && current.licence == d.licence
+                    && current.pinned_assets == d.pinned_assets
+            })
+    {
+        return Err(super::problem(
+            "/catalog/rights",
+            "catalog_use_restricted",
+            "The installed GEBCO edition or terms have changed. Review the source in Catalog before exporting a new copy.",
+        ));
+    }
     let w = Window::covering(snap.requested_area.bounds)
         .filter(|w| w.supported())
         .ok_or_else(mismatch)?;
@@ -499,7 +524,7 @@ impl crate::Session {
     /// Fail closed with a redacted answer when pairing cannot be proven.
     pub fn gebco_evidence(&self, layer_id: &str) -> Result<gebco::GebcoEvidence, SessionError> {
         self.existing_layer(layer_id)?;
-        Ok(match checked_local(self, layer_id) {
+        Ok(match checked_local(self, layer_id, LocalUse::Inspect) {
             Ok((product, samples, _)) => gebco::GebcoEvidence::from_verified(
                 product,
                 &samples.metres,
@@ -516,7 +541,7 @@ impl crate::Session {
         layer_id: &str,
         destination: &std::path::Path,
     ) -> Result<(), SessionError> {
-        let (_, _, lease) = checked_local(self, layer_id)?;
+        let (_, _, lease) = checked_local(self, layer_id, LocalUse::Export)?;
         let parent = destination
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
