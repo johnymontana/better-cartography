@@ -43,3 +43,24 @@ class OvertureParts(unittest.TestCase):
             pin(headers, headers)
         with self.assertRaises(SystemExit):
             pin({**headers, "Content-Range": "bytes 0-7/8"}, footer)
+
+    def test_stac_must_match_reviewed_edition_and_footer(self):
+        d = next(d for d in json.loads(parts.BUNDLE.read_text())["descriptors"] if d["id"] == "overture.building_parts")
+        assets = json.loads(parts.INDEX.read_text())["parts"][d["id"]]
+        area = list(assets[0]["bbox"].values())
+        url = f"https://stac.overturemaps.org/{d['release']['id']}/buildings/building_part/00000/00000.json"
+        collection = {"type": "Collection", "id": "building_part", "extent": {"spatial": {"bbox": [area]}},
+                      "links": [{"rel": "item", "href": url}]}
+
+        def check():
+            with patch.object(parts, "get", return_value=(json.dumps(collection).encode(), {})):
+                parts.check_collection(d, assets)
+
+        check()
+        collection["links"][0]["href"] = "https://elsewhere.invalid/"
+        with self.assertRaises(SystemExit):
+            check()
+        collection["links"][0]["href"] = url
+        area[0] += 0.01
+        with self.assertRaises(SystemExit):
+            check()

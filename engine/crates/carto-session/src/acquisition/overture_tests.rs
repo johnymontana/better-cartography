@@ -163,16 +163,32 @@ fn overture_fixture_constants_match_the_manifest() {
         format!("release/{OVERTURE_RELEASE}/theme=places/type=place/part-0.parquet")
     );
     // Each product's selection is its descriptor's columns.
-    for product in ["places", "buildings", "transportation"] {
+    for product in [
+        "places",
+        "buildings",
+        "transportation",
+        "building_parts",
+        "connectors",
+        "divisions",
+        "water",
+        "land_use",
+        "addresses",
+    ] {
         let d = Catalog::bundled()
             .describe(&format!("overture.{product}"))
             .unwrap();
         let names: Vec<&str> = d.columns.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(overture::column_names(product).unwrap(), names, "{product}");
-        let select = overture::columns_sql(product).unwrap();
+        let (select, actual) = overture::projection(d, None).unwrap();
+        assert_eq!(actual, names, "{product}");
         assert_eq!(select.matches(',').count() + 1, names.len(), "{product}");
     }
-    assert!(overture::columns_sql("land_cover").is_none());
+    assert!(
+        overture::projection(
+            Catalog::bundled().describe("overture.land_cover").unwrap(),
+            None
+        )
+        .is_err()
+    );
 }
 
 /// The acceptance of #340 on loopback: Places for the map's view adds as

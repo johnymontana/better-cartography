@@ -27,6 +27,51 @@ use crate::descriptor::DatasetDescriptor;
 use crate::provider::BundledProvider;
 use crate::snapshot::ResolvedAsset;
 
+/// A GeoParquet projection. An explicit empty list keeps only the feature
+/// key and geometry. Omitting the option keeps the descriptor's full schema.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OvertureOptions {
+    pub fields: Vec<String>,
+    /// Divide dense work into smaller local batches, under the same cap.
+    pub split: bool,
+}
+
+impl OvertureOptions {
+    pub(crate) fn normalized(&self, descriptor: &DatasetDescriptor) -> Result<Self, CatalogError> {
+        if descriptor.provider_id != OVERTURE_PROVIDER_ID {
+            return Err(CatalogError::InvalidRequest(
+                "Overture fields apply only to Overture datasets.".into(),
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if self.fields.len() > descriptor.columns.len()
+            || self.fields.iter().any(|field| {
+                !seen.insert(field) || !descriptor.columns.iter().any(|c| c.name == *field)
+            })
+        {
+            return Err(CatalogError::InvalidRequest(
+                "Select each field once from this Overture edition’s reviewed columns.".into(),
+            ));
+        }
+        Ok(Self {
+            fields: descriptor
+                .columns
+                .iter()
+                .filter(|c| matches!(c.name.as_str(), "id" | "geometry") || seen.contains(&c.name))
+                .map(|c| c.name.clone())
+                .collect(),
+            split: self.split,
+        })
+    }
+}
+
+impl crate::AcquisitionPlan {
+    pub fn overture_options(&self) -> Option<&OvertureOptions> {
+        self.service_options.as_ref()?.overture.as_ref()
+    }
+}
+
 /// The provider id, the first segment of every Overture dataset id.
 pub const OVERTURE_PROVIDER_ID: &str = "overture";
 

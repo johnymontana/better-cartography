@@ -509,10 +509,16 @@ impl Catalog {
                     .map_err(|e| {
                         CatalogError::InvalidRequest(format!("service_options.imagery.{e}"))
                     })?;
-                Some(crate::stac::ServiceOptions { imagery }).filter(|o| !o.is_empty())
+                let overture = options
+                    .overture
+                    .as_ref()
+                    .map(|o| o.normalized(descriptor))
+                    .transpose()?;
+                Some(crate::stac::ServiceOptions { imagery, overture }).filter(|o| !o.is_empty())
             }
             // A STAC plan always records its (default) imagery request.
             None if stac => Some(crate::stac::ServiceOptions {
+                overture: None,
                 imagery: Some(
                     crate::stac::normalize_imagery(&crate::stac::ImageryRequest::default())
                         .map_err(CatalogError::InvalidRequest)?,
