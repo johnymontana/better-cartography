@@ -32,6 +32,23 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Inspect cached registry metadata, sample and export evidence as JSON.
+    Health { dataset: String },
+    /// Preview a signed local update. Repeat with --apply REVIEW_ID after review.
+    /// For rollback, supply --rollback with the review_id from health instead.
+    Registry {
+        dataset: String,
+        #[arg(
+            long,
+            required_unless_present = "rollback",
+            conflicts_with = "rollback"
+        )]
+        file: Option<PathBuf>,
+        #[arg(long, requires = "file")]
+        apply: Option<String>,
+        #[arg(long, conflicts_with = "apply")]
+        rollback: Option<String>,
+    },
     /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
     Lookouts {
         #[arg(long, requires = "layer")]
@@ -1303,6 +1320,21 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Health { dataset } => Ok(vec![serde_json::to_string(
+            &Session::new("Source health").catalog_registry_status(&dataset)?,
+        )?]),
+        CatalogAction::Registry {
+            dataset,
+            file,
+            apply,
+            rollback,
+        } => Ok(vec![serde_json::to_string(
+            &Session::new("Registry review").catalog_registry_review(
+                &dataset,
+                file.as_deref(),
+                apply.or(rollback).as_deref(),
+            )?,
+        )?]),
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
                 Some(path) => open(&path)?,
@@ -2576,6 +2608,21 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn catalog_cli_health_matches_the_engine() {
+        let id = "overture.buildings";
+        assert_eq!(
+            run_lines(&["health", id]),
+            [
+                serde_json::to_string(
+                    &Session::new("Catalog").catalog_registry_status(id).unwrap()
+                )
+                .unwrap()
+            ]
+        );
+        assert!(lines(action(&["health", "unknown.product"]), |_| unreachable!()).is_err());
     }
 
     fn run_lines(args: &[&str]) -> Vec<String> {

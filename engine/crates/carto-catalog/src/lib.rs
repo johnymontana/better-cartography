@@ -37,6 +37,7 @@ mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+pub mod registry;
 mod service;
 mod snapshot;
 mod stac;
@@ -147,6 +148,8 @@ pub fn is_dataset_id(id: &str) -> bool {
 #[allow(dead_code)]
 struct CatalogSchemas {
     bundle: DescriptorBundle,
+    registry_record: registry::Record,
+    registry_review: registry::Review,
     descriptor: DatasetDescriptor,
     area: Area,
     area_kind: AreaKind,

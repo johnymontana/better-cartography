@@ -74,6 +74,18 @@ private struct Journey {
         return nil
     }
 
+    /// Inspect the mounted control and its clipped frame inside this
+    /// window. No screen access or system-wide AX authorization is needed.
+    func hasHealthButton(in host: NSView, window: NSWindow) -> Bool {
+        guard let button: NSButton = find(host, matching: {
+            $0.identifier?.rawValue == "CatalogRegistry.chooseFile"
+        }) else { return false }
+        return button.window === window && button.isEnabled && !button.isHiddenOrHasHiddenAncestor
+            && button.title == "Check for Updates…" && button.action != nil && button.target != nil
+            && button.accessibilityLabel() == button.title
+            && button.visibleRect.width >= 60 && button.visibleRect.height >= 12
+    }
+
     /// Capture only the test's window content. Metal is read separately below.
     func capture(_ window: NSWindow, _ name: String) throws {
         guard window.isVisible else { throw Failure("Invisible window: \(name)") }
@@ -133,29 +145,60 @@ private struct Journey {
         try await riverWeight(sample, controller: controller, window: window)
         window.setContentSize(initialSize)
 
-        // Catalog reads bundled metadata only. Review an old Buildings request
-        // without starting a network job or changing the sample document.
-        let prior = sample.engine.revision()
-        let candidate = try CatalogJSON.decode(CatalogProposalValue.self, from: sample.engine.catalogPropose(
-            requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
-        let buildings = try XCTUnwrap(candidate.candidates.first)
-        let review = try XCTUnwrap(buildings.releaseReview)
-        // Leave room for the sidebar, detail and plan in the capture.
-        let overtureFrame = window.frame
-        window.setContentSize(NSSize(width: 1440, height: 960))
-        controller.showCatalog()
-        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
-        CatalogPlanProposal.apply(candidate, to: catalog)
-        try await wait("Overture replacement plan") {
-            catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
+        do {
+            // Inspect a real bundled product with no live provider contact.
+            let beforeRegistry = sample.engine.revision()
+            // Leave room for the sidebar, detail and plan in the capture.
+            let healthFrame = window.frame
+            window.setContentSize(NSSize(width: 1440, height: 960))
+            controller.showCatalog()
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            let product = "overture.buildings"
+            catalog.select(product)
+            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+            let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
+            XCTAssertEqual(health.active.identity.product, product)
+            XCTAssertEqual(sample.engine.revision(), beforeRegistry)
+            let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
+            do {
+                try await wait("Source Health did not expose Check for Updates", timeout: .seconds(30)) {
+                    details.layoutSubtreeIfNeeded()
+                    return hasHealthButton(in: details, window: window)
+                }
+            } catch {
+                try capture(window, "catalog-health-failure")
+                throw error
+            }
+            try capture(window, "catalog-health")
+            controller.showMap()
+            window.setFrame(healthFrame, display: true)
         }
-        guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
-            throw Failure("The replacement plan was unavailable or changed the map")
+
+        do {
+            // Catalog reads bundled metadata only. Review an old Buildings request
+            // without starting a network job or changing the sample document.
+            let prior = sample.engine.revision()
+            let candidate = try CatalogJSON.decode(CatalogProposalValue.self, from: sample.engine.catalogPropose(
+                requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
+            let buildings = try XCTUnwrap(candidate.candidates.first)
+            let review = try XCTUnwrap(buildings.releaseReview)
+            // Leave room for the sidebar, detail and plan in the capture.
+            let overtureFrame = window.frame
+            window.setContentSize(NSSize(width: 1440, height: 960))
+            controller.showCatalog()
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            CatalogPlanProposal.apply(candidate, to: catalog)
+            try await wait("Overture replacement plan") {
+                catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
+            }
+            guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
+                throw Failure("The replacement plan was unavailable or changed the map")
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-overture")
+            controller.showMap()
+            window.setFrame(overtureFrame, display: true)
         }
-        try await Task.sleep(for: .milliseconds(500))
-        try capture(window, "catalog-overture")
-        controller.showMap()
-        window.setFrame(overtureFrame, display: true)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
