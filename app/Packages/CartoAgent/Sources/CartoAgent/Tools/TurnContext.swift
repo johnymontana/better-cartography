@@ -160,7 +160,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
                            diagnostic: "Propose the original Natural Earth request verbatim. Keep its scale and viewpoint.")
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
+        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query"].contains(row.id),
            state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {

@@ -354,6 +354,21 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the editable trails")))
     }
 
+    @Test func namedSurveyRequiresConfirmedMapExtentBeforeDiscovery() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get 1m elevation near Boulder")
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        let query = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.elevation_products.query"))
+        let args = #"{"dataset_id":"usgs.3dep-1m","area":"map_extent"}"#
+        guard case .denied(let code, _, _)? = bridge.turn.collaborationRefusal(row: query, argumentsJSON: args) else {
+            Issue.record("Unconfirmed place was sent for survey discovery"); return
+        }
+        #expect(code == "catalog.confirm_area")
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: args) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: #"{"area":"current_view"}"#) != nil)
+    }
+
     @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
         for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
