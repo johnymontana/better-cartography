@@ -27,6 +27,11 @@ final class TetonsSmokeTests: XCTestCase {
     // Each group owns its documents. Run serially, in any order, with a
     // separate XCTest time allowance and the same private evidence folder.
     @MainActor
+    func testWorkflowReliefAndLayout() async throws {
+        try await exercise("Relief and layout") { try await $0.reviewReliefAndLayout() }
+    }
+
+    @MainActor
     func testWorkflowMapDesign() async throws {
         try await exercise("Map design") { try await $0.reviewMapDesign() }
     }
@@ -261,17 +266,7 @@ struct Journey {
         let lakes = try XCTUnwrap(sample.state.layers.first { $0.name == "Lakes" && $0.kind == "vector" })
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
-        // GitHub's display can open an 800 × 500 document. Give the live
-        // inspector room for the question, Skill receipt and engine result.
-        let initialSize = try XCTUnwrap(window.contentView).bounds.size
-        window.setContentSize(NSSize(width: 1320, height: 1260))
-        // Resizing can invalidate an otherwise Final terrain frame. Settle
-        // the actual review viewport before asking for a lighting change.
         try await rendered(sample, "sample", terrainIDs: [relief.id])
-        try await soften(sample, layer: relief.id, controller: controller, window: window)
-        try await projectionSkill(sample, controller: controller, window: window)
-        window.makeKeyAndOrderFront(nil)
-        window.setContentSize(initialSize)
 
         // Inspect a real bundled product with no live provider contact.
         let beforeRegistry = sample.engine.revision()
@@ -353,10 +348,12 @@ struct Journey {
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
-        try await reviewBrief(reopened)
-        reopened.windowForSheet?.makeKeyAndOrderFront(nil)
+        // Export while the two Final surfaces still match this viewport.
+        // Opening the brief resizes the canvas and starts new terrain requests.
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
+        try await wait("Dismiss the export sheet") { reopened.windowForSheet?.attachedSheet == nil }
+        try await reviewBrief(reopened)
     }
 
     func reviewInputsAndDelivery() async throws {
@@ -369,6 +366,23 @@ struct Journey {
         try await reviewElevation()
         try await reviewMissingSources()
         try await reviewWorkflow()
+    }
+
+    func reviewReliefAndLayout() async throws {
+        // Layout proofs and a dual-surface export each own a full sample.
+        // Keep their document lifetimes and XCTest deadlines independent.
+        let sample = try await BundledSampleLoader.makeDocument()
+        defer { sample.close() }
+        NSDocumentController.shared.addDocument(sample)
+        sample.makeWindowControllers()
+        let window = try XCTUnwrap(sample.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        sample.showWindows()
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" && $0.name == "Relief" })
+        try await rendered(sample, "relief-before", terrainIDs: [relief.id])
+        try await soften(sample, layer: relief.id, controller: controller, window: window)
+        try await projectionSkill(sample, controller: controller, window: window)
     }
 
     func reviewMapDesign() async throws {

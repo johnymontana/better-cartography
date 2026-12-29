@@ -60,10 +60,10 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 21
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 22
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 21 passed Mac smoke tests, with no failures or skips")
-for name in ("iceland-advice", "catalog-health",
+    sys.exit("Expected exactly 22 passed Mac smoke tests, with no failures or skips")
+for name in ("iceland-advice", "catalog-health", "relief-before", "relief-before-metal",
              "join-inspection", "join-review", "district-preview", "district-binding", "visitor-circles", "visitor-size-check",
              "visitor-plan", "visitor-first-proof", "visitor-delivery", "visitor-delivery-proof",
              "welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
