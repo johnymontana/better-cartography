@@ -840,17 +840,38 @@ fn assert_stage_error_cleans_tmp(
 
 #[test]
 fn stage_removes_its_tmp_on_real_flock_error() {
-    use std::os::fd::OwnedFd;
-    use std::os::unix::net::UnixStream;
+    // Linux permits flock on Unix sockets. An O_PATH descriptor refers
+    // to the real staged file but cannot be used to acquire a lock.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        assert_stage_error_cleans_tmp(
+            StagePoint::Created,
+            |path| {
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_PATH)
+                    .open(path)
+                    .unwrap()
+            },
+            libc::EBADF,
+        );
+    }
 
-    let (socket, _peer) = UnixStream::pair().unwrap();
-    let descriptor: OwnedFd = socket.into();
-    let socket = File::from(descriptor);
-    let expected = lock(&socket, libc::LOCK_EX)
-        .expect_err("a socket cannot hold this filesystem lock")
-        .raw_os_error()
-        .expect("a real kernel error");
-    assert_stage_error_cleans_tmp(StagePoint::Created, move |_| socket, expected);
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let descriptor: OwnedFd = socket.into();
+        let socket = File::from(descriptor);
+        let expected = lock(&socket, libc::LOCK_EX)
+            .expect_err("a socket cannot hold this filesystem lock")
+            .raw_os_error()
+            .expect("a real kernel error");
+        assert_stage_error_cleans_tmp(StagePoint::Created, move |_| socket, expected);
+    }
 }
 
 #[test]

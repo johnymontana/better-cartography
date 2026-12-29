@@ -470,6 +470,7 @@ private struct StrokeControls: View {
 
 /// "ƒ": whether a property is SQL rather than a constant.
 private struct SQLToggle: View {
+    let title: String
     @Binding var isSQL: Bool
 
     var body: some View {
@@ -478,6 +479,8 @@ private struct SQLToggle: View {
         }
         .toggleStyle(.button)
         .controlSize(.small)
+        .accessibilityLabel("\(title) SQL expression")
+        .accessibilityValue(isSQL ? "Expression" : "Constant")
         .help(isSQL ? "Use a constant" : "Use a SQL expression on the layer’s columns")
     }
 }
@@ -500,12 +503,15 @@ struct ColorProperty: View {
                 Text(title)
                 Spacer(minLength: 4)
                 if case let .constant(color) = value {
+                    Text(color.hex.uppercased()).font(.callout.monospacedDigit())
+                        .textSelection(.enabled).fixedSize()
+                        .accessibilityLabel("sRGB \(color.hex)")
                     ColorPicker(title, selection: Binding(get: { color.color }, set: { picked in
                         if let c = StyleColor(picked) { value = .constant(c) }
                     }))
                     .labelsHidden()
                 }
-                SQLToggle(isSQL: isSQL)
+                SQLToggle(title: title, isSQL: isSQL)
             }
             switch value {
             case .constant:
@@ -551,18 +557,15 @@ struct NumberProperty: View {
                 Spacer(minLength: 4)
                 if case let .constant(number) = value {
                     let binding = constant(number)
-                    InspectorNumberField(title: title, value: binding)
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 52)
-                    Stepper(title, value: binding, in: range, step: step)
-                        .labelsHidden()
-                    Text(unit).foregroundStyle(.secondary)
+                    StudioMeasurement(title: title, unit: unit, value: binding, range: range, step: step)
+                } else if !unit.isEmpty {
+                    Text(unit).foregroundStyle(.secondary).fixedSize()
                 }
-                SQLToggle(isSQL: isSQL)
+                SQLToggle(title: title, isSQL: isSQL)
             }
             if case let .sql(sql) = value {
-                StyleSQLField(title: title, kind: .number, sql: sql, prompt: "SQL giving a number") { value = .sql($0) }
+                let name = unit.isEmpty ? title : "\(title) (\(unit))"
+                StyleSQLField(title: name, kind: .number, sql: sql, prompt: "SQL giving a number") { value = .sql($0) }
             }
         }
     }
@@ -604,7 +607,7 @@ struct TextProperty: View {
             HStack(spacing: 6) {
                 Text(title)
                 Spacer(minLength: 4)
-                SQLToggle(isSQL: isSQL)
+                SQLToggle(title: title, isSQL: isSQL)
             }
             switch value {
             case let .constant(text):
@@ -744,7 +747,7 @@ struct CommitTextField: View {
             SQLTextView(text: editedDraft, prompt: prompt ?? "", accessibilityName: title,
                         columns: [], helpers: [], onCommit: send, onCancel: cancel,
                         singleLine: true)
-            if let error { Text(error).font(.caption).foregroundStyle(.red).accessibilityLabel(error) }
+            if let error { StudioNotice(text: error, isError: true) }
         }
         .onAppear { if !appeared { appeared = true; draft = text } }
         .onChange(of: text) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft = new; error = nil }

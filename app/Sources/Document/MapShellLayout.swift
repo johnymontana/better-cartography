@@ -16,6 +16,26 @@ enum MapShellLayout {
         let inspectorDocked: Bool
         let sidebarDocked: Bool
     }
+    /// Resolve the displayed sizes without replacing a user's divider choices.
+    /// Keep both draft owners visible even when that leaves a narrower canvas.
+    static func fitted(_ preferences: MapShellPreferences, in size: CGSize, state: State,
+                       divider: CGFloat, table: Bool) -> MapShellPreferences {
+        var result = preferences.bounded(contentSize: size)
+        let available = size.width - divider * 2
+        let minimumPanels: CGFloat = (state.sidebarDocked ? 220 : 0) + (state.inspectorDocked ? 300 : 0)
+        let center = min(table ? 420 : 360, max(160, available - minimumPanels))
+        var room = available - center
+        if state.sidebarDocked {
+            result.sidebarWidth = min(result.sidebarWidth, max(220, room - (state.inspectorDocked ? 300 : 0)))
+            room -= result.sidebarWidth
+        }
+        if state.inspectorDocked {
+            result.inspectorWidth = min(result.inspectorWidth, max(300, room))
+        }
+        result.tableHeight = min(result.tableHeight, max(160, size.height - divider - 180))
+        return result
+    }
+
     static func resolve(windowWidth: CGFloat, inspectorRequested: Bool,
                         sidebarRequested: Bool, pendingInspectorEdit: Bool,
                         pendingSidebarEdit: Bool = false) -> State {
