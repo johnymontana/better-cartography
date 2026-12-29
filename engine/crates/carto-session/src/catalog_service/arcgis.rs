@@ -213,6 +213,19 @@ pub(crate) fn feature_url(base: &str, fields: &str, ids: &str) -> String {
     )
 }
 
+/// A hosted FeatureServer may explicitly label the requested WGS84
+/// coordinates. Reject other CRS declarations and links before import.
+pub(crate) fn geographic_collection(v: &Value) -> bool {
+    v["type"] == "FeatureCollection"
+        && v.get("crs").is_none_or(|crs| {
+            crs["type"] == "name"
+                && matches!(
+                    crs["properties"]["name"].as_str(),
+                    Some("EPSG:4326" | "urn:ogc:def:crs:OGC:1.3:CRS84")
+                )
+        })
+}
+
 pub(crate) fn exceeded(v: &Value) -> bool {
     [
         v.get("exceededTransferLimit"),
@@ -438,7 +451,7 @@ fn describe(
         SCHEMA_LIMIT,
     )?)?;
     if exceeded(&probe)
-        || probe["type"] != "FeatureCollection"
+        || !geographic_collection(&probe)
         || probe["features"].as_array().is_none_or(|a| !a.is_empty())
     {
         return Err(refused("This service did not verify 2D GeoJSON output."));
@@ -590,6 +603,16 @@ mod tests {
             header_bytes: 0,
             request_bytes: 0,
         }
+    }
+    #[test]
+    fn arcgis_hosted_layer_accepts_only_geographic_output() {
+        let mut page = json!({"type":"FeatureCollection","features":[],
+            "crs":{"type":"name","properties":{"name":"EPSG:4326"}}});
+        assert!(geographic_collection(&page));
+        page["crs"]["properties"]["name"] = json!("EPSG:3857");
+        assert!(!geographic_collection(&page));
+        page["crs"] = json!({"type":"link"});
+        assert!(!geographic_collection(&page));
     }
     #[test]
     fn arcgis_replays_portal_and_query_probes() {
