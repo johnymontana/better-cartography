@@ -5,6 +5,13 @@ import SwiftUI
 import XCTest
 @testable import BetterCartography
 
+private struct EmptyStudioStore: CatalogSecretStore {
+    func profiles() throws -> [CatalogConnectionProfile] { [] }
+    func secret(profileId: String) throws -> String? { nil }
+    func save(_ profile: CatalogConnectionProfile, secret: String) throws { XCTFail("Unexpected key write") }
+    func remove(profileId: String) throws { XCTFail("Unexpected key removal") }
+}
+
 extension StudioSmokeTests {
     @MainActor
     func testStudioProviders() async throws {
@@ -51,12 +58,12 @@ extension StudioSmokeTests {
         let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: json)
         XCTAssertTrue(plan.blockers.contains(.credentialMissing(providerProfile: "fixture")))
         show(CatalogConnectSheet(providerProfile: "fixture", destinationHost: plan.destination.destinationHost,
-                                 datasetTitle: plan.title, engine: engine) { XCTFail("Unexpected connection") })
+                                 datasetTitle: plan.title, engine: engine, connections: CatalogConnections(store: EmptyStudioStore())) { XCTFail("Unexpected connection") })
         try await capture("connect")
-        show(CatalogServiceSheet(client: engine) { _ in XCTFail("Unexpected service") })
+        show(CatalogServiceSheet(client: engine, document: doc) { _ in XCTFail("Unexpected service") })
         try await capture("service")
         show(CatalogServiceLicenceSheet(datasetTitle: "Fixture relief", destinationHost: "example.org",
-                                       advertised: "Example terms for this test", offersStorage: true) { _, _, _, _ in
+                                       releaseId: plan.release.id, advertised: "Example terms for this test", offersStorage: true) { _, _, _, _, _ in
             XCTFail("Unexpected licence")
             return "No licence was requested."
         })

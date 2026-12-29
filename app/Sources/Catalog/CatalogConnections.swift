@@ -7,7 +7,8 @@ import Observation
 /// in one process-wide in-memory store shared by every document; nothing
 /// here reads a key back from it.
 protocol CatalogConnectionEngine: Sendable {
-    func setCatalogCredential(profileId: String, providerProfile: String, secret: String) throws
+    func setScopedCatalogCredential(profileId: String, providerProfile: String, secret: String,
+                                    destinationHost: String?) throws
     func removeCatalogCredential(profileId: String) throws -> Bool
     func catalogConnections() throws -> String
 }
@@ -44,8 +45,9 @@ final class CatalogConnections {
                     var loaded: [CatalogConnectionProfile] = []
                     for profile in try store.profiles() {
                         guard let secret = try store.secret(profileId: profile.profileId) else { continue }
-                        try engine.setCatalogCredential(profileId: profile.profileId,
-                                                        providerProfile: profile.providerProfile, secret: secret)
+                        try engine.setScopedCatalogCredential(profileId: profile.profileId,
+                                                              providerProfile: profile.providerProfile,
+                                                              secret: secret, destinationHost: profile.destinationHost)
                         loaded.append(profile)
                     }
                     return loaded
@@ -53,37 +55,68 @@ final class CatalogConnections {
             }.value
             guard let self else { return }
             switch result {
-            case .success: self.primeError = nil
-            case .failure(let error): self.primeError = CatalogText.message(error)
+            case .success(let loaded):
+                self.profiles = loaded
+                self.primeError = nil
+            case .failure:
+                self.primeError = "Some connections could not be read. Unlock your Keychain or replace the affected key."
+                self.refresh(engine: engine)
             }
-            self.refresh(engine: engine)
         }
         primed = task
         await task.value
     }
 
-    /// Save `secret` in the Keychain as profile `profileId` (default the
-    /// provider profile's name), then hand it to the engine. The engine
-    /// refuses an empty key or one with a line break; the Keychain item is
-    /// removed again then, so the two never disagree.
-    func connect(providerProfile: String, profileId: String? = nil, secret: String,
-                 engine: any CatalogConnectionEngine) throws {
-        let profile = CatalogConnectionProfile(profileId: profileId ?? providerProfile, providerProfile: providerProfile)
+    enum RepairError: LocalizedError {
+        case unavailable, differentAccount
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: "Could not verify this profile. Check Keychain access or replace its key."
+            case .differentAccount: "This account belongs to a different provider or destination. Revoke it before connecting a different one."
+            }
+        }
+    }
+
+    /// Preserve the old credential if the replacement fails validation.
+    func connect(providerProfile: String, profileId: String? = nil, destinationHost: String? = nil,
+                 secret: String, engine: any CatalogConnectionEngine) throws {
+        let profile = CatalogConnectionProfile(profileId: profileId ?? providerProfile,
+                                               providerProfile: providerProfile, destinationHost: destinationHost)
+        let previous = try store.profiles().first { $0.profileId == profile.profileId }
+        if let previous, previous.providerProfile != providerProfile ||
+            (previous.destinationHost != nil && previous.destinationHost != destinationHost) {
+            throw RepairError.differentAccount
+        }
+        let priorSecret = try store.secret(profileId: profile.profileId)
         try store.save(profile, secret: secret)
         do {
-            try engine.setCatalogCredential(profileId: profile.profileId, providerProfile: providerProfile, secret: secret)
+            try engine.setScopedCatalogCredential(profileId: profile.profileId, providerProfile: providerProfile,
+                                                  secret: secret, destinationHost: destinationHost)
         } catch {
-            try? store.remove(profileId: profile.profileId)
-            throw error
+            if let previous, let priorSecret {
+                try store.save(previous, secret: priorSecret)
+            } else {
+                try store.remove(profileId: profile.profileId)
+            }
+            throw RepairError.unavailable
         }
         refresh(engine: engine)
     }
 
-    /// Forget `profileId` in the engine and delete its Keychain item.
-    /// Layers already added stay as they are.
+    /// Test access to the local key and validate its scoped installation.
+    /// Provider sign-in is checked by the next Add, never during planning.
+    func test(_ profile: CatalogConnectionProfile, engine: any CatalogConnectionEngine) throws {
+        guard try store.profiles().contains(profile),
+              let key = try store.secret(profileId: profile.profileId) else { throw RepairError.unavailable }
+        try engine.setScopedCatalogCredential(profileId: profile.profileId, providerProfile: profile.providerProfile,
+                                              secret: key, destinationHost: profile.destinationHost)
+    }
+
+    /// Delete the durable item first. A locked Keychain must not leave an
+    /// apparently revoked account that silently returns on the next launch.
     func disconnect(profileId: String, engine: any CatalogConnectionEngine) throws {
-        _ = try engine.removeCatalogCredential(profileId: profileId)
         try store.remove(profileId: profileId)
+        _ = try engine.removeCatalogCredential(profileId: profileId)
         refresh(engine: engine)
     }
 
@@ -95,6 +128,9 @@ final class CatalogConnections {
     private func refresh(engine: any CatalogConnectionEngine) {
         guard let text = try? engine.catalogConnections(),
               let list = try? CatalogJSON.decode(CatalogConnectionList.self, from: text) else { return }
-        profiles = list.profiles
+        let saved = (try? store.profiles()) ?? []
+        profiles = list.profiles.map { item in
+            saved.first { $0.profileId == item.profileId && $0.providerProfile == item.providerProfile } ?? item
+        }
     }
 }
