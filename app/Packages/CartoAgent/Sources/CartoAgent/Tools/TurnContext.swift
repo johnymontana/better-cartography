@@ -85,7 +85,7 @@ public final class TurnContext: Sendable {
                     else if PhaseRouter.asksForArcGIS(words) { $0.catalogSingleInspection = "catalog.arcgis.get" }
                 }
                 $0.catalogDirectory = $0.catalogDirectory || words.contains("public")
-                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogScenes = $0.catalogScenes || PhaseRouter.asksForScenes(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
