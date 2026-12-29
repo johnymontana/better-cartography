@@ -628,7 +628,6 @@ fn private_service_and_terms_urls_cannot_reach_saved_evidence_or_diagnostics() {
         assert!(!format!("{refusal:?}").contains(KEY));
         assert!(!without_query(&url).contains(KEY));
         let evidence = ServiceLicence {
-            publication: None,
             name: "Unknown".into(),
             attribution: "Fixture".into(),
             url: Some(url),
