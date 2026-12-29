@@ -127,6 +127,11 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
             },
             c.plan_id
         ));
+        if carto_session::is_water_product(&c.dataset_id)
+            && let Some(note) = &c.service_use
+        {
+            out.push(note.clone());
+        }
     }
     let b = &p.area.bounds;
     out.push(format!(

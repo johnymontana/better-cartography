@@ -3,20 +3,8 @@ use crate::{AreaKind, PlanRequest};
 use carto_catalog::{ServiceOptions, water::*};
 use carto_testkit::catalog::server::{FaultServer, Resource};
 
-fn fixtures() -> serde_json::Value {
-    serde_json::from_str(include_str!("../../../../../testdata/water/pages.json")).unwrap()
-}
 fn setup(server: &FaultServer) -> Session {
-    for (route, page) in fixtures().as_object().unwrap() {
-        server.set_resource(
-            route,
-            Resource::new(
-                serde_json::to_vec(page).unwrap(),
-                "\"simulated\"",
-                "application/geo+json",
-            ),
-        );
-    }
+    carto_testkit::catalog::fixtures::serve_water(server);
     let mut s = Session::new("Watershed");
     s.set_crs("EPSG:4326").unwrap();
     s.set_catalog_water_base_url(Some(&server.base_url()))
@@ -56,6 +44,25 @@ fn request(id: &str) -> PlanRequest {
 fn water_stations_measurements_and_context_survive_an_offline_reopen() {
     let server = FaultServer::start();
     let mut s = setup(&server);
+    let goal = carto_catalog::ProposalRequest {
+        text: "Show streamflow in this watershed last month".into(),
+        filters: Default::default(),
+        area: request(READINGS).area,
+        dataset_ids: vec![],
+    };
+    let first = s.catalog_propose(goal.clone()).unwrap();
+    assert_eq!(first.candidates.len(), 1);
+    assert!(!first.candidates[0].acquirable);
+    assert!(
+        first.candidates[0]
+            .service_use
+            .as_ref()
+            .unwrap()
+            .contains("unknown until Add")
+    );
+    let mut wrong = goal.clone();
+    wrong.dataset_ids.push(LEGACY.into());
+    assert!(s.catalog_propose(wrong).is_err());
     let blocked = s.catalog_plan(request(READINGS)).unwrap();
     assert!(
         !blocked.acquirable
@@ -72,6 +79,27 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
         .run_acquisition(p, Default::default(), Default::default())
         .unwrap();
     assert_eq!(sites.snapshot.delivered_count, Some(2));
+    let calls = server.requests().len();
+    let proposal = s.catalog_propose(goal).unwrap();
+    let candidate = &proposal.candidates[0];
+    let selection = candidate
+        .plan_request
+        .service_options
+        .as_ref()
+        .unwrap()
+        .water
+        .as_ref()
+        .unwrap();
+    assert!(candidate.acquirable);
+    assert_eq!(selection.station_ids, ["USGS-00000001", "USGS-00000002"]);
+    assert_eq!(selection.parameter_code, "00060");
+    assert_eq!(
+        selection.start,
+        last_month(&crate::acquisition::utc_today()).unwrap().0
+    );
+    let note = candidate.service_use.as_ref().unwrap();
+    assert!(note.contains("ft³/s") && note.contains("m³/s") && note.contains(&selection.end));
+    assert_eq!(server.requests().len(), calls);
     let plan = s.catalog_plan(request(READINGS)).unwrap();
     assert_eq!(plan.water.as_ref().unwrap().station_ids.len(), 2);
     assert!(plan.acquirable, "{:?}", plan.blockers);
@@ -132,7 +160,7 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
 fn water_foreign_next_refuses_without_contact_or_disclosure() {
     let server = FaultServer::start();
     let mut s = setup(&server);
-    let doc = fixtures();
+    let doc = carto_testkit::catalog::fixtures::water_pages();
     let (path, first) = doc
         .as_object()
         .unwrap()

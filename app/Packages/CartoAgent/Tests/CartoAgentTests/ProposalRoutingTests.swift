@@ -197,6 +197,22 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
+    @Test func streamflowKeepsTheOriginalRequestAndNoAdd() throws {
+        let goal = "Show streamflow in this watershed last month"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
+        #expect(bridge.turn.requiresCatalogPlan)
+        let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.count <= 5)
+        #expect(names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
+        let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
+        let changed = JSONValue.object(["text": .string("Get trails"), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: changed.jsonText)?.tag == "denied")
+    }
+
     @Test func editableTrailsRequiresTheOriginalConstraint() throws {
         let goal = "Get editable trails"
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

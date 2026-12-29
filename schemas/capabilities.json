@@ -8965,6 +8965,14 @@
           "doc": "STAC: the stretch's high end: a percentile, or a physical value with fixed."
         },
         {
+          "name": "water",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/WaterSelection",
+          "unit": "none",
+          "required": false,
+          "doc": "USGS continuous data only. Confirm one to eight known station_ids, parameter_code 00060 or 00065 and inclusive UTC start and end dates spanning up to 31 days. Monitoring locations and context layers need no measurement."
+        },
+        {
           "name": "ogc_imagery",
           "type": "json",
           "schema": "catalog.schema.json#/$defs/OgcImageryRequest",
@@ -9062,6 +9070,7 @@
         "imagery_plan_resolves_defaults_and_refuses_bad_options",
         "imagery_plan_blocks_an_oversized_area_with_remedy",
         "catalog_acquisition_preview_passes_ogc_imagery",
+        "water_preview_requires_confirmed_station_ids",
         "catalog_acquisition_preview_passes_area_choices",
         "area_choices_round_trip_as_tagged_json",
         "size_km2_measures_the_rectangle_or_the_footprint",

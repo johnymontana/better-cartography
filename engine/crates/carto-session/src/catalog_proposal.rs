@@ -41,7 +41,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -61,6 +61,27 @@ impl Session {
                     request.dataset_ids.len()
                 ),
             ));
+        }
+        // Check the whole goal before the search-word cap. Never infer
+        // stations from names, geocode a watershed or fetch fresh readings.
+        let goal = request.text.to_ascii_lowercase();
+        let terms: Vec<_> = goal
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let streamflow =
+            terms.contains(&"streamflow") && terms.windows(2).any(|w| w == ["last", "month"]);
+        if streamflow {
+            if !request.dataset_ids.is_empty()
+                && request.dataset_ids != [carto_catalog::water::READINGS]
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Last month's streamflow requires USGS continuous discharge observations.",
+                ));
+            }
+            request.dataset_ids = vec![carto_catalog::water::READINGS.into()];
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -154,7 +175,7 @@ impl Session {
             // with intersecting features kept whole, the dataset's own name
             // and defaults, no credential (a connected profile is filled in
             // by catalog_plan, as for every plan).
-            let plan_request = PlanRequest {
+            let mut plan_request = PlanRequest {
                 dataset_id: dataset_id.clone(),
                 area: request.area.clone(),
                 clip: true,
@@ -165,13 +186,56 @@ impl Session {
                 service_options: None,
                 ogc_imagery: None,
             };
-            let plan = self.catalog_plan(plan_request.clone())?;
+            let mut plan = self.catalog_plan(plan_request.clone())?;
+            let mut water_note = None;
+            if streamflow {
+                use carto_catalog::water::{MAX_STATIONS, WaterSelection};
+                let review = plan.water.as_ref().ok_or_else(|| {
+                    invalid(
+                        "/dataset_ids",
+                        "missing_target",
+                        "USGS Water Data unavailable.",
+                    )
+                })?;
+                let dates = format!(
+                    "{} through {} UTC",
+                    review.previous_month_start, review.previous_month_end
+                );
+                let summary = review.previous_readings.as_deref().unwrap_or("No saved readings confirmed. Gaps and provisional counts are unknown until Add.");
+                let mut note = format!(
+                    "Discharge 00060 · {dates} · keep ft³/s and m³/s separate. {summary} Missing readings do not mean zero flow."
+                );
+                match review.station_ids.len() {
+                    0 => note.push_str(" Add monitoring locations in this exact area first."),
+                    1..=MAX_STATIONS => {
+                        note.push_str(&format!(
+                            " Confirmed IDs: {}.",
+                            review.station_ids.join(", ")
+                        ));
+                        plan_request.service_options = Some(carto_catalog::ServiceOptions {
+                            water: Some(WaterSelection {
+                                station_ids: review.station_ids.clone(),
+                                parameter_code: "00060".into(),
+                                start: review.previous_month_start.clone(),
+                                end: review.previous_month_end.clone(),
+                            }),
+                            imagery: None,
+                        });
+                        plan = self.catalog_plan(plan_request.clone())?;
+                    }
+                    _ => note.push_str(" Select up to eight confirmed stations in Catalog."),
+                }
+                water_note = Some(note);
+            }
             debug_assert_eq!(plan.area, frozen, "every candidate is planned for one area");
             let descriptor = self
                 .catalog()
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if let Some(note) = water_note {
+                candidate.service_use = Some(note);
+            }
             if editable && candidate.service_use.is_none() {
                 candidate.service_use =
                     Some("Editable features · completeness unknown until Add".into());

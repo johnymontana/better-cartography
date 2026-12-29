@@ -168,6 +168,11 @@ pub(crate) enum CatalogAction {
         service: Option<String>,
         #[command(flatten)]
         licence: Box<ServiceLicenceArgs>,
+        /// USGS observations in JSON. Supply station_ids (one to eight
+        /// confirmed IDs), parameter_code (00060 or 00065), start and end
+        /// (inclusive YYYY-MM-DD UTC). Review --json and add with --plan.
+        #[arg(long, value_name = "JSON")]
+        water: Option<String>,
         #[command(flatten)]
         stac: Box<StacArgs>,
         #[command(flatten)]
@@ -787,6 +792,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(carto_session::is_water_product) {
+        bail!("Water Data uses its bundled descriptor. Omit --service.");
+    }
     let description = session
         .catalog_describe_service(url)
         .context("describing the requested service")?;
@@ -1514,9 +1522,22 @@ pub(crate) fn lines(
             service,
             licence,
             stac,
+            water,
             imagery,
         } => {
             let area = plan_choice_area(area, view_extent, (place_name, place_bounds), &choice)?;
+            let mut service_options = stac.service_options()?;
+            if let Some(text) = water {
+                if !carto_session::is_water_product(&dataset_id) {
+                    bail!("--water requires USGS continuous observations");
+                }
+                service_options.get_or_insert_default().water =
+                    Some(serde_json::from_str(&text).map_err(|_| {
+                        anyhow::anyhow!(
+                            "Invalid --water. Supply station_ids, parameter_code, start and end."
+                        )
+                    })?);
+            }
             let mut session = open(&package)?;
             if let Some(url) = &fixture_base_url {
                 session
@@ -1539,7 +1560,7 @@ pub(crate) fn lines(
                     layer_name: name,
                     credential: credential_ref(profile),
                     zoom,
-                    service_options: stac.service_options()?,
+                    service_options,
                     ogc_imagery: imagery.request(),
                 })
                 .context("planning an acquisition")?;
@@ -2566,6 +2587,21 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
     ];
+    if let Some(review) = &p.water {
+        out.push(format!(
+            "water {} collections · {} confirmed stations · previous month {} through {} UTC",
+            review.collections.len(),
+            review.station_ids.len(),
+            review.previous_month_start,
+            review.previous_month_end
+        ));
+        if let Some(selection) = p.service_options.as_ref().and_then(|o| o.water.as_ref()) {
+            out.push(selection.label());
+        }
+        if let Some(saved) = &review.previous_readings {
+            out.push(saved.clone());
+        }
+    }
     // The requested area's size and rule (#778).
     if let Some(km2) = &e.area_km2 {
         out.push(match (km2.value, km2.reason.as_deref()) {
@@ -2764,6 +2800,79 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn water_cli_plans_offline_and_adds_only_confirmed_measurements() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        carto_testkit::catalog::fixtures::serve_water(&server);
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("water.bcarto");
+        let plan_file = dir.path().join("review.json");
+        let mut s = Session::new("Water");
+        s.set_crs("EPSG:4326").unwrap();
+        s.save_package(&package).unwrap();
+        drop(s);
+        let path = package.to_str().unwrap();
+        let open = |p: &Path| -> Result<Session> {
+            let mut s = crate::open_cli_session_in(p, None)?;
+            s.set_catalog_water_base_url(Some(&server.base_url()))?;
+            Ok(s)
+        };
+        let plan = |id: &str| -> AcquisitionPlan {
+            let mut args = vec![
+                "plan",
+                path,
+                id,
+                "--area",
+                "typed-bounds",
+                "--bounds=-105.18,40.05,-105.17,40.06",
+                "--json",
+            ];
+            if id == "usgs-water.continuous" {
+                args.extend(["--water", r#"{"station_ids":["USGS-00000001","USGS-00000002"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"}"#]);
+            }
+            let answer = lines(action(&args), open).unwrap();
+            std::fs::write(&plan_file, &answer[0]).unwrap();
+            serde_json::from_str(&answer[0]).unwrap()
+        };
+        let run = || {
+            add(
+                action(&["add", path, "--plan", plan_file.to_str().unwrap()]),
+                open,
+                false,
+                Arc::new(|_| {}),
+            )
+        };
+        assert!(!plan("usgs-water.continuous").acquirable);
+        assert!(run().is_err());
+        let stations = plan("usgs-water.monitoring-locations");
+        assert_eq!(
+            stations.water.unwrap().collections[20],
+            "coordinate-accuracy-codes"
+        );
+        assert!(server.requests().is_empty());
+        run().unwrap();
+        let readings = plan("usgs-water.continuous");
+        assert!(readings.acquirable);
+        assert!(
+            plan_lines(&readings)
+                .iter()
+                .any(|line| line.contains("00060") && line.contains("2024-05-03"))
+        );
+        run().unwrap();
+        let saved = open(&package).unwrap();
+        let layers = saved.list_layers();
+        assert_eq!(layers.len(), 2);
+        assert!(layers.iter().any(|l| {
+            saved
+                .layer_source(&l.id)
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .delivered_count
+                == Some(3)
+        }));
     }
 
     #[test]

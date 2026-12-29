@@ -384,6 +384,9 @@ extension PhaseRouter {
         guard let first = words.first else { return false }
         if asksForLibrary(words) { return true }
         if asksForTransfer(words) { return true }
+        if first == "show", words.starts(with: ["show", "streamflow"]), words.suffix(2) == ["last", "month"] {
+            return true
+        }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -411,6 +414,7 @@ extension PhaseRouter {
     static func needsCatalogAreaReview(_ request: RoutingRequest) -> Bool {
         let words = request.text.lowercased().split { !$0.isLetter && !$0.isNumber }
         for i in words.indices where ["in", "near", "around", "within"].contains(words[i]) {
+            if words.dropFirst(i + 1).starts(with: ["this", "watershed"]), words.contains("streamflow") { continue }
             let after = words.dropFirst(i + 1).drop { ["the", "this", "my"].contains($0) }
             if let first = after.first,
                !["map", "current", "view", "visible", "selected", "selection", "route", "here"].contains(first) {

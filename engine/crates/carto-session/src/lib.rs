@@ -11775,7 +11775,7 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // bundled descriptors of `carto-catalog`.
 mod catalog;
 mod water;
-pub use carto_catalog::water::{WaterReview, WaterSelection};
+pub use carto_catalog::water::{WaterReview, WaterSelection, product as is_water_product};
 mod catalog_library;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
