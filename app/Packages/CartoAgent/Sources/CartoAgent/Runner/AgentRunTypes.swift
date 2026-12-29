@@ -144,7 +144,8 @@ public struct AgentRunSummary: Sendable {
     /// Only representations actually prepared by the shared structured bridge;
     /// a raw completion alone never creates a delivery witness.
     public let resultDeliveries: [OperationKey: ResultDelivery]
-    /// Distinct SDK tool-call attempts admitted against the run's tool budget.
+    /// Distinct SDK tool-call attempts and reviewed host page operations
+    /// admitted against the run's tool budget.
     /// Approval/native replays can yield multiple completions for one attempt.
     public let toolCalls: Int
     /// The SDK finish tool's declared disposition, not proof that map work

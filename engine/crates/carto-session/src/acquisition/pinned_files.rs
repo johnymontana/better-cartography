@@ -56,11 +56,6 @@ impl AcquisitionRunner for PinnedFilesRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
-        if descriptor.provider_id == carto_catalog::osm::LOCAL {
-            return Err(SessionError::Other(
-                "Choose the local OSM files again and review a new Add.".into(),
-            ));
-        }
         let (file, asset) = verified_file(plan, descriptor, cx)?;
         if descriptor.provider_id == "osm" {
             return super::osm::prepare(descriptor, vec![file], vec![asset], cx);

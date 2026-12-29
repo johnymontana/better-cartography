@@ -127,7 +127,7 @@ struct CatalogPlanForm: View {
             if let overture, let descriptor = overture.descriptor, descriptor.id == plan.datasetId {
                 CatalogOvertureFields(model: overture, descriptor: descriptor, plan: plan)
             }
-            Section("Network") {
+            Section(plan.providerId == "osm-local" ? "Local import" : "Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
                 if let scope = plan.connectionScope {
                     LabeledContent("Account", value: scope.profileId)
@@ -161,6 +161,9 @@ struct CatalogPlanForm: View {
                 }
             } else if plan.transfer != nil {
                 Section("Transfer") {
+                    if let limit = plan.transfer?.maxDownloadBytes {
+                        LabeledContent("Download limit", value: CatalogText.bytes(limit))
+                    }
                     Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -231,7 +234,8 @@ struct CatalogPlanForm: View {
     static let placeLookup = "Apple Maps · the name you typed was sent when you searched; acquiring sends nothing to Apple"
 
     static func networkNote(_ plan: CatalogAcquisitionPlan) -> String {
-        plan.destination.canRevealArea
+        if plan.providerId == "osm-local" { return "Importing these snapshots makes no network requests." }
+        return plan.destination.canRevealArea
             ? "The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved."
             : "The requests do not depend on your area. No project data or prompts are sent, and the on-device assistant is not involved."
     }

@@ -309,6 +309,28 @@ fn terrain_tiles_add_is_one_undo_step_with_snapshot() {
     s.redo().unwrap();
     assert_eq!(s.list_layers().last().unwrap().name, LAYER);
     assert_eq!(server.requests().len(), 4, "Redo sends nothing");
+
+    // Reopen in a new session with no server and no provider override.
+    let package = staging.path().join("terrarium.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    drop(server);
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let reopened = Session::open_package(&package).unwrap();
+    let source = reopened.layer_source(&outcome.layer.id).unwrap().unwrap();
+    assert_eq!(source.snapshot, *snapshot);
+    assert!(
+        source
+            .snapshot
+            .delivered_detail
+            .unwrap()
+            .starts_with("z2 Terrarium tiles")
+    );
+    let restored = reopened.terrain_document(&outcome.layer.id).unwrap();
+    assert_eq!(
+        restored.processing.unwrap().grid.resolution_m,
+        40_075_016.685_578_49 / 64.0
+    );
 }
 
 #[test]

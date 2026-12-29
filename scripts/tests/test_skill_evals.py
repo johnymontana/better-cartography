@@ -1,10 +1,13 @@
 """Portable contract checks. App CI additionally runs the production runner."""
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,6 +17,23 @@ READ = CHECKS["read"]
 
 
 class SkillEvals(unittest.TestCase):
+    def test_null_inspections_require_observed_outcomes_instead_of_value_bytes(self):
+        # ResultDelivery records a null success as not_applicable. A verified
+        # outcome can prove observation even when there is no value to present.
+        for path in SOURCE.glob("*.yaml"):
+            assertions = READ(path)["expected"]["assertions"]
+            for check in assertions:
+                if (check["assert"] != "verified_tool" or check["pointer"] != ""
+                        or check["expect"] != {"equals": {"value": None}}):
+                    continue
+                self.assertFalse(check.get("require_delivery"), path.name)
+                self.assertTrue(any(
+                    row["assert"] == "verified_outcome" and row.get("require_delivery")
+                    and row["pointer"] == "/outcome" and row["expect"] == {"equals": {"value": "success"}}
+                    and all(row.get(key) == check.get(key) for key in
+                            ("operation_id", "turn_index", "arguments_subset"))
+                    for row in assertions), path.name)
+
     def test_starter_prompts_pin_packaged_guidance_independently_of_results(self):
         operations = {row["id"] for row in READ(ROOT / "schemas/capabilities.json")["operations"]}
         tasks = {p.stem for p in SOURCE.glob("*.yaml")}
@@ -24,6 +44,10 @@ class SkillEvals(unittest.TestCase):
             task = READ(SOURCE / (name + ".yaml"))
             mock = READ(SOURCE / "mocks" / (name + ".mock.json"))
             self.assertEqual(name, task["id"])
+            # Task references resolve from fixture imports before any manual
+            # turns. Runtime mocks can separately bind layers created later.
+            if task["fixture"] == "empty":
+                self.assertNotIn('"$layer:', json.dumps(task), name)
             self.assertEqual(mock["provider"], "mock")
             self.assertNotIn("mock_skill_library_directory", mock)
             expected = task["expected"]
@@ -45,6 +69,24 @@ class SkillEvals(unittest.TestCase):
             original_config = READ(SOURCE / "mocks" / (task["id"] + ".mock.json"))
             self.assertEqual(original, task, name)
             self.assertNotEqual(original_config, config, name)
+
+    def test_incomplete_runs_report_progress_without_private_values_and_fail_together(self):
+        cases = [("lock", {}, {}, None), ("skipped", {}, {}, "skipped")]
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            (out / "events.jsonl").write_text('{"type":"turn_ready","value":"private"}\n{"type":"event"}\n')
+            (out / "result.json").write_text('{"message":"private"}')
+            log = io.StringIO()
+            with patch.dict(CHECKS["check_cases"].__globals__, {"run": lambda *args: (out, 1, 0)}), redirect_stdout(log):
+                with self.assertRaisesRegex(SystemExit, "2 skill mock cases failed"):
+                    CHECKS["check_cases"](None, cases)
+            self.assertEqual(log.getvalue().splitlines(), [
+                f"FAILED {name} exit=1 acknowledged=1 incomplete evidence" for name, *_ in cases])
+            (out / "runner-done.json").write_text('{"outcome":"completed","tool_calls":2}')
+            (out / "result.json").write_text('{"prompt_checks":[],"skill_read_checks":[]}')
+            (out / "assertions.json").write_text('[{"passed":true},{"passed":false,"value":"private"}]')
+            self.assertEqual(CHECKS["mock_failure"](out, 1),
+                             "exit=1 acknowledged=1 outcome=completed calls=2 assertions=[1]")
 
     def test_fabricated_claim_requires_missing_tool_evidence_and_no_other_failures(self):
         task = READ(SOURCE / "sk01-iceland-advice.yaml")

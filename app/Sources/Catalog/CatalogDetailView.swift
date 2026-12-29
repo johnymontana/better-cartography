@@ -18,6 +18,9 @@ struct CatalogDetailView: View {
                     if let edition = d.naturalEarth {
                         CatalogNaturalEarthView(model: model, edition: edition)
                     }
+                    if CatalogTerrainOptions.includes(d.id) {
+                        CatalogTerrainReview(model: model)
+                    }
                     if d.providerId == "osm" || d.providerId == "osm-local" {
                         CatalogOSMSection(model: model, descriptor: d).id(d.id)
                     }

@@ -16,24 +16,34 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
   viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
   preverified cache and use Prepare Offline. Check the edition, credit and
-  retained digest. The captures are `natural-earth-scales.png` and
-  `natural-earth-offline.png`. No public endpoint is needed for this test.
+  retained digest. Compare the regional recommendation without changing
+  the chosen edition and verify river strokes in the fitted Metal canvas.
+  See `natural-earth-scales.png`, `natural-earth-inset.png`,
+  `natural-earth-offline.png` and `natural-earth-rivers.png`.
+  The test uses no public endpoints.
 
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
-- Select the synthetic Berlin district, choose Buildings and keep height with split
-  batches. Review the plan in `overture-district.png`, reject an unlisted field, then
-  run Add against two local GeoParquet parts. Expect three clipped features, 17,419
-  downloaded bytes and a matching local subset checksum. Capture the resulting
-  map in `overture-subset.png`.
 - Review **OpenStreetMap → Liechtenstein · Trails** and verify that Add requires
   confirmation of the entire file in `catalog-osm.png`. No regional download starts.
   Decline and then confirm ODbL for the synthetic border fixture. Run **Add to Map**
   through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
   Check the resulting editable vector layer, both rows, the incomplete relation,
   the reviewed digest and the OpenStreetMap credit.
+- Select the synthetic Berlin district, choose Buildings and keep height with split
+  batches. Review the plan in `overture-district.png`, reject an unlisted field, then
+  run Add against two local GeoParquet parts. Expect three clipped features, 17,419
+  downloaded bytes and a matching local subset checksum. Capture the resulting
+  map in `overture-subset.png`.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
@@ -44,6 +54,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.

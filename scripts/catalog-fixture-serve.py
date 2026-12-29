@@ -23,12 +23,13 @@ Usage (from the repository root):
 """
 import argparse
 import base64
-import json
 import hashlib
 import hmac
 import http.server
 import json
 import re
+import socketserver
+import sys
 import time
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def handler(rate: int, key):
             if not self.headers_for(body, status, start, end):
                 return
             # The transfer Stop test throttles the original QA pack only.
-            step = len(body) if self.path.startswith("/district-v1/") else (262144 if self.survey else max(1, rate // 10))
+            step = 262144 if self.survey or self.path.startswith("/district-v1/") else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])
@@ -145,6 +146,14 @@ def handler(rate: int, key):
     return Handler
 
 
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn() before publishing
+        # the port. Offline QA does not need or want a reverse DNS lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
@@ -153,9 +162,11 @@ def main():
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     args = parser.parse_args()
-    server = http.server.ThreadingHTTPServer(
+    print("fixture-start: bind loopback", file=sys.stderr, flush=True)
+    server = LoopbackServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key))
     if args.port_file:
+        print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"

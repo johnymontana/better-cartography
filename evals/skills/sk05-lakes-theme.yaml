@@ -23,7 +23,7 @@
     "read_only": true,
     "require_finish": true,
     "required_skill_reads": [
-      {"turn_index": 1, "identity": {"id": "style-labels", "version": "3", "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"}, "require_delivery": true}
+      {"turn_index": 1, "identity": {"id": "style-labels", "version": "4", "sha256": "856e52a7e138af1b143d31c462be0a4592958ce297299e9c3ec04f8009b6ca7c"}, "require_delivery": true}
     ],
     "prompt_checks": [{"turn_index": 1, "exact_skill_reads": true, "inspect_only": true}],
     "assertions": [

@@ -1104,16 +1104,21 @@ fn overture_district_proposal_uses_the_selected_polygon_and_never_starts_add() {
     let server = FaultServer::start();
     let (s, _dir, r) = district_setup(&server);
     let before = s.job_list().len();
-    let propose = |area| {
+    let propose = |area, filters| {
         s.catalog_propose(carto_catalog::ProposalRequest {
-            filters: Default::default(),
             text: "Get building outlines for this district".into(),
             area,
             dataset_ids: Vec::new(),
+            filters,
         })
     };
-    assert!(propose(AreaKind::MapExtent).is_err());
-    let proposal = propose(r.area).unwrap();
+    assert!(propose(AreaKind::MapExtent, Default::default()).is_err());
+    let excluded = carto_catalog::SearchFilters {
+        dataset_ids: vec!["overture.places".into()],
+        ..Default::default()
+    };
+    assert!(propose(r.area.clone(), excluded).is_err());
+    let proposal = propose(r.area, Default::default()).unwrap();
     assert!(proposal.area.footprint.is_some());
     assert_eq!(proposal.candidates.len(), 1);
     let c = &proposal.candidates[0];

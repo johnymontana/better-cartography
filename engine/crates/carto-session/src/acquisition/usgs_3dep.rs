@@ -258,6 +258,7 @@ impl TerrainRunner for ThreeDepRunner {
                 )));
             }
             tiles.push(StagedTerrainTile {
+                cropped: false,
                 path: file.clone(),
                 cell_bounds: cell,
                 location: asset.location.clone(),
