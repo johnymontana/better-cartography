@@ -47,10 +47,16 @@ struct CatalogLibraryTests {
         let document = MapDocument()
         defer { document.close() }
         let client = RecordingCatalogClient(engine: document.engine)
-        let model = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        let model = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher(),
+                                       pageSize: 1)
+        model.chooseFilters(CatalogSearchFilters(provider: "natural-earth"))
+        await model.settle()
+        #expect(model.visibleHits.count == 1 && model.canLoadNextPage)
         model.browse(.mySources)
+        #expect(model.visibleHits.isEmpty && !model.canLoadNextPage)
         model.reviewSavedSource("overture.places")
         await model.settle()
+        #expect(model.visibleHits.map(\.datasetId) == ["overture.places"])
         #expect(model.selectedDatasetId == "overture.places")
         #expect(model.descriptor?.id == "overture.places")
         #expect(model.plan?.datasetId == "overture.places")
