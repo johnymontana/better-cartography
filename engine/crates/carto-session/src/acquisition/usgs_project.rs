@@ -72,14 +72,22 @@ pub(super) fn run(
         let [left, top] = [west - PROJECT_HALO, north + PROJECT_HALO];
         let offset = [(x0 - left) as usize, (top - y0) as usize];
         let size = [(x1 - x0) as usize, (y0 - y1) as usize];
-        let (pixels, mut asset, _) = cog::read(
+        let probe = client.probe_capped(cx, &file.location, None)?;
+        if probe.length != file.bytes {
+            return Err(AcquisitionFailure::Changed {
+                location: file.location.clone(),
+            }
+            .into());
+        }
+        let (pixels, mut asset, _) = cog::read_window(
             cx,
             &client,
             &file.location,
+            probe,
             &control,
             &mut read_bytes,
-            file.bytes,
-            |path| {
+            |cog| {
+                let path = std::path::Path::new(&cog.vsi_path);
                 carto_data::raster_crop::read_project_window(path, epsg, [left, top], offset, size)
                     .map_err(|e| verify(format!("{}: {e}", tile.footprint.title())))
             },
@@ -136,7 +144,7 @@ pub(super) fn run(
         target.north.into(),
     );
     let lonlat = GeographicBounds::from_bbox(
-        cog::envelope(native, &crs, "EPSG:4326")
+        super::project_envelope(native, &crs, "EPSG:4326")
             .ok_or_else(|| verify("cannot map the native survey bounds"))?,
     );
     let path = cx.staging().join("survey.tif");

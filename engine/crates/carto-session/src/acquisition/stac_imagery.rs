@@ -39,7 +39,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::cog::envelope;
 use carto_catalog::{
     AOI_WINDOW, AcquisitionPlan, BandRef, Completeness, CompositeGrid, DatasetDescriptor,
     DisplayStretch, FIRST_VALID_RULE, GeographicBounds, ImageryDelivered, ImageryRequest,
@@ -186,6 +185,37 @@ fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, Sess
         height,
         lonlat,
     })
+}
+
+/// The exact envelope of `rect` (in `from`) mapped into `to`: 33 points on
+/// each edge, unpadded. `None` when a point does not map.
+pub(crate) fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
+    const N: usize = 32;
+    let mut points = Vec::with_capacity(4 * (N + 1));
+    for i in 0..=N {
+        let t = i as f64 / N as f64;
+        let x = rect.min_x + t * (rect.max_x - rect.min_x);
+        let y = rect.min_y + t * (rect.max_y - rect.min_y);
+        points.extend([
+            [x, rect.min_y],
+            [x, rect.max_y],
+            [rect.min_x, y],
+            [rect.max_x, y],
+        ]);
+    }
+    let mapped = carto_data::transform_points(&points, from, to);
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for p in mapped {
+        let [x, y] = p?;
+        out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+    }
+    let bbox = Bbox::new(out[0], out[1], out[2], out[3]);
+    bbox.is_valid().then_some(bbox)
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -519,9 +549,17 @@ fn band_window(
     read_bytes: &mut u64,
 ) -> Result<BandWindow, SessionError> {
     let location = without_query(url);
-    let ((values, facts), asset, length) =
-        super::cog::read(cx, client, url, control, read_bytes, None, |path| {
+    let probe = client.probe_capped(cx, url, None)?;
+    let ((values, facts), asset, length) = super::cog::read_window(
+        cx,
+        client,
+        url,
+        probe,
+        control,
+        read_bytes,
+        |cog| -> Result<_, SessionError> {
             // A VRT could cause GDAL to fetch arbitrary secondary sources.
+            let path = Path::new(&cog.vsi_path);
             let reader = carto_data::RasterReader::open_geotiff(path)
                 .map_err(|e| verify(format!("{location} is not a readable GeoTIFF: {e}")))?;
             let window = reader
@@ -538,7 +576,8 @@ fn band_window(
             let facts = carto_data::raster_crop::geotiff_grid_facts(path)
                 .map_err(|e| verify(format!("{location}: {e}")))?;
             Ok((window.bands.into_iter().next().unwrap_or_default(), facts))
-        })?;
+        },
+    )?;
     Ok(BandWindow {
         values,
         facts,

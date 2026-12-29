@@ -1,14 +1,11 @@
-//! One metered, conditional COG reader for STAC imagery and 3DEP surveys.
-//! Only the scoped native reader sees the VSI path. Every request, including
-//! a range requested by a GDAL worker, returns to the job's own context.
+//! Strongly validated, checkpointed GDAL windows shared by STAC imagery and
+//! elevation posts. Never infer a source-file digest from a native window.
 use carto_catalog::ResolvedAsset;
-use carto_core::Bbox;
 use carto_data::terrain::RemoteCog;
 use carto_terrain::TerrainReadError;
-use std::path::Path;
 
 use super::AcquisitionFailure;
-use super::pinned_files::Client;
+use super::pinned_files::{Client, Probe};
 use super::runner::{StageContext, without_query};
 use super::transfer::failure;
 use crate::SessionError;
@@ -19,37 +16,6 @@ fn verify(reason: impl Into<String>) -> SessionError {
         reason: reason.into(),
     }
     .into()
-}
-
-/// The exact envelope of `rect` (in `from`) mapped into `to`: 33 points on
-/// each edge, unpadded. `None` when a point does not map.
-pub(crate) fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
-    const N: usize = 32;
-    let mut points = Vec::with_capacity(4 * (N + 1));
-    for i in 0..=N {
-        let t = i as f64 / N as f64;
-        let x = rect.min_x + t * (rect.max_x - rect.min_x);
-        let y = rect.min_y + t * (rect.max_y - rect.min_y);
-        points.extend([
-            [x, rect.min_y],
-            [x, rect.max_y],
-            [rect.min_x, y],
-            [rect.max_x, y],
-        ]);
-    }
-    let mapped = carto_data::transform_points(&points, from, to);
-    let mut out = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    for p in mapped {
-        let [x, y] = p?;
-        out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
-    }
-    let bbox = Bbox::new(out[0], out[1], out[2], out[3]);
-    bbox.is_valid().then_some(bbox)
 }
 
 /// A single conditional range, including the one-byte length probe when
@@ -73,7 +39,7 @@ fn fetch_range(
         if_match: Some(etag),
         ..client.request(cx, url, len)
     };
-    let response = client.send_same_origin(cx, request)?;
+    let response = client.send_partial(cx, request)?;
     let changed = || AcquisitionFailure::Changed {
         location: without_query(url),
     };
@@ -81,6 +47,17 @@ fn fetch_range(
         404 | 410 | 412 | 416 => return Err(changed().into()),
         206 if response.header("etag") == Some(etag) => (),
         206 => return Err(changed().into()),
+        200 => {
+            let full = response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                .or(total);
+            let size = full.map_or_else(|| "an unknown number of".into(), |v| v.to_string());
+            return Err(verify(format!(
+                "HTTP 200: the provider ignored a {len}-byte range. The full file would require {size} bytes (transfer limit {} bytes). Stopped before accepting the body. Review the source and budget before trying again.",
+                cx.limits().max_download_bytes
+            )));
+        }
         _ => return Err(Client::failed(url, &response).into()),
     }
     let prefix = format!("bytes {start}-{end}/");
@@ -109,17 +86,17 @@ fn fetch_range(
     Ok((response.bytes, length))
 }
 
-pub(super) fn read<T: Send>(
+/// The caller owns the HEAD, native-grid checks and window operation.
+pub(super) fn read_window<T: Send>(
     cx: &mut StageContext<'_>,
     client: &Client<'_>,
     url: &str,
+    probe: Probe,
     control: &TerrainReadControl,
     read_bytes: &mut u64,
-    expected_length: Option<u64>,
-    read: impl FnOnce(&Path) -> Result<T, SessionError> + Send,
+    read: impl FnOnce(&RemoteCog) -> Result<T, SessionError> + Send,
 ) -> Result<(T, ResolvedAsset, u64), SessionError> {
     let location = without_query(url);
-    let probe = client.probe_capped(cx, url, None)?;
     let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
         if cx
             .checkpoint
@@ -139,9 +116,6 @@ pub(super) fn read<T: Send>(
         Some(n) => n,
         None => fetch_range(cx, client, url, etag, 0, 1, None)?.1,
     };
-    if expected_length.is_some_and(|expected| length != expected) {
-        return Err(AcquisitionFailure::Changed { location }.into());
-    }
     let checkpoint = cx
         .checkpoint
         .map(|cache| {
@@ -193,7 +167,7 @@ pub(super) fn read<T: Send>(
             cx.bytes(done, None)?;
             Ok(bytes)
         },
-        |cog| read(Path::new(&cog.vsi_path)),
+        read,
     );
     let value = window.map_err(|error| match error {
         SessionError::Terrain(TerrainReadError::Cancelled) => SessionError::Cancelled,
@@ -218,6 +192,5 @@ pub(super) fn read<T: Send>(
         item: None,
         published_checksum: None,
     };
-
     Ok((value, asset, length))
 }
