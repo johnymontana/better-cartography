@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 import CartoAgent
+import CryptoKit
 import XCTest
 @testable import BetterCartography
 
@@ -9,8 +10,8 @@ extension Journey {
     /// proposal, answers, job, history and PDF checks are real.
     func visitorPDF() async throws {
         let document = try await BundledSampleLoader.makeDocument()
-        defer { document.close() }
         let engine = document.engine
+        defer { if !engine.documentLifecycleControl().isClosed() { document.close() } }
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/visitor", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
@@ -123,6 +124,12 @@ extension Journey {
         try await exportPage(document, chat: chat, controller: controller, window: window,
                              frame: frame, continuation: id)
         XCTAssertEqual(chat.visitor?.phase, .delivered("visitor-revised.pdf"))
+        let deliveryConversation = try XCTUnwrap(chat.conversationID)
+        let file = evidence.appending(path: "visitor-revised.pdf")
+        let delivered = try Data(contentsOf: file)
+        let digest = SHA256.hash(data: delivered).map { String(format: "%02x", $0) }.joined()
+        try log("Verified visitor-revised.pdf · \(delivered.count) bytes · SHA-256 \(digest)")
+        let modified = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
         let current = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.featureId == pin.featureId })
         XCTAssertEqual(current.labelOverride.position?.x, pin.labelOverride.position?.x)
         XCTAssertEqual(current.labelOverride.position?.y, pin.labelOverride.position?.y)
@@ -134,8 +141,6 @@ extension Journey {
         XCTAssertEqual(engine.jobList().count, jobs)
         // A second request to the same destination must allow interruption
         // before approval and leave the verified bytes untouched.
-        let file = evidence.appending(path: "visitor-revised.pdf")
-        let delivered = try Data(contentsOf: file)
         controller.showAssistant(nil)
         chat.composer = "Export this whole page as a PDF"
         chat.submitComposer()
@@ -150,5 +155,45 @@ extension Journey {
         XCTAssertEqual(try Data(contentsOf: file), delivered)
         XCTAssertEqual(engine.jobList().count, jobs)
         try log("Scripted visitor PDF · preserved pin, discarded first comparison, revised title, reproofed and stopped an overwrite.")
+
+        try await reopenVisitorMap(document, frame: frame, conversation: deliveryConversation)
+        XCTAssertEqual(try Data(contentsOf: file), delivered)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, modified)
+        try log("Reopened the editable visitor page and delivery history without a second export or PDF modification.")
+    }
+
+    private func reopenVisitorMap(_ document: MapDocument, frame: AgentPageResult, conversation: UUID) async throws {
+        let package = root.appending(path: "Visitor.bcarto", directoryHint: .isDirectory)
+        let identity = document.engine.documentId()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        let manager = NSDocumentController.shared
+        document.close()
+        try await wait("Close the visitor map") { !manager.documents.contains { $0 === document } }
+        // Read the saved page and its original conversation without starting
+        // another canvas render or requesting a new model response.
+        let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: package, display: false)
+        let reopened = try XCTUnwrap(opened as? MapDocument)
+        defer { reopened.close() }
+        XCTAssertFalse(alreadyOpen)
+        XCTAssertTrue(reopened !== document)
+        XCTAssertEqual(reopened.engine.documentId(), identity)
+        let items = try XCTUnwrap(JSONValue.parse(reopened.engine.artList(pageId: frame.pageID)).arrayValue)
+        XCTAssertTrue(items.contains { $0["node"]?["id"] == .string(frame.frameID) })
+        XCTAssertTrue(items.contains { $0["node"]?["kind"]?["content"] == .string("Grand Teton · Visitor guide") })
+
+        let history = reopened.chatModel
+        history.reload(conversationID: conversation)
+        try await wait("Read visitor delivery history") { !history.loadingHistory }
+        XCTAssertEqual(history.conversationID, conversation)
+        XCTAssertTrue(history.rows.contains { $0.kind == .verified && $0.text.hasPrefix("export.page.run:") })
+        XCTAssertFalse(history.busy)
+        XCTAssertNil(history.visitor)
+        XCTAssertNil(history.approval)
+        XCTAssertNil(history.question)
+        XCTAssertFalse(reopened.engine.jobList().contains { $0.operationId == "export.page.run" })
     }
 }
