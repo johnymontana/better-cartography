@@ -31,9 +31,11 @@ class ReplayTests(unittest.TestCase):
             dict(id="a", listing="review"), dict(id="b", listing="blocked"),
             dict(id=self.questions[0]["expected"][0], listing="supported")]
         metrics = replay.evaluate(self.run_data, self.questions, self.digest)
-        self.assertEqual(metrics["eligible"], 55)
-        self.assertEqual(len(metrics["misses"]), 54)
-        self.assertAlmostEqual(metrics["top_three"], 1 / 55)
+        eligible = [q["id"] for q in self.questions if q["expected"]]
+        self.assertGreaterEqual(len(eligible), 50)
+        self.assertEqual(metrics["eligible"], len(eligible))
+        self.assertEqual(metrics["misses"], eligible[1:])
+        self.assertAlmostEqual(metrics["top_three"], 1 / len(eligible))
         self.assertFalse(metrics["relevance_goal_met"])
         self.assertEqual(metrics["p50_ms"], 2)
         self.assertEqual(metrics["p95_ms"], 200)
@@ -95,7 +97,12 @@ class ReplayTests(unittest.TestCase):
 
             report = score()
             self.assertEqual(len(report["runs"]), 6)
-            self.assertEqual([len(r["summary"]["misses"]) for r in report["runs"]], [55] * 3 + [54] * 3)
+            eligible = [q["id"] for q in self.questions if q["expected"]]
+            for path, misses in (("native_model", eligible), ("native_submit", eligible[1:])):
+                runs = [r for r in report["runs"] if r["path"] == path]
+                self.assertEqual([r["rows"] for r in runs], list(replay.SIZES))
+                for run in runs:
+                    self.assertEqual(run["summary"]["misses"], misses)
             (root / "catalog-submit-50000.json").unlink()
             with self.assertRaises(FileNotFoundError):
                 score()
