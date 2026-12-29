@@ -2,11 +2,11 @@
 
 [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) · [Owner acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) · [Contract](studio.md) · [Existing routes](studio-routes.md) · [Design kit](../../design/studio-v1/README.md)
 
-**Unscheduled by owner direction.** The index maps 64 tasks including the design handoff. It does not change the sequence in [AGENTS.md](../../AGENTS.md). The issue label `agent-ready` describes implementation detail. It does not grant permission to start. The epic remains `needs-human`.
+**Active by owner request on 2026-12-28.** The index maps 64 tasks including the design handoff. It does not change the sequence in [AGENTS.md](../../AGENTS.md). The issue label `agent-ready` describes implementation detail. It does not grant permission to start. The epic remains `needs-human`.
 
 ## Working order
 
-1. **Handoff.** 00 checks in this kit. Only after scheduling and that merge, begin S01. Subsequent work is eligible when all the named predecessors are merged and any additional live dependencies are satisfied. GitHub issue numbers can be interleaved with unrelated work.
+1. **Handoff.** 00 checks in this kit. The kit merged in #1342, enabling S01. Subsequent work is eligible when all the named predecessors are merged and any additional live dependencies are satisfied. GitHub issue numbers can be interleaved with unrelated work.
 2. **Independent work.** S02 and S03 can proceed after S01. After W01, styling, table and viewport work can progress independently. After D01, map finishing can proceed alongside page setup. P01 uses the existing page renderer. P02 additionally requires verified proposal recovery. Never bypass a dependency just because a separate area has started.
 3. **Integration.** Q01 through Q04 cover different evidence. Q05 reconciles the entire surface with then-current main, including concurrent additions. Q06 removes all remaining legacy paths. The owner verifies the same final build in #1218. A successful fixture or a count of closed issues alone cannot close this epic.
 4. **Per issue.** Read the linked task, [contract](studio.md), source pointers, its referenced states and the [route table](studio-routes.md). Deliver the user action end to end, including engine, FFI, Swift and tests where needed. Follow the normal one-issue worktree, review, screenshot and CI process. If a dependency changes, edit the graph and GitHub task together. Put verification in the PR, never in a per-issue evidence file.
