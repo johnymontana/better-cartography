@@ -4,7 +4,7 @@ import Foundation
 
 /// Explicit-mock fixture arguments only. Actual providers never construct this
 /// adapter; reading identities here neither invokes a model tool nor grants it
-/// authority. Every resolved call still traverses the ordinary runner/engine.
+/// authority. Every model call still traverses the ordinary runner/engine.
 actor HeadlessMockBindings {
     private let engine: Engine
     private let documentID: String
@@ -29,6 +29,31 @@ actor HeadlessMockBindings {
         let names = Dictionary(grouping: layers, by: \.name).mapValues { $0.map(\.id) }
         let value = try replace(JSONValue.parse(argumentsJSON), names: names, liveIDs: liveIDs)
         return try Self.scriptArguments(value, engine: engine, output: output, plan: plan).jsonText
+    }
+
+    /// Reproduce the user's lock control when preparing a mock fixture. The
+    /// model's argument resolver never enters this path or receives approval.
+    func applyFixtureLock(_ turn: HeadlessTurn, beforeFirstPrompt: Bool) throws -> Bool {
+        guard beforeFirstPrompt, case .manual(let operation, let arguments) = turn,
+              operation == "art.lock.set" || operation == "layer.lock.set" else { return false }
+        guard engine.documentId() == documentID else { throw BindingError.documentChanged }
+        let idKey = operation == "art.lock.set" ? "art_id" : "layer_id"
+        guard let fields = arguments.objectValue, Set(fields.keys) == [idKey, "locked"],
+              fields["locked"] == .bool(true), fields[idKey]?.stringValue != nil else {
+            throw HeadlessProtocolError.invalidTurn
+        }
+        // The CLI already resolved layer IDs. Artwork can be named by an
+        // earlier manual turn, so resolve its unique identity at this revision.
+        let resolved = try Self.scriptArguments(arguments, engine: engine, output: output)
+        guard let id = resolved[idKey]?.stringValue, UUID(uuidString: id) != nil else {
+            throw BindingError.invalidReference
+        }
+        if operation == "art.lock.set" {
+            _ = try engine.artSetLocked(artId: id, locked: true)
+        } else {
+            _ = try engine.setLayerLocked(id: id, locked: true)
+        }
+        return true
     }
 
     /// Only a completed prompt's actual inspection result can supply a
