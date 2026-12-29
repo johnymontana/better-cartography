@@ -126,7 +126,11 @@ pub fn review(
         alternate_access:"Planetary Computer requires a temporary signature. Metadata comparison only. Check its terms separately.".into(),
         cost: if analytic { COST } else { "Display preview only. No analytic data." }.into(),
         terms: if analytic { TERMS } else { "Not approved for storage or export." }.into(),
-        policy:"Northern tile first. Retain all four channels from one source per cell. No cross-year gap fill.".into(),
+        policy: if analytic {
+            "Northern tile first. Retain all four channels from one source per cell. No cross-year gap fill."
+        } else {
+            "Display RGB only. No near infrared band. Analytic mosaic rules do not apply."
+        }.into(),
     })
 }
 
@@ -138,6 +142,7 @@ mod tests {
         for (id, step, date) in [(IDS[0], 30, "2023-09-25"), (IDS[1], 60, "2021-07-26")] {
             let s = review(id, NaipProduct::Analytic, true).unwrap();
             assert_eq!(s.bands, ["red", "green", "blue", "nir"]);
+            assert!(s.policy.contains("four channels"));
             let [a, b] = &s.priority[..] else {
                 panic!("two tiles")
             };
@@ -153,13 +158,10 @@ mod tests {
             assert!(!serde_json::to_string(&s).unwrap().contains('?'));
         }
         assert!(review(IDS[0], NaipProduct::RenderedRgb, true).is_err());
-        assert_eq!(
-            review(IDS[0], NaipProduct::RenderedRgb, false)
-                .unwrap()
-                .bands
-                .len(),
-            3
-        );
+        let display = review(IDS[0], NaipProduct::RenderedRgb, false).unwrap();
+        assert_eq!(display.bands, ["red", "green", "blue"]);
+        assert!(display.policy.contains("RGB only"));
+        assert!(!display.policy.contains("four channels"));
         let e = review("naip-plus?sig=secret", NaipProduct::Analytic, false).unwrap_err();
         assert!(!e.contains("secret"));
     }
