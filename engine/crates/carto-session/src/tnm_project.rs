@@ -197,13 +197,12 @@ pub(super) fn choices(
         let mut blocker = None;
         for i in indices {
             let c = &candidates[i];
+            let unique = ids.insert(c.source_id.clone());
             let Some(tile) = c.survey.as_ref() else {
                 blocker = Some("Unverified tile metadata. A matching survey, vintage and NAVD88 elevations in metres are required.".to_string());
                 continue;
             };
-            if !cells.insert((tile.footprint.x, tile.footprint.y))
-                || !ids.insert(c.source_id.clone())
-            {
+            if !cells.insert((tile.footprint.x, tile.footprint.y)) || !unique {
                 blocker =
                     Some("Duplicate survey footprint or source ID. Choose another project.".into());
             }
@@ -226,7 +225,7 @@ pub(super) fn choices(
                 blocker.get_or_insert_with(|| reason.to_string());
             }
         }
-        let verified = !dates.is_empty();
+        let verified = !dates.is_empty() && dates.len() == ids.len();
         choices.push(SurveyChoice {
             project_id,
             utm_zone,

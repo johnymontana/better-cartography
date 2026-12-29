@@ -640,3 +640,75 @@ fn tnm_query_throttled_once_then_answers() {
         "{error}"
     );
 }
+
+/// A project can be delivered twice along a UTM boundary. Both choices
+/// share a project ID and reported period, but are distinct native grids.
+#[test]
+fn tnm_same_survey_adjacent_utm_zones_need_an_explicit_grid() {
+    use carto_testkit::catalog::usgs_project as fx;
+    let server = FaultServer::start();
+    let area = [-102.0001, 39.9999, -101.9999, 40.0001];
+    let mut records = Vec::new();
+    for (zone, x) in [(13, 75), (14, 24)] {
+        let change = |s: &str| {
+            s.replace("13_x47y443", &format!("{zone}_x{x}y444"))
+                .replace("13 x47y443", &format!("{zone} x{x}y444"))
+                .replace("13N", &format!("{zone}N"))
+                .replace(">13<", &format!(">{zone}<"))
+        };
+        let mut row = fx::products(&server)["items"][0].clone();
+        row["sourceId"] = format!("source-{zone}").into();
+        row["boundingBox"] =
+            serde_json::json!({"minX":-102.04,"minY":39.94,"maxX":-101.92,"maxY":40.04});
+        for field in ["title", "downloadURL"] {
+            row[field] = change(row[field].as_str().unwrap()).into();
+        }
+        records.push(row);
+        let xml = change(&fx::metadata(443, fx::PROJECT));
+        server.set_resource(
+            &change(&fx::route(443, fx::PROJECT, true)),
+            Resource::new(xml.into_bytes(), "\"zone\"", "application/xml"),
+        );
+    }
+    serve_pages(
+        &server,
+        "3dep-1m",
+        area,
+        &[
+            serde_json::to_vec(&serde_json::json!({"total":2,"errors":[],"items":records}))
+                .unwrap(),
+        ],
+    );
+    let mut s = session_at(&server, area);
+    let mut q = query(fx::DATASET, &[]);
+    q.project_id = Some(fx::PROJECT.into());
+    let choices = s.catalog_query_elevation_products(q.clone()).unwrap();
+    assert!(!choices.stored);
+    assert_eq!(choices.surveys.len(), 2);
+    assert!(
+        choices.surveys.iter().all(|c| c.blocker.is_none()),
+        "{:?}",
+        choices.surveys
+    );
+    for zone in [13, 14] {
+        q.utm_zone = Some(zone);
+        let selected = s
+            .catalog_query_elevation_products(q.clone())
+            .unwrap()
+            .selection
+            .unwrap();
+        assert_eq!(selected.assets.len(), 1);
+        assert_eq!(
+            selected.assets[0]
+                .item
+                .as_ref()
+                .unwrap()
+                .survey
+                .as_ref()
+                .unwrap()
+                .footprint
+                .utm_zone,
+            zone
+        );
+    }
+}

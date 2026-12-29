@@ -1130,6 +1130,7 @@ mod project {
         let size = raster.raster_size();
         let band = raster.rasterband(1).unwrap();
         assert_eq!(band.no_data_value(), Some(-999999.0));
+        assert_eq!(band.unit(), "metre");
         let (_, v) = band
             .read_as::<f32>((0, 0), size, size, None)
             .unwrap()
@@ -1240,6 +1241,25 @@ mod project {
             .expect("a server ignoring a range must stop before reading the body");
         assert!(err.to_string().contains("ignored"), "{err}");
         assert_eq!(server.requests_for(&a).len(), 2);
+        assert!(s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn boulder_no_usable_pixels_never_substitutes_a_neighbouring_project() {
+        let server = FaultServer::start();
+        let area = [-105.302, 40.003, -105.301, 40.004];
+        let (mut s, p) = prepared(&server, area, false);
+        server.set_resource(&fx::route(443, fx::PROJECT, false), fx::tile(443));
+        let err = s
+            .run_acquisition(p, Default::default(), Default::default())
+            .err()
+            .expect("synthetic tile is empty at this site");
+        assert!(err.to_string().contains("no usable cells"), "{err}");
+        assert!(
+            server
+                .requests_for(&fx::route(443, fx::OTHER, false))
+                .is_empty()
+        );
         assert!(s.list_layers().is_empty());
     }
 }

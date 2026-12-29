@@ -148,13 +148,12 @@ pub(super) fn run(
             .ok_or_else(|| verify("cannot map the native survey bounds"))?,
     );
     let path = cx.staging().join("survey.tif");
-    carto_data::write_float32_geotiff(
+    carto_data::raster::write_metric_dem(
         &path,
-        width,
-        height,
+        [width, height],
         [native.min_x, 1.0, 0.0, native.max_y, 0.0, -1.0],
         &carto_data::crs_wkt(&crs)?,
-        &data,
+        data,
         NODATA,
     )?;
     if let Some(cache) = cx.checkpoint {

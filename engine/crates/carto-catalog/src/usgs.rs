@@ -510,8 +510,11 @@ impl Provider for UsgsProvider {
         let disk = "the managed copy holds each file cropped to the area; its size is measured \
                     during the job";
         if files.is_empty() {
-            let first = "search The National Map for this area first (Find Products); sizes come \
-                         from its sizeInBytes";
+            let first = if descriptor.id == crate::PROJECT_1M {
+                "Find surveys for this area and choose one project and UTM zone. Object sizes and actual COG transfer sizes differ."
+            } else {
+                "search The National Map for this area first (Find Products); sizes come from its sizeInBytes"
+            };
             return Estimates {
                 area_km2: None,
                 features: Estimate::unknown(raster),
@@ -582,9 +585,7 @@ impl Provider for UsgsProvider {
         let blocked = |reason: String| vec![Blocker::AreaUnsupported { reason }];
         let product = three_dep_product(&descriptor.product);
         if product.is_some_and(|p| !p.addable) {
-            return blocked(
-                "1-meter project tiles are listed for comparison only in this build".into(),
-            );
+            return blocked("This product has no acquisition runner in this build.".into());
         }
         let files = &descriptor.pinned_assets;
         if files.is_empty() && descriptor.id == crate::PROJECT_1M {
