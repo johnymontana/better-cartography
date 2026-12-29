@@ -41,16 +41,24 @@ struct StudioFrameTests {
         #expect(moved)
         let original = try #require(layout.frameRecord(first))
         #expect(layout.studioFramePath?.titles == [page.name, original.name])
-        #expect(layout.canvasReturn())
+        #expect(layout.chooseTool(.rect))
+        #expect(layout.toggleFrameContents())
+        #expect(layout.tool == .select)
         #expect(layout.studioFramePath?.titles == [page.name, original.name, "Map Contents"])
         let geometry = try #require(layout.pageGeometry)
-        #expect(layout.beginContentsPan(at: geometry.viewPoint(CGPoint(x: 200, y: 200))))
-        layout.updateContentsPan(to: geometry.viewPoint(CGPoint(x: 230, y: 222)))
+        layout.canvasMouseDown(at: geometry.viewPoint(CGPoint(x: 200, y: 200)), shift: false)
+        layout.canvasMouseDragged(to: geometry.viewPoint(CGPoint(x: 230, y: 222)), shift: false)
+        try #require(layout.activeFrameContents?.gesture != nil)
+        #expect(layout.activeFrameContents?.readout?.contains(original.crs) == true)
         let revision = doc.engine.revision()
         #expect(!layout.commitContentsScale(first, text: "500000"))
         #expect(doc.engine.revision() == revision)
-        let panned = step { layout.commitContentsPan() }
-        #expect(panned)
+        step { layout.canvasMouseUp() }
+        #expect(layout.pageItems.count == 2)
+        let afterPan = doc.engine.revision()
+        step { _ = layout.canvasDelete() }
+        step { _ = layout.deleteSelection() }
+        try #require(doc.engine.revision() == afterPan)
         layout.refreshFrameContents()
         #expect(!layout.commitContentsScale(first, text: "-"))
         let changed = step { layout.commitContentsScale(first, text: "1 : 250 000") }
@@ -79,6 +87,40 @@ struct StudioFrameTests {
         #expect(layout.frameRecord(second) == other)
         #expect(layout.frameRecord(first) == edited)
         #expect(view() == source)
+    }
+
+    @Test func invalidScaleKeepsTheEditorUntilCorrectionOrEscape() throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        var leaves = 0
+        let editor = LayoutCommitField(text: "1 000", accessibilityName: "Scale",
+                                       commit: { LayoutFrameRecord.parseScale($0) != nil },
+                                       onKeyboardExit: { leaves += 1 }, retainRejectedDraft: true)
+        let field = NSTextField(string: "-")
+        let coordinator = LayoutCommitField.Coordinator(parent: editor)
+        coordinator.field = field
+        coordinator.pendingEdits = doc.pendingEdits
+        let view = NSTextView()
+        func type(_ value: String) {
+            field.stringValue = value
+            coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        }
+        let submit = #selector(NSResponder.insertNewline(_:))
+        type("-")
+        #expect(coordinator.control(field, textView: view, doCommandBy: submit))
+        #expect(field.stringValue == "-")
+        #expect(leaves == 0)
+        #expect(!coordinator.control(field, textShouldEndEditing: view))
+        doc.pendingEdits.flush()
+        #expect(doc.pendingEdits.hasPendingEdits)
+        #expect(coordinator.control(field, textView: view, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(leaves == 1)
+        #expect(field.stringValue == "1 000")
+        #expect(!doc.pendingEdits.hasPendingEdits)
+        type("500")
+        #expect(coordinator.control(field, textView: view, doCommandBy: submit))
+        #expect(leaves == 2)
+        #expect(!doc.pendingEdits.hasPendingEdits)
     }
 
     @Test func rotatedFrameHitPanAndPinchUseTheDrawnPaperBox() throws {

@@ -54,6 +54,9 @@ extension LayoutWorkspaceModel {
             refuse("The map of “\(frame.name)” cannot be panned here; type its centre and scale in the inspector.")
             return false
         }
+        // The page dispatches shape, text and anchor tools before frame
+        // navigation. Resolve the active editor before giving Pan the drag.
+        guard tool != .pen, chooseTool(.select) else { return false }
         selectItems([artID])
         frameContents = session
         clearError()
@@ -108,7 +111,9 @@ extension LayoutWorkspaceModel {
     /// Whether Layout ▸ Edit Map Contents and the accessibility action
     /// apply: one unlocked frame is selected, or contents mode is on.
     var canEditMapContents: Bool {
-        if activeFrameContents != nil { return true }
+        if let current = activeFrameContents {
+            return current.gesture == nil && activeFrameAnchorEditor?.hasDrag != true && !document.hasRegisteredDrafts
+        }
         guard tool != .pen, let item = selectedFrameItem else { return false }
         return !item.locked
     }
@@ -118,7 +123,11 @@ extension LayoutWorkspaceModel {
     /// `false` when there was nothing to do (`errorMessage` says why).
     @discardableResult
     func toggleFrameContents() -> Bool {
-        if activeFrameContents != nil { exitFrameContents(); return true }
+        if activeFrameContents != nil {
+            guard canEditMapContents else { return false }
+            exitFrameContents()
+            return true
+        }
         guard tool != .pen, let item = selectedFrameItem else {
             refuse("Select one map frame to edit its map contents.")
             return false
@@ -497,7 +506,7 @@ struct LayoutFrameContents: Equatable, Sendable {
         let places = max(0, min(6, Int((-log10(unitsPerPoint * n / scaleDenominator)).rounded(.up))))
         let x = LayoutFrameRecord.formatCoordinate(c[0], places: places)
         let y = LayoutFrameRecord.formatCoordinate(c[1], places: places)
-        return "Centre \(x), \(y) · \(LayoutFrameRecord.scaleText(n))"
+        return "Centre \(x), \(y) · \(crs) · \(LayoutFrameRecord.scaleText(n))"
     }
 
     // MARK: Gestures

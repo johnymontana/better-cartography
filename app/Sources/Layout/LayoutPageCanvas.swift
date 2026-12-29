@@ -116,7 +116,7 @@ struct LayoutPageCanvas: View {
                 StudioPageBar(model: model, page: page, custom: { addingCustom = true })
                 Group {
                     if let contents = model.activeFrameContents {
-                        StudioFrameBar(model: model, contents: contents)
+                        StudioFrameBar(model: model, contents: contents).id(contents.frameID)
                     } else {
                         ViewThatFits(in: .horizontal) {
                             pageTools.fixedSize()
@@ -176,7 +176,7 @@ struct LayoutPageCanvas: View {
                     .accessibilityValue(pageDescription(page))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityAction(named: "Select All Items") { if model.frameAnchorEditor == nil { model.selectAll() } }
-                    .accessibilityAction(named: "Delete Selected Items") { if model.frameAnchorEditor == nil { _ = model.deleteSelection() } }
+                    .accessibilityAction(named: "Delete Selected Items") { if model.activeFrameContents == nil { _ = model.deleteSelection() } }
                     .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
                     // #852: the selected frame's map contents, or back to the frame.
                     .accessibilityAction(named: "Edit Map Contents") { model.toggleFrameContents() }

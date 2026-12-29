@@ -63,6 +63,7 @@ struct StudioFramePathView: View {
 struct StudioFrameBar: View {
     @Bindable var model: LayoutWorkspaceModel
     let contents: LayoutFrameContents
+    @State private var scaleError: String?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -79,24 +80,41 @@ struct StudioFrameBar: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .disabled(contents.gesture != nil || model.activeFrameAnchorEditor?.hasDrag == true)
+            .disabled(contents.gesture != nil || !model.canSwitchSheet)
             if model.activeFrameAnchorEditor == nil {
                 Divider().frame(height: 18)
                 Text("1 ∶").foregroundStyle(.secondary).accessibilityHidden(true)
                 LayoutCommitField(text: LayoutFrameRecord.formatDenominator(contents.scaleDenominator),
                                   accessibilityName: "Map contents scale denominator",
-                                  commit: { model.commitContentsScale(contents.frameID, text: $0) },
-                                  onKeyboardExit: { model.focusPageCanvas?() }, session: model.session)
+                                  commit: { text in
+                                      let accepted = model.commitContentsScale(contents.frameID, text: text)
+                                      scaleError = accepted ? nil : (model.errorMessage ?? "Finish the current gesture first.")
+                                      return accepted
+                                  },
+                                  onEnd: { scaleError = nil },
+                                  onKeyboardExit: {
+                                      scaleError = nil
+                                      model.clearError()
+                                      model.focusPageCanvas?()
+                                  },
+                                  retainRejectedDraft: true, session: model.session)
                     .id(contents.frameID)
                     .disabled(contents.gesture != nil)
                     .frame(width: 122)
-                ViewThatFits(in: .horizontal) {
-                    Text(contents.readout ?? "Drag to pan · Pinch to zoom · Esc to return").fixedSize()
-                    Text("Esc to return").fixedSize()
-                    Color.clear.frame(width: 0)
+                if let error = scaleError {
+                    Label("Check scale (1 ∶ N)", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red).help(error)
+                        .accessibilityValue(error)
+                        .fixedSize()
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text(contents.readout ?? "Drag to pan · Pinch to zoom · Esc to return").fixedSize()
+                        Text(contents.readout == nil ? "Esc to return" : contents.crs).fixedSize()
+                        Color.clear.frame(width: 0)
+                    }
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    .help(contents.readout ?? LayoutWorkspaceModel.frameContentsBadge(contents.name))
                 }
-                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                .help(contents.readout ?? LayoutWorkspaceModel.frameContentsBadge(contents.name))
             }
         }
         .controlSize(.small)

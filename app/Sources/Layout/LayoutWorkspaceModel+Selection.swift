@@ -276,6 +276,7 @@ extension LayoutWorkspaceModel {
     /// Delete: the selected items go as one undo step.
     @discardableResult
     func deleteSelection() -> Bool {
+        guard activeFrameContents == nil else { return false }
         let ids = selection.items.map(\.id)
         guard drag == nil, !ids.isEmpty else { return false }
         let changed = document.performEngineEdit("Delete Artwork", onError: { [weak self] in self?.fail($0) }) { engine in
