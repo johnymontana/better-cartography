@@ -877,6 +877,13 @@ fn recipe_reuses_local_layer_and_restores_it_on_undo() {
         .unwrap()
         .into_new()
         .unwrap();
+    // The first import fits the view to the returned features. A different
+    // request area must not silently inherit this copy.
+    let changed = plan(&s, false);
+    assert_ne!(changed.area.bounds, saved.snapshot.requested_area.bounds);
+    assert!(changed.roles[1].local.is_none());
+    let [w, so, e, n] = AREA;
+    s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
     let reviewed = plan(&s, false);
     let local = reviewed.roles[1].local.as_ref().unwrap();
     assert_eq!(local.layer_id, saved.layer.id);
@@ -938,6 +945,9 @@ fn recipe_all_local_moves_once_without_another_request() {
         .into_new()
         .unwrap();
     let before = server.requests().len();
+    // Review the original area after the first import fitted the view.
+    let [w, so, e, n] = AREA;
+    s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
     let reviewed = plan(&s, false);
     assert_eq!(reviewed.total_download_bytes.value, Some(0));
     assert_eq!(reviewed.stages, ["add_group"]);
