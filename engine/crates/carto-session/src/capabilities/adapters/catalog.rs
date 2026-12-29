@@ -622,6 +622,15 @@ mod tests {
         let _offline = carto_data::http::NetworkDenied::enter();
         let mut s = Session::new("FIRMS");
         let id = carto_catalog::firms::TODAY;
+        assert_eq!(
+            rule_for(find("catalog.firms.describe").unwrap()),
+            Rule::Allow
+        );
+        assert_reads_every_argument(
+            &mut s,
+            "catalog.firms.describe",
+            json!({"dataset_id":id,"layer_id":"missing"}),
+        );
         let result = s.invoke(InvokeRequest::new(
             "catalog.firms.describe",
             json!({"dataset_id":id}),

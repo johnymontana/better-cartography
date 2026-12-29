@@ -87,8 +87,10 @@ fn request(plan: &AcquisitionPlan, cx: &StageContext<'_>) -> Result<(Vec<u8>, i6
         timeout: cx.limits().request_timeout,
     };
     #[cfg(test)]
-    if let Some(fixture) = REPLAY.take() {
-        return Ok(fixture);
+    if let Some((fixture, at)) = REPLAY.take() {
+        let reply = cx.bounded(public, |_, _| fixture.map_err(sanitized))?;
+        let gate = AtomicI64::new(0);
+        return Ok((response(&gate, at, reply)?, at));
     }
     reserve(&NEXT, firms::now())?;
     let reply = cx.bounded(public, |safe, cancel| {
@@ -176,8 +178,11 @@ impl AcquisitionRunner for FirmsRunner {
 }
 
 #[cfg(test)]
+type Replay = (Result<HttpResponse, HttpError>, i64);
+
+#[cfg(test)]
 thread_local! {
-    static REPLAY:std::cell::Cell<Option<(Vec<u8>,i64)>>=const {std::cell::Cell::new(None)};
+    static REPLAY: std::cell::Cell<Option<Replay>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -248,7 +253,31 @@ mod tests {
             profile_id: "firms".into(),
         };
         let plan = s.catalog_plan(request).unwrap();
-        REPLAY.set(Some((DATA.to_vec(), AT)));
+        let failed = HttpError::Transport(format!("{}csv/{TEST_KEY}/", firms::ENDPOINT));
+        REPLAY.set(Some((Err(failed), AT)));
+        let error = s
+            .run_acquisition(
+                plan.clone(),
+                JobRequest::default(),
+                AcquisitionOptions::default(),
+            )
+            .err()
+            .unwrap();
+        assert!(!error.to_string().contains(TEST_KEY));
+        assert!(
+            !serde_json::to_string(&s.job_list())
+                .unwrap()
+                .contains(TEST_KEY)
+        );
+        assert!(s.list_layers().is_empty());
+        let response = HttpResponse {
+            status: 200,
+            header_bytes: 0,
+            request_bytes: 0,
+            headers: Default::default(),
+            bytes: DATA.to_vec(),
+        };
+        REPLAY.set(Some((Ok(response), AT)));
         let outcome = s
             .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
             .unwrap()
@@ -268,9 +297,6 @@ mod tests {
             .firms_at(firms::THREE_DAYS, Some(&id), AT + firms::TTL)
             .unwrap();
         assert_eq!(stale.freshness, firms::Freshness::Expired);
-        assert!(
-            super::super::super::catalog_rights::check_hazard(&report.snapshot, AT + firms::TTL)
-                .is_err()
-        );
+        assert!(crate::catalog_rights::check_hazard(&report.snapshot, AT + firms::TTL).is_err());
     }
 }

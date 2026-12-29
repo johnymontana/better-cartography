@@ -322,6 +322,27 @@ mod tests {
         );
     }
     #[test]
+    fn firms_area_format_accepts_the_instrument_and_compact_confidence_codes() {
+        let area = std::str::from_utf8(RESPONSE)
+            .unwrap()
+            .replace("satellite,confidence", "satellite,instrument,confidence")
+            .replace("N20,nominal", "N20,VIIRS,n")
+            .replace("N20,low", "N20,VIIRS,l")
+            .replace("N20,high", "N20,VIIRS,h");
+        let parsed = parse(THREE_DAYS, &BOUNDS, area.as_bytes(), CLOCK).unwrap();
+        assert_eq!(parsed.detections.len(), 15);
+        assert_eq!(parsed.detections[0].confidence, "nominal");
+        assert_eq!(
+            parse(TODAY, &BOUNDS, &vec![b'x'; MAX_BYTES + 1], CLOCK),
+            Err(INVALID)
+        );
+        assert_eq!(
+            next_request(CLOCK, Some("Tue, 29 Dec 2026 00:30:00 GMT")),
+            CLOCK + 1800
+        );
+    }
+
+    #[test]
     fn firms_rejects_missing_coverage_partial_data_and_hostile_values() {
         let header = RESPONSE.split(|b| *b == b'\n').next().unwrap();
         assert_eq!(parse(TODAY, &BOUNDS, header, CLOCK), Err(EMPTY));
