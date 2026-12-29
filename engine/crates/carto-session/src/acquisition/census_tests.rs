@@ -304,7 +304,53 @@ fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
         s.database().unwrap().query_json(&format!("SELECT GEOID, DEMO24_B01003_001E, DEMO24_B01003_001M, DEMO24_B01003_001EA, DEMO24_B01003_001MA, DEMO24_STATUS, DEMO24_SOURCE FROM {table} ORDER BY GEOID"))
     };
     assert!(values(&s).is_err());
+    // Warm the generalized county geometry before Apply stages its database
+    // copy. Clipping the national file left gaps in its original rowids.
+    use carto_core::display_list::{Group, Item};
+    use carto_core::style::Color;
+    fn fills(group: &Group, out: &mut std::collections::HashMap<i64, Color>) {
+        for item in &group.items {
+            match item {
+                Item::Group(child) => fills(child, out),
+                Item::Path(path) => {
+                    if let (Some(feature), Some(fill)) = (path.feature, &path.fill) {
+                        out.insert(feature.feature_id, fill.color);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let viewport = carto_render::Viewport::fit(s.data_extent().unwrap().unwrap(), 865, 625);
+    let map = |session: &Session| {
+        let scene =
+            carto_render::build_scene(session.database().unwrap(), session.project(), &viewport)
+                .unwrap();
+        let mut colors = std::collections::HashMap::new();
+        fills(&scene.root, &mut colors);
+        colors
+    };
+    let counties = map(&s).len();
+    assert_eq!(
+        counties,
+        review.counts.matched + review.counts.unmatched_boundaries
+    );
+    let check_map = |session: &Session| {
+        let colors = map(session);
+        assert_eq!(colors.len(), counties);
+        let ramp: std::collections::HashSet<_> =
+            review.classes.iter().map(|class| class.color).collect();
+        assert_eq!(
+            colors
+                .values()
+                .filter(|color| ramp.contains(*color))
+                .count(),
+            review.counts.usable
+        );
+        assert!(ramp.iter().all(|color| colors.values().any(|c| c == color)));
+    };
     s.apply_acs(&review.id).unwrap();
+    check_map(&s);
     assert!(s.apply_acs(&review.id).is_err());
     let expected = values(&s).unwrap();
     let rows: Vec<serde_json::Value> = expected
@@ -337,4 +383,5 @@ fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
     let reopened = Session::open_package(&path).unwrap();
     assert_eq!(values(&reopened).unwrap(), expected);
     assert_eq!(reopened.style(&id).unwrap(), style);
+    check_map(&reopened);
 }

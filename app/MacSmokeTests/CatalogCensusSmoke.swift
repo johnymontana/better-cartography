@@ -62,12 +62,16 @@ final class CatalogCensusSmoke: XCTestCase {
         let canvas = try XCTUnwrap(controller.canvas?.view as? MapCanvasView)
         let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
         let extent = document.engine.viewExtent()
-        // The preview uses a few flat fills, unlike continuous terrain relief.
-        let shades = max(2, review.classes.count)
+        // Outlines alone have many antialiased shades. Require the actual
+        // preview ramp in the rendered county interiors.
+        let fills = try Set(review.classes.map { entry in
+            try XCTUnwrap(UInt32(entry.color.dropFirst(), radix: 16))
+        })
+        XCTAssertGreaterThan(fills.count, 1)
         var result: Result<NSBitmapImageRep, Error>?
         renderer.captureSettledTexture = { queue, texture in
             guard result == nil, renderer.extent == extent, !document.engine.lastFrameWasStale() else { return }
-            result = Result { try SmokeCanvas.image(texture, on: queue, minimumShades: shades) }
+            result = Result { try SmokeCanvas.image(texture, on: queue, requiredFills: fills) }
         }
         defer { renderer.captureSettledTexture = nil }
         let deadline = ContinuousClock.now.advanced(by: .seconds(60))
@@ -132,10 +136,15 @@ final class CatalogCensusSmoke: XCTestCase {
                 try await Task.sleep(for: .milliseconds(100))
             }
             XCTAssertEqual(document.catalogJobs.last?.state, .completed)
-            catalog.documentChanged()
-            await catalog.settle()
-            XCTAssertFalse(catalog.acs.target.isEmpty)
+            // Job delivery can precede the workspace's revision change.
+            // Wait for its inspection so that it cannot cancel the preview.
             let before = document.engine.revision()
+            let refreshed = ContinuousClock.now.advanced(by: .seconds(30))
+            while UInt64(clamping: document.state.revision) != before || catalog.acs.target.isEmpty {
+                guard ContinuousClock.now < refreshed else { return XCTFail("ACS boundaries never became selectable") }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            await catalog.settle()
             await catalog.acs.previewJoin(document, example: true)
             let review = try XCTUnwrap(catalog.acs.preview, catalog.acs.error ?? "Missing preview")
             XCTAssertEqual(review.layerId, catalog.acs.target)

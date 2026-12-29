@@ -378,7 +378,7 @@ enum SmokeCanvas {
     /// Queue the copy behind Skia's writes, before the drawable is presented.
     /// Only the smoke host can access the app's own drawable.
     static func image(_ texture: any MTLTexture, on queue: any MTLCommandQueue,
-                      minimumShades: Int = 17) throws -> NSBitmapImageRep {
+                      requiredFills: Set<UInt32> = []) throws -> NSBitmapImageRep {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
             throw Failure("Unexpected canvas dimensions or format")
@@ -395,11 +395,27 @@ enum SmokeCanvas {
         copy.waitUntilCompleted()
         guard copy.status == .completed else { throw Failure("Metal readback failed") }
         let bytes = Data(bytes: buffer.contents(), count: stride * h)
-        var colors = Set<UInt8>()
-        for y in Swift.stride(from: 0, to: h, by: 8) {
-            for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+        if requiredFills.isEmpty {
+            var colors = Set<UInt8>()
+            for y in Swift.stride(from: 0, to: h, by: 8) {
+                for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+            }
+            guard colors.count >= 17 else { throw Failure("Blank or nearly blank Metal canvas") }
+        } else {
+            // Read opaque BGRA pixels directly, before any display profile conversion.
+            var counts = Dictionary(uniqueKeysWithValues: requiredFills.map { ($0, 0) })
+            for y in Swift.stride(from: 0, to: h, by: 2) {
+                for x in Swift.stride(from: 0, to: w, by: 2) {
+                    let offset = y * stride + x * 4
+                    guard bytes[offset + 3] == 255 else { continue }
+                    let rgb = UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset])
+                    counts[rgb]? += 1
+                }
+            }
+            for (rgb, count) in counts where count < 8 {
+                throw Failure("Expected map fill #\(String(rgb, radix: 16)), found only \(count) samples")
+            }
         }
-        guard colors.count >= minimumShades else { throw Failure("Blank or nearly blank Metal canvas") }
         let source = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
         let info = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
         let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
