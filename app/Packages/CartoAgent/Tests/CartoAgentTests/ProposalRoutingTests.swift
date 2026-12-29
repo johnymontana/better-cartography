@@ -309,6 +309,7 @@ struct ProposalRoutingTests {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
             #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_elevation_products_query"))
+            #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
             #expect(!names.contains("catalog_acquisition_run") && names.count <= PhaseRouter.maximumTools)
             let manifest = bridge.router.ranking.catalog.manifest
             let query = try #require(manifest.row(id: "catalog.elevation_products.query"))
@@ -359,6 +360,41 @@ struct ProposalRoutingTests {
             _ = switcher.switchPhase(to: "document_data", reason: "Find new 1 m surveys")
             #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
         }
+    }
+
+    @Test func namedTerrainComparisonNeedsTheConfirmedMapRatherThanGuessedBounds() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Compare terrain near Boulder")
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        let terrain = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.terrain.get"))
+        #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: "{}") != nil)
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: "{}") == nil)
+        let guessed = #"{"bounds":{"west":-106,"south":39,"east":-105,"north":40}}"#
+        #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: guessed) != nil)
+    }
+
+    @Test func terrainBudgetRequiresOfflineComparisonAndRespectsGround() throws {
+        for goal in ["Get the best terrain that fits this budget", "Compare Terrarium and Copernicus",
+                     "Get terrain with a 4 MiB download budget",
+                     "Get Terrarium at zoom 11", "Get bare-earth terrain for this map", "Get bare-earth data"] {
+            let request = RoutingRequest(text: goal)
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(names.dropFirst(ControlToolName.all.count).first == "catalog_terrain_get")
+            #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_acquisition_run"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            let terrain = try #require(manifest.row(id: "catalog.terrain.get"))
+            let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") != nil)
+            #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: #"{"bare_earth":true}"#) == nil)
+            let denied = bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: #"{"bare_earth":false}"#) != nil
+            #expect(denied == goal.contains("bare-earth"))
+        }
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get trails for the valley named \"terrain budget\"")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
     }
 
     @Test func savedSourceGoalOffersOnlyInspection() throws {
@@ -528,7 +564,8 @@ struct ProposalRoutingTests {
 extension ProposalRoutingTests {
     @Test(arguments: ["Can I print or redistribute this layer?",
                       "What licence applies to the selected S1M layer?",
-                      "What licence applies to my selected GNIS lookouts?"])
+                      "What licence applies to my selected GNIS lookouts?",
+                      "Get print rights for my selected Copernicus terrain layer"])
     func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
         let request = RoutingRequest(text: goal)
@@ -544,7 +581,7 @@ extension ProposalRoutingTests {
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
         #expect(bridge.nextTurnTools(phase: .output, request: request).map(\.name) == names)
         let manifest = bridge.catalog.manifest
-        for id in ["catalog.proposal.get", "catalog.connection.check", "catalog.acquisition.run",
+        for id in ["catalog.proposal.get", "catalog.terrain.get", "catalog.elevation_products.query", "catalog.connection.check", "catalog.acquisition.run",
                    "catalog.service_licence.set", "capability.registry.run"] {
             let row = try #require(manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)

@@ -353,6 +353,8 @@ private struct Journey {
             XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
             XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
             XCTAssertEqual(catalog.plan?.acquirable, false)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertTrue(catalog.addDisabledReason?.contains("Find surveys") == true)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
             try await wait("Catalog coverage map") { coverage.image != nil || coverage.error != nil }

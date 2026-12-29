@@ -866,6 +866,7 @@ struct CatalogTransferPlan: Codable, Equatable, Sendable {
     }
     var unit: String
     var checkpointBudget: Budget?
+    var maxDownloadBytes: UInt64?
 }
 
 struct CatalogTransferStatus: Decodable, Sendable {

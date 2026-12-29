@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "9"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query"]
+version: "10"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get"]
 ---
 # Catalog plans
 
@@ -44,6 +44,15 @@ Show each survey ID, UTM zone, reported period, vertical reference and
 uncovered tiles. Explain that Add checks usable pixels. Ask which project
 the user wants. Never choose by date or size. Offer `usgs.3dep-13as`
 separately. The user chooses the project and starts Add in Catalog.
+
+For a terrain budget or elevation comparison, call `catalog_terrain_get`
+first. Use the requested bounds or the map extent. Pass max_download_bytes
+and Terrarium zoom only when supplied. When a budget is missing, state the
+default and ask for the intended limit. Set bare_earth to true for ground
+heights and require_known_datum to true for a known vertical reference.
+Report surfaces, spacing, vertical reference, zoom, estimated download
+bytes, gaps and refusals. Estimates are uncertain. Never substitute a
+surface model for bare earth. The user reviews the choice and starts Add.
 
 For other data requests such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,

@@ -228,6 +228,7 @@ pub(super) fn run(
     Ok(TerrainDelivered {
         tiles: vec![StagedTerrainTile {
             path,
+            cropped: true,
             cell_bounds: lonlat,
             location: assets[0].location.clone(),
         }],

@@ -471,6 +471,7 @@ impl OfflineSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            local_budget: std::cell::Cell::new(None),
             provider_id: &snapshot.provider_id,
             checkpoint: None,
             job: &job,

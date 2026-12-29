@@ -55,6 +55,8 @@ pub(crate) trait TerrainRunner: Send + Sync {
 /// One verified tile in staging.
 pub(crate) struct StagedTerrainTile {
     pub path: PathBuf,
+    /// The range reader already wrote the native area and processing margin.
+    pub cropped: bool,
     /// The source cell the tile covers (a 1° cell for Copernicus).
     pub cell_bounds: GeographicBounds,
     /// Where it was read from, without a query.
@@ -177,7 +179,7 @@ pub(crate) fn prepare_terrain_working_copy(
                 tile.path.clone(),
                 carto_core::Bbox::new(l.west, l.south, l.east, l.north),
             )
-        } else if plan.clip {
+        } else if plan.clip && !tile.cropped {
             let a = &plan.area.bounds;
             let c = &tile.cell_bounds;
             let bounds = carto_core::Bbox::new(
@@ -203,7 +205,14 @@ pub(crate) fn prepare_terrain_working_copy(
                 .ok_or_else(|| verify(format!("{} has no north-up grid", tile.location)))?;
             (tile.path.clone(), extent)
         };
-        let extent = GeographicBounds::from_bbox(extent);
+        let mut extent = GeographicBounds::from_bbox(extent);
+        if descriptor.provider_id == carto_catalog::COPERNICUS_PROVIDER_ID {
+            // RasterPixelIsPoint extends the outer pixel edges half a post
+            // west and north of the first sample. Preserve the transform,
+            // but keep snapshot longitude/latitude within the legal domain.
+            extent.west = extent.west.max(-180.);
+            extent.north = extent.north.min(90.);
+        }
         delivered_area = Some(match delivered_area {
             None => extent,
             Some(u) => GeographicBounds {
