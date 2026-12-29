@@ -27,6 +27,7 @@ struct CatalogProposalValue: Codable, Equatable, Sendable {
     var area: CatalogArea
     var cachedOn: String
     var candidates: [CatalogProposalCandidate]
+    var filters: CatalogSearchFilters?
 }
 
 /// Codable mirror of `catalog.schema.json#/$defs/ProposalCandidate`.
@@ -50,6 +51,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var acquirable: Bool
     var blockers: [CatalogBlocker]
+    var releaseReview: CatalogOvertureReleaseReview?
     var id: String { datasetId }
 }
 
@@ -159,7 +161,13 @@ final class CatalogPlanProposal {
 
     /// The one mapping from a proposal onto the catalog (tests call it).
     static func apply(_ proposal: CatalogProposalValue, to catalog: CatalogSearchModel) {
-        catalog.applyInterpretation(CatalogProposalChips.interpretation(of: proposal))
+        // Keep the exact IDs and scope, even when a named candidate comes
+        // from another collection or a later page. A new query releases them.
+        catalog.manualCollection = false
+        catalog.collection = .suggested
+        catalog.filters = proposal.filters ?? CatalogSearchFilters()
+        catalog.filters.datasetIds = proposal.candidates.map(\.datasetId)
+        catalog.applyInterpretation(CatalogProposalChips.interpretation(of: proposal), resolve: false)
         // Every area but the map extent is set exactly, never rebuilt from the
         // current selection or view.
         if catalog.areaKind != proposal.areaRequest { catalog.chooseArea(proposal.areaRequest) }
@@ -168,6 +176,8 @@ final class CatalogPlanProposal {
         if let first = proposal.candidates.first {
             catalog.clip = first.planRequest.clip
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
+            catalog.select(nil)
+            catalog.resetImagery()
             catalog.select(first.datasetId)
         }
     }

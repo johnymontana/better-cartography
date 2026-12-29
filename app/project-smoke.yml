@@ -26,7 +26,28 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Better Cartography.app/Contents/MacOS/Better Cartography"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  StudioSmokeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [StudioSmokeTests, MacSmokeTests/StudioWindowCapture.swift]
+    dependencies:
+      - target: BetterCartography
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.smoke.studio
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Better Cartography.app/Contents/MacOS/Better Cartography"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
+  StudioSmoke:
+    build:
+      targets:
+        BetterCartography: all
+        StudioSmokeTests: [test]
+    test:
+      config: Debug
+      targets:
+        - StudioSmokeTests
   MacSmoke:
     build:
       targets:
