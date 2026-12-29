@@ -586,8 +586,10 @@ class MapDocument: DraftAwareDocument {
         viewportRevision = receipt.document == [.view] && receipt.layers.isEmpty &&
             !receipt.integrityFailure ? receipt.revision : nil
         if let layer = state.selectedFeatureLayerID,
-           receipt.integrityFailure || receipt.document.contains(.data) ||
-            receipt.layers.contains(where: { $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree)) }) {
+           receipt.integrityFailure || (receipt.revision > state.featureSelectionRevision &&
+            (receipt.document.contains(.data) || receipt.layers.contains(where: {
+                $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree))
+            }))) {
             state.selectedFeatureLayerID = nil
             state.selectedFeatureIDs = []
         }
