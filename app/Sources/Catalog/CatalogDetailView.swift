@@ -15,6 +15,9 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if CatalogTerrainOptions.includes(d.id) {
+                        CatalogTerrainReview(model: model)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     // #347: a STAC dataset's scenes, searched on request;

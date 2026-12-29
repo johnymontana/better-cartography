@@ -258,7 +258,8 @@ struct ProposalRoutingTests {
     }
 
     @Test func terrainBudgetRequiresOfflineComparisonAndRespectsGround() throws {
-        for goal in ["Get the best terrain that fits this budget", "Compare Terrarium and Copernicus", "Get bare-earth terrain for this map"] {
+        for goal in ["Get the best terrain that fits this budget", "Compare Terrarium and Copernicus",
+                     "Get Terrarium at zoom 11", "Get bare-earth terrain for this map", "Get bare-earth data"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)

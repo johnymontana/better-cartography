@@ -352,7 +352,8 @@ public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal
 extension PhaseRouter {
     static func asksForTerrain(_ words: [String]) -> Bool {
         let terms = Set(words)
-        return !terms.isDisjoint(with: ["terrain", "elevation", "copernicus", "terrarium", "dem", "dtm", "dsm"])
+        return (!terms.isDisjoint(with: ["terrain", "elevation", "copernicus", "terrarium", "dem", "dtm", "dsm"])
+                || (terms.contains("bare") && terms.contains("earth")))
             && (!terms.isDisjoint(with: ["budget", "limit", "bytes", "mb", "mib", "zoom", "compare", "terrarium", "copernicus"])
                 || asksForBareEarth(words))
     }
@@ -390,14 +391,18 @@ extension PhaseRouter {
         if asksForTransfer(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
-        guard verbs.contains(first) || addData || (first == "compare" && asksForTerrain(words)) else { return false }
+        let terrain = asksForTerrain(words)
+        guard verbs.contains(first) || addData || (first == "compare" && terrain) else { return false }
         // "Get the stroke width", "Download the map as a PNG", "Get the feature
         // count of Countries": a word naming a layer, style, output, table or
         // document operation keeps the goal on its existing route. A word with
         // a routing hint (export, png, svg, reproject, hide, …) names a
         // non-catalog row, so it is one too.
         // "visible" and "show" are area phrases too ("in the visible area").
-        if words.contains(where: { ($0 != "visible" && $0 != "show" && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0) }) {
+        if words.contains(where: {
+            let areaOrZoom = $0 == "visible" || $0 == "show" || (terrain && $0 == "zoom")
+            return (!areaOrZoom && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0)
+        }) {
             return false
         }
         if !nonCatalogWords.isDisjoint(with: words) { return false }
