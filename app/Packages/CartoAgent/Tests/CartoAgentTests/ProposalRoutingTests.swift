@@ -257,6 +257,25 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func gebcoQuestionOnlyReadsSelectedLayerEvidence() throws {
+        for goal in ["Which depths here are measured?", "Can I navigate safely with these depths?", "Does GEBCO prove a shoreline?"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan)
+            #expect(names.contains("catalog_gebco_describe"))
+            #expect(!names.contains("catalog_proposal_get"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            for id in ["catalog.gebco.export", "catalog.acquisition.run", "catalog.proposal.get", "catalog.transfer.retry"] {
+                let row = try #require(manifest.row(id: id))
+                #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+            }
+            let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+            _ = switcher.switchPhase(to: "output", reason: "export GeoTIFF")
+            #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the layer named \"Which depths are measured?\"")))
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)

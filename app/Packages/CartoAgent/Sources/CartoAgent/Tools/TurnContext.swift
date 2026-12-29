@@ -30,6 +30,7 @@ public final class TurnContext: Sendable {
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogTransfer = false
+        var catalogGebco = false
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -51,6 +52,7 @@ public final class TurnContext: Sendable {
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
@@ -61,6 +63,7 @@ public final class TurnContext: Sendable {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
         }
@@ -75,11 +78,11 @@ public final class TurnContext: Sendable {
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer, gebco: catalogGebco).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+                diagnostic: catalogGebco ? "Read the selected layer with catalog.gebco.describe only. No new data or export is needed." : "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }

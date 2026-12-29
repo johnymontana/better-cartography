@@ -365,6 +365,16 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The trusted, unquoted question can request the selected layer's
+    /// source evidence. Acquisition verbs keep their ordinary review route.
+    static func asksForGebcoEvidence(_ words: [String]) -> Bool {
+        guard let first = words.first, !["get", "fetch", "add", "download", "export"].contains(first) else { return false }
+        let terms = Set(words)
+        return !terms.isDisjoint(with: ["gebco", "depth", "depths", "bathymetry", "seafloor"])
+            && !terms.isDisjoint(with: ["measured", "measurements", "source", "sources", "tid", "navigation",
+                                        "navigate", "safe", "coastline", "shoreline", "interpolated"])
+    }
+
     /// A data request (#362): "Get trails and huts for this valley", "Fetch
     /// buildings for this map", "Add data: rivers". The trusted goal starts with a
     /// request verb and names data, not a layer edit; the run then presents the
@@ -376,7 +386,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForTransfer(words) { return true }
+        if asksForTransfer(words) || asksForGebcoEvidence(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -416,15 +426,16 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Give the requested transfer status priority
     /// within the domain tool limit, including for a lookout transfer.
-    static func catalogInspectionIDs(lookouts: Bool, transfer: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, transfer: Bool = false, gebco: Bool = false) -> [String] {
+        if gebco { return ["catalog.gebco.describe"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, transfer: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, transfer: transfer)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, transfer: Bool = false, gebco: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, transfer: transfer, gebco: gebco)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

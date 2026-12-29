@@ -1,11 +1,20 @@
 ---
 id: catalog-plans
-version: "2"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get"]
+version: "3"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get", "catalog.gebco.describe"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
+
+For “which depths here are measured?” and similar GEBCO questions, call
+`catalog_gebco_describe` once without arguments. It checks exactly one
+selected layer. Report the verified edition, variant, source-type codes,
+categories and cell counts over the imported window. If unmatched, say
+unknown and explain that one GEBCO layer with matching source types is
+needed. Only codes 10–17 describe direct methods. Never certify a depth,
+safe route or sub-ice measurement, or infer shoreline or water from sign.
+Include the returned warning. End the turn without a new data proposal.
 
 For a data request such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,

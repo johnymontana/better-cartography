@@ -423,6 +423,18 @@ fn checked_local(
 }
 
 impl crate::Session {
+    /// The Assistant cannot supply or guess a layer. Use exactly the current
+    /// host selection or report that the answer is unknown.
+    pub fn selected_gebco_evidence(&self) -> Result<gebco::GebcoEvidence, SessionError> {
+        if let Some(host) = self.host_context()
+            && let [id] = host.selected_layer_ids.as_slice()
+            && host.revision == self.revision()
+        {
+            return self.gebco_evidence(id);
+        }
+        Ok(gebco::GebcoEvidence::unknown())
+    }
+
     /// Source categories for the native window of one selected layer.
     /// Fail closed with a redacted answer when pairing cannot be proven.
     pub fn gebco_evidence(&self, layer_id: &str) -> Result<gebco::GebcoEvidence, SessionError> {
