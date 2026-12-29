@@ -39,7 +39,7 @@ fn fetch_range(
         if_match: Some(etag),
         ..client.request(cx, url, len)
     };
-    let response = client.send_same_origin(cx, request)?;
+    let response = client.send_partial(cx, request)?;
     let changed = || AcquisitionFailure::Changed {
         location: without_query(url),
     };
@@ -47,7 +47,7 @@ fn fetch_range(
         404 | 410 | 412 | 416 => return Err(changed().into()),
         206 if response.header("etag") == Some(etag) => (),
         206 => return Err(changed().into()),
-        200 if cx.provider_id == "copernicus" => {
+        200 => {
             let full = response
                 .header("content-length")
                 .and_then(|v| v.parse::<u64>().ok())
