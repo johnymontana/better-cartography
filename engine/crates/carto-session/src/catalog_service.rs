@@ -35,6 +35,7 @@
 //! refused: user-entered services carry no credential in this build.
 
 pub(crate) mod intake;
+pub use intake::inspect_service;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
