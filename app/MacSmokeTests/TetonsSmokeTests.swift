@@ -341,6 +341,9 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-swissalti3d")
 
+        // A text search respects the previous board's manual collection.
+        catalog.browse(.landCover)
+        await catalog.settle()
         XCTAssertTrue(controller.showCatalog(query: "WorldCover"))
         await catalog.settleInterpretation()
         let landCover = "worldcover.map-2021-v200"

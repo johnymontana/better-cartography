@@ -285,6 +285,33 @@ struct CatalogSearchModelTests {
         #expect(model.visibleHits.first?.listing == "blocked")
     }
 
+    @Test func worldCoverSearchRespectsTheChosenCollectionAndArea() async {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        catalog.interpreter = nil
+        let area = CatalogAreaKind.place(name: "Matterhorn", provider: "manual",
+            bounds: .init(west: 7.65793, south: 45.97658, east: 7.65804, north: 45.97666))
+        catalog.browse(.elevation)
+        await catalog.settle()
+        catalog.chooseArea(area)
+        await catalog.settle()
+        catalog.submitQuery("WorldCover")
+        await catalog.settleInterpretation()
+        #expect(catalog.collection == .elevation)
+        #expect(catalog.searchError == nil && catalog.visibleHits.isEmpty)
+
+        catalog.browse(.landCover)
+        await catalog.settle()
+        catalog.submitQuery("WorldCover")
+        await catalog.settleInterpretation()
+        #expect(catalog.collection == .landCover)
+        #expect(catalog.areaKind == area)
+        #expect(catalog.searchError == nil)
+        #expect(Set(catalog.visibleHits.map(\.datasetId)) == [
+            "worldcover.map-2020-v100", "worldcover.map-2021-v200",
+        ])
+    }
+
     @Test func dataChipSelectsBothWorldCoverEditions() async {
         let (catalog, document) = model(RecordingCatalogClient())
         defer { document.close() }
