@@ -13,7 +13,10 @@ extension Journey {
         let rivers = try id("Rivers"), lakes = try id("Lakes"), towns = try id("Towns"), relief = try id("Relief")
         let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.labelOverride.position != nil })
         // The fixture lock is an explicit human setup action, outside both conversations.
-        XCTAssertTrue(try engine.setLayerLocked(id: relief, locked: true))
+        try nativeEdit(document) {
+            XCTAssertTrue(try engine.setLayerLocked(id: relief, locked: true))
+            document.consumeNativeHistory()
+        }
         document.state.refresh(from: engine)
         let revision = engine.revision(), before = try engine.projectJson()
         let riverStyle = try engine.getStyle(layerId: rivers), townStyle = try engine.getStyle(layerId: towns)
@@ -64,7 +67,8 @@ extension Journey {
                 XCTAssertEqual(engine.revision(), revision)
             }
         }
-        await model.apply()
+        try log("Grouped hierarchy targets · Rivers \(rivers), Lakes \(lakes). Relief \(relief) remains locked.")
+        try await nativeAsyncEdit(document) { await model.apply() }
         XCTAssertEqual(engine.revision(), revision + 1)
         XCTAssertEqual(try engine.simpleStyle(layerId: rivers)?.strokeWidth, 1.3)
         XCTAssertEqual(try XCTUnwrap(engine.listLayers().first { $0.id == lakes }).opacity, 0.82, accuracy: 0.001)
@@ -77,7 +81,10 @@ extension Journey {
         try await wait("Undo visual hierarchy") { engine.revision() == revision + 2 }
         XCTAssertEqual(try engine.getStyle(layerId: rivers), riverStyle)
         XCTAssertEqual(try XCTUnwrap(engine.listLayers().first { $0.id == lakes }).opacity, originalOpacity)
-        XCTAssertTrue(try engine.setLayerLocked(id: relief, locked: false))
+        try nativeEdit(document) {
+            XCTAssertTrue(try engine.setLayerLocked(id: relief, locked: false))
+            document.consumeNativeHistory()
+        }
         document.state.refresh(from: engine)
         controller.showStyle(nil)
     }
