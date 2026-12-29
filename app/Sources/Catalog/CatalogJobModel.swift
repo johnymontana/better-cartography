@@ -62,6 +62,7 @@ final class CatalogJobModel {
             sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
             last = record
+            if let document { document.activeChat?.workflowJob(record, document: document) }
         }
     }
 }
