@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoEngine
 import SwiftUI
 import XCTest
 @testable import BetterCartography
@@ -63,6 +64,154 @@ final class LocalCoverSmoke: XCTestCase {
         XCTAssertEqual(report.attributionText, legend.credit)
         XCTAssertEqual(report.rights?.printing, .conditional)
         try await exportPage(cold, journey: journey)
+
+        // Separate native engines keep each regional source's rights, legend and
+        // package independent of the open WorldCover document and of each other.
+        for grid in RegionalGrid.allCases {
+            do {
+                try journey.log("Reviewing synthetic \(grid.rawValue)")
+                let failures = testRun?.failureCount
+                try await reviewRegionalGrid(grid, root: journey.root)
+                if failures == testRun?.failureCount {
+                    try journey.log("Reopened \(grid.rawValue) without its source and exported its credited SVG")
+                }
+            } catch {
+                XCTFail("\(grid.rawValue) failed: \(tableErrorMessage(error))")
+            }
+        }
+    }
+
+    private enum RegionalGrid: String, CaseIterable {
+        case brasil = "mapbiomas.cover-11"
+        case africa = "deafrica.clear-2023"
+
+        var file: String { self == .brasil ? "synthetic-mapbiomas.tif" : "synthetic-deafrica.tif" }
+        var search: String { self == .brasil ? "Cobertura" : "eau Afrique" }
+    }
+
+    @MainActor
+    private func saveRegionalGrid(_ grid: RegionalGrid, file: URL, package: URL) async throws
+        -> (String, CatalogRegionSource, CatalogCoverReview.Edition) {
+        let engine = Engine()
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        let revision = engine.revision()
+        let item = try CatalogRegionSource.lookup(grid.search, in: engine)
+        XCTAssertEqual(item.datasetId, grid.rawValue)
+        XCTAssertEqual(item.publisher, grid == .brasil ? "MapBiomas Brasil" : "Digital Earth Africa")
+        let json = try engine.catalogLandCover(datasetId: item.datasetId, compareWith: nil)
+        let legend = try CatalogJSON.decode(CatalogCoverReview.self, from: json).legend
+        XCTAssertEqual(legend.id, item.datasetId)
+        XCTAssertEqual(legend.method, item.edition)
+        XCTAssertEqual(legend.credit, item.credit)
+        XCTAssertEqual(item.terms, "CC BY 4.0")
+
+        // The exact same local bytes must fail against the other distribution.
+        let other: RegionalGrid = grid == .brasil ? .africa : .brasil
+        XCTAssertThrowsError(try engine.prepareCoverChip(datasetId: other.rawValue, path: file.path, control: .init())) {
+            let reason = tableErrorMessage($0)
+            XCTAssertTrue(reason.contains(other == .africa ? "EPSG:6933 Int16 count_clear" : "one raw unsigned band"), reason)
+        }
+        let owner = engine.documentLifecycleControl()
+        let chip = try await Task.detached {
+            try engine.prepareCoverChip(datasetId: item.datasetId, path: file.path, control: .init())
+        }.value
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertTrue(engine.listLayers().isEmpty)
+        let layer: String
+        do {
+            let edit = try owner.beginNativeEdit()
+            defer { edit.finish() }
+            // Regional rights come from the reviewed edition, not the local confirmation switch.
+            layer = try engine.commitCoverChipNative(admission: edit, chip: chip, confirmPrintTerms: false)
+        }
+        XCTAssertEqual(engine.listLayers().map(\.id), [layer])
+        try engine.savePackage(path: package.path)
+        try FileManager.default.removeItem(at: file)
+        return (layer, item, legend)
+    }
+
+    @MainActor
+    private func reviewRegionalGrid(_ grid: RegionalGrid, root: URL) async throws {
+        let package = root.appending(path: "\(grid.rawValue).bcarto", directoryHint: .isDirectory)
+        let (layer, item, legend) = try await saveRegionalGrid(grid, file: root.appending(path: grid.file), package: package)
+        let engine = Engine()
+        try engine.openPackage(path: package.path)
+        XCTAssertEqual(engine.listLayers().map(\.id), [layer])
+        let source = try XCTUnwrap(engine.layerSource(layerId: layer))
+        XCTAssertFalse(source.contains(grid.file))
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source)
+        let snapshot = report.snapshot
+        XCTAssertEqual(snapshot.datasetId, grid.rawValue)
+        XCTAssertEqual(snapshot.release.id, item.edition)
+        XCTAssertEqual(snapshot.requestedDetail, item.delivery)
+        XCTAssertEqual(snapshot.requestedArea.sourceCrs, grid == .brasil ? "EPSG:4326" : "EPSG:6933")
+        XCTAssertEqual(snapshot.licence.name, item.terms)
+        XCTAssertEqual(report.attributionText, item.credit)
+        XCTAssertEqual(report.rights?.printing, .conditional)
+        let bounds = try XCTUnwrap(snapshot.deliveredArea)
+        XCTAssertEqual(bounds, snapshot.requestedArea.bounds)
+        XCTAssertTrue(bounds.west >= item.bounds.west && bounds.east <= item.bounds.east
+                      && bounds.south >= item.bounds.south && bounds.north <= item.bounds.north)
+
+        let info = try await Task.detached { try engine.layerRasterInfo(layerId: layer) }.value
+        XCTAssertEqual([info.width, info.height], [2, 2])
+        XCTAssertEqual(info.bands, 1)
+        XCTAssertEqual(info.bandType, "UInt16")
+        let style = try engine.rasterStyle(layerId: layer)
+        XCTAssertEqual(style.resampling, .nearest)
+        XCTAssertTrue(style.nodataTransparent)
+        guard case let .singleBand(1, .stops(stops), _, _, interpolate) = style.bands else {
+            return XCTFail("Missing single-band stops for \(grid.rawValue)")
+        }
+        XCTAssertEqual(interpolate, grid == .africa)
+        XCTAssertEqual(stops.map(\.value), legend.classes.map { Double($0.id) })
+        let colors = stops.map { stop -> UInt32 in
+            let color = stop.color
+            return UInt32(color.r) << 16 | UInt32(color.g) << 8 | UInt32(color.b)
+        }
+        XCTAssertEqual(colors, legend.classes.map(\.rgb))
+        if grid == .brasil {
+            XCTAssertEqual(item.edition, "Coleção 11 · 2024")
+            XCTAssertEqual(legend.classes.first { $0.id == 3 }?.rgb, 0x1f8d49)
+            XCTAssertEqual(legend.classes.first { $0.id == 33 }?.rgb, 0x2532e4)
+        } else {
+            XCTAssertEqual(item.edition, "WOfS annual summary · 2023")
+            XCTAssertEqual(legend.classes.map(\.id), [0, 1, 50])
+            XCTAssertEqual(legend.classes.first?.name, "No clear observations")
+            XCTAssertTrue(snapshot.transformations.contains("Preserved 3 raw cells including 1 zero values. 1 NoData cells."))
+        }
+        try await exportRegionalGrid(engine, item: item, bounds: bounds, url: root.appending(path: "\(grid.rawValue).svg"))
+    }
+
+    @MainActor
+    private func exportRegionalGrid(_ engine: Engine, item: CatalogRegionSource,
+                                    bounds: CatalogGeographicBounds, url: URL) async throws {
+        let page = try engine.pageAdd(specJson: #"{"size_pt":[840,1008]}"#)
+        let pageID = try JSONDecoder().decode(LayoutPageSummary.self, from: Data(page.utf8)).id
+        let frame = try engine.artAddFrame(pageId: pageID, specJson: #"{"at_pt":[24,24],"size_pt":[260,260]}"#)
+        let frameID = try JSONDecoder().decode(LayoutArtItem.self, from: Data(frame.utf8)).id
+        let fit = [bounds.west, bounds.south, bounds.east, bounds.north]
+        _ = try engine.artFrameSet(artId: frameID, patchJson: #"{"fit_extent":\#(fit)}"#)
+        _ = try engine.pageLegendAdd(pageId: pageID,
+            specJson: #"{"at_pt":[308,28],"frame":"\#(frameID)","font":{"family":"Helvetica","size_pt":10}}"#)
+        XCTAssertThrowsError(try engine.preparePageExport(pageId: pageID, svg: true, dpi: 72,
+                                                         includeBleed: false, svgUnit: .pt)) {
+            let message = tableErrorMessage($0)
+            XCTAssertTrue(message.contains(item.datasetId) && message.contains("printing is conditional"), message)
+        }
+        _ = try engine.pageAttributionAdd(pageId: pageID,
+            specJson: #"{"at_pt":[24,970],"font":{"family":"Helvetica","size_pt":8}}"#)
+        let svg = try await Task.detached {
+            let job = try engine.preparePageExport(pageId: pageID, svg: true, dpi: 72, includeBleed: false, svgUnit: .pt)
+            _ = try job.run(path: url.path, listener: nil)
+            return try String(contentsOf: url, encoding: .utf8)
+        }.value
+        XCTAssertTrue(svg.contains("<image") && svg.contains("data:image/png;base64,iVBORw0KGgo"), item.datasetId)
+        let labels = item.datasetId == RegionalGrid.brasil.rawValue
+            ? ["3 · Formação Florestal", "33 · Rio, Lago e Oceano"] : ["Water Observations from Space · count_clear"]
+        for label in labels + [item.credit] {
+            XCTAssertTrue(svg.contains(">\(label)</text>"), "Missing \(item.datasetId) text: \(label)")
+        }
     }
 
     @MainActor

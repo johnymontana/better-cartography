@@ -21,7 +21,10 @@ from pathlib import Path
 import runpy
 import sys
 
-tiff = runpy.run_path("../scripts/catalog-fixtures.py")["tiff"]
+fixtures = runpy.run_path("../scripts/catalog-fixtures.py")
+for name, data in fixtures["regional_smoke_grids"]().items():
+    (Path(sys.argv[1]).parent / name).write_bytes(data)
+tiff = fixtures["tiff"]
 geokeys = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
 step = 1 / 12000
 codes = ([10] * 6 + [30] * 6) * 6 + ([50] * 6 + [80] * 6) * 6

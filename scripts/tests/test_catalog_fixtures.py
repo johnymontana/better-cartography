@@ -33,6 +33,26 @@ class CatalogFixtures(unittest.TestCase):
                     self.assertEqual(generated, committed)
         self.assertEqual(fixtures.check(PACK), [])
 
+    def test_regional_smoke_grids_preserve_signed_counts_and_distinct_crs(self):
+        files = fixtures.regional_smoke_grids()
+        for name, sample, epsg, layout, values in [
+            ("synthetic-mapbiomas.tif", 1, 4326, "<4H", (3, 33, 3, 33)),
+            ("synthetic-deafrica.tif", 2, 6933, "<4h", (0, 9, 32767, -999)),
+        ]:
+            with self.subTest(name=name):
+                data = files[name]
+                offset, = struct.unpack_from("<I", data, 4)
+                count, = struct.unpack_from("<H", data, offset)
+                entries = [struct.unpack_from("<HHII", data, offset + 2 + 12 * i) for i in range(count)]
+                tags = {tag: val for tag, _, _, val in entries}
+                self.assertEqual((tags[256], tags[257], tags[258], tags[339]), (2, 2, 16, sample))
+                self.assertEqual(struct.unpack_from("<16H", data, tags[34735])[-1], epsg)
+                self.assertEqual(struct.unpack_from(layout, data, tags[273]), values)
+                if sample == 2:
+                    self.assertEqual(data[tags[42113]:tags[42113] + 5], b"-999\0")
+                else:
+                    self.assertNotIn(42113, tags)
+
     def test_generation_is_deterministic(self):
         self.assertEqual(fixtures.generate(), fixtures.generate())
 
