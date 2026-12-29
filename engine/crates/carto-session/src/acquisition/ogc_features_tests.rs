@@ -971,6 +971,24 @@ fn ogc_service_exception_in_a_page_is_reported() {
     }
 }
 
+#[test]
+fn wfs_licence_cannot_authorize_new_fees_after_preview() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let before = server.requests().len();
+    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+        .unwrap()
+        .replace("<ows:Fees>none", "<ows:Fees>Per request");
+    server.set_resource(
+        &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+        Resource::new(caps.into_bytes(), "\"v2\"", "application/xml"),
+    );
+    refused_and_nothing_added(&mut s, plan, "cannot authorize charges");
+    assert_eq!(server.requests().len() - before, 1, "capabilities only");
+}
+
 /// The service's feature type disappeared after describe: Changed, before
 /// any page is requested.
 #[test]
