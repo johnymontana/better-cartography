@@ -135,10 +135,18 @@ extension StudioSmokeTests {
         XCTAssertTrue(transfer.network)
         XCTAssertTrue(owner.switchStudio(to: .drawing))
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-        while (doc.catalogJobs.live?.progress?.done ?? 0) == 0 && ContinuousClock.now < deadline {
+        // The 1,230-byte pack fits in one HTTP range. Completed bytes
+        // only advance at the end of a range. Wait for HEAD and a known
+        // download size, then cancel with that range still in flight.
+        while doc.catalogJobs.live?.progress?.total == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(80))
         }
-        XCTAssertGreaterThan(doc.catalogJobs.live?.progress?.done ?? 0, 0)
+        try await Task.sleep(for: .milliseconds(350))
+        let progress = try XCTUnwrap(doc.catalogJobs.live?.progress)
+        XCTAssertEqual(progress.stage, "download")
+        XCTAssertEqual(progress.total, 1230)
+        XCTAssertLessThan(progress.done, 1230)
+        XCTAssertEqual(doc.catalogJobs.live?.id, transfer.id)
         print("Studio acquisition: stopping in Drawing Board")
         XCTAssertTrue(jobs.stop(transfer))
         let stopped = try await wait(first, live: false)

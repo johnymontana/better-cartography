@@ -28,6 +28,29 @@ extension MapWindowController {
         activityPopover.performClose(nil)
         guard let job else { showAssistant(nil); return }
         guard document.studioActivity.contains(job) else { return }
+        if let review = document.studioActivity.review(for: job.id) {
+            guard canChangeStudioPresentation() else { return }
+            switch review {
+            case .source(let id):
+                guard document.state.layers.contains(where: { $0.id == id }) else { return }
+                showStyle(nil)
+                guard studio.mode == .workbench, !isCatalogVisible, !isProcessingVisible,
+                      !isLayoutVisible, inspector?.selectedTab == .style else { return }
+                document.state.selectedLayerIDs = [id]
+            case .dataset(let inputs):
+                showCatalog()
+                if isCatalogVisible { catalogWorkspace?.model.review(inputs) }
+            case .recipe(let area, let keep):
+                showCatalog()
+                guard isCatalogVisible, let workspace = catalogWorkspace else { return }
+                workspace.model.browse(.suggested)
+                workspace.model.chooseArea(area)
+                workspace.recipes.keepCompleted = keep
+                workspace.recipes.refresh(area: area)
+            }
+            return
+        }
+        if job.offline || job.operation == "catalog.refresh.preview" { showStyle(nil); return }
         if job.network { showCatalog(); return }
         switch job.kind {
         case .terrain, .terrainRender:
@@ -45,7 +68,8 @@ extension MapWindowController {
 
 private extension StudioJob {
     var routeTitle: String {
-        if network { return "Open Catalog" }
+        if offline || operation == "catalog.refresh.preview" { return "Layer Source" }
+        if network { return "Review in Catalog" }
         return switch kind {
         case .terrain, .terrainRender: "Geoprocessing"
         case .model: "Models…"
@@ -132,6 +156,16 @@ private struct StudioActivityView: View {
                 Text(job.category + " · " + (preview ? "Prepared for review" : job.detail))
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
+                if job.needsReview {
+                    ForEach(job.published, id: \.self) { path in
+                        Text("Published · " + path).font(.caption).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let directory = job.recoveryDirectory {
+                        Text("Recovery files · " + directory).font(.caption).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if job.live && !preview, let progress = job.fraction {
                     ProgressView(value: progress).accessibilityLabel(job.title)
                 }
@@ -144,7 +178,10 @@ private struct StudioActivityView: View {
                             Button(action) { activity.stop(job) }
                                 .accessibilityLabel(action + " " + job.title)
                         }
-                        if job.network || job.kind == .terrain || !job.live {
+                        if case .source(let id) = activity.review(for: job.id),
+                           !document.state.layers.contains(where: { $0.id == id }) {
+                            Text("Source layer no longer available").font(.caption)
+                        } else if job.network || job.kind == .terrain || (!job.live && job.state != .unknownEffect) {
                             Button(job.routeTitle) { open(job) }.buttonStyle(.link)
                                 .accessibilityLabel(job.routeTitle + " for " + job.title)
                         }

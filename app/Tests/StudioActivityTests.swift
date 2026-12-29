@@ -36,6 +36,28 @@ struct StudioActivityTests {
         #expect(jobs.recent.first?.canStop == false)
     }
 
+    @Test func lateStopPartialRolesAndPublishedOutputRemainVisible() {
+        var transfer = record("transfer", .completed, network: true)
+        let owner = UUID()
+        let late = StudioJob(transfer, owner: owner, stopSent: true)
+        #expect(late.needsReview && late.detail.contains("Stop arrived too late"))
+        #expect(late.state == .completed)
+        transfer.operationId = "catalog.recipe.run"
+        transfer.resultJson = #"{"partial":true,"group_name":"Roads","roles":[{"role":"water","status":"missing","duplicate_ids":[]}]}"#
+        let partial = StudioJob(transfer, owner: owner)
+        #expect(partial.needsReview && partial.detail.contains("water (missing)"))
+        transfer.operationId = "terrain.offline.run"
+        transfer.resultJson = nil
+        #expect(StudioJob(transfer, owner: owner).network)
+        var output = record("output", .unknownEffect)
+        output.kind = .export
+        output.outputs = [.init(path: "map.pdf", published: true), .init(path: "draft.tmp", published: false)]
+        output.recoveryDirectory = "recovery"
+        let job = StudioJob(output, owner: owner)
+        #expect(job.published == ["map.pdf"])
+        #expect(job.recoveryDirectory == "recovery")
+    }
+
     @Test func retiredActionsCannotStopAnotherJob() {
         let map = MapDocument()
         let other = MapDocument()

@@ -4,6 +4,19 @@ import CartoEngine
 import Foundation
 import Observation
 
+extension CatalogArea {
+    var reviewArea: CatalogAreaKind {
+        if case .mapExtent = kind { return .typedBounds(bounds: bounds) }
+        return kind
+    }
+}
+
+enum StudioJobReview {
+    case dataset(CatalogSearchModel.Review)
+    case recipe(CatalogAreaKind, Bool)
+    case source(String)
+}
+
 /// Read-only presentation for a single engine registration. A Stop button
 /// carries this exact identity, never a lookup for "the current job".
 struct StudioJob: Identifiable, Equatable {
@@ -18,6 +31,9 @@ struct StudioJob: Identifiable, Equatable {
     let fraction: Double?
     let canStop: Bool
     let needsReview: Bool
+    let published: [String]
+    let recoveryDirectory: String?
+    var offline: Bool { operation == "catalog.offline.run" || operation == "terrain.offline.run" }
 
     var live: Bool { [.queued, .running, .cancelling].contains(state) }
     var category: String {
@@ -31,17 +47,23 @@ struct StudioJob: Identifiable, Equatable {
         }
     }
 
-    init(_ record: JobRecord, owner: UUID) {
+    init(_ record: JobRecord, owner: UUID, stopSent: Bool = false) {
         self.owner = owner
         id = record.id
         kind = record.kind
         operation = record.operationId
         title = String(record.label.prefix(160))
         state = record.state
-        let download = NetworkJobPresentation(record: record, stages: [])
-        network = download != nil
+        published = record.outputs.filter(\.published).map(\.path)
+        recoveryDirectory = record.recoveryDirectory
+        let late = record.state == .completed && (stopSent || record.cancelRequested)
+        let download = NetworkJobPresentation(record: record, stages: [], stopSent: stopSent)
+        let pin = record.operationId == "catalog.offline.run"
+        let remoteTerrain = record.operationId == "terrain.offline.run"
+        network = download != nil || pin || remoteTerrain
         canStop = [.queued, .running].contains(record.state) && !record.cancelRequested
-        needsReview = [.unknownEffect, .failed].contains(record.state)
+        needsReview = [.unknownEffect, .failed].contains(record.state) || late
+            || download?.partial == true || recoveryDirectory != nil
         fraction = {
             guard record.state == .running, !record.cancelRequested else { return nil }
             if let download { return download.progress }
@@ -52,14 +74,20 @@ struct StudioJob: Identifiable, Equatable {
         case .unknownEffect:
             detail = "Result unknown. Check the destination and map before trying again."
         case .failed:
-            detail = download == nil ? "Failed. Check the original settings and destination." :
-                "Download failed. Check the source and access in Catalog."
+            if pin || remoteTerrain { detail = "Offline preparation failed. Check the layer’s source." }
+            else { detail = download == nil ? "Failed. Check the original settings and destination." :
+                "Download failed. Check the source and access in Catalog." }
         case .cancelled: detail = download?.detail ?? "Cancelled"
-        case .completed: detail = download?.detail ?? "Completed"
+        case .completed:
+            let result = pin ? LayerOfflineText.outcome(record) :
+                remoteTerrain ? LayerOfflineText.terrainOutcome(record) : "Completed"
+            detail = download?.detail ?? (late ? result + " · Stop arrived too late" : result)
         case .cancelling: detail = "Stopping… Waiting for the result."
         case .queued, .running:
             if record.cancelRequested { detail = "Stop requested. Waiting for the result." }
             else if let download { detail = download.detail }
+            else if pin { detail = LayerOfflineText.stage(record) }
+            else if remoteTerrain { detail = LayerOfflineText.terrainStage(record) }
             else if record.state == .queued { detail = "Waiting to start" }
             else if let p = record.progress {
                 let stage = p.stage.replacingOccurrences(of: "_", with: " ")
@@ -83,6 +111,8 @@ final class StudioActivity {
     @ObservationIgnored private var registry: String?
     @ObservationIgnored private var sequences: [String: UInt64] = [:]
     @ObservationIgnored private var ended = Set<String>()
+    @ObservationIgnored private var attempted = Set<String>()
+    @ObservationIgnored private var reviews: [String: StudioJobReview] = [:]
     @ObservationIgnored private var stages: [String: () -> TerrainVectorRecipeRun?] = [:]
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var reading = false
@@ -113,6 +143,8 @@ final class StudioActivity {
         reading = false
         sequences.removeAll()
         stages.removeAll()
+        attempted.removeAll()
+        reviews.removeAll()
         ended.removeAll()
         active.removeAll()
         recent.removeAll()
@@ -150,8 +182,11 @@ final class StudioActivity {
 
     func receive(_ record: JobRecord, sequence: UInt64) {
         guard !ended.contains(record.id), sequences[record.id].map({ $0 < sequence }) ?? true else { return }
-        document?.catalogJobs.observe(record, sequence: sequence)
-        let job = StudioJob(record, owner: owner)
+        let sent = attempted.contains(record.id)
+        var observed = record
+        if sent && record.state == .completed { observed.cancelRequested = true }
+        document?.catalogJobs.observe(observed, sequence: sequence)
+        let job = StudioJob(record, owner: owner, stopSent: sent)
         if job.live {
             sequences[job.id] = sequence
             if let index = active.firstIndex(where: { $0.id == job.id }) {
@@ -160,6 +195,7 @@ final class StudioActivity {
         } else {
             ended.insert(job.id)
             stages[job.id] = nil
+            attempted.remove(job.id)
             sequences[job.id] = nil
             active.removeAll { $0.id == job.id }
             stopErrors[job.id] = nil
@@ -168,9 +204,12 @@ final class StudioActivity {
                 recent.removeAll { $0.kind == .terrainRender && $0.needsReview == job.needsReview }
             }
             recent.insert(job, at: 0)
-            if recent.count > 16 { recent.removeLast() }
+            if recent.count > 16 { reviews[recent.removeLast().id] = nil }
         }
     }
+
+    func remember(_ review: StudioJobReview, for id: String) { reviews[id] = review }
+    func review(for id: String) -> StudioJobReview? { reviews[id] }
 
     // Prepared terrain remains a live engine job until Add or Discard.
     // Go through its owner so the preview and the one-use handle retire together.
@@ -191,6 +230,7 @@ final class StudioActivity {
               active.contains(where: { $0.id == job.id && $0.canStop }),
               let document, let bridge = document.agentJobBridge,
               !document.engine.documentLifecycleControl().isClosed() else { return false }
+        attempted.insert(job.id)
         defer { refresh() }
         if let stage = stages[job.id]?() {
             stage.discard("Discarded. Check Activity for the final result.")

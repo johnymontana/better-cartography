@@ -421,7 +421,7 @@ final class CatalogSearchModel {
     }
 
     func replan() {
-        guard selectedDatasetId != nil else { return }
+        guard !restoringInputs, selectedDatasetId != nil else { return }
         track { [weak self] in await self?.performPlan() }
     }
 
@@ -459,9 +459,52 @@ final class CatalogSearchModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
+        do {
+            addError = nil
+            let id = try launcher.run(planJson: planJSON, planId: plan.planId)
+            let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
+                                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                                collection: collection, query: query, category: categoryWords)
+            document.studioActivity.remember(.dataset(inputs), for: id)
+            return id
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
+
+    struct Review {
+        let dataset: String
+        let area: CatalogAreaKind
+        let name: String?
+        let clip: Bool
+        let rule: CatalogAreaRule
+        let imagery: CatalogImageryRequest
+        let ogc: CatalogOgcImageryRequest
+        let collection: CatalogCollection
+        let query: String
+        let category: String
+    }
+
+    /// Return to the original inputs. A fresh inspection is mandatory, and
+    /// never sends a request to a provider or automatically presses Add.
+    func review(_ inputs: Review) {
+        cancelSceneSearch()
+        select(nil)
+        collection = inputs.collection
+        query = inputs.query
+        categoryWords = inputs.category
+        areaKind = inputs.area
+        clip = inputs.clip
+        areaRule = inputs.rule
+        search()
+        select(inputs.dataset)
+        restoringInputs = true
+        layerName = inputs.name
+        imagery = inputs.imagery
+        ogcImagery = inputs.ogc
+        restoringInputs = false
+    }
+
+    @ObservationIgnored private var restoringInputs = false
 
     // MARK: STAC scenes (#347)
 

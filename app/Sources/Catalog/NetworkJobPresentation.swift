@@ -24,6 +24,7 @@ struct NetworkJobPresentation: Equatable {
     /// The download's fraction while its total is known; else nil.
     let progress: Double?
     let canCancel: Bool
+    let partial: Bool
     /// The index in `stages` of the stage the job is in; `stages.count` once
     /// it completed.
     let currentStageIndex: Int
@@ -55,8 +56,12 @@ struct NetworkJobPresentation: Equatable {
     }
 
     /// `nil` for a job that is not a catalog acquisition.
-    init?(record: JobRecord, stages: [String]) {
+    init?(record: JobRecord, stages: [String], stopSent: Bool = false) {
         guard let operation = record.operationId, Self.operationIDs.contains(operation) else { return nil }
+        let recipe = operation == Self.recipeOperationID ? record.resultJson.flatMap {
+            try? CatalogJSON.decode(CatalogRecipeOutcome.self, from: $0)
+        } : nil
+        partial = recipe?.partial == true
         title = record.label
         state = record.state
         let stage = record.progress?.stage
@@ -89,8 +94,15 @@ struct NetworkJobPresentation: Equatable {
                 progress = nil
             }
         case .completed:
-            detail = Self.addingOperationIDs.contains(operation) ? "Added to the map" : "Preview ready · nothing changed yet"
-            systemImage = "checkmark.circle"
+            let result: String
+            if let recipe, recipe.partial {
+                let missing = recipe.roles.filter { $0.status != "added" }.map { $0.role + " (" + $0.status + ")" }
+                result = "Partial basemap · " + missing.joined(separator: ", ")
+            } else {
+                result = Self.addingOperationIDs.contains(operation) ? "Added to the map" : "Preview ready · nothing changed yet"
+            }
+            detail = record.cancelRequested || stopSent ? result + " · Stop arrived too late" : result
+            systemImage = partial ? "exclamationmark.triangle" : "checkmark.circle"
             progress = nil
         case .cancelled:
             detail = "Cancelled · nothing was added"
