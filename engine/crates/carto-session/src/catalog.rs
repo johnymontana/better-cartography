@@ -31,39 +31,15 @@
 
 use carto_catalog::{
     AREA_CRS, Area, AreaKind, CatalogError, CredentialRef, GeographicBounds, PLACE_PROVIDERS,
-    SearchRequest,
 };
 use carto_data::Database;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 
 use crate::{
     AcquisitionPlan, Bbox, CatalogSearchPage, DatasetDescriptor, Estimates, PlanRequest, Session,
     SessionError, ValidationProblem,
 };
 
-fn default_limit() -> u32 {
-    carto_catalog::DEFAULT_SEARCH_LIMIT
-}
-
-/// A catalog search, as `Session::catalog_search`, `Engine.catalog_search`
-/// and `catalog.dataset.query` take it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogSearchRequest {
-    /// Words; empty lists every descriptor.
-    #[serde(default)]
-    pub text: String,
-    /// The area estimates are for; none gives estimates unknown with the
-    /// reason "no area".
-    #[serde(default)]
-    pub area: Option<AreaKind>,
-    /// 1 to 50; default 20.
-    #[serde(default = "default_limit")]
-    pub limit: u32,
-    #[serde(default)]
-    pub offset: u32,
-}
+pub use carto_catalog::SearchRequest as CatalogSearchRequest;
 
 pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> SessionError {
     SessionError::Validation(vec![ValidationProblem {
@@ -133,15 +109,14 @@ impl Session {
             Some(Frozen::Area(area)) => Some(area),
             _ => None,
         };
-        let mut page = self.catalog().search(
-            &SearchRequest {
-                text: request.text,
-                area: request.area,
-                limit: request.limit,
-                offset: request.offset,
-            },
-            area,
-        );
+        let mut page = self.catalog().search(&request, area).map_err(|reason| {
+            let path = match reason {
+                carto_catalog::SearchError::Cursor => "/cursor",
+                carto_catalog::SearchError::Text => "/text",
+                carto_catalog::SearchError::Filters(_) => "/filters",
+            };
+            invalid(path, "range", reason.to_string())
+        })?;
         if let Some(Frozen::Unsupported { reason, .. }) = &frozen {
             let unknown = Estimates::unknown(&format!("area unsupported: {reason}"));
             for hit in &mut page.hits {
@@ -167,6 +142,15 @@ impl Session {
     /// snapshot that is not one lon/lat rectangle (`/view_extent`, `range`)
     /// is refused. Offline; commits nothing.
     pub fn catalog_plan(&self, request: PlanRequest) -> Result<AcquisitionPlan, SessionError> {
+        if let CredentialRef::Profile { profile_id } = &request.credential
+            && !carto_catalog::is_profile_id(profile_id)
+        {
+            return Err(invalid(
+                "/credential",
+                "format",
+                "Choose a valid account in Catalog > Connections.",
+            ));
+        }
         if request
             .layer_name
             .as_deref()
@@ -202,6 +186,13 @@ impl Session {
         })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
+        if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
+            plan.acquirable = false;
+            plan.blockers
+                .push(carto_catalog::Blocker::ProviderUnavailable {
+                    owner: reason.into(),
+                });
+        }
         // A corridor or polygon, drawn in the map CRS for the preview (#778).
         plan.area_outline = self.area_outline(&plan.area)?;
         Ok(match unsupported {
@@ -654,6 +645,8 @@ mod tests {
         assert_eq!(p.estimates.features.value, Some(177));
         let page = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "countries".into(),
                 area: Some(AreaKind::MapExtent),
                 limit: 20,
@@ -681,6 +674,19 @@ mod tests {
         ));
         assert!(message.contains("zoom in"), "{message}");
         s.set_view_extent(edge).unwrap();
+        let request = carto_catalog::ProposalRequest {
+            text: "Get places here".into(),
+            filters: carto_catalog::SearchFilters {
+                intersects_area: true,
+                ..Default::default()
+            },
+            area: AreaKind::MapExtent,
+            dataset_ids: vec![],
+        };
+        let Err(SessionError::Validation(errors)) = s.catalog_propose(request) else {
+            panic!("a placeholder envelope cannot prove footprint overlap");
+        };
+        assert_eq!(errors[0].path, "/filters");
         let p = plan(&s, "overture.places", AreaKind::MapExtent).unwrap();
         assert!(!p.acquirable);
         assert!(p.is_consistent());
@@ -691,6 +697,8 @@ mod tests {
         assert!(p.estimates.features.value.is_none());
         let page = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "countries".into(),
                 area: Some(AreaKind::MapExtent),
                 limit: 20,
