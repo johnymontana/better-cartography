@@ -261,6 +261,12 @@ public actor HeadlessRuntime {
             guard case .success = Outcome.decode(result) else { throw HeadlessRuntimeError.scriptedEngineTurnRefused }
             try acknowledgeTurn()
         case .manual(let operationID, let arguments):
+            if let mockBindings, try await mockBindings.applyFixtureLock(
+                turn, beforeFirstPrompt: activePromptIndex == nil && !generationStarted
+            ) {
+                try acknowledgeTurn()
+                return
+            }
             let arguments = try HeadlessMockBindings.scriptArguments(arguments, engine: engine, output: outDirectory)
             let result = try await Self.engineWork {
                 try engine.invoke(operationId: operationID, argumentsJson: arguments.jsonText,
