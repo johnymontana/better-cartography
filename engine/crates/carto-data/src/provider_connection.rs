@@ -498,7 +498,7 @@ mod tests {
         for_test("provider_connection", Arc::new(AtomicBool::new(false)))
     }
 
-    const ROUTE0: &str = "/release/2026-09-23.1/theme=places/type=place/part-0.parquet";
+    const ROUTE0: &str = "/release/2026-12-16.0/theme=places/type=place/part-0.parquet";
 
     #[test]
     fn provider_connection_loads_httpfs_but_project_connections_do_not() {
