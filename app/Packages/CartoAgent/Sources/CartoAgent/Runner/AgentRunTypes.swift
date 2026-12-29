@@ -123,6 +123,8 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
 }
 
 public struct AgentRunSummary: Sendable {
+    /// The original local history entry, never a model turn or resumed text.
+    public let userEventID: Int64?
     public let skillReads: [SkillReadReceipt]
     public let goal: String
     public let stage: AgentRunStage
@@ -158,7 +160,8 @@ public struct AgentRunSummary: Sendable {
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
                 presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
                 skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil,
-                catalogPlan: ProposedCatalogPlan? = nil) {
+                catalogPlan: ProposedCatalogPlan? = nil, userEventID: Int64? = nil) {
+        self.userEventID = userEventID
         self.skillReads = skillReads
         self.stagedProposal = stagedProposal
         self.catalogPlan = catalogPlan
