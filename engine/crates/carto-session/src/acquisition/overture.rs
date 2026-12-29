@@ -7,8 +7,8 @@
 //!   meets the plan's area (none: [`AcquisitionFailure::NoFeatures`] before
 //!   any request), one HEAD each through [`carto_data::http`] (progress:
 //!   parts probed of parts). A size or strong ETag other than the pinned one
-//!   is [`AcquisitionFailure::Changed`]; a 404/410 means the release was
-//!   retired: plan again.
+//!   is [`AcquisitionFailure::Changed`]. A missing part may mean retirement,
+//!   but does not prove it. Known retirements are checked before transfer.
 //! - `read_footers`: per part, its 8-byte trailer through
 //!   [`carto_data::http`] (`If-Match` the pinned ETag), then the footer
 //!   through DuckDB's `parquet_metadata()` in an isolated
@@ -170,6 +170,13 @@ impl AcquisitionRunner for OvertureRunner {
             .filter(|a| a.bbox.is_none_or(|b| b.meets(&bounds)))
             .collect();
         let total_parts = descriptor.part_index.len();
+        if total_parts == 0 {
+            return Err(AcquisitionFailure::Verify {
+                reason: "No reviewed part index for this edition. Check for a catalog update."
+                    .into(),
+            }
+            .into());
+        }
         if candidates.is_empty() {
             return Err(AcquisitionFailure::NoFeatures.into());
         }
@@ -191,7 +198,7 @@ impl AcquisitionRunner for OvertureRunner {
             let footer = provider
                 .parquet_footer(&part.url)
                 .map_err(|e| provider_error(cx, e))?;
-            check_geo(&part.url, &footer)?;
+            check_geo(&part.url, &footer, descriptor, part.bbox)?;
             let missing: Vec<&str> = source_leaves(&descriptor.product)
                 .iter()
                 .copied()
@@ -275,6 +282,16 @@ impl AcquisitionRunner for OvertureRunner {
             }
             .into());
         }
+        for (column, declared) in columns.iter().zip(&descriptor.columns) {
+            if column.name != "geometry"
+                && !column.data_type.eq_ignore_ascii_case(&declared.data_type)
+            {
+                return Err(AcquisitionFailure::Verify {
+                    reason: format!("{}: unexpected type for {}", descriptor.id, declared.name),
+                }
+                .into());
+            }
+        }
         if written != rows {
             return Err(AcquisitionFailure::Verify {
                 reason: format!("{rows} rows were read but {written} were staged"),
@@ -348,10 +365,17 @@ fn resolve(
             return Err(AcquisitionFailure::Transport {
                 status: Some(response.status),
                 message: format!(
-                    "{}: release {} is no longer published on S3; plan again",
-                    without_query(url),
+                    "A part of Overture {} is missing. The edition may have retired. \
+                     Keep any local copy and review available editions in Catalog.",
                     plan.release.id
                 ),
+            }
+            .into());
+        }
+        500..=599 => {
+            return Err(AcquisitionFailure::Transport {
+                status: Some(response.status),
+                message: "Overture is temporarily unavailable. Retry the same plan later.".into(),
             }
             .into());
         }
@@ -362,10 +386,7 @@ fn resolve(
         .and_then(|v| v.parse::<u64>().ok());
     let etag = response.header("etag").map(str::to_owned);
     let changed = pinned.bytes.is_some_and(|b| length != Some(b))
-        || matches!(
-            (strong(pinned.etag.as_deref()), strong(etag.as_deref())),
-            (Some(a), Some(b)) if a != b
-        );
+        || strong(pinned.etag.as_deref()).is_some_and(|v| strong(etag.as_deref()) != Some(v));
     if changed {
         return Err(AcquisitionFailure::Changed {
             location: without_query(url),
@@ -419,7 +440,11 @@ fn trailer(client: &Client<'_>, cx: &StageContext<'_>, part: &Part) -> Result<u6
         _ => return Err(Client::failed(&part.url, &response).into()),
     }
     let tail = &response.bytes;
-    if tail.len() != 8 || &tail[4..] != b"PAR1" {
+    let expected = format!("bytes {}-{}/{}", part.bytes - 8, part.bytes - 1, part.bytes);
+    if response.header("content-range") != Some(expected.as_str())
+        || tail.len() != 8
+        || &tail[4..] != b"PAR1"
+    {
         return Err(AcquisitionFailure::Verify {
             reason: format!(
                 "{}: the last 8 bytes are not a Parquet trailer",
@@ -444,7 +469,12 @@ fn trailer(client: &Client<'_>, cx: &StageContext<'_>, part: &Part) -> Result<u6
 
 /// The footer must declare GeoParquet with a WKB `geometry` primary column
 /// and the `bbox` covering columns the row groups are chosen by.
-fn check_geo(url: &str, footer: &ParquetFooter) -> Result<(), SessionError> {
+fn check_geo(
+    url: &str,
+    footer: &ParquetFooter,
+    descriptor: &DatasetDescriptor,
+    pinned: Option<GeographicBounds>,
+) -> Result<(), SessionError> {
     let geo = footer.geo.as_ref();
     let primary = geo.and_then(|g| g["primary_column"].as_str());
     let encoding = geo
@@ -458,6 +488,32 @@ fn check_geo(url: &str, footer: &ParquetFooter) -> Result<(), SessionError> {
             reason: format!(
                 "{}: not GeoParquet with a WKB geometry column",
                 without_query(url)
+            ),
+        }
+        .into());
+    }
+    // This bundle uses the GeoParquet default CRS (OGC:CRS84). A null CRS
+    // denotes unknown coordinates, not the default. Reject incompatible
+    // geometries and changed coverage before requesting any row group.
+    let geometry = &geo.expect("primary column checked above")["columns"]["geometry"];
+    let kinds_match = geometry["geometry_types"].as_array().is_some_and(|kinds| {
+        !kinds.is_empty()
+            && kinds.iter().all(|kind| {
+                matches!(
+                    (descriptor.product.as_str(), kind.as_str()),
+                    ("places", Some("Point"))
+                        | ("buildings", Some("Polygon" | "MultiPolygon"))
+                        | ("transportation", Some("LineString" | "MultiLineString"))
+                )
+            })
+    });
+    let bounds = serde_json::from_value::<[f64; 4]>(geometry["bbox"].clone()).ok();
+    let matches_bounds = pinned.is_some_and(|b| bounds == Some([b.west, b.south, b.east, b.north]));
+    if !kinds_match || !matches_bounds || geometry.get("crs").is_some() {
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "{}: geometry, bounds or CRS differs from the reviewed edition",
+                descriptor.id
             ),
         }
         .into());
