@@ -173,6 +173,31 @@ fn landsat_empty_bbox_corner_stops_before_the_first_paid_head() {
 }
 
 #[test]
+fn landsat_stopping_the_final_publication_keeps_the_project_unchanged() {
+    let _server = fixture(false);
+    let mut s = boulder();
+    connect(&mut s);
+    let before = s.project_json().unwrap();
+    let undo = s.undo_label().map(str::to_owned);
+    let p = s.catalog_plan(request()).unwrap();
+    let prepared = s
+        .begin_acquisition(p, JobRequest::default(), paid("survey"))
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    // Simulate the document lifecycle winning the gate after the last
+    // network check. No job cancellation flag is set in this race.
+    prepared.publication.as_ref().unwrap().stop();
+    assert!(s.commit_acquisition(prepared).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label().map(str::to_owned), undo);
+    assert!(s.list_layers().is_empty());
+    requester_pays::FIXTURE.set(None);
+}
+
+#[test]
 fn landsat_boulder_calibration_quality_and_lineage() {
     let server = fixture(false);
     let mut s = boulder();
