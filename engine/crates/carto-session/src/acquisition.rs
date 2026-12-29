@@ -1835,9 +1835,10 @@ pub use refresh::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
     REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
     RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
-    RefreshConflict, RefreshCounts, RefreshEdits, RefreshFieldDelta, RefreshHistory,
-    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshResolution, RefreshSchema, RefreshSnapshot,
+    RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
+    RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
+    RefreshPreview, RefreshReference, RefreshResolution, RefreshSchema, RefreshSnapshot,
+    RefreshVersion,
 };
 pub use refresh::{RefreshFeatureOverride, RefreshFeatureOverrides};
 #[cfg(test)]

@@ -87,10 +87,12 @@ use crate::{JobHandle, JobId, PreparedVectorImport, Session, SessionError, Vecto
 
 mod baseline;
 mod cells;
+mod inspection;
 pub use baseline::RefreshHistory;
 pub use cells::{
     RefreshAnalysis, RefreshApproval, RefreshConflict, RefreshFieldDelta, RefreshResolution,
 };
+pub use inspection::{RefreshDiff, RefreshGrid, RefreshInspection, RefreshVersion};
 
 pub(super) fn retain_baseline(
     db: &Database,
@@ -446,8 +448,7 @@ fn unavailable() -> SessionError {
     problem(
         "/layer_id",
         "unavailable",
-        "replacing a terrain or raster layer's source is M3.5 #318; this build refreshes vector \
-         snapshots only",
+        "Review saved footprints and pixel grids first. Add a new terrain or raster version separately to keep the original layer.",
     )
 }
 
@@ -1136,10 +1137,12 @@ impl RefreshSnapshot {
             removed: comparison.removed,
             ambiguous: comparison.ambiguous,
             edits: if analysis.has_baseline {
-                RefreshEdits{
-                detection:"three_way".into(),reason:"Compare each field with the original provider value. Keep independent local and provider changes. Resolve conflicts individually.".into(),
-                candidates:local_keys,default:EditPolicy::KeepMine,
-            }
+                RefreshEdits {
+                    detection: "three_way".into(),
+                    reason: "Compare each field with the original provider value. Keep independent local and provider changes. Resolve conflicts individually.".into(),
+                    candidates:local_keys,
+                    default: EditPolicy::KeepMine,
+                }
             } else {
                 RefreshEdits {
                     detection: "unknown".into(),
@@ -1272,28 +1275,51 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             quote_ident(t)
         )
     };
+    // Summarise in DuckDB. A million unchanged identities must not
+    // become a million Rust JSON objects plus a second set of strings.
     let multiplicity = rows(
         db,
         &format!(
-            "WITH l AS ({}), c AS ({}) SELECT coalesce(l.key, c.key) AS key, coalesce(l.n, 0) AS \
-             ln, coalesce(c.n, 0) AS cn FROM l FULL OUTER JOIN c ON l.key = c.key ORDER BY 1",
+            "WITH l AS ({}), c AS ({}), classified AS (
+          SELECT coalesce(l.key,c.key) AS key,
+            CASE WHEN l.n=1 AND c.n=1 THEN 'matched'
+                 WHEN l.n IS NULL AND c.n=1 THEN 'added'
+                 WHEN c.n IS NULL AND l.n=1 THEN 'removed'
+                 ELSE 'ambiguous' END AS status
+          FROM l FULL OUTER JOIN c ON l.key=c.key)
+        SELECT key,status,count(*) OVER (PARTITION BY status) AS n FROM classified
+        QUALIFY row_number() OVER (PARTITION BY status ORDER BY key) <= {LISTED}
+        ORDER BY key",
             keyed(l),
             keyed(c)
         ),
     )?;
+    let mut counts = RefreshCounts {
+        live_total: u64_of(&totals["lt"]),
+        candidate_total: u64_of(&totals["ct"]),
+        unkeyed_live: u64_of(&totals["ln"]),
+        unkeyed_candidate: u64_of(&totals["cn"]),
+        ..RefreshCounts::default()
+    };
     let (mut added, mut removed, mut ambiguous) = (Vec::new(), Vec::new(), Vec::new());
     let mut matched = 0u64;
-    let mut unique_both: BTreeSet<String> = BTreeSet::new();
     for row in &multiplicity {
         let key = row["key"].as_str().unwrap_or_default().to_string();
-        match (u64_of(&row["ln"]), u64_of(&row["cn"])) {
-            (1, 1) => {
-                matched += 1;
-                unique_both.insert(key);
+        let n = u64_of(&row["n"]);
+        match row["status"].as_str() {
+            Some("matched") => matched = n,
+            Some("added") => {
+                counts.added = n;
+                added.push(key);
             }
-            (0, 1) => added.push(key),
-            (1, 0) => removed.push(key),
-            _ => ambiguous.push(key),
+            Some("removed") => {
+                counts.removed = n;
+                removed.push(key);
+            }
+            _ => {
+                counts.ambiguous = n;
+                ambiguous.push(key);
+            }
         }
     }
     // Schema: the mapping of each live column to the candidate.
@@ -1430,23 +1456,33 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             b = quote_ident(m.to.as_deref().unwrap_or_default())
         ));
     }
+    // Only the legacy row policy needs all changed IDs on apply.
+    let limit = if baseline_columns.is_empty() {
+        String::new()
+    } else {
+        format!("LIMIT {LISTED}")
+    };
+    let columns = (0..compared.len())
+        .map(|i| format!("a{i}"))
+        .chain(std::iter::once("false".into()))
+        .collect::<Vec<_>>()
+        .join(" OR ");
     let diffs = rows(
         db,
         &format!(
-            "{with} SELECT {} FROM lu JOIN cu ON lu.__key = cu.__key ORDER BY 1",
+            "{with}, delta AS (SELECT {} FROM lu JOIN cu ON lu.__key=cu.__key)
+         SELECT *,count(*) OVER () AS changed_rows,
+            count(*) FILTER (WHERE g) OVER () AS changed_shapes,
+            count(*) FILTER (WHERE {columns}) OVER () AS changed_cells
+         FROM delta WHERE g OR {columns} ORDER BY key {limit}",
             select.join(", ")
         ),
     )?;
-    let mut counts = RefreshCounts {
-        live_total: u64_of(&totals["lt"]),
-        candidate_total: u64_of(&totals["ct"]),
-        unkeyed_live: u64_of(&totals["ln"]),
-        unkeyed_candidate: u64_of(&totals["cn"]),
-        added: added.len() as u64,
-        removed: removed.len() as u64,
-        ambiguous: ambiguous.len() as u64,
-        ..RefreshCounts::default()
-    };
+    if let Some(stats) = diffs.first() {
+        counts.changed = u64_of(&stats["changed_rows"]);
+        counts.changed_geometry = u64_of(&stats["changed_shapes"]);
+        counts.changed_attributes = u64_of(&stats["changed_cells"]);
+    }
     let mut changed_keys = Vec::new();
     let mut differing: Vec<(String, bool, Vec<usize>)> = Vec::new();
     for row in &diffs {
@@ -1458,9 +1494,6 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             continue;
         }
         let key = row["key"].as_str().unwrap_or_default().to_string();
-        counts.changed += 1;
-        counts.changed_geometry += u64::from(geometry);
-        counts.changed_attributes += u64::from(!columns.is_empty());
         if differing.len() < LISTED {
             differing.push((key.clone(), geometry, columns));
         }
@@ -1510,7 +1543,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         }
     }
     let references = references(&live.style, &schema.mapping);
-    let label_overrides = lost_overrides(db, live, &unique_both)?;
+    let (_, label_overrides) = remap_overrides(db, live, c)?;
     let overrides = carry_overrides(db, live, c, &candidate_geometry, &candidate_crs)?;
     added.truncate(LISTED);
     removed.truncate(LISTED);
@@ -1848,24 +1881,6 @@ fn lost_name(id: i64, key: Option<&Option<String>>) -> String {
         Some(Some(key)) => key.clone(),
         _ => format!("rowid {id}"),
     }
-}
-
-/// How many overrides a refresh keeps and which it loses: an override is
-/// kept when its row's key occurs once on both sides.
-fn lost_overrides(
-    db: &Database,
-    live: &Live,
-    unique_both: &BTreeSet<String>,
-) -> Result<RefreshLabelOverrides, SessionError> {
-    let keys = override_keys(db, live)?;
-    let mut report = RefreshLabelOverrides::default();
-    for id in live.label_overrides.keys() {
-        match keys.get(id) {
-            Some(Some(key)) if unique_both.contains(key) => report.kept += 1,
-            other => report.lost.push(lost_name(*id, other)),
-        }
-    }
-    Ok(report)
 }
 
 /// The layer's overrides re-keyed to the merged table's rowids, and the

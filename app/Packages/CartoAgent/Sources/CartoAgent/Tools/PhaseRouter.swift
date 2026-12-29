@@ -350,6 +350,12 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForSourceRefresh(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return terms.contains("refresh") && terms.isDisjoint(with: ["derived", "derivation", "rerun", "render", "canvas"])
+            && !terms.isDisjoint(with: ["source", "sources", "buildings", "features", "layer", "edits", "provider", "catalog", "dataset", "conflicts"])
+    }
+
     static func asksForTransfer(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "png", "svg", "pdf", "tiff", "geotiff", "jpeg", "jpg", "upload"]) else { return false }
@@ -382,6 +388,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if asksForSourceRefresh(words) { return true }
         if asksForLibrary(words) { return true }
         if asksForTransfer(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
@@ -436,7 +443,8 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, refresh: Bool = false) -> [String] {
+        if refresh { return ["catalog.refresh_review.get", "catalog.source.list", "host.selection.get"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
@@ -446,8 +454,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, refresh: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, refresh: refresh)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

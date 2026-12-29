@@ -942,6 +942,7 @@ fn refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step(
     );
     assert_eq!(keys(&p.removed), ["C"]);
     assert_eq!(keys(&p.ambiguous), ["E", "F"]);
+    assert_eq!(p.analysis.split_keys, ["F"]);
     let names = |v: &[(&str, &str)]| -> Vec<(String, String)> {
         v.iter()
             .map(|(s, k)| (s.to_string(), k.to_string()))
@@ -1551,4 +1552,97 @@ fn refresh_without_a_baseline_requires_explicit_acknowledgement() {
     );
     let outcome = apply(&mut f, &p);
     assert_eq!(outcome.kept, ["A", "B", "D"]);
+}
+
+#[test]
+fn refresh_changed_terms_and_replaced_descriptor_invalidate_approval() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let layer = f.s.project.layer_mut(f.layer.parse().unwrap()).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("missing source")
+    };
+    snapshot["licence"]["name"] = json!("Previous licence");
+    let sent = server.requests().len();
+    let offline = f.s.refresh_review(&f.layer).unwrap();
+    assert_eq!(offline.terms_changed, Some(true));
+    assert_eq!(server.requests().len(), sent);
+    let p = preview(&mut f);
+    assert!(
+        p.analysis
+            .warnings
+            .iter()
+            .any(|w| w.contains("Terms or credit changed"))
+    );
+    let before = f.s.project_json().unwrap();
+    f.s.set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    assert!(f.s.refresh_review(&f.layer).unwrap().staged.is_none());
+    let result = f.s.apply_refresh(RefreshApplyRequest {
+        review: approved(&p),
+        refresh_id: p.refresh_id.clone(),
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+    });
+    assert!(result.is_err());
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_compares_saved_raster_grids_offline_without_overwriting() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let mut saved = f.s.layer_source(&f.layer).unwrap().unwrap().snapshot;
+    saved.dataset_id = "stac.test-grid".into();
+    saved.provider_id = "stac".into();
+    let mut ids = Vec::new();
+    for (resolution_m, east) in [(10., 10.1), (20., 10.2)] {
+        let lonlat = GeographicBounds {
+            west: 10.,
+            east,
+            south: 50.,
+            north: 50.1,
+        };
+        saved.imagery = Some(carto_catalog::ImageryDelivered {
+            scenes: vec![],
+            priority: Default::default(),
+            rule: "test".into(),
+            stretch: Default::default(),
+            stretch_applied: [[0., 1.]; 3],
+            grid: carto_catalog::CompositeGrid {
+                crs: "EPSG:32632".into(),
+                resolution_m,
+                origin: [570000., 5540000.],
+                width: 500,
+                height: 500,
+                lonlat,
+            },
+            materialisation: "managed".into(),
+        });
+        let mut layer = carto_core::Layer::raster(
+            "Saved grid",
+            carto_core::RasterSource::File {
+                path: "grid.tif".into(),
+                managed: None,
+            },
+            Default::default(),
+        );
+        layer.source = Some(carto_core::LayerSource::Catalog {
+            snapshot: serde_json::to_value(&saved).unwrap(),
+        });
+        ids.push(layer.id.to_string());
+        f.s.project.layers.push(layer);
+    }
+    let sent = server.requests().len();
+    let before = f.s.project_json().unwrap();
+    let review = f.s.refresh_review(&ids[0]).unwrap();
+    assert!(review.raster && !review.can_compare);
+    assert_eq!(review.versions[0].grid_changed, Some(true));
+    assert_eq!(review.versions[0].footprint_changed, Some(true));
+    assert!(
+        f.s.begin_refresh_preview(&ids[0], JobRequest::default(), options(&f.staging))
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), sent);
+    assert_eq!(f.s.project_json().unwrap(), before);
 }

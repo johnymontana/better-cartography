@@ -1,11 +1,21 @@
 ---
 id: catalog-plans
-version: "6"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get"]
+version: "7"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.refresh_review.get", "catalog.source.list"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
+
+For “Refresh these buildings without losing my edits”, identify the existing
+layer with `catalog_source_list`. Ask the user when identity is uncertain.
+Read `catalog_refresh_review_get` for that layer only. Report the document
+revision, unresolved conflict count, local and upstream fields, and warnings
+from the current staged comparison. If there is no current comparison, direct
+the user to Layer → Source → Preview Refresh → Compare Versions. The user
+authorizes the download, resolves each field and applies it in the sheet.
+Never infer edits from missing keys, accept a choice or refresh a source by
+rerunning a derived layer. A changed document needs a new comparison.
 
 For a new URL, file or folder, hand off to Catalog → Add Source. Keep addresses
 and paths in the host. The user chooses a local input or reviews the origin and

@@ -308,6 +308,20 @@ struct ProposalRoutingTests {
         #expect(tools.count <= PhaseRouter.maximumTools)
     }
 
+    @Test func sourceRefreshOnlyOffersOfflineReview() throws {
+        let request = RoutingRequest(text: "Refresh these buildings without losing my edits")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogRefresh)
+        #expect(names.contains("catalog_refresh_review_get") && names.contains("catalog_source_list"))
+        #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_refresh_preview"))
+        for id in ["catalog.refresh.apply", "catalog.refresh.preview", "catalog.acquisition.run"] {
+            let row = try #require(bridge.router.ranking.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Refresh this derived layer")))
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)
