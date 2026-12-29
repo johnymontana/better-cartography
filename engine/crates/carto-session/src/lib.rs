@@ -1757,7 +1757,7 @@ pub struct Session {
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
     /// The latest scene search of each STAC dataset (#347), session memory
     /// only: a plan naming its scenes pins their identity from it.
-    scene_searches: std::collections::BTreeMap<String, carto_catalog::SceneSearch>,
+    scene_searches: std::collections::BTreeMap<String, stac::CachedSceneSearch>,
     /// The staged catalog refresh preview (#360): one per session, a newer
     /// one replaces it, applying takes it.
     staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
@@ -1942,6 +1942,10 @@ impl Session {
         }
         if replacement.scene_searches.is_empty() {
             replacement.scene_searches = self.scene_searches.clone();
+            // A reopened document must review Collection 1 pixels in its own session.
+            replacement
+                .scene_searches
+                .remove(carto_catalog::SENTINEL_C1_DATASET);
         }
         if replacement.tnm_api_url.is_none() {
             replacement.tnm_api_url = self.tnm_api_url.clone();

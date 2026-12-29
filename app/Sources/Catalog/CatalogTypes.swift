@@ -244,6 +244,14 @@ enum CatalogCoverage: Codable, Equatable, Sendable {
     }
 }
 
+struct CatalogOvertureReleaseReview: Codable, Equatable, Sendable {
+    var retired: String
+    var replacement: String
+    var checkedOn: String
+    var replacementLicence: String
+    var message: String
+}
+
 struct CatalogRelease: Codable, Equatable, Sendable {
     var id: String
     var date: String?
@@ -846,6 +854,7 @@ struct CatalogLayerSourceReport: Codable, Equatable, Sendable {
     var layerName: String
     var providerName: String?
     var attributionText: String?
+    var releaseReview: CatalogOvertureReleaseReview?
     var snapshot: CatalogSourceSnapshot
     var rights: CatalogEditionRights?
 }

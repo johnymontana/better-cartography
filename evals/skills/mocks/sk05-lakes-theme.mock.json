@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "style-labels"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.list"}}],
+    [{"tool": "style_thematic_list", "arguments": {"layer_id": "$layer:Lakes"}}],
+    [
+      {"tool": "finish", "arguments": {"summary": "The Watershed choropleth starter fits polygon geometry. Choose a value field before preview.", "outcome": "done"}}
+    ]
+  ]
+}

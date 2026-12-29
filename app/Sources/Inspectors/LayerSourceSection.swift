@@ -149,6 +149,10 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        if let review = report.releaseReview {
+            rows.append(("Edition review", review.message))
+            rows.append(("Checked", CatalogText.date(review.checkedOn)))
+        }
         if let delivery = s.ogcImagery {
             let plan = delivery.plan
             rows.append(("Display", "\(plan.kind.uppercased()) \(plan.version) · \(plan.layer)"))
