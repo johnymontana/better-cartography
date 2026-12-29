@@ -391,6 +391,7 @@ impl crate::Session {
             credential: CredentialRef::None,
             imagery: None,
             ogc_imagery: None,
+            survey: None,
             lookout: None,
         };
         super::raster_commit::commit_raster_acquisition(
@@ -452,6 +453,7 @@ fn land_cover_local_chip_pins_raw_values_and_declared_edition_without_path() {
         .unwrap()
         .unwrap()
         .snapshot;
+    assert!(unreviewed.survey.is_none());
     assert_eq!(
         unreviewed.licence.status,
         carto_catalog::LicenceStatus::Check
