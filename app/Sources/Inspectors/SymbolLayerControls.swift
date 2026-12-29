@@ -385,6 +385,7 @@ private struct StrokeControls: View {
                 CommitTextField(
                     title: "Dash", text: Self.dashText(stroke.dash), prompt: "Solid",
                     validate: { Self.dash(from: $0) != nil },
+                    invalidMessage: "Use nonnegative lengths, e.g. 4, 2.",
                     commit: { text in
                         guard let dash = Self.dash(from: text) else { return false }
                         stroke.dash = dash
@@ -472,6 +473,7 @@ private struct StrokeControls: View {
 private struct SQLToggle: View {
     let title: String
     @Binding var isSQL: Bool
+    @Environment(\.inspectorPresentationContext) private var presentation
 
     var body: some View {
         Toggle(isOn: $isSQL) {
@@ -479,6 +481,7 @@ private struct SQLToggle: View {
         }
         .toggleStyle(.button)
         .controlSize(.small)
+        .disabled(presentation?.hasPendingFields == true)
         .accessibilityLabel("\(title) SQL expression")
         .accessibilityValue(isSQL ? "Expression" : "Constant")
         .help(isSQL ? "Use a constant" : "Use a SQL expression on the layer’s columns")
@@ -667,8 +670,8 @@ private struct SwatchStrip: View {
 
 /// SQL for a style property or a rule's filter: an `ExpressionField` for the
 /// style editor's layer (`styleSQLContext`) that edits a draft and hands it
-/// on on Return or focus loss. SQL DuckDB rejects is still committed (the
-/// field says why) and shows as a render warning.
+/// on after DuckDB accepts the expression. Recheck synchronously at
+/// commit, including Save, because the typing verdict is debounced.
 struct StyleSQLField: View {
     let title: String
     let kind: StyleSqlKind
@@ -679,6 +682,7 @@ struct StyleSQLField: View {
     @Environment(\.pendingDocumentEdits) private var pendingEdits
     @Environment(\.inspectorPresentationContext) private var presentation
     @State private var draft: String
+    @State private var rejected = false
     @State private var pendingSave = PendingDocumentEdit()
     @State private var rawDraft = PendingTerrainEdit()
     @State private var fieldID = UUID()
@@ -688,41 +692,75 @@ struct StyleSQLField: View {
         _draft = State(initialValue: sql)
     }
     var body: some View {
-        ExpressionField(layerID: context?.layerID ?? "", kind: kind, text: editedDraft, prompt: prompt,
+        VStack(alignment: .leading, spacing: 3) {
+            ExpressionField(layerID: context?.layerID ?? "", kind: kind, text: editedDraft, prompt: prompt,
                         accessibilityName: kind == .filter ? title : "\(title) SQL", onCommit: send, onCancel: cancel)
-            .onChange(of: sql) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft = new }
+            if rejected {
+                HStack {
+                    Text("\(title) not applied").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Revert Field") {
+                        pendingSave.cancel()
+                        rawDraft.clear()
+                        presentation?.setPending(fieldID, false)
+                        rejected = false
+                        draft = sql
+                    }.buttonStyle(.link)
+                }.font(.caption)
+            }
+        }
+        .onChange(of: sql) { _, new in
+            pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false)
+            draft = new; rejected = false
+        }
             .onDisappear { if presentation?.suppressesImplicitCommit != true { pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false) } }
     }
     private var editedDraft: Binding<String> {
         Binding(get: { draft }, set: { value in
-            draft = value; pendingSave.cancel(); rawDraft.clear()
+            draft = value; rejected = false; pendingSave.cancel(); rawDraft.clear()
             presentation?.setPending(fieldID, value != sql)
             guard value != sql else { return }
             if let document = presentation?.document {
                 rawDraft.set(in: document.inspectorEdits, validate: {
-                    guard kind == .filter || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        throw InspectorDraftError(title: title)
-                    }
+                    do { try validateDraft() }
+                    catch { rejected = true; throw error }
                 }, commit: { commit(draft); presentation?.setPending(fieldID, false) },
                 discard: { presentation?.setPending(fieldID, false) })
             } else { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
         })
     }
+    private func validateDraft() throws {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if kind == .filter { return }
+            throw InspectorDraftError(title: title)
+        }
+        if let context, let problem = try context.engine.checkStyleSql(layerId: context.layerID, kind: kind, sql: draft) {
+            throw StyleExpressionError(field: title, reason: problem)
+        }
+    }
     private func send() {
         guard presentation?.suppressesImplicitCommit != true else { return }
-        if let presentation {
-            do { try rawDraft.flush() } catch { presentation.document?.presentError(error) }
-        } else {
-            pendingSave.cancel()
-            guard draft != sql else { return }
-            if kind != .filter && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = sql; return }
-            commit(draft)
-        }
+        do {
+            if presentation != nil { try rawDraft.flush() }
+            else {
+                pendingSave.cancel()
+                guard draft != sql else { return }
+                try validateDraft()
+                commit(draft)
+            }
+            rejected = false
+        } catch { rejected = true }
     }
     private func cancel() {
         if let presentation { presentation.withoutImplicitCommit { presentation.dismissFocus?() } }
         else { pendingSave.cancel(); draft = sql }
     }
+}
+
+private struct StyleExpressionError: LocalizedError {
+    let field: String
+    let reason: String
+    var errorDescription: String? { "Correct \(field) before continuing. \(reason)" }
 }
 
 /// Existing field/value owners retain text and typing Undo while the shell changes tabs.
@@ -731,6 +769,7 @@ struct CommitTextField: View {
     let text: String
     var prompt: String?
     var validate: (String) -> Bool = { _ in true }
+    var invalidMessage: String?
     var onDismiss: (() -> Void)?
     let commit: (String) -> Bool
 
@@ -778,10 +817,13 @@ struct CommitTextField: View {
         if draft.value == text, let onDismiss { onDismiss(); return }
         if presentation != nil {
             do { try rawDraft.flush(); error = nil }
-            catch { self.error = error.localizedDescription }
+            catch { self.error = invalidMessage ?? error.localizedDescription }
         } else {
             pendingSave.cancel()
-            if draft.value != text, !commit(draft.value) { draft.value = text }
+            guard draft.value != text else { return }
+            if !validate(draft.value) || !commit(draft.value) {
+                error = invalidMessage ?? InspectorDraftError(title: title).localizedDescription
+            }
         }
     }
     private func cancel() {

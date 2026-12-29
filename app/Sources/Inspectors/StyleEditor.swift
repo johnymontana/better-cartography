@@ -52,24 +52,33 @@ struct StyleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            header.disabled(presentation?.hasPendingFields == true)
             if committed != nil {
                 DisclosureGroup {
                     styleOptions.padding(.vertical, 5).disabled(locked)
                 } label: {
-                    Text("Drawing options").fontWeight(.medium)
+                    HStack {
+                        Text("Drawing options").fontWeight(.medium)
+                        Spacer()
+                        Text(rules.symbolLevels ? "Symbol levels" : "By feature")
+                            .foregroundStyle(.secondary).font(.caption)
+                    }
                 }
                 Group {
                     RuleList(
                         rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
                         addRule: addRule)
+                        .disabled(renamingRule == nil && presentation?.hasPendingFields == true)
                     if let index = selectedRule, rules.rules.indices.contains(index) {
                         let rule = edited.rules.element(index, fallback: rules.rules[index])
                         RuleDetail(rule: rule)
                             .id(index)
+                        StudioSymbolSample(engine: document.engine, layerID: layerID, rule: rules.rules[index],
+                                           position: index, generation: revision, pending: rules != committed)
                         SymbolLayerStack(
                             layers: rule.layers, selection: $selectedSymbolLayer,
                             newLayer: newSymbolLayer)
+                            .disabled(presentation?.hasPendingFields == true)
                         if let layer = selectedSymbolLayer, rules.rules[index].layers.indices.contains(layer) {
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
@@ -202,7 +211,7 @@ struct StyleEditor: View {
         pendingSave.cancel()
         guard let owner, ownsCurrentDocument, let committed, rules != committed else { return }
         let edit = rules
-        document.performScopedEngineEdit("Change Style", expectedHistory: owner) { engine, admission in
+        document.performScopedEngineEdit(StudioStyleHistory.name(from: committed, to: edit), expectedHistory: owner) { engine, admission in
             try engine.setStyleRulesNative(admission: admission, layerId: layerID, expected: committed, rules: edit)
         }
         guard ownsCurrentDocument else { return }

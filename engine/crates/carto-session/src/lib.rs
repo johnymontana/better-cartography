@@ -3634,6 +3634,27 @@ impl Session {
         Ok(self.vector_style(id)?.clone())
     }
 
+    /// Sample just the named rule at its exact position. Superseded
+    /// requests and rules without drawable symbols have no sample.
+    pub fn symbol_sample_png(
+        &self,
+        id: &str,
+        index: u32,
+        expected: &carto_core::style::Rule,
+    ) -> Result<Option<Vec<u8>>, SessionError> {
+        let Some(rule) = self.vector_style(id)?.rules.get(index as usize) else {
+            return Ok(None);
+        };
+        if rule != expected {
+            return Ok(None);
+        }
+        Ok(carto_render::scene::symbol_sample_png(
+            Self::parse_id(id)?,
+            &rule.symbol,
+            &self.assets,
+        )?)
+    }
+
     /// The table a vector layer reads: its name, geometry column and CRS.
     /// Groups and rasters are [`SessionError::NotVectorLayer`]; a layer
     /// that reads a file rather than a table is an error too.

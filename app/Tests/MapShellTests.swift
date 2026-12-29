@@ -1157,6 +1157,78 @@ extension MapShellTests {
 }
 
 extension MapShellTests {
+    @Test func studioSymbolDebounceDoesNotRemoveCompactInspector() async throws {
+        let (doc, _, root) = try fixture()
+        let suite = "studio-pass-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        window.setFrame(NSRect(x: 10, y: 10, width: 800, height: 500), display: false)
+        host.applyShellLayout()
+        host.showInspector(tab: .style)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        try await settle(shell.view)
+        #expect(host.overlay == .inspector)
+        let edit = PendingDocumentEdit()
+        edit.set(in: doc.pendingEdits, phase: .style, action: {})
+        host.applyShellLayout()
+        #expect(host.overlay == .inspector)
+        host.dismissOverlay()
+        #expect(host.overlay == .inspector)
+        edit.cancel()
+        host.applyShellLayout()
+        #expect(host.overlay == .inspector && shell.overlay.isHidden == false)
+        host.dismissOverlay()
+        #expect(host.overlay == nil)
+    }
+
+    @Test func studioRejectsInvalidRuleSQLAndKeepsCasingOnRepair() async throws {
+        let (doc, layer, root) = try fixture()
+        let suite = "studio-symbol-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let manager = try #require(doc.undoManager)
+        manager.beginUndoGrouping()
+        #expect(doc.performEngineEdit("Apply Roads") { try $0.applyStylePreset(layerId: layer, presetId: "roads") })
+        manager.endUndoGrouping()
+        let original = try doc.engine.styleRules(layerId: layer)
+        #expect(original.symbolLevels && original.rules.first?.layers.count == 2)
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let content = try #require(window.contentView)
+        window.setFrame(NSRect(x: 10, y: 10, width: 1360, height: 880), display: false)
+        host.applyShellLayout()
+        try await settle(content)
+        let field = try #require(texts(content).first { $0.accessibilityLabel() == "Filter" })
+        #expect(window.makeFirstResponder(field))
+        let revision = doc.engine.revision()
+        type("missing_column =", into: field)
+        let responder = try #require(field.delegate)
+        manager.beginUndoGrouping()
+        _ = responder.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        manager.endUndoGrouping()
+        try await settle(content)
+        #expect(doc.engine.revision() == revision && field.string == "missing_column =")
+        #expect(doc.inspectorEdits.hasPendingEdits)
+        #expect(try doc.engine.styleRules(layerId: layer) == original)
+        #expect(window.makeFirstResponder(field))
+        type("1 = 1", into: field)
+        manager.beginUndoGrouping()
+        _ = responder.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try doc.flushPendingDocumentEdits()
+        manager.endUndoGrouping()
+        var expected = original
+        expected.rules[0].filter = "1 = 1"
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        #expect(manager.undoActionName == "Change Rule Filter")
+        manager.undo()
+        #expect(try doc.engine.styleRules(layerId: layer) == original)
+    }
+
     @Test func studioResizePreservesSQLRangeAndPreferredDockSizes() async throws {
         let (doc, layer, root) = try fixture()
         let suite = "studio-size-\(UUID())"

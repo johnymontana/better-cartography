@@ -20,6 +20,9 @@ recovery and reopening a copied sample package through the isolated recent-docum
 It saves a fresh Tetons map in Workbench, forks it in Drawing Board, reverts the child
 and saves again in Proof Room. Duplicate and both reopened files must preserve distinct
 identities and layer names. The original project bytes must stay unchanged.
+The symbol check applies Roads to the disposable Rivers geometry. It edits
+the casing dash and offset, refuses invalid SQL, corrects the filter and undoes
+just that edit. It checks the saved style, engine preview and SVG paint order.
 The table check filters Rivers to the two Snake River reaches, selects the second,
 sorts by HUC8 in both directions, locates the same feature, refreshes and clears
 the filter. It compares NSTableView, map, host payload and inspector selection.

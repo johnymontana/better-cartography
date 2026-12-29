@@ -15,7 +15,11 @@ struct RuleList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            StudioHeading("Rules")
+            HStack {
+                StudioHeading("Rules")
+                Spacer()
+                StudioOrderButtons(noun: "Rule", count: rules.count, selection: selection, move: move)
+            }
             List(selection: $selection) {
                 ForEach(Array(rules.indices.reversed()), id: \.self) { index in
                     RuleRow(
@@ -55,6 +59,7 @@ struct RuleList: View {
     /// rules reversed; the selection follows a moved rule.
     private func move(from offsets: IndexSet, to destination: Int) {
         let count = rules.count
+        guard offsets.allSatisfy(rules.indices.contains), (0...count).contains(destination) else { return }
         let selectedRow = selection.map { count - 1 - $0 }
         var order = Array(0..<count)
         order.move(fromOffsets: offsets, toOffset: destination)
@@ -141,19 +146,27 @@ struct RuleDetail: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Draw between")
                 HStack(spacing: 4) {
-                    scaleField("Zoomed in", value: $rule.minScale)
+                    scaleField("Zoomed in", value: $rule.minScale) { $0 <= (rule.maxScale ?? .infinity) }
                     Text("and").foregroundStyle(.secondary)
-                    scaleField("Zoomed out", value: $rule.maxScale)
+                    scaleField("Zoomed out", value: $rule.maxScale) { $0 >= (rule.minScale ?? 0) }
                 }
             }
             .help("Draw the rule only between these scales (1 : N); leave a field empty for no limit")
         }
     }
 
-    private func scaleField(_ title: String, value: Binding<Double?>) -> some View {
+    private func scaleField(_ title: String, value: Binding<Double?>, ordered: @escaping (Double) -> Bool) -> some View {
         HStack(spacing: 2) {
             Text("1 :").foregroundStyle(.secondary)
-            InspectorOptionalNumberField(title: title, value: value)
+            CommitTextField(title: title, text: value.wrappedValue.map(SQLLiteral.number) ?? "", prompt: "any",
+                            validate: { text in
+                if text.isEmpty { return true }
+                guard let number = Double(text), number.isFinite, number > 0 else { return false }
+                return ordered(number)
+            }, invalidMessage: "Enter positive scales, smaller first.") { text in
+                value.wrappedValue = text.isEmpty ? nil : Double(text)
+                return true
+            }
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
                 .frame(minWidth: 44, maxWidth: 84)

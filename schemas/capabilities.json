@@ -19070,11 +19070,13 @@
       "bindings": {
         "session": [
           "Session.style",
-          "Session.style_json"
+          "Session.style_json",
+          "Session.symbol_sample_png"
         ],
         "ffi": [
           "Engine.get_style",
-          "Engine.style_rules"
+          "Engine.style_rules",
+          "Engine.symbol_sample_png"
         ],
         "cli": [
           "style get"

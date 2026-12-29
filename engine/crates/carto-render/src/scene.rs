@@ -34,6 +34,26 @@ pub use feature_overrides::{RuleSymbol, rule_symbol, rule_symbol_with_geometry};
 // Legend samples drawn by this module's symbol drawer (#856).
 pub(crate) mod legend_sample;
 
+/// The inspector uses the legend's synthetic feature, not a second symbol
+/// implementation. The 208 × 32 point sample is rasterized at 2×. Labels
+/// require a placement scene and SQL uses the legend's constant fallbacks.
+pub fn symbol_sample_png(
+    layer: carto_core::LayerId,
+    symbol: &carto_core::Symbol,
+    assets: &carto_core::Assets,
+) -> Result<Option<Vec<u8>>, crate::RenderError> {
+    let mut root = legend_sample::sample_items(symbol, assets, 192., 24., layer, None);
+    if root.items.is_empty() {
+        return Ok(None);
+    }
+    root.transform = [2., 0., 0., 2., 16., 8.];
+    let list = carto_core::display_list::DisplayList {
+        root,
+        ..Default::default()
+    };
+    crate::raster::render_png(&list, 416, 64, None).map(Some)
+}
+
 use crate::export_admission::ExportSceneAdmission;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};

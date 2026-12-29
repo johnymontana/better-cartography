@@ -96,7 +96,8 @@ final class MapInspectorController: NSViewController {
     }
     /// The tabs whose editors count as on screen (tests read it).
     var presentedTabs: Set<MapInspectorTab> { Set(contexts.filter { $0.value.isPresented }.keys) }
-    var hasPendingEdits: Bool { contexts.values.contains { $0.hasPendingFields } || document.pendingEdits.hasPendingEdits }
+    var hasPendingFields: Bool { contexts.values.contains { $0.hasPendingFields } }
+    var hasPendingEdits: Bool { hasPendingFields || document.pendingEdits.hasPendingEdits }
 
     func refreshDocumentBinding() { contexts.values.forEach { $0.refreshBinding() } }
     func setPresented(_ visible: Bool) {
