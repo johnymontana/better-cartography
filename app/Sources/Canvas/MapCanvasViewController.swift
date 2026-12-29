@@ -451,9 +451,10 @@ final class MapCanvasViewController: NSViewController {
         }
     }
 
-    var hasActiveCanvasGesture: Bool { gestureActive || hasActiveLabelGesture }
+    var hasActiveCanvasGesture: Bool { gestureActive || hasActiveLabelGesture || board.light?.gestureActive == true }
     var hasActiveLabelGesture: Bool { labelEditor?.hasActiveGesture == true || anchorEditor.hasDrag }
     @discardableResult func cancelCanvasGesture() -> Bool {
+        if board.light?.interruptGesture() == true { return true }
         if gestureActive {
             canvas?.cancelPendingGesture()
             gestureActive = false
@@ -592,7 +593,10 @@ final class MapCanvasViewController: NSViewController {
             board.lightHost?.isHidden = false
             board.lightWidth?.constant = 332
         } else if let model = board.light {
-            if model.draft.isDirty, !model.flush() { return }
+            if model.draft.isDirty {
+                studioWindow?.refuse("terrain")
+                return
+            }
             model.shutdown()
             board.light = nil
             board.lightHost?.isHidden = true
@@ -603,7 +607,10 @@ final class MapCanvasViewController: NSViewController {
 
     func showBoard(_ active: Bool) {
         guard board.active != active else { return }
-        if !active { showRelief(nil) }
+        if !active {
+            showRelief(nil)
+            guard board.light == nil else { return }
+        }
         board.active = active
         board.headerHeight?.constant = active ? 42 : 0
         board.header?.isHidden = !active

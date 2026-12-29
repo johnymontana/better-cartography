@@ -7,6 +7,8 @@ struct TerrainParameterControls: View {
     @Bindable var model: TerrainEditorController
     let parameter: TerrainParameterSpec
     private var title: String {
+        if parameter.key == "azimuth_deg" { return "Azimuth" }
+        if parameter.key == "altitude_deg" { return "Altitude" }
         let title = parameter.title.capitalized
         if parameter.key.hasPrefix("preview.") { return "Preview · \(title)" }
         if parameter.key.hasPrefix("final_sampling.") { return "Final · \(title)" }
@@ -25,7 +27,8 @@ struct TerrainParameterControls: View {
                     HStack(spacing: 12) {
                         TerrainAzimuthControl(value: value, changed: { next in
                             field.perform { model.number(parameter, text: String(next)) { .number(value: $0) } }
-                        }, editingChanged: { active in field.perform { model.gesture(active) } })
+                        }, editingChanged: { active in field.perform { model.gesture(active) } },
+                           cancel: { field.perform { _ = model.interruptGesture() } })
                             .id(field.nativeRevision)
                         Text("Clockwise from processing-grid north. Map rotation is not applied to this light.")
                             .font(.caption).foregroundStyle(.secondary)

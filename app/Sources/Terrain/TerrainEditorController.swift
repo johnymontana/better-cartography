@@ -101,6 +101,7 @@ final class TerrainEditorController {
                 presets = try document.engine.terrainUserPresets()
             }
         } catch {
+            gestureActive = false
             pending.cancel()
             draft.clear()
             sourceRequest.cancel()
@@ -111,6 +112,7 @@ final class TerrainEditorController {
     }
 
     func reload() {
+        gestureActive = false
         endLightRequest()
         guard let document, !shuttingDown else { return }
         // A clean focused field may outlive its accepted/autosaved draft.
@@ -153,6 +155,11 @@ final class TerrainEditorController {
     // before starting a draft, on a baseline change, or when leaving the board.
     @ObservationIgnored private var lightRequest: TerrainEditHandle?
     private(set) var previewingLight = false
+    private(set) var gestureActive = false
+    private(set) var lightNodes: Set<String> = []
+    var lightRows: [TerrainEditorNodeRow] {
+        rows.filter { lightNodes.contains($0.id) || ["levels_v1", "curve_v1"].contains($0.operationKey) }
+    }
     private var initialLights: [String: TerrainNodeSpec] = [:]
 
     func prepareLight() {
@@ -166,9 +173,15 @@ final class TerrainEditorController {
                 node.enabled && (try? engine.terrainNodeParameters(node: node).contains { $0.key == key }) == true
             }?.id
         }
-        if let id = first(with: "azimuth_deg") ?? first(with: "altitude_deg") {
+        lightNodes = Set(nodes.compactMap { node in
+            let settings = try? engine.terrainNodeParameters(node: node)
+            return settings?.contains { ["azimuth_deg", "altitude_deg"].contains($0.key) } == true ? node.id : nil
+        })
+        if let id = first(with: "azimuth_deg") ?? first(with: "altitude_deg") ?? lightRows.first?.id {
             selectedNode = id
             refreshRows()
+        } else {
+            selectedNode = nil
         }
     }
 
@@ -258,6 +271,9 @@ final class TerrainEditorController {
         pending.set(in: document.terrainEdits,
                     validate: { [weak self] in
                         guard let self else { return }
+                        guard !self.gestureActive else {
+                            throw TerrainDraftError.message("Release the control or press Escape before saving.")
+                        }
                         do { try self.draft.validate() }
                         catch { self.activateWindow?(); throw error }
                     },
@@ -330,6 +346,7 @@ final class TerrainEditorController {
     }
 
     private func discardCandidate() {
+        gestureActive = false
         if document?.terrainRequests.isClosed == true {
             token = nil
             baseline = nil
@@ -365,6 +382,7 @@ final class TerrainEditorController {
     }
 
     func cancelDraft() {
+        gestureActive = false
         endLightRequest()
         pending.cancel()
         // A comparison has no pending draft, but Escape still returns Current.
@@ -478,7 +496,20 @@ final class TerrainEditorController {
 
     func gesture(_ active: Bool) {
         guard editable else { return }
-        if active { draft.begin() } else { _ = flush() }
+        if active {
+            guard !gestureActive else { return }
+            gestureActive = true
+            draft.begin()
+        } else if gestureActive {
+            gestureActive = false
+            _ = flush()
+        }
+    }
+
+    @discardableResult func interruptGesture() -> Bool {
+        guard gestureActive else { return false }
+        cancelDraft()
+        return true
     }
 
     private func refreshRows() {

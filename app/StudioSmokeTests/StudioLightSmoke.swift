@@ -54,6 +54,19 @@ extension StudioSmokeTests {
         let azimuth = try XCTUnwrap(light.parameters.first { $0.key == "azimuth_deg" }, light.messages.joined())
         let altitude = try XCTUnwrap(light.parameters.first { $0.key == "altitude_deg" })
         let saved = engine.revision()
+        light.gesture(true)
+        light.number(azimuth, text: "76") { .number(value: $0) }
+        XCTAssertThrowsError(try doc.flushPendingDocumentEdits())
+        XCTAssertTrue(light.gestureActive)
+        controller.showLayout()
+        XCTAssertFalse(controller.isLayoutVisible)
+        XCTAssertTrue(board.light === light)
+        controller.cancelOperation(nil)
+        XCTAssertFalse(light.gestureActive)
+        XCTAssertFalse(light.draft.isDirty)
+        light.gesture(false)
+        XCTAssertEqual(try engine.terrainPipeline(layerId: id), baseline)
+        XCTAssertEqual(engine.revision(), saved)
         event {
             light.gesture(true)
             for angle in [350, 359, 0, 1, 14] {
@@ -83,8 +96,12 @@ extension StudioSmokeTests {
         try await wait("Request Preview") { current()?.quality == .preview }
         if let running = current(), [.queued, .preparing, .waitingForCapacity, .executing].contains(running.stage) {
             light.renderAction(running, retry: false)
+            print("Studio light cancellation requested", running.generation)
             try await wait("Stopped") { current()?.stage == .cancelled || current()?.stage == .ready }
-            if let stopped = current(), stopped.stage == .cancelled { light.renderAction(stopped, retry: true) }
+            if let stopped = current(), stopped.stage == .cancelled {
+                print("Studio light cancellation confirmed", stopped.generation)
+                light.renderAction(stopped, retry: true)
+            }
         }
         try await wait("Preview on screen") { current()?.displayedQuality == .preview && current()?.compatibleFallback == false }
         try await sample.capture("light-preview")
@@ -102,6 +119,10 @@ extension StudioSmokeTests {
         XCTAssertEqual(try engine.terrainPipeline(layerId: id), edited)
         event {
             light.number(altitude, text: "-") { .number(value: $0) }
+            controller.showLayout()
+            XCTAssertFalse(controller.isLayoutVisible)
+            board.showLight(nil)
+            XCTAssertTrue(board.light === light)
             XCTAssertFalse(controller.switchStudio(to: .workbench))
             light.cancelDraft()
         }
@@ -111,6 +132,7 @@ extension StudioSmokeTests {
         XCTAssertEqual(try engine.styleRules(layerId: sample.rivers), labels)
         XCTAssertEqual(initial.nodes.filter { $0.id != first.id }, edited.nodes.filter { $0.id != first.id })
         try await sample.resize(800, 500)
+        try await wait("Compact Final") { current()?.displayedQuality == .final && current()?.compatibleFallback == false }
         try await sample.capture("light-compact")
         board.showLight(nil)
         XCTAssertNil(board.light)

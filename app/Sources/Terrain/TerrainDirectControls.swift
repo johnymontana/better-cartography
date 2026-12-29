@@ -108,7 +108,17 @@ struct TerrainAzimuthControl: View {
     let value: Double
     let changed: (Double) -> Void
     let editingChanged: (Bool) -> Void
+    let cancel: () -> Void
     @State private var dragging = false
+    @GestureState private var tracking = false
+    @State private var lastUpdate: ContinuousClock.Instant?
+
+    private func interrupted() {
+        guard dragging else { return }
+        dragging = false
+        lastUpdate = nil
+        cancel()
+    }
     @Environment(\.accessibilityDifferentiateWithoutColor) private var distinguish
 
     var body: some View {
@@ -136,13 +146,24 @@ struct TerrainAzimuthControl: View {
                     .position(sun)
             }
             .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($tracking) { _, live, _ in live = true }
+                .onChanged { drag in
                 guard let degrees = LightBearing.degrees(at: drag.location, center: center) else { return }
                 if !dragging { dragging = true; editingChanged(true) }
+                let now = ContinuousClock.now
+                if let lastUpdate, lastUpdate.duration(to: now) < .milliseconds(32) { return }
+                lastUpdate = now
                 changed(degrees)
-            }.onEnded { _ in
-                if dragging { dragging = false; editingChanged(false) }
+            }.onEnded { drag in
+                guard dragging else { return }
+                dragging = false
+                lastUpdate = nil
+                if let degrees = LightBearing.degrees(at: drag.location, center: center) { changed(degrees) }
+                editingChanged(false)
             })
+            .onChange(of: tracking) { if !tracking { interrupted() } }
+            .onDisappear(perform: interrupted)
         }
         .frame(width: 132, height: 132)
         .accessibilityElement(children: .ignore)
