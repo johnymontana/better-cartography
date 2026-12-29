@@ -409,6 +409,15 @@ struct CatalogQueryInterpretationTests {
     @Test func composerRouteMatchesFindAndAddData() {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
+            ("Find OpenTopography quota", nil),
+            ("Find OpenTopography", "OpenTopography"),
+            ("Find “OpenTopography quota”", "“OpenTopography quota”"),
+            ("Find my saved station collection", nil),
+            ("Find My Sources…", nil),
+            ("FIND my paused download", nil),
+            ("Find “My Sources”", "“My Sources”"),
+            ("Find `paused download`", "`paused download`"),
+            ("Find stations near Brussels", "stations near Brussels"),
             ("find huts along the route…", "huts along the route"),
             ("FIND  roads...", "roads"),
             ("Add data roads", "roads"),

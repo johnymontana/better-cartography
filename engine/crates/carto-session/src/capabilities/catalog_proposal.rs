@@ -37,6 +37,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             Unit::MapUnits,
             "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise.",
         ),
+        super::catalog::SEARCH_FILTERS,
         super::catalog::AREA_BOUNDS,
         super::catalog::AREA_LINE,
         super::catalog::AREA_DISTANCE_M,
