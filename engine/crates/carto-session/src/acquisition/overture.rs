@@ -1,26 +1,15 @@
 //! The runner of `resolve_release → read_footers → download → verify →
 //! clip_write → add_layer`: Overture's partitioned GeoParquet on S3 (#340).
 //!
-//! One network mechanism per stage:
-//!
-//! - `resolve_release`: the descriptor's pinned parts whose GeoParquet bbox
-//!   meets the plan's area (none: [`AcquisitionFailure::NoFeatures`] before
-//!   any request), one HEAD each through [`carto_data::http`] (progress:
-//!   parts probed of parts). A size or strong ETag other than the pinned one
-//!   is [`AcquisitionFailure::Changed`]. A missing part may mean retirement,
-//!   but does not prove it. Known retirements are checked before transfer.
-//! - `read_footers`: per part, its 8-byte trailer through
-//!   [`carto_data::http`] (`If-Match` the pinned ETag), then the footer
-//!   through DuckDB's `parquet_metadata()` in an isolated
-//!   [`ProviderConnection`] with the bundled `httpfs` (progress: footer
-//!   bytes). The row groups whose bbox statistics meet the area are chosen;
-//!   their declared bytes above [`AcquisitionLimits::max_download_bytes`]
-//!   fail [`AcquisitionFailure::SizeCap`] before anything is downloaded.
-//! - `download`: per part, DuckDB reads the chosen row groups' columns
-//!   (`read_parquet(…, can_have_nan = false) WHERE bbox …`, which prunes the
-//!   others by the same statistics) into a staging table, then exports it as
-//!   GeoParquet. Progress is the footer-declared bytes of the chosen row
-//!   groups of finished parts: declared, not a measured transfer.
+//! - `resolve_release`: intersect the pinned part index with the area,
+//!   preflight logical file sizes, then revalidate every part with HEAD.
+//! - `read_footers`: use the host HTTP client to stage each header,
+//!   trailer and footer. Select row groups using local DuckDB statistics.
+//!   Check aggregate metadata and body limits before reading any group.
+//! - `download`: fill only selected spans in private sparse files. Each
+//!   bounded block must match its approved range, object size and strong
+//!   ETag. Explicit Resume repeats the probes and verifies saved blocks.
+//!   DuckDB has no network access and reads from these paths only.
 //! - `verify`: the staged file has exactly the product's columns, a
 //!   GEOMETRY column, and the rows inserted. No digest is recorded: the
 //!   staged file is DuckDB's re-encoding, not a published object.
@@ -29,6 +18,11 @@
 //! every vector provider. The working copy keeps Overture's `id` (GERS) as
 //! its feature key and `names.primary` and friends as flat columns.
 
+use std::fs::File;
+use std::io::{Seek, SeekFrom, Write};
+use std::ops::Range;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use carto_catalog::{
@@ -38,8 +32,10 @@ use carto_data::http::HttpRequest;
 use carto_data::provider_connection::{ParquetFooter, ProviderConnection, bbox_predicate};
 
 use super::AcquisitionFailure;
+use super::checkpoint::require_space;
 use super::pinned_files::{Client, strong};
 use super::runner::{AcquisitionRunner, Delivered, StageContext, without_query};
+use super::transfer::failure;
 use crate::SessionError;
 
 pub(crate) struct OvertureRunner;
@@ -115,18 +111,74 @@ fn source_leaves(product: &str) -> &'static [&'static str] {
     }
 }
 
-/// One part the area meets, as resolve_release and read_footers saw it.
+/// Bound sparse offsets independently of the transfer budget. The reviewed
+/// indexes contain sub-GiB parts for the runnable products.
+const MAX_PART: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_LOGICAL: u64 = 16 * 1024 * 1024 * 1024;
+const HEADER: u64 = 4;
+const TRAILER: u64 = 8;
+
 struct Part {
     url: String,
+    path: PathBuf,
     bytes: u64,
-    etag: Option<String>,
+    etag: String,
+    asset: Option<String>,
     last_modified: Option<String>,
     bbox: Option<GeographicBounds>,
-    footer_bytes: u64,
-    /// Declared bytes and rows of the chosen row groups.
-    selected_bytes: u64,
-    selected_groups: usize,
+    selected: Vec<Range<u64>>,
     groups: usize,
+}
+
+struct Download {
+    done: u64,
+    total: u64,
+}
+
+fn within(bytes: u64, cap: u64) -> Result<(), SessionError> {
+    if bytes > cap {
+        return Err(AcquisitionFailure::SizeCap { bytes, cap }.into());
+    }
+    Ok(())
+}
+
+fn preflight(candidates: &[&ResolvedAsset]) -> Result<(), SessionError> {
+    if candidates.len() > carto_catalog::MAX_CHECKPOINT_ASSETS {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Too many Overture parts for one transfer. Choose a smaller area.".into(),
+        }
+        .into());
+    }
+    let mut logical = 0;
+    for pinned in candidates {
+        let bytes = pinned.bytes.unwrap_or_default();
+        if bytes <= HEADER + TRAILER || strong(pinned.etag.as_deref()).is_none() {
+            return Err(AcquisitionFailure::Verify {
+                reason: "Overture needs a reviewed part size and strong ETag.".into(),
+            }
+            .into());
+        }
+        within(bytes, MAX_PART)?;
+        logical += bytes;
+    }
+    within(logical, MAX_LOGICAL)
+}
+
+/// On a volume without sparse files, seeking to the footer could allocate
+/// every skipped byte. Test one small hole on the actual staging volume
+/// before the first HTTP request. No large seek is attempted on failure.
+fn check_sparse_staging(cx: &StageContext<'_>) -> Result<(), SessionError> {
+    const PROBE: u64 = 1024 * 1024;
+    require_space(cx.staging(), PROBE).map_err(failure)?;
+    let probe = tempfile::tempfile_in(cx.staging()).map_err(failure)?;
+    probe.set_len(PROBE).map_err(failure)?;
+    if probe.metadata().map_err(failure)?.blocks() >= PROBE / 512 {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Overture needs a staging volume with sparse file support.".into(),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 impl AcquisitionRunner for OvertureRunner {
@@ -180,23 +232,34 @@ impl AcquisitionRunner for OvertureRunner {
         if candidates.is_empty() {
             return Err(AcquisitionFailure::NoFeatures.into());
         }
+        preflight(&candidates)?;
+        check_sparse_staging(cx)?;
         let mut parts = Vec::with_capacity(candidates.len());
         cx.bytes(0, Some(candidates.len() as u64))?;
         for (done, pinned) in candidates.iter().enumerate() {
-            parts.push(resolve(&client, cx, plan, pinned)?);
+            parts.push(resolve(&client, cx, plan, pinned, done)?);
             cx.bytes(done as u64 + 1, Some(candidates.len() as u64))?;
         }
 
-        // read_footers: the trailer by HTTP, the footer by DuckDB.
+        // No DuckDB query receives an object URL.
         cx.enter(Stage::ReadFooters)?;
-        let provider = ProviderConnection::open(Arc::clone(cx.cancel), cx.limits().request_timeout)
+        let provider = ProviderConnection::open(Arc::clone(cx.cancel), cx.staging())
             .map_err(|e| provider_error(cx, e))?;
-        let mut read = 0u64;
+        let limits = cx.limits();
+        let cap = limits.max_download_bytes;
+        let metadata_cap =
+            carto_catalog::TransferBudget::for_limits(cap, limits.chunk_bytes as u64)
+                .metadata_bytes
+                .min(cap);
+        let mut metadata = 0;
+        let mut read = 0;
+        let mut selected = 0;
         for part in &mut parts {
-            part.footer_bytes = trailer(&client, cx, part)?;
-            read += part.footer_bytes + 8;
+            let footer_bytes = part.stage_metadata(&client, cx, metadata, metadata_cap)?;
+            read += footer_bytes + TRAILER;
+            metadata += footer_bytes + TRAILER + HEADER;
             let footer = provider
-                .parquet_footer(&part.url)
+                .parquet_footer(&part.path)
                 .map_err(|e| provider_error(cx, e))?;
             check_geo(&part.url, &footer, descriptor, part.bbox)?;
             let missing: Vec<&str> = source_leaves(&descriptor.product)
@@ -216,38 +279,58 @@ impl AcquisitionRunner for OvertureRunner {
                 .into());
             }
             part.groups = footer.row_groups.len();
+            let mut previous = HEADER;
             for group in &footer.row_groups {
+                let end = group.offset.saturating_add(group.bytes);
+                if group.offset < previous
+                    || group.bytes == 0
+                    || end > part.bytes - TRAILER - footer_bytes
+                {
+                    return Err(AcquisitionFailure::Verify {
+                        reason: "Invalid or overlapping Overture row group spans.".into(),
+                    }
+                    .into());
+                }
+                previous = end;
                 // A row group without bbox statistics cannot be ruled out.
                 if group.bbox.is_none_or(|b| b.intersects(area)) {
-                    part.selected_groups += 1;
-                    part.selected_bytes += group.bytes;
+                    selected += group.bytes;
+                    part.selected.push(group.offset..end);
                 }
             }
             cx.bytes(read, None)?;
         }
         cx.bytes(read, Some(read))?;
-        let selected: u64 = parts.iter().map(|p| p.selected_bytes).sum();
-        let cap = cx.limits().max_download_bytes;
-        if selected > cap {
-            return Err(AcquisitionFailure::SizeCap {
-                bytes: selected,
-                cap,
-            }
-            .into());
-        }
+        within(metadata + selected, cap)?;
+        require_space(cx.staging(), selected).map_err(failure)?;
 
-        // download: the chosen row groups' columns, part by part.
         cx.enter(Stage::Download)?;
         let predicate = bbox_predicate(area).map_err(|e| provider_error(cx, e))?;
         let mut rows = 0u64;
-        let mut done = 0u64;
+        let mut download = Download {
+            done: 0,
+            total: selected,
+        };
         cx.bytes(0, Some(selected))?;
-        for part in parts.iter().filter(|p| p.selected_groups > 0) {
-            rows += provider
-                .copy_rows_into(&part.url, select, &predicate, STAGED)
+        for part in parts.iter().filter(|p| !p.selected.is_empty()) {
+            let mut file = File::options()
+                .write(true)
+                .open(&part.path)
+                .map_err(failure)?;
+            for span in &part.selected {
+                file.seek(SeekFrom::Start(span.start)).map_err(failure)?;
+                part.read(&client, cx, span.clone(), &mut file, Some(&mut download))?;
+            }
+            drop(file);
+            let count = provider
+                .copy_rows_into(&part.path, select, &predicate, STAGED)
                 .map_err(|e| provider_error(cx, e))?;
-            done += part.selected_bytes;
-            cx.bytes(done, Some(selected))?;
+            rows = rows
+                .checked_add(count)
+                .ok_or_else(|| AcquisitionFailure::Verify {
+                    reason: "Overture row count overflow.".into(),
+                })?;
+            std::fs::remove_file(&part.path).map_err(failure)?;
         }
         if rows == 0 {
             return Err(AcquisitionFailure::NoFeatures.into());
@@ -301,20 +384,16 @@ impl AcquisitionRunner for OvertureRunner {
         cx.bytes(written, Some(written))?;
 
         let read_parts = parts.len();
-        let selected_groups: usize = parts.iter().map(|p| p.selected_groups).sum();
+        let selected_groups: usize = parts.iter().map(|p| p.selected.len()).sum();
         let groups: usize = parts.iter().map(|p| p.groups).sum();
         // What was read is a detail of the delivery; each asset records the
         // object's size as resolve_release checked it, which with the ETag
         // identifies the part (as a pinned asset does), so a refresh or
         // relink compares like with like.
-        let read_bytes: u64 = parts
-            .iter()
-            .map(|p| p.footer_bytes + 8 + p.selected_bytes)
-            .sum();
+        let read_bytes = metadata + download.done;
         let delivered_detail = format!(
-            "{OVERTURE_DELIVERED_CLAUSE}; {read_bytes} bytes declared \
-             for the footers and chosen row groups by the parts' footers; not a measured \
-             transfer"
+            "{OVERTURE_DELIVERED_CLAUSE}; {read_bytes} verified bytes including metadata \
+             and selected row groups"
         );
         let assets = parts
             .into_iter()
@@ -322,7 +401,7 @@ impl AcquisitionRunner for OvertureRunner {
                 location: without_query(&p.url),
                 bytes: Some(p.bytes),
                 sha256: None,
-                etag: p.etag,
+                etag: Some(p.etag),
                 last_modified: p.last_modified,
                 bbox: p.bbox,
                 pinned: None,
@@ -356,6 +435,7 @@ fn resolve(
     cx: &StageContext<'_>,
     plan: &AcquisitionPlan,
     pinned: &ResolvedAsset,
+    index: usize,
 ) -> Result<Part, SessionError> {
     let url = pinned.location.as_str();
     let response = client.send(cx, client.request(cx, url, 0), true)?;
@@ -384,87 +464,166 @@ fn resolve(
     let length = response
         .header("content-length")
         .and_then(|v| v.parse::<u64>().ok());
-    let etag = response.header("etag").map(str::to_owned);
-    let changed = pinned.bytes.is_some_and(|b| length != Some(b))
-        || strong(pinned.etag.as_deref()).is_some_and(|v| strong(etag.as_deref()) != Some(v));
-    if changed {
-        return Err(AcquisitionFailure::Changed {
-            location: without_query(url),
-        }
-        .into());
+    let changed = || AcquisitionFailure::Changed {
+        location: without_query(url),
+    };
+    let etag = strong(response.header("etag")).ok_or_else(changed)?;
+    let bytes = length.ok_or_else(changed)?;
+    if pinned.bytes != Some(bytes) || strong(pinned.etag.as_deref()) != Some(etag) {
+        return Err(changed().into());
     }
-    let bytes = length
-        .or(pinned.bytes)
-        .ok_or_else(|| AcquisitionFailure::Transport {
-            status: Some(response.status),
-            message: format!("{}: no Content-Length", without_query(url)),
-        })?;
+    let asset = cx
+        .checkpoint
+        .map(|cache| cache.borrow_mut().bind(url, etag, bytes))
+        .transpose()
+        .map_err(failure)?;
     Ok(Part {
         url: url.to_string(),
+        path: cx.staging().join(format!("part-{index}.parquet")),
         bytes,
-        etag: etag.or_else(|| pinned.etag.clone()),
+        etag: etag.to_owned(),
+        asset,
         last_modified: response
             .header("last-modified")
             .map(str::to_owned)
             .or_else(|| pinned.last_modified.clone()),
         bbox: pinned.bbox,
-        footer_bytes: 0,
-        selected_bytes: 0,
-        selected_groups: 0,
+        selected: Vec::new(),
         groups: 0,
     })
 }
 
-/// The footer length from the part's 8-byte trailer (`<u32 LE>PAR1`).
-fn trailer(client: &Client<'_>, cx: &StageContext<'_>, part: &Part) -> Result<u64, SessionError> {
-    if part.bytes < 12 {
-        return Err(AcquisitionFailure::Verify {
-            reason: format!("{}: too small to be Parquet", without_query(&part.url)),
-        }
-        .into());
-    }
-    let request = HttpRequest {
-        range: Some((part.bytes - 8, part.bytes - 1)),
-        if_match: strong(part.etag.as_deref()),
-        ..client.request(cx, &part.url, 8)
-    };
-    let response = client.send(cx, request, false)?;
-    match response.status {
-        206 => {}
-        412 => {
-            return Err(AcquisitionFailure::Changed {
-                location: without_query(&part.url),
+impl Part {
+    /// Metadata and data share the same range, validator and checkpoint
+    /// rules. The header is verified and charged, but footer progress
+    /// continues to count only the footer and its length trailer.
+    fn stage_metadata(
+        &self,
+        client: &Client<'_>,
+        cx: &mut StageContext<'_>,
+        prior: u64,
+        cap: u64,
+    ) -> Result<u64, SessionError> {
+        within(prior + HEADER + TRAILER, cap)?;
+        let mut tail = Vec::new();
+        let end = self.bytes - TRAILER;
+        self.read(client, cx, end..self.bytes, &mut tail, None)?;
+        let length = u64::from(u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]));
+        if &tail[4..] != b"PAR1" || length == 0 || length + HEADER > end {
+            return Err(AcquisitionFailure::Verify {
+                reason: "Invalid Parquet trailer or footer length.".into(),
             }
             .into());
         }
-        _ => return Err(Client::failed(&part.url, &response).into()),
-    }
-    let tail = &response.bytes;
-    let expected = format!("bytes {}-{}/{}", part.bytes - 8, part.bytes - 1, part.bytes);
-    if response.header("content-range") != Some(expected.as_str())
-        || tail.len() != 8
-        || &tail[4..] != b"PAR1"
-    {
-        return Err(AcquisitionFailure::Verify {
-            reason: format!(
-                "{}: the last 8 bytes are not a Parquet trailer",
-                without_query(&part.url)
-            ),
+        within(prior + HEADER + TRAILER + length, cap)?;
+        let mut magic = Vec::new();
+        self.read(client, cx, 0..HEADER, &mut magic, None)?;
+        if magic != b"PAR1" {
+            return Err(AcquisitionFailure::Verify {
+                reason: "Invalid Parquet signature.".into(),
+            }
+            .into());
         }
-        .into());
+        require_space(cx.staging(), length + HEADER + TRAILER).map_err(failure)?;
+        let mut file = File::create_new(&self.path).map_err(failure)?;
+        file.write_all(&magic).map_err(failure)?;
+        file.seek(SeekFrom::Start(end - length)).map_err(failure)?;
+        self.read(client, cx, end - length..end, &mut file, None)?;
+        file.write_all(&tail).map_err(failure)?;
+        Ok(length)
     }
-    let length = u64::from(u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]));
-    if length + 12 > part.bytes {
-        return Err(AcquisitionFailure::Verify {
-            reason: format!(
-                "{}: a {length}-byte footer in a {}-byte file",
-                without_query(&part.url),
-                part.bytes
-            ),
+
+    fn read(
+        &self,
+        client: &Client<'_>,
+        cx: &mut StageContext<'_>,
+        span: Range<u64>,
+        writer: &mut impl Write,
+        mut download: Option<&mut Download>,
+    ) -> Result<(), SessionError> {
+        let chunk = (cx.limits().chunk_bytes as u64).clamp(1, carto_catalog::DOWNLOAD_CHUNK_BYTES);
+        let mut at = span.start;
+        while at < span.end {
+            if cx.cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            let len = chunk.min(span.end - at);
+            require_space(cx.staging(), len).map_err(failure)?;
+            let block = self.block(client, cx, at, len, download.is_none())?;
+            writer.write_all(&block).map_err(failure)?;
+            at += len;
+            if let Some(progress) = download.as_mut() {
+                progress.done += len;
+                cx.bytes(progress.done, Some(progress.total))?;
+            }
         }
-        .into());
+        Ok(())
     }
-    Ok(length)
+
+    fn block(
+        &self,
+        client: &Client<'_>,
+        cx: &StageContext<'_>,
+        at: u64,
+        len: u64,
+        metadata: bool,
+    ) -> Result<Vec<u8>, SessionError> {
+        let checkpoint = cx.checkpoint.zip(self.asset.as_deref());
+        if let Some((cache, key)) = checkpoint
+            && let Some(saved) = cache.borrow_mut().reuse(key, at, len).map_err(failure)?
+        {
+            return Ok(saved);
+        }
+        let last = at + len - 1;
+        let request = HttpRequest {
+            range: Some((at, last)),
+            if_match: Some(&self.etag),
+            ..client.request(cx, &self.url, len as usize)
+        };
+        let response = client.send_same_origin(cx, request)?;
+        if metadata && let Some((cache, _)) = checkpoint {
+            cache
+                .borrow_mut()
+                .metadata_payload(response.bytes.len() as u64)
+                .map_err(failure)?;
+        }
+        if response.status == 412
+            || (response.status == 206 && strong(response.header("etag")) != Some(&self.etag))
+        {
+            return Err(AcquisitionFailure::Changed {
+                location: without_query(&self.url),
+            }
+            .into());
+        }
+        if response.status != 206 {
+            return Err(Client::failed(&self.url, &response).into());
+        }
+        let expected = format!("bytes {at}-{last}/{}", self.bytes);
+        if response.header("content-range") != Some(expected.as_str())
+            || response.bytes.len() as u64 != len
+            || (response.headers.contains_key("content-length")
+                && response
+                    .header("content-length")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    != Some(len))
+            || (response.headers.contains_key("content-encoding")
+                && !response
+                    .header("content-encoding")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
+        {
+            return Err(AcquisitionFailure::Verify {
+                reason: "Invalid Overture byte range or encoding.".into(),
+            }
+            .into());
+        }
+        if let Some((cache, key)) = checkpoint {
+            cache
+                .borrow_mut()
+                .store(key, at, &response.bytes)
+                .map_err(failure)?;
+        }
+        Ok(response.bytes)
+    }
 }
 
 /// The footer must declare GeoParquet with a WKB `geometry` primary column
@@ -530,15 +689,30 @@ fn check_geo(
     Ok(())
 }
 
-/// A provider-connection failure: Cancel when the job was cancelled (DuckDB
-/// was interrupted), else a transport failure naming DuckDB's message.
-fn provider_error(cx: &StageContext<'_>, error: carto_data::DataError) -> SessionError {
+/// DuckDB errors can contain local paths or provider-supplied metadata.
+/// Keep both out of the job record and preserve cancellation explicitly.
+fn provider_error(cx: &StageContext<'_>, _error: carto_data::DataError) -> SessionError {
     if cx.cancelled() {
         return SessionError::Cancelled;
     }
-    AcquisitionFailure::Transport {
-        status: None,
-        message: format!("reading GeoParquet: {error}"),
+    AcquisitionFailure::Verify {
+        reason:
+            "Could not read the staged GeoParquet. Check the reviewed edition and available space."
+                .into(),
     }
     .into()
+}
+
+#[test]
+fn overture_logical_file_preflight_rejects_unknown_and_unbounded_parts() {
+    let mut part = carto_catalog::overture_fixture_parts()[0].clone();
+    assert!(preflight(&[&part]).is_ok());
+    part.bytes = None;
+    assert!(preflight(&[&part]).is_err());
+    part.bytes = Some(MAX_PART + 1);
+    assert!(preflight(&[&part]).is_err());
+    part.bytes = Some(MAX_PART);
+    assert!(preflight(&[&part; 9]).is_err());
+    part.etag = Some("W/\"part-0-1\"".into());
+    assert!(preflight(&[&part]).is_err());
 }
