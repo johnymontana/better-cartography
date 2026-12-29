@@ -1,4 +1,6 @@
-# Consolidated design baseline — v0.3
+# Consolidated design baseline — v0.4
+
+**2026-12-28 · Studio replacement.** [Milestone 20](studio-roadmap.md) is unscheduled. Use [Studio v1](../../design/studio-v1/README.md) and [ST-01–17](studio.md) for that milestone. Existing milestone work retains its designated references. The historical adoption decisions remain traceable below.
 
 Date: 2026-10-15; v0.3 2026-10-16 (native concept adopted). Owner/tracker: #698. This is the entry point for the design workstream, not a replacement for PLAN.md, ADRs or engineering acceptance.
 
@@ -34,6 +36,15 @@ Use the following precedence: current explicit owner scope decisions → current
 | DB-18 | Liquid Glass only for floating surfaces (DS-GLASS) | Composer, cards, badges and zoom over document content. Sidebar and inspector use standard materials. Appearance never recolors the map. |
 | DB-19 | Processing and acquisition are explicit jobs | Recipes and acquisitions show real stages, run locally or disclose the network, stage results, and add one undoable layer with recipe or provenance. Assistant summaries are written from computed values. |
 
+### Studio interpretation of earlier decisions
+
+| ID | Milestone 20 requirement | Reconciliation |
+| --- | --- | --- |
+| DB-20 | Studio v1 governs the replacement | Extend DB-13 for this milestone only. Retain the older behavioral requirements and specialist board details. |
+| DB-21 | Three modes over one document | Refine DB-14. Keep Map and Layout as editable subjects and Catalog and Processing as tasks. |
+| DB-22 | Contextual Ask and optional transcript | Extend DB-15–17. Ask stays on the active subject, the inspector remains available, and a parked proposal releases the canvas. Escape and Stop remain distinct. |
+| DB-23 | Proof, parity and sole-interface cutover | Preserve DB-18–19, profile and permission semantics. Account for every route, verify native output and retire legacy UI before owner sign-off. |
+
 ## Package register and reconciliation
 
 | Package | Reference and exact revision | Current disposition |
@@ -45,7 +56,8 @@ Use the following precedence: current explicit owner scope decisions → current
 | Vector | #711 / 192d3cace0a9149db01ad98629a2d405366186ce / VEC-01–06 | Detailed curve/appearance scenario; not a complete typography/layout design. |
 | Integrated | #704 / design/integrated-v0.1 and reviews/698-integrated-review.md | Reviewed cross-workflow direction with simulated persistence; no native qualification. |
 | Native readiness | #704 / reviews/698-native-readiness.md | Source-based handoff into #726 → #727; implementation not performed here. |
-| Native concept | design/native-v0.2 · boards/ · reviews/698-native-adoption-plan.md | **Current design basis.** Ordered adoption after Beta 0.5 in milestone order; open decisions D1–D6 in the plan. |
+| Native concept | design/native-v0.2 · boards/ · reviews/698-native-adoption-plan.md | Existing milestone reference. D1–D6 remain recorded in the October plan. |
+| Studio | [studio-v1](../../design/studio-v1/README.md) · [adoption](studio.md) | Full UI replacement target for unscheduled milestone 20. |
 
 Earlier package headers saying “not approved” record their original review state. This register records the subsequent acceptance of direction without claiming blanket detailed approval. No histories or package heads are rewritten. Cite exact path, commit and requirement ID; similar seed IDs are not aliases.
 
