@@ -11447,6 +11447,64 @@
       }
     },
     {
+      "id": "catalog.source.import_cover",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Add one local GeoTIFF as a managed land cover or water layer. The user declares the edition and chooses the file. The import validates the grid and raw values.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The edition selected from the land cover or water legends."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The local single-band GeoTIFF chosen by the user."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1160",
+      "tests": [
+        "land_cover_local_chip_pins_raw_values_and_declared_edition_without_path",
+        "land_cover_annual_water_keeps_zero_unobserved_dry_water_and_nodata_distinct"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_local_cover"
+        ],
+        "ffi": [
+          "Engine.prepare_cover_chip",
+          "Engine.commit_cover_chip_native"
+        ],
+        "cli": [
+          "catalog import-cover"
+        ],
+        "native": [
+          "CatalogLocalCoverSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.source.list",
       "version": 1,
       "domain": "catalog",

@@ -56,6 +56,51 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.source.import_cover",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Add one local GeoTIFF as a managed land cover or water layer. The user declares the edition and chooses the file. The import validates the grid and raw values.",
+        arguments: &[
+            arg(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "The edition selected from the land cover or water legends.",
+            ),
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "The local single-band GeoTIFF chosen by the user.",
+            ),
+        ],
+        result: OBJECT_SUMMARY,
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#1160",
+        tests: &[
+            "land_cover_local_chip_pins_raw_values_and_declared_edition_without_path",
+            "land_cover_annual_water_keeps_zero_unobserved_dry_water_and_nodata_distinct",
+        ],
+        bindings: Bindings {
+            session: &["Session.add_local_cover"],
+            ffi: &[
+                "Engine.prepare_cover_chip",
+                "Engine.commit_cover_chip_native",
+            ],
+            cli: &["catalog import-cover"],
+            native: &["CatalogLocalCoverSheet"],
+        },
+    },
+    Capability {
         id: "catalog.scene.get",
         version: 1,
         domain: Domain::Catalog,
