@@ -12,6 +12,7 @@ struct CatalogConnectSheet: View {
     let providerProfile: String
     let destinationHost: String
     var datasetTitle: String?
+    var replacing: CatalogConnectionProfile?
     var engine: any CatalogConnectionEngine
     var connections: CatalogConnections = .shared
     /// After the key was stored; the caller plans again.
@@ -19,13 +20,14 @@ struct CatalogConnectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var error: String?
+    @State private var ready = false
 
     init(providerProfile: String, destinationHost: String, datasetTitle: String? = nil,
-         engine: any CatalogConnectionEngine, connections: CatalogConnections = .shared,
+         replacing: CatalogConnectionProfile? = nil, engine: any CatalogConnectionEngine, connections: CatalogConnections = .shared,
          onConnected: @escaping () -> Void) {
         self.providerProfile = providerProfile; self.destinationHost = destinationHost
         self.datasetTitle = datasetTitle; self.engine = engine; self.connections = connections
-        self.onConnected = onConnected
+        self.replacing = replacing; self.onConnected = onConnected
     }
 
     static func savedAs(_ profile: String) -> String { "Profile “\(profile)” in your Keychain" }
@@ -42,7 +44,7 @@ struct CatalogConnectSheet: View {
                     .background(Color.orange.gradient, in: .rect(cornerRadius: 9))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Connect to \(providerProfile)").font(.title3.weight(.semibold))
+                    Text(replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)").font(.title3.weight(.semibold))
                     if let datasetTitle {
                         Text(datasetTitle).font(.callout).foregroundStyle(.secondary)
                     }
@@ -53,11 +55,12 @@ struct CatalogConnectSheet: View {
             Form {
                 SecureField("API key", text: $key)
                     .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
-                LabeledContent("Saved as", value: Self.savedAs(providerProfile))
+                LabeledContent("Saved as", value: Self.savedAs(replacing?.profileId ?? providerProfile))
                 LabeledContent("Sent to", value: Self.sentTo(destinationHost))
+                LabeledContent("Purpose", value: "Acquire a snapshot · no charges")
             }
             .formStyle(.grouped)
-            .frame(height: 150)
+            .frame(height: 184)
             Label(Self.note, systemImage: "lock.shield")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -70,20 +73,26 @@ struct CatalogConnectSheet: View {
                 Spacer()
                 Button("Cancel") { close() }
                     .keyboardShortcut(.cancelAction)
-                Button("Connect") { connect() }
+                Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(key.isEmpty)
+                    .disabled(!ready || key.isEmpty)
             }
         }
         .padding(24)
         .frame(width: 460)
+        .task {
+            await connections.primeOnce(engine: engine)
+            ready = true
+        }
         .onDisappear { key = "" }
     }
 
     private func connect() {
         do {
-            try connections.connect(providerProfile: providerProfile, secret: key, engine: engine)
+            let destination = replacing == nil ? destinationHost : replacing?.destinationHost
+            try connections.connect(providerProfile: providerProfile, profileId: replacing?.profileId,
+                                    destinationHost: destination, secret: key, engine: engine)
             key = ""
             onConnected()
             dismiss()

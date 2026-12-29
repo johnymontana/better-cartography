@@ -368,6 +368,29 @@ public struct PhaseRouter: Sendable {
     }
 }
 
+extension PhaseRouter {
+    /// Rights questions concern an existing source. Keep selection and the
+    /// edition report available even when the goal also names GNIS lookouts.
+    /// A quoted layer name or URL cannot turn an edit into a rights inquiry.
+    static func catalogRightsInspections(_ request: RoutingRequest) -> [String]? {
+        let text = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
+        let words = literalIntentWords(text)
+        let terms = Set(words)
+        let lookouts = !terms.isDisjoint(with: ["gnis", "lookout", "lookouts"])
+        let reads = ["can", "may", "am", "are", "is", "do", "does", "what", "which", "how",
+                     "check", "inspect", "explain", "get", "show", "describe"]
+        guard let first = words.first, reads.contains(first),
+              lookouts || !terms.isDisjoint(with: ["selected", "selection", "layer", "layers", "source", "dataset", "edition"]),
+              !terms.isDisjoint(with: ["rights", "licence", "license", "terms", "credit", "attribution", "permission",
+                                      "permissions", "permitted", "allowed", "licensed", "restrictions", "redistribute", "redistribution", "reuse",
+                                      "embed", "embedding", "share", "sharing", "publish", "print", "printing", "cache", "caching"])
+        else { return nil }
+        return ["host.selection.get", "catalog.source.describe"]
+    }
+}
+
 /// A collaboration path is selected from the trusted human goal, separately from
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
@@ -406,11 +429,18 @@ extension PhaseRouter {
     /// is not one: the ⌘K composer opens the catalog for it (#777) and the
     /// assistant reads it as a question. Quoted names and code spans are
     /// arguments, not intent.
+    static func asksForLibrary(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return terms.isSuperset(of: ["my", "sources"])
+            || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
+    }
+
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForTransfer(words) { return true }
+        if asksForLibrary(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         let terrain = asksForTerrain(words)
@@ -437,6 +467,20 @@ extension PhaseRouter {
         return true
     }
 
+    /// A named place in an acquisition goal is not the open map's extent.
+    /// This check runs only on the human goal. Never geocode it automatically.
+    static func needsCatalogAreaReview(_ request: RoutingRequest) -> Bool {
+        let words = request.text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        for i in words.indices where ["in", "near", "around", "within"].contains(words[i]) {
+            let after = words.dropFirst(i + 1).drop { ["the", "this", "my"].contains($0) }
+            if let first = after.first,
+               !["map", "current", "view", "visible", "selected", "selection", "route", "here"].contains(first) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Layer, style, output and table/document words that are never catalog
     /// data (#362): "Get the stroke width", "Download a PDF", "Get the
     /// attributes of the selected feature", "Get the extent of Countries".
@@ -454,15 +498,21 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Give the requested transfer status priority
     /// within the domain tool limit, including for a lookout transfer.
-    static func catalogInspectionIDs(lookouts: Bool, transfer: Bool = false, terrain: Bool = false) -> [String] {
-        var ids = [terrain ? "catalog.terrain.get" : "catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get"]
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, terrain: Bool = false) -> [String] {
+        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
+                   "catalog.comparison.get", "host.selection.get"]
+        if terrain {
+            ids = ["catalog.terrain.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+        }
+        if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
+        if library { ids.insert("catalog.library.query", at: 1) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, transfer: Bool = false, terrain: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, transfer: transfer, terrain: terrain)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, terrain: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, terrain: terrain)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

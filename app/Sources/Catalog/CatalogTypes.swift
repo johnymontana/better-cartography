@@ -286,7 +286,43 @@ enum CatalogLicenceStatus: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+struct CatalogPublicationReview: Codable, Equatable, Sendable {
+    var releaseId: String
+    var printing: Bool?
+    var embedding: Bool?
+    var redistribution: Bool?
+}
+
+enum CatalogUseDecision: String, Codable, Sendable {
+    case allowed, conditional, blocked, unknown
+}
+
+struct CatalogEditionRights: Codable, Equatable, Sendable {
+    var viewing: CatalogUseDecision
+    var processing: CatalogUseDecision
+    var caching: CatalogUseDecision
+    var printing: CatalogUseDecision
+    var embedding: CatalogUseDecision
+    var redistribution: CatalogUseDecision
+    var notice: String?
+
+    var rows: [(String, String)] {
+        [("Viewing", viewing), ("Processing", processing), ("Caching", caching),
+         ("Printing", printing), ("Embedding", embedding), ("Redistribution", redistribution)]
+            .map { ($0.0, $0.1.rawValue.capitalized) }
+    }
+}
+
+struct CatalogConnectionScope: Codable, Equatable, Sendable {
+    var profileId: String
+    var providerProfile: String
+    var destinationHost: String
+    var intendedUse: String
+    var cost: String
+}
+
 struct CatalogLicence: Codable, Equatable, Sendable {
+    var publication: CatalogPublicationReview?
     var status: CatalogLicenceStatus
     var name: String?
     var url: String?
@@ -302,6 +338,7 @@ struct CatalogLicence: Codable, Equatable, Sendable {
     }
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        publication = try c.decodeIfPresent(CatalogPublicationReview.self, forKey: .publication)
         status = try c.decode(CatalogLicenceStatus.self, forKey: .status)
         name = try c.decodeIfPresent(String.self, forKey: .name)
         url = try c.decodeIfPresent(String.self, forKey: .url)
@@ -495,11 +532,25 @@ struct CatalogXyzTiles: Codable, Equatable, Sendable {
 
 // MARK: Search
 
+/// Search filters apply to the full catalog, before the engine pages results.
+struct CatalogSearchFilters: Codable, Equatable, Sendable {
+    var role: String?
+    var provider: String?
+    var datasetIds: [String] = []
+    var intersectsArea = false
+    var releasedSince: String?
+    var releasedUntil: String?
+    var rights: String?
+    var availability: String?
+}
+
 struct CatalogSearchRequest: Codable, Equatable, Sendable {
     var text: String
     var area: CatalogAreaKind?
     var limit: UInt32 = 20
     var offset: UInt32 = 0
+    var filters: CatalogSearchFilters?
+    var cursor: String?
 }
 
 struct CatalogMatchReason: Codable, Equatable, Hashable, Sendable {
@@ -539,6 +590,8 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var matched: [CatalogMatchReason]
     var score: UInt32
+    var listing: String?
+    var coverageMatch: String?
     /// Why this build cannot add the dataset (#835: Earth Search Landsat);
     /// `nil` when it can. Absent from the JSON then.
     var unavailable: String?
@@ -546,7 +599,7 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case datasetId, title, providerName, geometry, licenceStatus, licenceName, credential, releaseId
-        case estimates, matched, score, unavailable
+        case estimates, matched, score, unavailable, listing, coverageMatch
     }
 }
 
@@ -556,6 +609,9 @@ struct CatalogSearchPage: Codable, Equatable, Sendable {
     var total: UInt32
     var offset: UInt32
     var hits: [CatalogSearchHit]
+    var nextCursor: String?
+    var collectionTerms: [String: [String]]?
+    var titleMatch: Bool?
 }
 
 // MARK: Plan
@@ -724,6 +780,8 @@ struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
     var areaRule: CatalogAreaRule?
     /// A corridor or polygon in the map CRS, for the coverage preview (#778).
     var areaOutline: CatalogAreaOutline?
+    var rights: CatalogEditionRights?
+    var connectionScope: CatalogConnectionScope?
 }
 
 // MARK: Source records (#57)
@@ -793,6 +851,7 @@ struct CatalogLayerSourceReport: Codable, Equatable, Sendable {
     var attributionText: String?
     var releaseReview: CatalogOvertureReleaseReview?
     var snapshot: CatalogSourceSnapshot
+    var rights: CatalogEditionRights?
 }
 
 /// The engine owns transfer limits, observed counts and resume eligibility.

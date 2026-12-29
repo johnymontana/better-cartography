@@ -1228,6 +1228,7 @@ fn copernicus_date_line_reviews_acquire_only_the_chosen_side() {
 /// belongs to the southern tile. The northern tile uses wider columns.
 #[test]
 fn copernicus_glo90_native_windows_keep_seam_posts_and_valid_zero() {
+    use crate::catalog_rights::CatalogUse;
     use carto_core::terrain::TerrainLocation;
     use gdal::{Dataset, Metadata};
     let dir = tempfile::tempdir().unwrap();
@@ -1303,6 +1304,20 @@ fn copernicus_glo90_native_windows_keep_seam_posts_and_valid_zero() {
         .unwrap()
         .snapshot;
     assert_eq!(snapshot, outcome.snapshot);
+    // The two products have different required credits even though they
+    // share a provider. Reopening offline must preserve the distinction.
+    let credit = snapshot.licence.attribution.as_deref().unwrap();
+    assert!(credit.contains("WorldDEM™-90"));
+    for usage in [
+        CatalogUse::Printing(&[]),
+        CatalogUse::Printing(&[ATTRIBUTION]),
+        CatalogUse::Embedding,
+    ] {
+        assert!(reopened.require_snapshot_use(&snapshot, usage).is_err());
+    }
+    reopened
+        .require_snapshot_use(&snapshot, CatalogUse::Printing(&[credit]))
+        .unwrap();
     assert!(snapshot.delivered_detail.unwrap().contains("4.5″"));
     let doc = reopened.terrain_document(&outcome.layer.id).unwrap();
     assert_eq!(doc.sources.len(), 2);
