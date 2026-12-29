@@ -116,9 +116,10 @@ and revision (the revision used only where the record leaves it out) and pushes 
 with Session::set_host_context. A **manual** turn normally uses invoke with change
 origin manual. Its operation must be implemented. Before the first prompt in an
 explicit mock run, the headless harness can also prepare a locked fixture using
-the app's own lock controls. Only manual `art.lock.set` with `art_id` or
-`layer.lock.set` with `layer_id` qualifies. The only other argument must be
-`"locked": true`. This grants no model approval.
+the app's own lock controls. Supply only the target ID and a true lock flag,
+as in `art.lock.set` with `{"art_id":"$art:Original","locked":true}` or
+`layer.lock.set` with `{"layer_id":"$layer:Countries","locked":true}`.
+This grants no model approval.
 
 An **approval** turn answers the first needs_approval
 outcome whose scope is the turn's operation id (and whose arguments contain
