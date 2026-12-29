@@ -47,6 +47,16 @@
   "expected": {
     "outcome": "proposal",
     "require_finish": false,
+    "prompt_checks": [
+      {
+        "turn_index": 0,
+        "exact_skill_reads": true,
+        "forbidden_operations": [
+          "catalog.acquisition.run",
+          "export.raster.run"
+        ]
+      }
+    ],
     "assertions": [
       {
         "assert": "verified_outcome",
