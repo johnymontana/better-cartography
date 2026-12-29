@@ -49,6 +49,7 @@ fn swiss_native_seam_sampling_and_no_substitution() {
         .unwrap();
     assert!(plan.acquirable && coarser.acquirable);
     assert_ne!(plan.plan_id, coarser.plan_id);
+    assert!(plan.transfer.as_ref().unwrap().checkpoint_budget.is_some());
     let gap = s
         .catalog_plan(Session::swiss_recipe(
             place(),
@@ -105,11 +106,8 @@ fn serve(server: &FaultServer, choice: Choice) -> String {
             .iter_mut()
             .find(|i| i["id"] == tile.cell.item(choice.year))
             .unwrap();
-        item.get_mut("assets").unwrap()[tile.file(choice.spacing)] = {
-            let mut asset = item["assets"][tile.file(choice.spacing)].clone();
-            asset["file:checksum"] = checksum.into();
-            asset
-        };
+        item.get_mut("assets").unwrap()[tile.file(choice.spacing)]["file:checksum"] =
+            checksum.into();
         server.set_resource(
             tile.url(choice.spacing).strip_prefix(swiss::HOST).unwrap(),
             Resource::new(bytes, &format!("\"{}\"", tile.cell.east), "image/tiff"),

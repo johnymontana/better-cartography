@@ -31,6 +31,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogLibrary = false
+        var swissGoal: String?
         var catalogScenes = false
         var catalogTransfer = false
         var catalogPlanRequired = false
@@ -74,6 +75,7 @@ public final class TurnContext: Sendable {
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
                 $0.catalogScenes = $0.catalogScenes || PhaseRouter.asksForScenes(words)
+                if PhaseRouter.asksForSwissSurvey(words) { $0.swissGoal = request.text }
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
         }
@@ -111,6 +113,11 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
             }
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.swissGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.swiss_goal", scope: row.id,
+                diagnostic: "Pass the original survey request verbatim so its year and spacing can be checked.")
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }

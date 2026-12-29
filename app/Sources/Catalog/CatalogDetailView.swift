@@ -16,6 +16,9 @@ struct CatalogDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    if d.id == CatalogSwissSurvey.dataset {
+                        CatalogSwissReview(model: model)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)

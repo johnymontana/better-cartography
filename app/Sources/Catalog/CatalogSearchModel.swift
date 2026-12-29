@@ -131,6 +131,9 @@ final class CatalogSearchModel {
     var areaRule: CatalogAreaRule = .intersect { didSet { if areaRule != oldValue { replan() } } }
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
     /// A STAC dataset's imagery (#347): sent with every plan of one.
+    private(set) var surveyChoice = CatalogSwissChoice()
+    private(set) var isFindingSurveys = false
+    @ObservationIgnored private var surveyControl: ServiceDescribeControl?
     private(set) var imagery = CatalogImageryRequest()
     /// The latest scene search, after the user clicked Find Scenes….
     private(set) var sceneSearch: CatalogSceneSearch?
@@ -492,6 +495,8 @@ final class CatalogSearchModel {
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        stopSurveySearch()
+        surveyChoice = CatalogSwissChoice()
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -567,6 +572,12 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
+        if selectedDatasetId == CatalogSwissSurvey.dataset {
+            stopSurveySearch()
+            planSequence &+= 1
+            isPlanning = true
+            planJSON = nil
+        }
         track { [weak self] in await self?.performPlan() }
     }
 
@@ -583,6 +594,8 @@ final class CatalogSearchModel {
                                          areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
         if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
+        } else if datasetId == CatalogSwissSurvey.dataset {
+            request.serviceOptions = CatalogServiceOptions(survey: CatalogSwissSurvey(choice: surveyChoice))
         }
         let client = client
         let reply: Result<(String, CatalogAcquisitionPlan), Error>
@@ -796,6 +809,72 @@ final class CatalogSearchModel {
         sceneSearch = nil
         sceneSearchError = nil
         isSearchingScenes = false
+    }
+
+    func chooseSurvey(_ choice: CatalogSwissChoice) {
+        guard selectedDatasetId == CatalogSwissSurvey.dataset else { return }
+        surveyChoice = choice
+        replan()
+    }
+
+    func stopSurveySearch() {
+        surveyControl?.cancel()
+        surveyControl = nil
+        if isFindingSurveys {
+            planSequence &+= 1
+            isFindingSurveys = false
+            isPlanning = false
+        }
+    }
+
+    /// This is the only action that sends the search area. Routine area,
+    /// layer, spacing and year changes always take the offline plan path.
+    func findSurveys() {
+        guard selectedDatasetId == CatalogSwissSurvey.dataset, clip, !isPlanning else { return }
+        let engine = document.engine
+        let control = ServiceDescribeControl()
+        surveyControl = control
+        planSequence &+= 1
+        let sequence = planSequence
+        let revision = engine.revision()
+        let request = CatalogPlanRequest(datasetId: CatalogSwissSurvey.dataset, area: areaKind,
+                                         layerName: layerName, serviceOptions: CatalogServiceOptions(
+                                            survey: CatalogSwissSurvey(choice: surveyChoice)))
+        isFindingSurveys = true
+        isPlanning = true
+        plan = nil
+        planJSON = nil
+        planError = nil
+        track { [weak self] in
+            let reply: Result<(String, CatalogAcquisitionPlan), Error>
+            do {
+                let json = try CatalogJSON.encodeText(request)
+                let text = try await Task.detached { try engine.catalogSwissFind(requestJson: json, control: control) }.value
+                reply = .success((text, try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)))
+            } catch { reply = .failure(error) }
+            guard let self, sequence == self.planSequence, self.selectedDatasetId == CatalogSwissSurvey.dataset else { return }
+            self.surveyControl = nil
+            self.isFindingSurveys = false
+            self.isPlanning = false
+            guard revision == engine.revision() else { self.replan(); return }
+            switch reply {
+            case .success(let (json, result)): self.plan = result; self.planJSON = json
+            case .failure(let error): self.planError = CatalogText.message(error)
+            }
+        }
+    }
+
+    func reopenSurvey(layer: String) {
+        guard selectedDatasetId == CatalogSwissSurvey.dataset else { return }
+        do {
+            let text = try document.engine.catalogSwissRefresh(layerId: layer)
+            let request = try CatalogJSON.decode(CatalogPlanRequest.self, from: text)
+            guard let survey = request.serviceOptions?.survey else { return }
+            clip = true
+            layerName = request.layerName
+            chooseArea(request.area)
+            chooseSurvey(survey.choice)
+        } catch { planError = CatalogText.message(error) }
     }
 
     // MARK: Tasks

@@ -512,5 +512,88 @@ impl TerrainRunner for SwissRunner {
     }
 }
 
+/// The trusted catalog route passes the complete human goal. Do not infer
+/// precision from text stripped of numbers by ordinary keyword search.
+pub(crate) fn proposal_choice(text: &str, ids: &[String]) -> Result<Option<Choice>, SessionError> {
+    use swiss::Spacing;
+    let text = text.to_lowercase().replace("0,5", "0.5");
+    let terms: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '.')
+        .map(|s| s.trim_matches('.'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let has = |list: &[&str]| terms.iter().any(|w| list.contains(w));
+    let swiss = has(&["swissalti3d", "swisstopo"])
+        || ids.iter().any(|id| id == swiss::ID)
+        || (has(&["alpine", "alps", "switzerland", "swiss", "matterhorn"])
+            && has(&["terrain", "dtm", "dem", "heights", "elevation"])
+            && has(&[
+                "half", "metre", "meter", "metres", "meters", "m", "0.5m", "2m", "50cm",
+            ]));
+    if !swiss {
+        return Ok(None);
+    }
+    let refuse = || {
+        crate::catalog::invalid(
+            "/text",
+            "conflict",
+            "Use one swissALTI3D survey year and either 0.5 m or 2 m posting. A half-metre grid does not guarantee half-metre accuracy. No substitute was selected.",
+        )
+    };
+    if ids.iter().any(|id| id != swiss::ID)
+        || ids.len() > 1
+        || has(&["accuracy", "accurate", "precision", "guarantee"])
+        || text.contains(['=', '/', '@'])
+        || has(&["token", "secret", "password", "key", "credential"])
+    {
+        return Err(refuse());
+    }
+    let mut year = None;
+    let mut spacing = None;
+    for (i, word) in terms.iter().enumerate() {
+        if word.len() == 4
+            && let Ok(y) = word.parse::<u16>()
+        {
+            if year.replace(y).is_some_and(|old| old != y) {
+                return Err(refuse());
+            }
+            continue;
+        }
+        let units = ["metres", "meters", "metre", "meter", "cm", "m"];
+        let mut number = *word;
+        let mut unit = terms.get(i + 1).copied();
+        if word.starts_with(|c: char| c.is_ascii_digit())
+            && let Some(u) = units.iter().find(|u| word.ends_with(**u))
+        {
+            number = word.trim_end_matches(*u);
+            unit = Some(*u);
+        }
+        let found = match (number, unit) {
+            ("half", _) => Spacing::Half,
+            ("50", Some("cm")) => Spacing::Half,
+            ("0.5", Some("metres" | "meters" | "metre" | "meter" | "m")) => Spacing::Half,
+            ("two" | "2", Some("metres" | "meters" | "metre" | "meter" | "m")) => Spacing::Two,
+            (number, Some(unit))
+                if (number.parse::<f64>().is_ok()
+                    || matches!(number, "one" | "three" | "four" | "five" | "ten"))
+                    && units.contains(&unit) =>
+            {
+                return Err(refuse());
+            }
+            _ => continue,
+        };
+        if spacing.replace(found).is_some_and(|old| old != found) {
+            return Err(refuse());
+        }
+    }
+    let choice = Choice {
+        spacing: spacing.unwrap_or(Spacing::Half),
+        year: year.unwrap_or(2024),
+        fallback: None,
+    };
+    choice.validate().map_err(|_| refuse())?;
+    Ok(Some(choice))
+}
+
 #[cfg(test)]
 mod tests;

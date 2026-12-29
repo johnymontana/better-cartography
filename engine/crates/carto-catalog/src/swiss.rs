@@ -166,7 +166,7 @@ impl Survey {
     pub fn summary(&self) -> String {
         let priority = match self.choice.fallback {
             Some(f) => format!("{} first, {f} only for missing tiles", self.choice.year),
-            None => format!("{} only", self.choice.year),
+            None => format!("{}-01-01 edition only", self.choice.year),
         };
         let coverage = if self.tiles.is_empty() && self.gaps.is_empty() {
             "Coverage and gaps unknown. Choose Find Surveys for this area.".into()

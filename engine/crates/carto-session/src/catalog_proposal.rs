@@ -41,7 +41,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -61,6 +61,11 @@ impl Session {
                     request.dataset_ids.len()
                 ),
             ));
+        }
+        let survey =
+            crate::acquisition::swiss::proposal_choice(&request.text, &request.dataset_ids)?;
+        if survey.is_some() {
+            request.dataset_ids = vec![carto_catalog::swiss::ID.to_string()];
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -139,7 +144,7 @@ impl Session {
             // with intersecting features kept whole, the dataset's own name
             // and defaults, no credential (a connected profile is filled in
             // by catalog_plan, as for every plan).
-            let plan_request = PlanRequest {
+            let mut plan_request = PlanRequest {
                 dataset_id: dataset_id.clone(),
                 area: request.area.clone(),
                 clip: true,
@@ -150,18 +155,21 @@ impl Session {
                 service_options: None,
                 ogc_imagery: None,
             };
+            if let Some(choice) = survey {
+                plan_request = Self::swiss_recipe(request.area.clone(), choice);
+            }
             let plan = self.catalog_plan(plan_request.clone())?;
             debug_assert_eq!(plan.area, frozen, "every candidate is planned for one area");
             let descriptor = self
                 .catalog()
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
-            candidates.push(ProposalCandidate::new(
-                descriptor,
-                matched,
-                plan_request,
-                &plan,
-            ));
+            let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if descriptor.id == carto_catalog::swiss::ID {
+                candidate.detail = plan.requested_detail;
+                candidate.plan_request.service_options = plan.service_options;
+            }
+            candidates.push(candidate);
         }
         let plan_ids: Vec<&str> = candidates.iter().map(|c| c.plan_id.as_str()).collect();
         let reasons: Vec<carto_catalog::MatchReason> = candidates
@@ -213,6 +221,49 @@ mod tests {
         s.set_acquisition_catalog(Arc::new(catalog));
         s.take_change_events();
         s
+    }
+
+    #[test]
+    fn swiss_proposal_uses_exact_survey_and_refuses_accuracy_promises() {
+        use carto_catalog::swiss::{ALPS, ID};
+        let mut s = Session::new("Matterhorn");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(ALPS.to_bbox()).unwrap();
+        let plan = s
+            .catalog_propose(request("half-metre Alpine terrain"))
+            .unwrap();
+        assert_eq!(plan.candidates.len(), 1);
+        let c = &plan.candidates[0];
+        assert_eq!(c.dataset_id, ID);
+        let detail = c.detail.as_deref().unwrap();
+        for word in [
+            "LV95",
+            "LN02",
+            "0.5 m",
+            "oversampled",
+            "2024-01-01",
+            "0 gaps",
+        ] {
+            assert!(detail.contains(word), "{detail}");
+        }
+        assert_eq!(
+            c.plan_id,
+            s.catalog_plan(c.plan_request.clone()).unwrap().plan_id
+        );
+        let mut substituted = request("half-metre Alpine terrain");
+        substituted.dataset_ids = vec!["copernicus.glo-30".into()];
+        assert!(s.catalog_propose(substituted).is_err());
+        for t in [
+            "1 m Alpine terrain",
+            "SwissALTI3D 0.5 m accuracy",
+            "2018 SwissALTI3D",
+            "2 m or 0.5 m SwissALTI3D",
+            "SwissALTI3D ?key=private",
+        ] {
+            let err = s.catalog_propose(request(t)).unwrap_err().to_string();
+            assert!(!err.contains("private"));
+        }
+        assert!(s.job_list().is_empty());
     }
 
     fn request(text: &str) -> ProposalRequest {

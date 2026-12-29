@@ -969,8 +969,10 @@ impl Session {
     /// are the tiles, filled in after the download.
     fn terrain_spec(&self, plan: &AcquisitionPlan) -> Result<TerrainImportSpec, SessionError> {
         // 3DEP files are NAD83 lon/lat: a NAD83 UTM zone needs no datum
-        // shift (#354); every other source is WGS 84.
-        let crs = if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
+        // shift (#354). Federal terrain stays entirely on its LV95 lattice.
+        let crs = if plan.dataset_id == carto_catalog::swiss::ID {
+            Some("EPSG:2056".to_string())
+        } else if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
             carto_catalog::nad83_utm_crs_for(&plan.area.bounds)
         } else {
             terrain::processing_crs_for(&plan.area.bounds)
@@ -988,6 +990,13 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
+            .or_else(|| {
+                plan.service_options
+                    .as_ref()?
+                    .survey
+                    .as_ref()
+                    .map(|s| s.choice.spacing.metres())
+            })
             .unwrap_or(30.0);
         let map_scale_denominator = self
             .host_context()

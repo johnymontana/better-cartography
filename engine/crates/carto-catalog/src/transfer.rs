@@ -88,6 +88,11 @@ impl TransferPlan {
                 .restrictions
                 .iter()
                 .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
+            // Reviewed production OGD permits local storage of verified
+            // windows. Never infer that permission for arbitrary STAC.
+            || (descriptor.id == crate::swiss::ID
+                && descriptor.licence.status == crate::LicenceStatus::Known
+                && descriptor.network.destination_host == "data.geo.admin.ch")
             || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
         // Scale the synthetic 1,230-byte QA pack to three requests so Stop
         // can exercise a real range boundary with no external provider.
