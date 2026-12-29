@@ -1,4 +1,4 @@
-> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+> **Historical fixture.** For milestone 20 use [Studio v1](../studio-v1/README.md). The [v0.2 concept](../native-v0.2/README.md) and earlier behavioral requirement IDs remain available for existing work.
 
 # Vector editing review v0.1
 
