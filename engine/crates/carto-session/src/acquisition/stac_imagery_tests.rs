@@ -1021,7 +1021,6 @@ fn cog_resume_after_reopen_accepts_only_the_same_freshly_recorded_grant() {
             ..licence.clone()
         },
         ServiceLicence {
-            publication: None,
             name: "other terms".into(),
             ..licence.clone()
         },

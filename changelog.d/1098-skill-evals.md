@@ -1,0 +1,1 @@
+- Added headless checks for missed, forbidden and unnecessary skill reads, verified tool results and unintended edits. Six scripted cases and paired local-model runs help compare guidance on and off (#1098).

@@ -1565,6 +1565,28 @@ fn refresh_without_a_baseline_requires_explicit_acknowledgement() {
 }
 
 #[test]
+fn refresh_rejects_different_feature_identity_scope_before_requests() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let layer = f.s.project.layer_mut(f.layer.parse().unwrap()).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("missing source")
+    };
+    snapshot["feature_key"]["scope"] = json!("unrelated collection");
+    let before = f.s.project_json().unwrap();
+    let sent = server.requests().len();
+    let info = f.s.refresh_review(&f.layer).unwrap();
+    assert!(!info.can_compare && info.advice.contains("scope"));
+    let result =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging));
+    assert!(
+        matches!(result, Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.code == "key_changed"))
+    );
+    assert_eq!(server.requests().len(), sent);
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
 fn refresh_changed_terms_and_replaced_descriptor_invalidate_approval() {
     let server = FaultServer::start();
     let mut f = fixture(&server);

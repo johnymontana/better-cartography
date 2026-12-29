@@ -148,7 +148,12 @@ impl Session {
         } else {
             false
         };
-        let can_compare = live.is_some() && d.is_some();
+        let identity_matches = d.is_some_and(|d| Self::refresh_identity_matches(&s, d));
+        let can_compare = live.is_some()
+            && identity_matches
+            && d.is_some_and(|d| {
+                d.unavailable.is_none() && d.licence.status == carto_catalog::LicenceStatus::Known
+            });
         let staged = self
             .staged_refresh
             .as_deref()
@@ -167,12 +172,18 @@ impl Session {
                     requires_review: v.analysis.requires_review(),
                 }
             });
-        let advice = if raster {
+        let advice = if s.firms.is_some() {
+            "FIRMS snapshots cannot be refreshed in place. Check the observation and expiry times, then review a new Add in Catalog. Thermal points cannot establish route safety."
+        } else if raster {
             "Compare saved raster footprints and grids before changing versions. Add a new version separately to retain the original. Automatic replacement is disabled."
         } else if live.is_none() {
             "A reliable feature key and a local table are required. Keep the versions separate."
         } else if d.is_none() {
             "The source is missing from this catalog. Reconnect the verified source to compare versions."
+        } else if !identity_matches {
+            "The provider or feature key scope changed. Review the new source separately."
+        } else if !can_compare {
+            "This edition is unavailable or its terms need review. Check the source in Catalog before comparing versions."
         } else if staged.is_some() {
             "Review the staged comparison in Preview Refresh. Resolve each conflict and confirm Apply there."
         } else if !has_baseline {

@@ -1,5 +1,7 @@
 # Shared collaboration contract
 
+> **Studio UI · milestone 20.** Use the [Studio contract](studio.md#assistance) for the replacement. This earlier reference retains its original scope and behavioral requirements.
+
 Draft v0.1 · #700 · Grounded in #323/#330/#501/#507/#508 and the current preview/full-agent split.
 
 ## Decision paths

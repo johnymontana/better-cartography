@@ -63,15 +63,19 @@ impl Drop for HeldLock {
     }
 }
 
-fn lock(path: &Path) -> io::Result<HeldLock> {
-    let file = OpenOptions::new()
+fn open_lock(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
+        .open(path)
+}
+
+fn lock(path: &Path) -> io::Result<HeldLock> {
+    let file = open_lock(path)?;
     file.try_lock()
         .map_err(|_| io::Error::other("a transfer already owns this queue or plan"))?;
     Ok(HeldLock(file))
@@ -190,7 +194,7 @@ impl Ledger {
             return Ok(None);
         };
         // Inspection never creates a lock file or changes the queue.
-        if ledger.attempt.state == TransferState::Running
+        if ledger.needs_recount()
             && let Ok(owner) = OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -200,11 +204,81 @@ impl Ledger {
         {
             let _owner = HeldLock(owner);
             ledger = Self::load(&dir)?;
-            if ledger.attempt.state == TransferState::Running {
-                ledger.attempt.state = TransferState::Paused;
-            }
+            ledger.recover_abandoned(&dir, &mut Vec::new())?;
         }
         Ok(Some(ledger))
+    }
+
+    fn needs_recount(&self) -> bool {
+        // A running worker can die just after publishing its first block.
+        // Start Over can die after deleting a paused attempt's blocks but
+        // before replacing its ledger. An empty paused record needs no scan.
+        self.attempt.state == TransferState::Running
+            || (self.attempt.state == TransferState::Paused
+                && self.attempt.usage.checkpoint_bytes > 0)
+    }
+
+    /// Only under the owner lock. Inspection and admission must agree
+    /// without changing anything on disk before a retry is authorized.
+    fn recover_abandoned(&mut self, dir: &Path, temporary: &mut Vec<PathBuf>) -> io::Result<()> {
+        if self.needs_recount() {
+            self.attempt.state = TransferState::Paused;
+            self.attempt.usage.checkpoint_bytes = self.block_bytes(dir, temporary)?;
+        }
+        Ok(())
+    }
+
+    /// Count published intervals only. Resume still verifies each checksum
+    /// and validator before use. A killed writer may also leave a private
+    /// NamedTempFile, which only the admitted writer may remove.
+    fn block_bytes(&self, dir: &Path, temporary: &mut Vec<PathBuf>) -> io::Result<u64> {
+        let blocks = dir.join("blocks");
+        match blocks.symlink_metadata() {
+            Ok(info) if info.is_dir() => (),
+            Ok(_) => return Err(io::Error::other("unsafe checkpoint directory")),
+            // A second crash can interrupt Start Over after the removal.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        }
+        let mut bytes = 0u64;
+        let mut published = 0u64;
+        for (n, entry) in fs::read_dir(blocks)?.enumerate() {
+            // One writer publishes one block at a time.
+            if n as u64 > self.budget.requests {
+                return Err(io::Error::other("too many checkpoint files"));
+            }
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if !metadata.is_file() {
+                return Err(io::Error::other("unsafe checkpoint block"));
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(".tmp") {
+                temporary.push(entry.path());
+                continue;
+            }
+            let mut parts = name.split('-');
+            let asset = parts.next().unwrap_or_default();
+            let start = parts.next().and_then(|v| v.parse::<u64>().ok());
+            let len = parts.next().and_then(|v| v.parse::<u64>().ok());
+            if !self.assets.contains_key(asset)
+                || start.zip(len).is_none_or(|(start, len)| {
+                    len == 0 || len > self.budget.buffer_bytes || start.checked_add(len).is_none()
+                })
+                || parts.next().is_some()
+            {
+                return Err(io::Error::other("invalid checkpoint block name"));
+            }
+            published += 1;
+            if published > self.budget.requests {
+                return Err(io::Error::other(
+                    "checkpoint block count exceeds request budget",
+                ));
+            }
+            bytes = bytes.saturating_add(metadata.len().saturating_sub(32));
+        }
+        Ok(bytes)
     }
 
     fn restartable(&self, revision: u64) -> bool {
@@ -345,12 +419,10 @@ impl Request {
                 let Some((old, _owner)) = entries.iter().find_map(|entry| {
                     let owner = lock(&entry.join("owner")).ok()?;
                     let ledger = Ledger::load_optional(entry).ok()?;
-                    if ledger.is_some_and(|l| {
-                        matches!(
-                            l.attempt.state,
-                            TransferState::Publishing | TransferState::Running
-                        )
-                    }) {
+                    // A live worker holds owner and was skipped above. An
+                    // abandoned Running attempt is paused, just as in inspect.
+                    // Publishing is ambiguous even without a live worker.
+                    if ledger.is_some_and(|l| l.attempt.state == TransferState::Publishing) {
                         return None;
                     }
                     Some((entry, owner))
@@ -364,14 +436,25 @@ impl Request {
         let owner = lock(&dir.join("owner"))?;
         let resuming = matches!(&self.review, Some(Review::Resume(_)));
         let mut prior = Ledger::load_optional(&dir)?;
-        if let Some(ledger) = &mut prior
-            && ledger.attempt.state == TransferState::Running
-        {
-            // We own the writer lock, so the previous worker is gone.
-            ledger.attempt.state = TransferState::Paused;
+        let mut temporary = Vec::new();
+        if let Some(ledger) = &mut prior {
+            ledger.recover_abandoned(&dir, &mut temporary)?;
         }
         self.check(prior.as_ref())?;
+        // Only an admitted owner may reclaim the previous worker's private
+        // scratch. Never scan the system temp directory or follow a link.
+        let staging = dir.join("staging");
+        match staging.symlink_metadata() {
+            Ok(info) if info.is_dir() => fs::remove_dir_all(&staging)?,
+            Ok(_) => return Err(io::Error::other("unsafe staging directory")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
         let ledger = if let Some(mut ledger) = prior.filter(|_| resuming) {
+            // The owner lock still protects the inventory checked above.
+            for path in temporary {
+                fs::remove_file(path)?;
+            }
             ledger.attempt.job_id = job_id;
             ledger.attempt.state = TransferState::Running;
             ledger.attempt.usage.staged_bytes = 0;
@@ -403,14 +486,8 @@ impl Request {
             resuming,
             staged: Default::default(),
         };
-        if resuming {
-            let mut checkpoint = checkpoint;
-            checkpoint.recount_blocks()?;
-            Ok(checkpoint)
-        } else {
-            checkpoint.save()?;
-            Ok(checkpoint)
-        }
+        checkpoint.save()?;
+        Ok(checkpoint)
     }
 }
 
@@ -432,6 +509,14 @@ fn process_peak_bytes() -> Option<u64> {
 }
 
 impl Checkpoint {
+    pub(super) fn staging(&self) -> io::Result<tempfile::TempDir> {
+        let root = self.dir.join("staging");
+        directory(&root)?;
+        tempfile::Builder::new()
+            .prefix("carto-acquisition-")
+            .tempdir_in(root)
+    }
+
     pub(super) fn request_limit(&self, requested: usize) -> usize {
         let budget = &self.ledger.budget;
         let left = budget
@@ -472,22 +557,38 @@ impl Checkpoint {
             .join(format!("retry-{}", digest(host)))
     }
 
+    fn throttle_until(path: &Path) -> io::Result<u64> {
+        match read(path, 8) {
+            Ok(bytes) => bytes
+                .try_into()
+                .map(u64::from_be_bytes)
+                .map_err(|_| io::Error::other("invalid backoff")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn extend_throttle(&self, host: &str, until: u64) -> io::Result<u64> {
+        let path = self.throttle_path(host);
+        // In-flight requests from different plans can receive 429s in any
+        // order. Serialize only the update, using a stable lock inode since
+        // each deadline is atomically replaced for lock-free readers.
+        let file = open_lock(&path.with_extension("lock"))?;
+        file.lock()?;
+        let _guard = HeldLock(file);
+        let prior = Self::throttle_until(&path)?;
+        if until > prior {
+            write(&path, &until.to_be_bytes(), None)?;
+        }
+        Ok(prior.max(until))
+    }
+
     pub(super) fn begin_request(&mut self, host: &str, bytes: u64) -> io::Result<()> {
-        match read(&self.throttle_path(host), 8) {
-            Ok(bytes) => {
-                let until = u64::from_be_bytes(
-                    bytes
-                        .try_into()
-                        .map_err(|_| io::Error::other("invalid backoff"))?,
-                );
-                if let Some(delay) = until.checked_sub(now()).filter(|n| *n > 0) {
-                    return Err(io::Error::other(format!(
-                        "provider throttled, retry after {delay} seconds"
-                    )));
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
+        let until = Self::throttle_until(&self.throttle_path(host))?;
+        if let Some(delay) = until.checked_sub(now()).filter(|n| *n > 0) {
+            return Err(io::Error::other(format!(
+                "provider throttled, retry after {delay} seconds"
+            )));
         }
         let budget = &self.ledger.budget;
         let usage = &mut self.ledger.attempt.usage;
@@ -528,7 +629,7 @@ impl Checkpoint {
         self.sample_memory();
         self.ledger.attempt.retry_after_unix = retry.map(|delay| now().saturating_add(delay));
         if let Some(until) = self.ledger.attempt.retry_after_unix {
-            write(&self.throttle_path(host), &until.to_be_bytes(), None)?;
+            self.ledger.attempt.retry_after_unix = Some(self.extend_throttle(host, until)?);
         }
         self.metadata_payload(metadata)
     }
@@ -618,20 +719,8 @@ impl Checkpoint {
     /// in the ledger at all. Recover the actual storage total, never deduct
     /// it blindly from other verified ranges. Contents still need checksums.
     fn recount_blocks(&mut self) -> io::Result<()> {
-        let mut bytes = 0u64;
-        for (n, entry) in fs::read_dir(self.dir.join("blocks"))?.enumerate() {
-            if n as u64 >= self.ledger.budget.requests {
-                return Err(io::Error::other(
-                    "checkpoint block count exceeds request budget",
-                ));
-            }
-            let metadata = entry?.metadata()?;
-            if !metadata.is_file() {
-                return Err(io::Error::other("unsafe checkpoint block"));
-            }
-            bytes = bytes.saturating_add(metadata.len().saturating_sub(32));
-        }
-        self.ledger.attempt.usage.checkpoint_bytes = bytes;
+        self.ledger.attempt.usage.checkpoint_bytes =
+            self.ledger.block_bytes(&self.dir, &mut Vec::new())?;
         self.save()
     }
 
@@ -963,6 +1052,32 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_transfers_preserve_the_longest_provider_backoff() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let start = |plan: &str| {
+            let mut next = request(root, None);
+            next.plan_id = digest(plan);
+            next.start(id()).unwrap()
+        };
+        let mut first = start("first");
+        let mut second = start("second");
+        // Both requests were in flight before either 429 arrived.
+        first.begin_request("one", 8).unwrap();
+        second.begin_request("one", 8).unwrap();
+        first.response("one", 8, 0, 0, 0, Some(3600)).unwrap();
+        second.response("one", 8, 0, 0, 0, Some(0)).unwrap();
+        let mut third = start("third");
+        assert!(third.begin_request("one", 8).is_err());
+        assert_eq!(third.ledger.attempt.usage.requests, 0);
+        assert_eq!(
+            first.ledger.attempt.retry_after_unix,
+            second.ledger.attempt.retry_after_unix
+        );
+        third.begin_request("two", 8).unwrap();
+    }
+
+    #[test]
     fn observed_totals_revisits_and_shared_scratch_have_separate_limits() {
         let temp = tempfile::tempdir().unwrap();
         let mut r = request(temp.path(), None);
@@ -1028,6 +1143,122 @@ mod tests {
         assert!(lock(&path).is_err());
         drop(next);
         assert!(lock(&path).is_ok());
+    }
+
+    #[test]
+    fn abandoned_workers_cannot_permanently_fill_the_queue() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for n in 0..MAX_PLANS {
+            let mut entry = request(root, None);
+            entry.plan_id = digest(n.to_string());
+            let worker = entry.start(id()).unwrap();
+            let status = worker.dir.join("status.json");
+            let running = fs::read(&status).unwrap();
+            drop(worker);
+            // Simulate a killed process. The lock is gone but the last durable
+            // state is Running, and a later revision cannot restart this plan.
+            fs::write(&status, running).unwrap();
+        }
+        let mut fresh = request(root, None);
+        fresh.revision += 1;
+        let _admitted = fresh.start(id()).unwrap();
+        let remaining = (0..MAX_PLANS)
+            .filter(|n| root.join(digest(n.to_string())).is_dir())
+            .count();
+        assert_eq!(remaining, MAX_PLANS - 1);
+    }
+
+    #[test]
+    fn interrupted_first_block_is_recounted_before_review_and_verified_on_resume() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut worker = request(root, None).start(first.clone()).unwrap();
+        let key = worker.bind("https://example.test", "\"v1\"", 16).unwrap();
+        let status = worker.dir.join("status.json");
+        let running = fs::read(&status).unwrap();
+        let partial = worker.dir.join("blocks/.tmp123456");
+        fs::write(&partial, [0u8; 40]).unwrap();
+        worker.store(&key, 0, b"abcdefgh").unwrap();
+        drop(worker);
+        // The first block was renamed, but the usage update was not.
+        fs::write(&status, &running).unwrap();
+        let observed = Ledger::inspect(root, &digest("plan")).unwrap().unwrap();
+        assert!(observed.resumable(4));
+        assert_eq!(observed.attempt.usage.checkpoint_bytes, 8);
+        assert_eq!(fs::read(&status).unwrap(), running);
+        assert!(partial.exists(), "inspection is read-only");
+        let mut resumed = request(root, Some(&first))
+            .preflight()
+            .unwrap()
+            .start(id())
+            .unwrap();
+        assert!(!partial.exists());
+        assert_eq!(resumed.reuse(&key, 0, 8).unwrap().unwrap(), b"abcdefgh");
+        assert!(resumed.reuse(&key, 8, 8).unwrap().is_none());
+    }
+
+    #[test]
+    fn interrupted_start_over_cannot_resume_a_paused_attempt_without_blocks() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut worker = request(root, None).start(first.clone()).unwrap();
+        let key = worker.bind("https://example.test", "\"v1\"", 8).unwrap();
+        worker.store(&key, 0, b"abcdefgh").unwrap();
+        let dir = worker.dir.clone();
+        drop(worker);
+        let reviewed = request(root, Some(&first)).preflight().unwrap();
+        let status = dir.join("status.json");
+        let paused = fs::read(&status).unwrap();
+        // Start Over died after deleting the blocks but before recording its job.
+        fs::remove_dir_all(dir.join("blocks")).unwrap();
+        let observed = Ledger::inspect(root, &digest("plan")).unwrap().unwrap();
+        assert_eq!(observed.attempt.usage.checkpoint_bytes, 0);
+        assert!(!observed.resumable(4));
+        assert!(reviewed.start(id()).is_err());
+        assert_eq!(fs::read(&status).unwrap(), paused);
+        let mut restart = request(root, None);
+        restart.review = Some(Review::Restart(first));
+        let fresh = restart.preflight().unwrap().start(id()).unwrap();
+        assert_eq!(fresh.ledger.attempt.usage, TransferUsage::default());
+    }
+
+    #[test]
+    fn interrupted_restart_requires_review_and_refuses_linked_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let worker = request(root, None).start(first.clone()).unwrap();
+        let dir = worker.dir.clone();
+        let status = dir.join("status.json");
+        let running = fs::read(&status).unwrap();
+        drop(worker);
+        fs::write(&status, &running).unwrap();
+        let blocks = dir.join("blocks");
+        fs::remove_dir(&blocks).unwrap();
+        let inspected = || Ledger::inspect(root, &digest("plan"));
+        let observed = inspected().unwrap().unwrap();
+        assert_eq!(observed.attempt.state, TransferState::Paused);
+        assert!(!observed.resumable(4));
+        assert!(request(root, None).preflight().is_err());
+        let restart = || {
+            let mut request = request(root, None);
+            request.review = Some(Review::Restart(first.clone()));
+            request.preflight().unwrap().start(id())
+        };
+        let external = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(external.path(), &blocks).unwrap();
+        assert!(inspected().is_err());
+        fs::remove_file(&blocks).unwrap();
+        let scratch = dir.join("staging");
+        std::os::unix::fs::symlink(external.path(), &scratch).unwrap();
+        assert!(restart().is_err());
+        assert!(external.path().is_dir());
+        fs::remove_file(scratch).unwrap();
+        let fresh = restart().unwrap();
+        assert_eq!(fresh.ledger.attempt.usage, TransferUsage::default());
     }
 
     #[test]

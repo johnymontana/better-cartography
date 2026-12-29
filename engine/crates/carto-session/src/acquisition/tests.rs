@@ -1664,6 +1664,16 @@ fn process_death_never_replays_an_add_without_review() {
         .set_catalog_fixture_base_url(Some(&server.base_url()))
         .unwrap();
     let reviewed = plan(&reopened);
+    let scratch = root
+        .join("jobs")
+        .join(reopened.document_id().to_string())
+        .join("transfers-v1")
+        .join(&reviewed.plan_id)
+        .join("staging");
+    let abandoned = || std::fs::read_dir(&scratch).map_or(0, |entries| entries.count());
+    assert_eq!(abandoned(), 1, "the killed worker left private staging");
+    let unrelated = root.join("carto-acquisition-unrelated");
+    std::fs::create_dir(&unrelated).unwrap();
     let paused = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
     assert!(paused.can_resume && paused.delivery.is_none());
     let prior = paused.attempt.unwrap();
@@ -1684,6 +1694,11 @@ fn process_death_never_replays_an_add_without_review() {
     );
     assert_eq!(reopened.list_layers().len(), before);
     assert_eq!(server.requests().len(), requests);
+    assert_eq!(
+        abandoned(),
+        1,
+        "status and refused Add cannot discard staging"
+    );
     let added = reopened
         .resume_acquisition(reviewed.clone(), &prior.job_id, Default::default())
         .unwrap();
@@ -1692,6 +1707,8 @@ fn process_death_never_replays_an_add_without_review() {
         requests + 1,
         "only the validator HEAD"
     );
+    assert_eq!(abandoned(), 0, "Resume reclaims only this plan's staging");
+    assert!(unrelated.is_dir());
     let status = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
     let usage = status.attempt.unwrap().usage;
     assert_eq!(usage.reused_bytes, prior.usage.checkpoint_bytes);

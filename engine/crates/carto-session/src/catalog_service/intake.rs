@@ -19,7 +19,8 @@ pub(crate) struct Index {
 // Inspect a path as data. Reject ambiguous nested escapes and obvious
 // credential markers before requesting or presenting publisher-controlled IDs.
 fn public_path(path: &str) -> bool {
-    if super::contains_firms_key(path) {
+    // Keep the same malformed-escape and secret checks as saved evidence.
+    if private_path(path) {
         return false;
     }
     let decoded = url::form_urlencoded::parse(path.as_bytes())
@@ -68,7 +69,7 @@ pub(crate) fn licence_href(href: &str) -> Option<String> {
     url.set_password(None).ok()?;
     url.set_query(None);
     url.set_fragment(None);
-    Some(url.into())
+    (!private_path(url.as_str())).then(|| url.into())
 }
 
 fn usable(name: &str) -> bool {

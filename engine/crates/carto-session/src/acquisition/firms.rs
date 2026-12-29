@@ -307,6 +307,8 @@ mod tests {
         let id = outcome.layer.id;
         s.save_package(&path).unwrap();
         let reopened = Session::open_package(&path).unwrap();
+        let review = reopened.refresh_review(&id).unwrap();
+        assert!(!review.can_compare && review.advice.contains("new Add"));
         let report = reopened.layer_source(&id).unwrap().unwrap();
         assert!(!serde_json::to_string(&report).unwrap().contains(TEST_KEY));
         let data = report.snapshot.firms.as_ref().unwrap();
