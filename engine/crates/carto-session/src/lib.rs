@@ -1728,6 +1728,9 @@ pub struct Session {
     context: host_context::ContextState,
     /// The job journal root (#538); `None` journals nothing.
     job_journal_root: Option<PathBuf>,
+    /// Only the most recent Add can match the current revision. For a plan
+    /// without checkpoint permission keep its IDs in memory, never its bytes.
+    add_without_checkpoint: Option<(String, JobId)>,
     /// Prepared and recent agent change-sets (#44): in memory only.
     changesets: changeset::ChangeSetLedger,
     proposals: proposal::ProposalLedger,
@@ -1819,6 +1822,7 @@ impl Session {
             approvals: policy::Approvals::default(),
             context: host_context::ContextState::default(),
             job_journal_root: None,
+            add_without_checkpoint: None,
             changesets: changeset::ChangeSetLedger::default(),
             proposals: proposal::ProposalLedger::default(),
             label_visual: Default::default(),
