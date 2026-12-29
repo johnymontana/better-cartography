@@ -19,6 +19,20 @@ struct AttributeTableView: View {
     }
     private var locked: Bool { layer.map { document.state.isLocked($0.id) } ?? true }
 
+    private struct FeatureSelection: Equatable {
+        let layer: String?
+        let ids: Set<Int64>
+    }
+
+    private var documentSelection: FeatureSelection {
+        .init(layer: document.state.selectedFeatureLayerID, ids: document.state.selectedFeatureIDs)
+    }
+
+    private var agreesWithDocument: Bool {
+        documentSelection.layer == model.layerID && documentSelection.ids == model.selection
+            && model.hostSelection == model.selection
+    }
+
     private var summary: DocumentState.TableSummary? {
         guard let id = layer?.id, id == model.layerID else { return nil }
         return .init(layerID: id, counts: model.scopeSummary, filtered: model.appliedFilter != nil, offPage: model.offPageCount)
@@ -45,7 +59,11 @@ struct AttributeTableView: View {
                                        description: Text("Select one vector layer to see its attributes."))
             }
         }
-        .onChange(of: layer?.id, initial: true) { _, id in model.show(layerID: id) }
+        .onChange(of: layer?.id, initial: true) { _, id in
+            model.show(layerID: id)
+            if documentSelection.layer == id { followDocumentSelection() }
+        }
+        .onChange(of: documentSelection) { _, _ in followDocumentSelection() }
         .onChange(of: document.state.refreshGeneration) { _, _ in
             model.refresh(afterViewportRevision: document.viewportRevision)
         }
@@ -69,7 +87,9 @@ struct AttributeTableView: View {
         .onAppear {
             if model.layerID != nil { model.reload(keepingSelection: true) }
             document.state.tableSummary = summary
-            mirrorSelection()
+            if documentSelection.layer == model.layerID, !documentSelection.ids.isEmpty {
+                followDocumentSelection()
+            } else { mirrorSelection() }
         }
         .sheet(item: $calculator) { request in
             FieldCalculatorSheet(document: document, layerID: request.layerID, column: request.column)
@@ -150,13 +170,13 @@ struct AttributeTableView: View {
         .disabled(editsDisabled || model.columns.isEmpty)
         .help(editHelp("Recalculate or delete a column"))
         Button("Edit Representation…") {
-            guard model.layerID == layer.id, model.hostSelection.count == 1, !model.hasPendingFilter,
+            guard agreesWithDocument, model.layerID == layer.id, model.hostSelection.count == 1, !model.hasPendingFilter,
                   model.error == nil, let row = model.hostSelection.first,
                   let scope = model.rows.first(where: { $0.id == row })?.readScope else { return }
             representation = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: row,
                 revision: scope.revision, history: scope.history)
         }
-        .disabled(model.isTileLayer || model.hostSelection.count != 1 || model.offPageCount != 0 ||
+        .disabled(!agreesWithDocument || model.isTileLayer || model.hostSelection.count != 1 || model.offPageCount != 0 ||
                   model.hasPendingFilter || model.error != nil)
         .help("Inspect and edit the source-linked nodes of one selected row")
         Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
@@ -176,11 +196,27 @@ struct AttributeTableView: View {
         current.zoom(in: document)
     }
 
+    /// Label placement and the native host can choose another feature on
+    /// this same layer. Only a read of this table can confer row authority.
+    private func followDocumentSelection() {
+        guard let id = model.layerID, id == layer?.id else { return }
+        let incoming = documentSelection.layer == id ? documentSelection.ids : []
+        // A temporarily withdrawn snapshot keeps the local selection until
+        // Refresh can verify or explicitly drop those IDs.
+        if incoming != model.hostSelection && incoming != model.selection {
+            model.selection = incoming
+        }
+    }
+
     /// Copies the selected rows into the document state, which pushes them
     /// to the engine as host context. A tile layer's are (layer, fid) pairs
     /// of its current snapshot only.
     private func mirrorSelection() {
-        let selection = model.layerID == layer?.id ? model.hostSelection : []
+        let selection = model.layerID == self.layer?.id ? model.hostSelection : []
+        // Do not erase a newer selection arriving while the first page
+        // is pending. Reconcile as soon as its read scope is available.
+        if !model.isTileLayer, model.loading, selection.isEmpty, !model.selection.isEmpty,
+           model.selection == documentSelection.ids, model.layerID == documentSelection.layer { return }
         let layer = selection.isEmpty ? nil : model.layerID
         if document.state.selectedFeatureLayerID != layer { document.state.selectedFeatureLayerID = layer }
         if document.state.selectedFeatureIDs != selection { document.state.selectedFeatureIDs = selection }

@@ -191,7 +191,7 @@ final class AttributeTableModel {
     }
 
     func refresh(afterViewportRevision revision: UInt64?) {
-        guard let revision, !isTileLayer, !loading, error == nil,
+        guard let revision, !isTileLayer, error == nil,
               let scope = reader.readScope?(), scope.revision == revision, !scope.history.isClosed(),
               let first = rows.first?.readScope ?? retainedScope, !first.history.isClosed(),
               first.history.incarnationId() == scope.history.incarnationId(),
@@ -208,6 +208,14 @@ final class AttributeTableModel {
             if let held = retainedScope, held.revision == first.revision,
                held.history.incarnationId() == scope.history.incarnationId() { retainedScope = scope }
             rows = rows.map { $0.rebound(to: scope) }
+            // A slow sort or Load More still belongs to the old revision.
+            // Restart only that read, preserving a validated prefix and IDs.
+            if loading {
+                pageTask?.cancel()
+                generation &+= 1
+                loading = false
+                loadNextPage()
+            }
         }
     }
 
@@ -383,9 +391,20 @@ final class AttributeTableModel {
             loading = false
             switch result {
             case let .success((scope, kept, dropped)):
+                guard scope.layerId == layerID else {
+                    error = "Tile source changed. Refresh to verify the selected features."
+                    return
+                }
+                // Selection can change while the resolver is off the main
+                // actor. Reconcile the latest choice against both snapshots.
+                guard selection == Set(selected) else {
+                    refreshTiles()
+                    return
+                }
                 tileScope = scope
                 confirmedTileRows = kept
-                tileSnapshotHolds = true
+                // Only the first verified page may publish this snapshot.
+                tileSnapshotHolds = false
                 rows = []
                 total = 0
                 newerTiles = 0

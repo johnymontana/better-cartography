@@ -144,6 +144,14 @@ struct AttributeTableTests {
         model.reload(keepingSelection: true)
         try await settle { !model.loading }
         #expect(model.rows.first?.id == 400 && model.offPageCount == 1)
+        // Pan before the sort/read worker can publish on the main actor.
+        model.reload(keepingSelection: true)
+        #expect(model.loading)
+        try engine.setViewExtent(extent: ViewExtent(minX: 0, minY: 0, maxX: 7, maxY: 7))
+        model.refresh(afterViewportRevision: engine.revision())
+        try await settle { !model.loading }
+        #expect(model.selection == [0] && model.offPageCount == 1)
+        #expect(model.selectionNotice == nil)
         #expect(model.hostSelection == [0])
         model.filterText = "population < 2"
         model.validateFilter(apply: true)
@@ -487,6 +495,32 @@ struct AttributeTableTests {
         #expect(model.rows.map(\.id) == [4, 5])
         #expect(model.error == nil)
         #expect(!model.offersTileRefresh)
+    }
+
+    @Test func tileRefreshRespectsNewerClearOrReplacement() async throws {
+        let sequence = OSAllocatedUnfairLock(initialState: 0)
+        let tiles = TileTableReader(scope: { _, _ in
+            let next = sequence.withLock { $0 += 1; return $0 }
+            return Self.scope("tts1:\(next)")
+        }, page: { _, snapshot, _ in Self.tilePage(snapshot, ids: [1, 2]) },
+           checkFilter: { _, _, _ in nil },
+           resolve: { _, _, ids in TileSelectionInfo(current: ids, stale: [], action: nil, zoomed: false) })
+        let model = AttributeTableModel(reader: AttributeTableReader(page: { _, _ in
+            TablePage(columns: [], rows: [], total: 0)
+        }, schema: Self.tileSchema, checkFilter: { _, _ in nil }, tiles: tiles))
+        model.show(layerID: "tiles")
+        try await settle { model.tileScope != nil && !model.rows.isEmpty && !model.loading }
+        // Both actions are on the main actor before the worker can publish.
+        for newer in [Set<Int64>(), [2]] {
+            let old = model.tileScope?.snapshotId
+            model.selection = [1]
+            model.refreshTiles()
+            #expect(model.hostSelection.isEmpty)
+            model.selection = newer
+            try await settle { !model.loading && !model.rows.isEmpty && model.tileScope?.snapshotId != old }
+            #expect(model.selection == newer)
+            #expect(model.hostSelection == newer)
+        }
     }
 
     /// A selection of more rows than one agent call takes (Select All after

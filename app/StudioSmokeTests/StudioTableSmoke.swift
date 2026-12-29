@@ -78,5 +78,20 @@ extension StudioSmokeTests {
         check()
         XCTAssertEqual(document.engine.revision(), zoomed)
         try await sample.capture("table-clear")
+
+        // A choice from Label Placement or the native host supersedes the
+        // table, even within the same layer, with no document mutation.
+        let other = try XCTUnwrap(model.rows.first(where: { $0.id != chosen })?.id)
+        document.state.selectedFeatureLayerID = sample.rivers
+        document.state.selectedFeatureIDs = [other]
+        XCTAssertNil(CanvasSelection.fromTable(model, state: document.state))
+        try await wait("Selection from another inspector") {
+            model.hostSelection == [other] && table.selectedRow == model.rows.firstIndex(where: { $0.id == other })
+        }
+        model.reload(keepingSelection: true)
+        try await wait("Keep newer selection") { !model.loading && table.numberOfRows == 24 }
+        XCTAssertEqual(CanvasSelection.fromTable(model, state: document.state)?.ids, [other])
+        XCTAssertEqual(document.state.selectedFeatureIDs, [other])
+        XCTAssertEqual(document.engine.revision(), zoomed)
     }
 }
