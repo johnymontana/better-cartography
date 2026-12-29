@@ -1,0 +1,66 @@
+{
+  "type": "FeatureCollection",
+  "name": "jenny-west-landmarks",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4269"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Inspiration Point",
+        "gnis_id": "1589931",
+        "kind": "Cliff",
+        "county": "Teton",
+        "state": "Wyoming",
+        "source_line": 4502
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -110.7485462,
+          43.7671551
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Hidden Falls",
+        "gnis_id": "1597141",
+        "kind": "Falls",
+        "county": "Teton",
+        "state": "Wyoming",
+        "source_line": 10090
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -110.7563242,
+          43.7665993
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Cascade Canyon",
+        "gnis_id": "1598649",
+        "kind": "Valley",
+        "county": "Teton",
+        "state": "Wyoming",
+        "source_line": 11265
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -110.7514691,
+          43.7668593
+        ]
+      }
+    }
+  ]
+}

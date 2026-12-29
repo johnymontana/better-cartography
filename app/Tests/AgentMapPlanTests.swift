@@ -81,7 +81,8 @@ struct AgentMapPlanTests {
         }
     }
 
-    @Test func hikingInputsNeedHumanChoicesAndTrackEditsIndependently() async throws {
+    @Test(arguments: [false, true])
+    func hikingInputsNeedHumanChoicesAndTrackEditsIndependently(westShore: Bool) async throws {
         let scope = try #require(ConversationFixtureScope.current)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Hike-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -104,7 +105,7 @@ struct AgentMapPlanTests {
         chat.startHike(initial, document: document)
         #expect(chat.hike == nil)
         var edited = initial.request
-        edited.area = "Fictional Valley"
+        edited.area = westShore ? "Jenny Lake west shore" : "Fictional Valley"
         edited.audience = "Cartography students"
         edited.chooseFormat(.pdf)
         chat.updateBrief(edited)
@@ -113,16 +114,23 @@ struct AgentMapPlanTests {
         #expect(!guide.complete && guide.inputs.isEmpty)
         await chat.hikingStep(.pdf, guide: guide, document: document)
         #expect(!chat.busy && guide.message != nil)
-        let data = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../evals/skills/data").standardized
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        let prefix = westShore ? "testdata/hiking/" : "evals/skills/data/hiking-"
+        if westShore {
+            try #require(document.performEngineEdit("Choose UTM 12N") { try $0.setCrs(crs: "EPSG:26912") })
+        }
         var ids: [String] = []
         for file in ["trails", "landmarks"] {
             let imported = document.performEngineEdit("Import", changesSchema: true, onError: { Issue.record($0) }) { engine in
-                let layer = try engine.importVector(path: data.appending(path: "hiking-\(file).geojson").path, name: "Untrusted")
+                let layer = try engine.importVector(path: repo.appending(path: "\(prefix)\(file).geojson").path, name: "Untrusted")
                 ids.append(layer.id)
                 return true
             }
             try #require(imported)
         }
+        let trailCount: Int64 = westShore ? 11 : 2
+        #expect(try document.engine.describeLayer(layerId: ids[0]).rowCount == trailCount)
+        #expect(try document.engine.describeLayer(layerId: ids[1]).rowCount == 3)
         document.state.selectedLayerIDs = [ids[1]]
         await guide.check(.trails, document: document, chat: chat)
         #expect(guide.inputs.isEmpty && guide.message != nil)
@@ -132,15 +140,50 @@ struct AgentMapPlanTests {
         #expect(guide.inputs[.trails]?.id == ids[0] && guide.inputs[.sites]?.id == ids[1])
         await guide.check(.contours, document: document, chat: chat)
         #expect(guide.inputs[.contours] == nil)
+        #expect(document.engine.jobList().isEmpty)
+        if westShore {
+            try await checkWestShoreElevation(repo, document: document, guide: guide, chat: chat)
+        }
         let changed = document.performEngineEdit("Edit trail") { try $0.setLayerOpacity(id: ids[0], opacity: 0.65) }
         try #require(changed)
         await guide.check(document: document, chat: chat)
         #expect(guide.inputs[.trails] == nil && guide.inputs[.sites]?.id == ids[1])
-        #expect(document.engine.jobList().isEmpty)
+        if westShore {
+            #expect(!guide.complete && guide.inputs[.elevation] != nil && guide.inputs[.contours] != nil)
+        }
         chat.newConversation()
         #expect(chat.hike == nil)
         await chat.hikingStep(.catalog, guide: guide, document: document)
         #expect(!chat.busy && chat.workflow == nil)
+    }
+
+    private func checkWestShoreElevation(_ repo: URL, document: MapDocument,
+                                         guide: AgentHikingGuide, chat: AgentChatModel) async throws {
+        let dem = GuidedTerrainReview(document: document, file: repo.appending(path: "testdata/hiking/elevation.tif"))
+        dem.unit = "metres" // The 3DEP source declares NAVD88 metres outside the TIFF.
+        await dem.inspect()?.value
+        let info = try #require(dem.inspection?.info)
+        #expect(info.width == 96 && info.height == 72 && info.verticalUnit == .metres)
+        #expect(info.horizontalCrs?.contains("4269") == true)
+        dem.processingCRS = "EPSG:26912"
+        dem.resolution = "30"
+        dem.confirmed = true
+        await dem.prepare()?.value
+        try #require(dem.prepared != nil, "\(dem.problem ?? "Missing west shore grid")")
+        await dem.add()?.value
+        await guide.check(.elevation, document: document, chat: chat)
+        let source = try #require(guide.inputs[.elevation]?.id)
+        let plan = try #require(ContourPlan("Add 20 m contours with each fifth line emphasized"))
+        let run = TerrainVectorRecipeRun()
+        await run.run(.contours(plan.options(source)), in: document)?.value
+        let count = try #require(run.featureCount)
+        try #require(run.add(to: document, name: "Contours", action: "Generate Contours"))
+        await guide.check(.contours, document: document, chat: chat)
+        let lines = try #require(guide.inputs[.contours]?.id)
+        _ = try AgentContourReview.verify(document.engine, layer: lines, source: source, plan: plan, count: count)
+        let index = try document.engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1,
+            sort: nil, filter: "is_index AND elevation_m = 2200"))
+        #expect(index.total > 0 && guide.complete)
     }
 
     private func settle(_ chat: AgentChatModel) async throws {
