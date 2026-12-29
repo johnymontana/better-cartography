@@ -137,7 +137,8 @@ impl SearchFilters {
         area: Option<&Area>,
         requested_retired: bool,
     ) -> bool {
-        self.matches_listing(d, area, listing(d, retired_match(d, requested_retired)))
+        let retired = retired_match(d, requested_retired);
+        (!requested_retired || retired) && self.matches_listing(d, area, listing(d, retired))
     }
 
     fn matches_listing(
@@ -435,18 +436,18 @@ impl Catalog {
                 continue;
             }
             let retired = retired_match(descriptor, requested_retired);
-            // A bare edition identifies products in that release or those
-            // with a reviewed replacement. Named proposals retain their IDs.
-            if words.is_empty() && filters.dataset_ids.is_empty() {
-                if requested_retired && !retired {
-                    continue;
-                }
-                if edition == Some(crate::OVERTURE_RELEASE)
-                    && (descriptor.provider_id != crate::OVERTURE_PROVIDER_ID
-                        || descriptor.release.id != crate::OVERTURE_RELEASE)
-                {
-                    continue;
-                }
+            // Filtering away the reviewed replacement must never substitute
+            // a different source for an explicitly retired release.
+            if requested_retired && !retired {
+                continue;
+            }
+            if words.is_empty()
+                && filters.dataset_ids.is_empty()
+                && edition == Some(crate::OVERTURE_RELEASE)
+                && (descriptor.provider_id != crate::OVERTURE_PROVIDER_ID
+                    || descriptor.release.id != crate::OVERTURE_RELEASE)
+            {
+                continue;
             }
             let status = listing(descriptor, retired);
             if !filters.matches_listing(descriptor, area, status) {

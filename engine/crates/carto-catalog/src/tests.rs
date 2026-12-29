@@ -2709,6 +2709,39 @@ fn overture_edition_digits_do_not_match_unrelated_products() {
 }
 
 #[test]
+fn retired_editions_cannot_be_satisfied_by_unrelated_supported_sources() {
+    let catalog = Catalog::bundled();
+    let extent = area(-111.0, 43.5, -110.6, 43.9);
+    let countries = catalog
+        .describe("natural-earth.ne_110m_admin_0_countries")
+        .unwrap();
+    let mut request: SearchRequest = serde_json::from_value(json!({
+        "text": "countries", "filters": {"availability": "supported"}
+    }))
+    .unwrap();
+    assert!(
+        catalog
+            .search(&request, None)
+            .unwrap()
+            .hits
+            .iter()
+            .any(|hit| hit.dataset_id == countries.id)
+    );
+    request.text = format!("countries from {RETIRED_OVERTURE_RELEASE}");
+    assert_eq!(catalog.search(&request, None).unwrap().total, 0);
+    assert!(
+        !request
+            .filters
+            .matches_for_request(countries, Some(&extent), true)
+    );
+    assert!(
+        catalog
+            .proposal_hits_for_edition(&["countries".into()], &request.filters, &extent, &[], true,)
+            .is_empty()
+    );
+}
+
+#[test]
 fn retired_editions_require_review_before_filtering_and_paging() {
     let catalog = Catalog::bundled();
     let old = RETIRED_OVERTURE_RELEASE;
