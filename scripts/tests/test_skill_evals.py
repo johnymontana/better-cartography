@@ -17,6 +17,23 @@ READ = CHECKS["read"]
 
 
 class SkillEvals(unittest.TestCase):
+    def test_null_inspections_require_observed_outcomes_instead_of_value_bytes(self):
+        # ResultDelivery records a null success as not_applicable. A verified
+        # outcome can prove observation even when there is no value to present.
+        for path in SOURCE.glob("*.yaml"):
+            assertions = READ(path)["expected"]["assertions"]
+            for check in assertions:
+                if (check["assert"] != "verified_tool" or check["pointer"] != ""
+                        or check["expect"] != {"equals": {"value": None}}):
+                    continue
+                self.assertFalse(check.get("require_delivery"), path.name)
+                self.assertTrue(any(
+                    row["assert"] == "verified_outcome" and row.get("require_delivery")
+                    and row["pointer"] == "/outcome" and row["expect"] == {"equals": {"value": "success"}}
+                    and all(row.get(key) == check.get(key) for key in
+                            ("operation_id", "turn_index", "arguments_subset"))
+                    for row in assertions), path.name)
+
     def test_starter_prompts_pin_packaged_guidance_independently_of_results(self):
         operations = {row["id"] for row in READ(ROOT / "schemas/capabilities.json")["operations"]}
         tasks = {p.stem for p in SOURCE.glob("*.yaml")}
@@ -27,6 +44,10 @@ class SkillEvals(unittest.TestCase):
             task = READ(SOURCE / (name + ".yaml"))
             mock = READ(SOURCE / "mocks" / (name + ".mock.json"))
             self.assertEqual(name, task["id"])
+            # Task references resolve from fixture imports before any manual
+            # turns. Runtime mocks can separately bind layers created later.
+            if task["fixture"] == "empty":
+                self.assertNotIn('"$layer:', json.dumps(task), name)
             self.assertEqual(mock["provider"], "mock")
             self.assertNotIn("mock_skill_library_directory", mock)
             expected = task["expected"]

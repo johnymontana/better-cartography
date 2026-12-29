@@ -48,6 +48,10 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var adviceOnly = false
+        var constraintOnly = false
+        var textFrameOnly = false
+        var paintOnly = false
         var pageSetupRequired = false
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
@@ -89,6 +93,13 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        let style = StyleRequest(request.text)
+        if style.constraintOnly { state.withLock { $0.constraintOnly = true } }
+        if style.textFrameOnly { state.withLock { $0.textFrameOnly = true } }
+        state.withLock {
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly
+            $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+        }
         // Only a complete, bounded human setup can select this route. It
         // cannot relax an existing proposal or catalog restriction.
         if PageComposition.request(request.text) != nil {
@@ -99,6 +110,7 @@ public final class TurnContext: Sendable {
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     var requiresPageSetup: Bool { state.withLock { $0.pageSetupRequired } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
@@ -119,6 +131,23 @@ public final class TurnContext: Sendable {
                   pageEdit.arguments == (try? JSONValue.parse(argumentsJSON)) else {
                 return .denied(reasonCode: "page.setup_review_required", scope: row.id)
             }
+        }
+        if state.withLock({ $0.textFrameOnly }), row.kind != "inspect", row.id != "art.text.set_frame" {
+            return .denied(reasonCode: "style.text_frame_only", scope: row.id,
+                diagnostic: "Only resize the text frame. Preserve the wording and font.")
+        }
+        if state.withLock({ $0.constraintOnly }), row.kind != "inspect", row.id != "agent.constraint.add" {
+            return .denied(reasonCode: "style.constraint_only", scope: row.id,
+                diagnostic: "Only the requested constraint can be submitted for approval. Leave the map unchanged.")
+        }
+        if requiresAdviceOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "style.advice_only", scope: row.id,
+                diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
+        }
+        if state.withLock({ $0.paintOnly }), row.kind != "inspect",
+           row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
+            return .denied(reasonCode: "style.preserve_labels", scope: row.id,
+                diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
         if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
             guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
