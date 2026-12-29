@@ -1859,7 +1859,7 @@ pub(crate) fn lines(
         } => {
             let request = serde_json::from_str(&item)
                 .map_err(|_| anyhow::anyhow!("Invalid ArcGIS item request."))?;
-            let result = carto_session::arcgis::inspect(
+            let result = carto_session::inspect_arcgis(
                 &request,
                 &Default::default(),
                 &std::sync::atomic::AtomicBool::new(false),

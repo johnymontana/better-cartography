@@ -36,7 +36,7 @@ impl Engine {
         let item = serde_json::from_str(&item_json)
             .map_err(|_| EngineError::Failed("Invalid ArcGIS item request.".into()))?;
         let reviewed =
-            carto_session::arcgis::inspect(&item, &Default::default(), &control.cancelled)?;
+            carto_session::inspect_arcgis(&item, &Default::default(), &control.cancelled)?;
         self.with(|s| {
             if control.is_cancelled() {
                 return Err(SessionError::Cancelled);

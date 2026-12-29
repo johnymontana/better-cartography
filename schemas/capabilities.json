@@ -9294,7 +9294,7 @@
       ],
       "bindings": {
         "session": [
-          "catalog_arcgis_access"
+          "Session.catalog_arcgis_access"
         ],
         "ffi": [
           "Engine.catalog_arcgis_access"
@@ -9346,7 +9346,7 @@
       ],
       "bindings": {
         "session": [
-          "inspect"
+          "inspect_arcgis"
         ],
         "ffi": [
           "Engine.catalog_arcgis_inspect"
@@ -9840,6 +9840,53 @@
       }
     },
     {
+      "id": "catalog.directory.get_bounds",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Freeze the current map view for local review before the user decides whether to send a coarse area to a public directory. No network request.",
+      "arguments": [
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/Bbox",
+          "unit": "none",
+          "required": true,
+          "doc": "Visible extent in map coordinates."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/GeographicBounds"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1147",
+      "tests": [
+        "catalog_ffi_directory_offline_and_refusal",
+        "directory_lookup_is_offline_and_contact_is_host_only"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_directory_view_bounds"
+        ],
+        "ffi": [
+          "Engine.catalog_directory_view_bounds"
+        ],
+        "cli": [],
+        "native": [
+          "CatalogSearchModel.openDirectory"
+        ]
+      }
+    },
+    {
       "id": "catalog.directory.list",
       "version": 1,
       "domain": "catalog",
@@ -9954,6 +10001,61 @@
         ],
         "cli": [
           "catalog directory"
+        ],
+        "native": [
+          "CatalogDirectorySheet"
+        ]
+      }
+    },
+    {
+      "id": "catalog.directory.save",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Save or remove the selected distribution in the local public directory. This changes a metadata reference only and never contacts a portal or adds a layer.",
+      "arguments": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Identifier selected from a cached result."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Save when true, remove from saved references when false."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The CLI reports the new saved flag. The app refreshes its local listing on success."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1147",
+      "tests": [
+        "directory_replays_portals_in_isolation_and_never_follows_assets",
+        "directory_lookup_is_offline_and_contact_is_host_only"
+      ],
+      "bindings": {
+        "session": [
+          "save_distribution"
+        ],
+        "ffi": [
+          "Engine.catalog_directory_save"
+        ],
+        "cli": [
+          "catalog directory-save"
         ],
         "native": [
           "CatalogDirectorySheet"

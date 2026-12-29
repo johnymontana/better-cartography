@@ -34,8 +34,10 @@
 //! read, or plain http to this Mac. A service that asks for sign-in is
 //! refused: user-entered services carry no credential in this build.
 
-pub mod arcgis;
+pub(crate) mod arcgis;
+pub use arcgis::inspect as inspect_arcgis;
 pub(crate) mod intake;
+pub use intake::inspect_service;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
