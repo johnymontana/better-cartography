@@ -11,34 +11,43 @@ use crate::{Session, SessionError};
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let text = a.str("text")?;
     let dataset_ids: Vec<String> = a.opt("dataset_ids")?.unwrap_or_default();
+    let filters = a.opt("filters")?.unwrap_or_default();
     let area = a.str("area")?;
     // The area arguments of catalog.acquisition.preview (#778), refused at
     // the same argument paths; last, so every argument is read first.
     let area = plan_area_kind(a, area)?;
     let proposal = s
         .catalog_propose(ProposalRequest {
+            filters,
             text,
             area,
             dataset_ids,
         })
         .map_err(area_argument_paths)?;
-    let titles: Vec<&str> = proposal
+    // Keep service titles inside the fenced result. A summary is a model instruction context.
+    let ids: Vec<&str> = proposal
         .candidates
         .iter()
-        .map(|c| c.title.as_str())
+        .map(|c| c.dataset_id.as_str())
         .collect();
     let blocked = proposal.candidates.iter().filter(|c| !c.acquirable).count();
-    let mut summary = if titles.is_empty() {
-        "No bundled dataset matches the request; nothing was sent".to_string()
+    let mut summary = if ids.is_empty() {
+        "No cached dataset matches the request; nothing was sent".to_string()
     } else {
         format!(
             "Proposed {} for one area frozen at revision {}: {} blocked; nothing was sent and \
              nothing was added (the user adds from the catalog)",
-            titles.join(", "),
+            ids.join(", "),
             proposal.area.frozen_at_revision,
             blocked
         )
     };
+    for candidate in &proposal.candidates {
+        if let Some(review) = &candidate.release_review {
+            summary.push_str(". ");
+            summary.push_str(&review.message);
+        }
+    }
     if !proposal.unmatched.is_empty() {
         summary.push_str(&format!(
             "; no dataset matched: {}",
@@ -81,6 +90,7 @@ mod tests {
         let mut s = Session::new("Propose");
         let direct = s
             .catalog_propose(ProposalRequest {
+                filters: Default::default(),
                 text: TEXT.into(),
                 area: AreaKind::MapExtent,
                 dataset_ids: vec![],
@@ -95,6 +105,7 @@ mod tests {
         let view = Bbox::new(-12_340_000.0, 5_410_000.0, -12_320_000.0, 5_430_000.0);
         let direct = s
             .catalog_propose(ProposalRequest {
+                filters: Default::default(),
                 text: TEXT.into(),
                 area: AreaKind::CurrentView { extent: view },
                 dataset_ids: vec!["overture.places".into()],
@@ -107,11 +118,24 @@ mod tests {
                    "dataset_ids": ["overture.places"]}),
             result_json(&direct).unwrap(),
         );
+        let filtered = json!({"text":"Get 1m DEM","area":{"kind":"map_extent"},"filters":{"role":"elevation","availability":"blocked"}});
+        let direct = s
+            .catalog_propose(serde_json::from_value(filtered.clone()).unwrap())
+            .unwrap();
+        assert_eq!(direct.candidates[0].dataset_id, "usgs.3dep-1m");
+        assert!(!direct.candidates[0].acquirable);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":"Get 1m DEM","area":"map_extent","filters":filtered["filters"]}),
+            result_json(&direct).unwrap(),
+        );
         // Every argument at once: each is read before any is refused.
         assert_reads_every_argument(
             &mut s,
             GET,
             json!({"text": TEXT, "area": "current_view", "view_extent": view,
+                "filters": {"provider":"overture"},
                 "bounds": {"west": 0, "south": 0, "east": 1, "north": 1},
                 "line": [[0, 0], [1, 1]], "distance_m": 500.0,
                 "feature": {"layer_id": "x", "feature_id": 0},
@@ -147,6 +171,30 @@ mod tests {
                 "{arguments}"
             );
         }
+    }
+
+    #[test]
+    fn catalog_proposal_get_reviews_retired_buildings_without_a_download() {
+        let mut s = Session::new("Review");
+        let before = s.project_json().unwrap();
+        let args = json!({"text": "Get buildings from 2026-09-23.1 here", "area": "map_extent"});
+        let Outcome::Success {
+            summary, result, ..
+        } = s.invoke(InvokeRequest::new(GET, args))
+        else {
+            panic!("offline proposal failed")
+        };
+        let c = &result["candidates"][0];
+        assert_eq!(c["dataset_id"], "overture.buildings");
+        assert_eq!(
+            c["release_review"]["retired"],
+            carto_catalog::RETIRED_OVERTURE_RELEASE
+        );
+        assert_eq!(c["release_review"]["replacement"], c["release_id"]);
+        assert!(summary.contains("retired") && summary.contains("Preview Refresh"));
+        assert!(!summary.contains("https://"));
+        assert!(s.job_list().is_empty());
+        assert_eq!(s.project_json().unwrap(), before);
     }
 
     #[test]
