@@ -149,7 +149,7 @@ fn cached(
         }
         if total >= offset && records.len() < PAGE_SIZE {
             let mut r = r.clone();
-            r.stale = now < r.retrieved_at || now - r.retrieved_at >= FRESH;
+            r.stale |= now < r.retrieved_at || now.saturating_sub(r.retrieved_at) >= FRESH;
             if saved {
                 r.distributions.retain(|d| d.saved);
             }
@@ -287,14 +287,22 @@ fn persist_page(
     for latest in &mut page.records {
         visited.push(latest.id.clone());
         if let Some(prior) = cache.records.iter_mut().find(|r| r.id == latest.id) {
+            // A publisher can change a distribution's licence without
+            // revising the dataset. Keep withdrawn bookmarks out of the
+            // fresh response and flag the mixed cache record as stale.
+            let mut withdrawn = Vec::new();
             for old in prior.distributions.iter().filter(|d| d.saved) {
                 if let Some(d) = latest.distributions.iter_mut().find(|d| d.id == old.id) {
                     d.saved = true;
                 } else {
-                    latest.distributions.push(old.clone());
+                    withdrawn.push(old.clone());
                 }
             }
             *prior = latest.clone();
+            if !withdrawn.is_empty() {
+                prior.stale = true;
+                prior.distributions.extend(withdrawn);
+            }
         } else {
             cache.records.push(latest.clone());
         }

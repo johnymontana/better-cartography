@@ -1,0 +1,1 @@
+- Compare regional HydroRIVERS and HydroBASINS with global HydroLAKES pour points in Catalog. Add a verified edition with its own credit and keep original IDs, measurements and downstream links when clipping. The Local Assistant explains coverage gaps before you download.

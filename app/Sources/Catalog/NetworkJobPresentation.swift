@@ -18,6 +18,12 @@ struct NetworkJobPresentation: Equatable {
 
     /// "Adding Places".
     let title: String
+    let bundled: Bool
+    var sourceLabel: String { bundled ? "Offline" : "Network" }
+
+    func displayedStage(_ stage: String) -> String {
+        Self.stageTitle(stage, bundled: bundled)
+    }
     /// "download · 23,552 of 38,912 bytes", or the terminal outcome.
     let detail: String
     let systemImage: String
@@ -31,7 +37,7 @@ struct NetworkJobPresentation: Equatable {
 
     /// The job card's line for each engine stage name. A recipe role's
     /// stage (`places/download`) reads "Places · Downloading".
-    static func stageTitle(_ stage: String) -> String {
+    static func stageTitle(_ stage: String, bundled: Bool = false) -> String {
         if let slash = stage.firstIndex(of: "/") {
             let role = stage[..<slash].replacingOccurrences(of: "_", with: " ")
             return role.prefix(1).uppercased() + role.dropFirst() + " · " + stageTitle(String(stage[stage.index(after: slash)...]))
@@ -40,9 +46,9 @@ struct NetworkJobPresentation: Equatable {
         case "resolve_release": "Resolving release"
         case "read_footers": "Reading GeoParquet footers"
         case "list_tiles": "Listing tiles"
-        case "download": "Downloading"
-        case "verify": "Verifying schema, CRS and feature counts"
-        case "clip_write": "Keeping features in the area · writing working copy"
+        case "download": bundled ? "Reading bundled cells" : "Downloading"
+        case "verify": bundled ? "Verifying grid and source" : "Verifying schema, CRS and feature counts"
+        case "clip_write": bundled ? "Writing terrain cells" : "Keeping features in the area · writing working copy"
         case "add_layer": "Adding layer to the map"
         case "compare": "Comparing with your layer"
         case "add_group": "Adding group to the map"
@@ -55,8 +61,9 @@ struct NetworkJobPresentation: Equatable {
     }
 
     /// `nil` for a job that is not a catalog acquisition.
-    init?(record: JobRecord, stages: [String]) {
+    init?(record: JobRecord, stages: [String], bundled: Bool = false) {
         guard let operation = record.operationId, Self.operationIDs.contains(operation) else { return nil }
+        self.bundled = bundled
         title = record.label
         state = record.state
         let stage = record.progress?.stage
@@ -69,7 +76,7 @@ struct NetworkJobPresentation: Equatable {
             systemImage = "arrow.down.circle"
             progress = nil
         case .running, .cancelling:
-            let name = stage.map(Self.stageTitle) ?? "Starting"
+            let name = stage.map { Self.stageTitle($0, bundled: bundled) } ?? "Starting"
             if record.state == .cancelling || record.cancelRequested {
                 detail = "Cancelling · nothing is added"
             } else if stage.map(Self.isDownload) == true, let progress = record.progress {

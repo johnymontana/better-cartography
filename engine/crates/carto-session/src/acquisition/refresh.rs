@@ -557,6 +557,23 @@ impl Session {
         let old = &live.snapshot;
         let mut area = old.requested_area.clone();
         area.frozen_at_revision = self.revision();
+        // On a different Overture edition retain only the selected columns
+        // still offered. The preview reports dropped columns and held edits
+        // before Apply. Never substitute a broader projection or new fields.
+        let service_options = old.overture.as_ref().map(|subset| {
+            let mut options = subset.options.clone();
+            if let Some(next) = self.catalog().describe(&old.dataset_id)
+                && next.release.id != old.release.id
+            {
+                options
+                    .fields
+                    .retain(|field| next.columns.iter().any(|c| &c.name == field));
+            }
+            carto_catalog::ServiceOptions {
+                imagery: None,
+                overture: Some(options),
+            }
+        });
         let plan_request = PlanRequest {
             dataset_id: old.dataset_id.clone(),
             area: area.kind.clone(),
@@ -577,7 +594,7 @@ impl Session {
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),
             zoom: None,
-            service_options: None,
+            service_options,
             ogc_imagery: None,
         };
         let plan = self
@@ -592,6 +609,22 @@ impl Session {
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
+        if let Some(edition) = &descriptor.natural_earth
+            && (old.release.id != descriptor.release.id
+                || old
+                    .delivered_detail
+                    .as_ref()
+                    .is_some_and(|detail| detail != &edition.detail())
+                || old.resolved_assets.len() != 1
+                || descriptor.pinned_assets.len() != 1
+                || old.resolved_assets[0].sha256 != descriptor.pinned_assets[0].sha256)
+        {
+            return Err(problem(
+                "/layer_id",
+                "conflict",
+                "The pinned Natural Earth edition, scale or viewpoint has changed. Compare scales and review a new layer before replacing it.",
+            ));
+        }
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
         };
@@ -976,12 +1009,15 @@ impl RefreshSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            local_budget: std::cell::Cell::new(None),
             provider_id: &plan.provider_id,
             checkpoint: None,
             job: &job,
             cancel: &cancel,
             staging: staging.path(),
             limits: &options.limits,
+            #[cfg(test)]
+            natural_earth_cache: options.natural_earth_cache.as_deref(),
             sleeper: options
                 .sleeper
                 .as_deref()

@@ -150,6 +150,7 @@ struct CatalogServiceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var saving = false
     @State private var choosing = false
+    @State private var choosingTiles = false
     @State private var folder: URL?
     @State private var scan: CatalogFolderAccess.Scan?
     @State private var access: CatalogFolderAccess?
@@ -189,6 +190,8 @@ struct CatalogServiceSheet: View {
                     .accessibilityHint("Paste an address, then review where Inspect will send requests")
                 Button("Inspect") { review.inspect(engine: document.engine) }.disabled(destination == nil || busy)
                 Button("Choose File or Folder…") { choosing = true }
+                Button("PMTiles or XYZ…") { choosingTiles = true }
+                    .help("Display a local subset or an authorized tile service")
             }
             .disabled(busy)
             if let folder {
@@ -234,6 +237,9 @@ struct CatalogServiceSheet: View {
             if !address.isEmpty { clearFolder() }
         }
         .onDisappear { review.clearReport(); review.url = ""; clearFolder() }
+        .sheet(isPresented: $choosingTiles) {
+            TileLayerSheet(document: document) { choosingTiles = false }
+        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item, .folder]) { result in
             do {
                 let item = try result.get()
@@ -253,8 +259,14 @@ struct CatalogServiceSheet: View {
     @ViewBuilder private func collectionReview(_ result: CatalogInspectionReport) -> some View {
         let rows = result.rows(matching: review.query)
         let service = result.description
+        let display = service.kind == "wms" || service.kind == "wmts"
         VStack(alignment: .leading, spacing: 4) {
             Text("\(service.kindTitle) · Checked \(CatalogText.date(service.retrievedOn))").font(.headline)
+            if display {
+                Label("Display only · Review style, time and storage in the plan.", systemImage: "photo")
+            } else if service.kind == "ogc_features" || service.kind == "wfs" {
+                Label("Editable features · Add checks all pages before import.", systemImage: "list.bullet.rectangle")
+            }
             if let title = service.title { Text(verbatim: title).lineLimit(2) }
             Text("Terms · \(service.licenceText ?? "Unknown. Save a reference only and check the licence before Add.")")
                 .lineLimit(3).textSelection(.enabled)
@@ -306,7 +318,7 @@ struct CatalogServiceSheet: View {
                                 Text(verbatim: item.name).font(.caption).lineLimit(2)
                             }
                             Spacer()
-                            Button("Inspect Collection") { review.inspect(engine: document.engine, collection: item.name) }
+                            Button(display ? "Inspect Layer" : "Inspect Collection") { review.inspect(engine: document.engine, collection: item.name) }
                                 .accessibilityLabel("Inspect collection \(item.name)")
                                 .disabled(service.datasets.count >= 64)
                         }

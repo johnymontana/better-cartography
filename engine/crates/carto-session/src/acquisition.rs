@@ -66,12 +66,21 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod census;
+#[cfg(test)]
+mod census_tests;
 mod checkpoint;
+mod cog;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
+mod gebco;
+mod hydrosheds;
+mod lookout;
+mod natural_earth;
+mod natural_earth_cache;
 #[cfg(test)]
 mod natural_earth_tests;
 mod offline;
@@ -82,7 +91,6 @@ mod ogc_features;
 mod ogc_features_tests;
 mod transfer;
 // WMS/WMTS imagery (#348).
-mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
 mod ogc_imagery_tests;
@@ -95,6 +103,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) use stac_imagery::envelope as project_envelope;
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
@@ -106,6 +115,7 @@ mod tests;
 mod usgs_3dep;
 #[cfg(test)]
 mod usgs_3dep_tests;
+mod usgs_project;
 
 pub use offline::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
@@ -127,8 +137,11 @@ pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
+    "census",
     "gnis",
+    "hydrosheds",
     "copernicus",
+    "gebco",
     "aws",
     "overture",
     "ogc-features",
@@ -182,6 +195,8 @@ pub trait Sleeper: Send + Sync {
 /// stage under their locked checkpoint, all others in temporary storage.
 #[derive(Clone, Default)]
 pub struct AcquisitionOptions {
+    #[cfg(test)]
+    pub natural_earth_cache: Option<PathBuf>,
     pub limits: AcquisitionLimits,
     /// Temporary root for acquisitions without a durable checkpoint.
     pub staging_dir: Option<PathBuf>,
@@ -415,9 +430,12 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     match provider_id {
         "natural-earth" => "#339",
+        "hydrosheds" => "#345",
+        "census" => "#344",
         "gnis" | "ffla" => "#991",
         "overture" => "#340",
         "copernicus" => "#353",
+        "gebco" => "#357",
         "aws" => "#352",
         "stac" => "#347",
         "usgs" => "#354",
@@ -461,6 +479,10 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 /// cannot be by stages alone.
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
+        "natural-earth" if descriptor.id == carto_catalog::natural_earth::RELIEF_ID => {
+            Runner::Raster(&natural_earth::ReliefRunner)
+        }
+        "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
@@ -488,19 +510,30 @@ pub(crate) fn planned_delivery(
     plan: &AcquisitionPlan,
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
+    if let Some(edition) = &descriptor.natural_earth {
+        return Estimate::known(edition.detail());
+    }
     match descriptor.provider_id.as_str() {
+        "gebco" => Estimate::known(gebco::detail(descriptor)),
         "copernicus" => {
+            let Some(product) = carto_catalog::CopernicusProduct::from_id(&descriptor.id) else {
+                return Estimate::unknown("unrecognised Copernicus product");
+            };
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
                 Estimate::known_with(
-                    copernicus::GLO30_DELIVERED_DETAIL.to_string(),
+                    copernicus::delivered_detail(product).to_owned(),
                     "above 50° latitude the longitudinal spacing is wider; measured from each \
                      tile during the add",
                 )
             } else {
-                Estimate::known(copernicus::GLO30_DELIVERED_DETAIL.to_string())
+                Estimate::known(copernicus::delivered_detail(product).to_owned())
             }
         }
+        carto_catalog::hydrosheds::PROVIDER => match &descriptor.detail {
+            Some(detail) => Estimate::known_with(detail.clone(), descriptor.summary.clone()),
+            None => Estimate::unknown(DELIVERY_MEASURED_DURING_ADD),
+        },
         "overture" => Estimate::known_with(
             overture::OVERTURE_DELIVERED_CLAUSE.to_string(),
             "the bytes read are measured from the parts' footers during the add",
@@ -866,6 +899,9 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            options.limits.max_download_bytes = options.limits.max_download_bytes.min(limit);
+        }
         if self.job_journal_root.is_some()
             && let Some(budget) = plan
                 .transfer
@@ -944,7 +980,7 @@ impl Session {
         let tile_index = self
             .catalog()
             .provider(&plan.provider_id)
-            .and_then(|p| p.tile_index());
+            .and_then(|p| p.tile_index(&plan.dataset_id));
         Ok(RoleCapture {
             transfer: None,
             cancel,
@@ -987,7 +1023,14 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
-            .unwrap_or(30.0);
+            // GEBCO cells span 15 arc-seconds, about 464 m north-south.
+            // Keep the projected display close to this spacing. The native
+            // geographic grid remains untouched in the managed source.
+            .unwrap_or(if plan.provider_id == "gebco" {
+                464.0
+            } else {
+                30.0
+            });
         let map_scale_denominator = self
             .host_context()
             .map(|h| h.canvas_size)
@@ -1133,12 +1176,9 @@ impl Session {
         }
         self.check_plan_matches_catalog(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the
-        // envelope was derived from these inputs in this document.
-        if plan
-            .transfer
-            .as_ref()
-            .is_some_and(|t| t.checkpoint_budget.is_some())
-        {
+        // envelope was derived from these inputs in this document. The
+        // same review applies even when no checkpoint may be stored.
+        if plan.transfer.is_some() {
             // A feature-bound corridor records the generated vertices in
             // the frozen plan. Re-read the binding alone, then compare the
             // entire result, including the vertices, to the reviewed area.
@@ -1210,6 +1250,7 @@ impl Session {
                     elevation: i.elevation.clone(),
                     resolution: Some(i.requested_resolution),
                     tile_matrix_set: i.tile_matrix_set.clone(),
+                    tile_matrix: i.tile_matrix.clone(),
                     transparent: Some(i.transparent),
                     storage: Some(i.storage.mode),
                     keep_partial: i.keep_partial,
@@ -1225,7 +1266,10 @@ impl Session {
                     "the installed catalog cannot reproduce this plan. Review it again in Catalog.",
                 )
             })?;
-        let expected = self.refine_imagery_plan(&request, expected)?;
+        let mut expected = self.refine_imagery_plan(&request, expected)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
+        }
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
@@ -1399,7 +1443,16 @@ impl Session {
                 "duplicate_ids": o.duplicate_ids,
             })
         });
-        job.finish(outcome, Vec::new(), value)
+        let added = job.finish(outcome, Vec::new(), value)?;
+        // Only a reviewed plan that explicitly excludes checkpoints can
+        // advance without a ledger. A missing or interrupted ledger for a
+        // checkpointed Add is never evidence of completion.
+        self.add_without_checkpoint = plan
+            .transfer
+            .as_ref()
+            .filter(|transfer| transfer.checkpoint_budget.is_none())
+            .map(|_| (plan.plan_id, added.job_id.clone()));
+        Ok(added)
     }
 
     /// Begin, prepare and commit on the caller's thread: the CLI and the
@@ -1511,13 +1564,20 @@ pub(crate) fn prepare_role(
             .tempdir(),
     }
     .map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
+    let download_cap = plan.transfer.as_ref().and_then(|t| t.max_download_bytes);
     let mut cx = StageContext {
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
+        local_budget: std::cell::Cell::new(
+            (checkpoint.is_none() && (plan.provider_id == "gebco" || download_cap.is_some()))
+                .then(|| runner::LocalBudget::new(&options.limits, download_cap)),
+        ),
         job,
         cancel: &cancel,
         staging: staging.path(),
         limits: &options.limits,
+        #[cfg(test)]
+        natural_earth_cache: options.natural_earth_cache.as_deref(),
         sleeper: options
             .sleeper
             .as_deref()
@@ -1627,6 +1687,10 @@ fn write_working_copy(
     cx: &StageContext<'_>,
 ) -> Result<(PreparedVectorImport, SourceSnapshot, Vec<String>), SessionError> {
     vector.set_source(&delivered.file);
+    let hydro = descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER;
+    if hydro && plan.clip {
+        vector.set_source_window(plan.area.bounds.to_bbox());
+    }
     let mut prepared = vector.prepare().map_err(|error| match error {
         SessionError::Cancelled => SessionError::Cancelled,
         SessionError::PrivatePreparation { message, .. } => AcquisitionFailure::Verify {
@@ -1641,6 +1705,9 @@ fn write_working_copy(
     if cx.cancelled() {
         return Err(SessionError::Cancelled);
     }
+    if descriptor.provider_id == "census" {
+        census::validate(descriptor, &prepared)?;
+    }
     if delivered.lookout.is_some() {
         lookout::type_observer_height(&prepared)?;
     }
@@ -1651,11 +1718,14 @@ fn write_working_copy(
         // corridor or polygon is tested against its shape, and area_rule
         // clip cuts every feature to the area.
         let cut = plan.area_rule == carto_catalog::AreaRule::Clip;
-        count = Some(if plan.area.footprint.is_none() && !cut {
-            prepared.clip_to_lonlat_bounds(plan.area.bounds)?
-        } else {
-            prepared.clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
-        });
+        count = Some(
+            if plan.area.footprint.is_none() && !cut && descriptor.provider_id != "census" {
+                prepared.clip_to_lonlat_bounds(plan.area.bounds)?
+            } else {
+                prepared
+                    .clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
+            },
+        );
         transformations.push(if cut {
             carto_catalog::CUT_TO_AREA.into()
         } else {
@@ -1665,6 +1735,9 @@ fn write_working_copy(
     if count == Some(0) {
         return Err(AcquisitionFailure::NoFeatures.into());
     }
+    if hydro {
+        transformations.extend(hydrosheds::annotate(&prepared, descriptor)?);
+    }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {
         for id in duplicate_keys(&prepared, &key.column)? {
@@ -1672,6 +1745,12 @@ fn write_working_copy(
                 duplicate_ids.push(id);
             }
         }
+    }
+    if hydro && !duplicate_ids.is_empty() {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Duplicate HydroSHEDS source IDs prevent reliable link classification.".into(),
+        }
+        .into());
     }
     let delivered_area = prepared
         .lonlat_extent()?
@@ -1683,7 +1762,31 @@ fn write_working_copy(
         }
         .into());
     }
+    let overture = if plan.provider_id == carto_catalog::OVERTURE_PROVIDER_ID {
+        let (table, geometry) = prepared.table().ok_or(AcquisitionFailure::NoFeatures)?;
+        let options =
+            plan.overture_options()
+                .cloned()
+                .unwrap_or_else(|| carto_catalog::OvertureOptions {
+                    fields: descriptor.columns.iter().map(|c| c.name.clone()).collect(),
+                    split: false,
+                });
+        let local_sha256 = overture::subset_checksum(
+            prepared.candidate(),
+            table,
+            geometry,
+            &options.fields,
+            cx.cancel,
+        )?;
+        Some(carto_catalog::OvertureSubset {
+            options,
+            local_sha256,
+        })
+    } else {
+        None
+    };
     let snapshot = SourceSnapshot {
+        overture,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

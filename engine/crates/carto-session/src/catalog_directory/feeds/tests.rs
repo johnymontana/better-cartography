@@ -93,6 +93,50 @@ fn directory_feeds_preserve_locales_identity_and_rights_and_only_save_metadata()
 }
 
 #[test]
+fn directory_feed_refresh_keeps_superseded_licence_only_in_stale_bookmarks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.json");
+    let q = query(Portal::Dcat);
+    let cancel = AtomicBool::new(false);
+    let refresh = |body: &str| {
+        search_at(&path, &q, 0, &cancel, |_| Ok(body.as_bytes().to_vec()))
+            .unwrap()
+            .pages
+            .remove(0)
+    };
+    let original = refresh(DCAT_JSON);
+    let file = &original.records[0].distributions[0];
+    mark(&path, &file.id, true).unwrap();
+
+    let updated = refresh(&DCAT_JSON.replace("/licenses/by/", "/licenses/by-sa/"));
+    assert_eq!(updated.state, DirectoryState::Fresh);
+    let record = &updated.records[0];
+    assert_eq!(record.id, original.records[0].id);
+    assert_eq!(record.distributions.len(), 2);
+    assert_eq!(
+        record.distributions[0].terms.as_deref(),
+        Some("CC BY-SA 4.0")
+    );
+    assert!(
+        record
+            .distributions
+            .iter()
+            .all(|d| !d.saved && d.id != file.id)
+    );
+
+    let saved = || cached(&read(&path).unwrap(), &q, Portal::Dcat, now(), 0, true);
+    let stale = saved();
+    assert_eq!(stale.state, DirectoryState::Stale);
+    let bookmark = &stale.records[0].distributions[0];
+    assert_eq!(bookmark.id, file.id);
+    assert_eq!(bookmark.terms, file.terms);
+
+    let restored = refresh(DCAT_JSON);
+    assert!(restored.records[0].distributions[0].saved);
+    assert_eq!(saved().state, DirectoryState::Cached);
+}
+
+#[test]
 fn directory_feeds_follow_only_a_reviewed_forward_page_and_flag_truncation() {
     for (p, raw, next) in [
         (
