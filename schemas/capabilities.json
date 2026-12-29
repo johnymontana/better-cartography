@@ -29077,6 +29077,7 @@
           "MapCanvasViewController",
           "MapCanvasViewController.zoomIn",
           "MapCanvasViewController.zoomOut",
+          "MapWindowController.zoomToSelection",
           "MapWindowController.goToPlace"
         ]
       }

@@ -69,6 +69,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "MapCanvasViewController",
                 "MapCanvasViewController.zoomIn",
                 "MapCanvasViewController.zoomOut",
+                "MapWindowController.zoomToSelection",
                 "MapWindowController.goToPlace",
             ],
         },
