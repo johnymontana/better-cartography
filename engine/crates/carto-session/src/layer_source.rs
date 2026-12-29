@@ -449,7 +449,6 @@ mod tests {
         assert_eq!(source.attribution_text, added.snapshot.attribution_text());
         let p = reopened
             .catalog_propose(crate::ProposalRequest {
-                filters: Default::default(),
                 text: "Find places here".into(),
                 area: AreaKind::MapExtent,
                 dataset_ids: vec!["overture.places".into(), "overture.buildings".into()],
