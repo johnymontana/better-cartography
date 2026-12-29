@@ -118,6 +118,12 @@
     "comparison": {
       "$ref": "#/$defs/Comparison"
     },
+    "library_page": {
+      "$ref": "#/$defs/LibraryPage"
+    },
+    "library_edit": {
+      "$ref": "#/$defs/LibraryEdit"
+    },
     "proposal_request": {
       "$ref": "#/$defs/ProposalRequest"
     },
@@ -164,6 +170,8 @@
     "area_outline",
     "compare_request",
     "comparison",
+    "library_page",
+    "library_edit",
     "proposal_request",
     "proposal"
   ],
@@ -4518,9 +4526,137 @@
           "format": "uint32",
           "minimum": 0,
           "default": 0
+        },
+        "cursor": {
+          "description": "Resume the same search at this opaque cursor instead of an offset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filters": {
+          "$ref": "#/$defs/SearchFilters",
+          "default": {
+            "role": null,
+            "provider": null,
+            "dataset_ids": [],
+            "intersects_area": false,
+            "released_since": null,
+            "released_until": null,
+            "rights": null,
+            "availability": null
+          }
         }
       },
       "additionalProperties": false
+    },
+    "SearchFilters": {
+      "description": "All specified filters must match. Dates refer to the release, never the\nobservation time. An unknown release date or footprint cannot prove a match.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dataset_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "default": []
+        },
+        "intersects_area": {
+          "type": "boolean",
+          "default": false
+        },
+        "released_since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "released_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rights": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LicenceStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "availability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListingStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SearchRole": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "elevation",
+            "imagery",
+            "services",
+            "natural_earth",
+            "vector"
+          ]
+        },
+        {
+          "description": "The small built-in index used for the sidebar, never connected services.",
+          "type": "string",
+          "const": "bundled"
+        }
+      ]
+    },
+    "ListingStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "blocked",
+            "review"
+          ]
+        },
+        {
+          "description": "No build or rights restriction recorded. Always consult the actual plan.",
+          "type": "string",
+          "const": "supported"
+        }
+      ]
     },
     "SearchPage": {
       "description": "One page of search results.",
@@ -4548,6 +4684,26 @@
           "items": {
             "$ref": "#/$defs/SearchHit"
           }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "collection_terms": {
+          "description": "Distinct terms per sidebar collection over every match, before paging.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "title_match": {
+          "description": "Whether a complete or prefix title matched anywhere in these results.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -4556,7 +4712,9 @@
         "cached_on",
         "total",
         "offset",
-        "hits"
+        "hits",
+        "collection_terms",
+        "title_match"
       ]
     },
     "SearchHit": {
@@ -4600,10 +4758,18 @@
           }
         },
         "score": {
-          "description": "How many fields matched; hits are sorted by it, then by id.",
+          "description": "How many fields matched. See SearchPage for ordering.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "coverage_match": {
+          "description": "Compares the requested envelope to the advertised footprint only.",
+          "$ref": "#/$defs/CoverageMatch"
+        },
+        "listing": {
+          "description": "Descriptor evidence only. A plan checks actual blockers.",
+          "$ref": "#/$defs/ListingStatus"
         },
         "unavailable": {
           "description": "Why this build cannot add the dataset (the descriptor's\n`unavailable`, #835); omitted when it can.",
@@ -4624,7 +4790,9 @@
         "release_id",
         "estimates",
         "matched",
-        "score"
+        "score",
+        "coverage_match",
+        "listing"
       ]
     },
     "MatchReason": {
@@ -4643,6 +4811,16 @@
       "required": [
         "field",
         "term"
+      ]
+    },
+    "CoverageMatch": {
+      "type": "string",
+      "enum": [
+        "no_area",
+        "contains",
+        "partial",
+        "outside",
+        "unknown"
       ]
     },
     "CatalogConnections": {
@@ -5700,6 +5878,277 @@
       },
       "additionalProperties": false
     },
+    "LibraryPage": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/LibraryScope"
+        },
+        "version": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryItem"
+          }
+        },
+        "unreadable_sources": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "version",
+        "total",
+        "items",
+        "unreadable_sources"
+      ]
+    },
+    "LibraryScope": {
+      "type": "string",
+      "enum": [
+        "user",
+        "project"
+      ]
+    },
+    "LibraryItem": {
+      "description": "Safe projection. No file bookmark, service URL, credential, remote\ndescription or acquisition authority leaves through a library query.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "policy": {
+          "$ref": "#/$defs/UpdatePolicy"
+        },
+        "validated_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "touched_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "described": {
+          "type": "boolean"
+        },
+        "dependencies": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "offline_draw": {
+          "description": "Aggregate evidence applies only to matching imported layers.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "offline_export": {
+          "description": "Export needs an independent preflight.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sources_pinned": {
+          "description": "True only if all matching layers have checked source copies.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "group",
+        "tags",
+        "favorite",
+        "enabled",
+        "policy",
+        "validated_at",
+        "touched_at",
+        "described",
+        "dependencies"
+      ]
+    },
+    "UpdatePolicy": {
+      "type": "string",
+      "enum": [
+        "pinned",
+        "reviewed"
+      ]
+    },
+    "LibraryEdit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "dataset_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "save"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "dataset_ids"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bookmark": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "folder"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "bookmark",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "bookmark": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "relink"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "id",
+            "bookmark"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string"
+            },
+            "group": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "favorite": {
+              "type": "boolean"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "policy": {
+              "$ref": "#/$defs/UpdatePolicy"
+            },
+            "operation": {
+              "type": "string",
+              "const": "edit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "id",
+            "title",
+            "group",
+            "tags",
+            "favorite",
+            "enabled",
+            "policy"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "id"
+          ]
+        }
+      ]
+    },
     "ProposalRequest": {
       "description": "What a proposal is asked for: the request in words, the area every\ncandidate is planned for, and optionally the datasets to plan.",
       "type": "object",
@@ -5718,6 +6167,19 @@
             "type": "string"
           },
           "default": []
+        },
+        "filters": {
+          "$ref": "#/$defs/SearchFilters",
+          "default": {
+            "role": null,
+            "provider": null,
+            "dataset_ids": [],
+            "intersects_area": false,
+            "released_since": null,
+            "released_until": null,
+            "rights": null,
+            "availability": null
+          }
         }
       },
       "additionalProperties": false,
@@ -5783,6 +6245,19 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ProposalCandidate"
+          }
+        },
+        "filters": {
+          "$ref": "#/$defs/SearchFilters",
+          "default": {
+            "role": null,
+            "provider": null,
+            "dataset_ids": [],
+            "intersects_area": false,
+            "released_since": null,
+            "released_until": null,
+            "rights": null,
+            "availability": null
           }
         }
       },

@@ -22,13 +22,18 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            HStack(spacing: 0) {
-                results.frame(width: 320)
+            if model.collection == .mySources || model.collection == .projectFolder {
+                CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
+                    .id(model.collection)
+            } else {
+                header
                 Divider()
-                CatalogDetailView(model: model, preview: preview)
-                    .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                HStack(spacing: 0) {
+                    results.frame(width: 320)
+                    Divider()
+                    CatalogDetailView(model: model, preview: preview)
+                        .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                }
             }
         }
         .onAppear {
@@ -61,6 +66,7 @@ struct CatalogWorkspaceView: View {
                     .focused($searchFocused)
                     .onSubmit { model.submitQuery(model.query) }
                     .accessibilityLabel("Search the catalog")
+                CatalogFilterButton(model: model)
                 if !model.query.isEmpty {
                     Button { model.submitQuery("") } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.tertiary)
@@ -72,7 +78,7 @@ struct CatalogWorkspaceView: View {
             .overlay(Capsule().strokeBorder(.separator))
             chipRow
             HStack {
-                Label("Searches cached descriptors on this Mac.", systemImage: "lock.shield")
+                Label("Searches cached descriptions on this Mac. Footprints do not verify valid cells or gaps.", systemImage: "lock.shield")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Connections…", systemImage: "key") { showingConnections = true }
@@ -101,11 +107,7 @@ struct CatalogWorkspaceView: View {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
-                    if model.collection == .projectFolder {
-                        Text("Files in the project folder appear here in a later build. Use File › Import Data… meanwhile.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .selectionDisabled()
-                    } else if let error = model.searchError {
+                    if let error = model.searchError {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                             .selectionDisabled()
                     } else if model.collection == .hydrosheds, model.hydroRegion == nil {
@@ -120,6 +122,23 @@ struct CatalogWorkspaceView: View {
                     ForEach(model.visibleHits) { hit in
                         CatalogResultRow(hit: hit).tag(hit.datasetId)
                     }
+                    if model.collection != .projectFolder,
+                       model.collection != .hydrosheds || model.hydroRegion != nil, let page = model.page {
+                        HStack {
+                            Text("\(page.hits.count) of \(page.total)").monospacedDigit()
+                                .help("Exact resolution first, then matched words, imagery support, matching fields, title and dataset ID.")
+                            Spacer()
+                            if model.searchError != nil {
+                                Button("Refresh") { model.search() }
+                            } else if page.nextCursor != nil {
+                                Button("Show More") { model.nextPage() }
+                                    .accessibilityHint("Loads the next page without changing selection")
+                                    .disabled(!model.canLoadNextPage)
+                            }
+                        }
+                        .font(.callout)
+                        .selectionDisabled()
+                    }
                 }
             }
             .listStyle(.inset)
@@ -127,6 +146,67 @@ struct CatalogWorkspaceView: View {
             .accessibilityLabel("Catalog results")
             Divider()
             CatalogCompareBar(compare: compare, search: model)
+        }
+    }
+}
+
+/// Extra filters are edited as a draft. Apply is a single offline search.
+@MainActor
+private struct CatalogFilterButton: View {
+    let model: CatalogSearchModel
+    @State private var editing = false
+    @State private var draft = CatalogSearchFilters()
+
+    private func text(_ key: WritableKeyPath<CatalogSearchFilters, String?>) -> Binding<String> {
+        Binding(get: { draft[keyPath: key] ?? "" }, set: { value in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft[keyPath: key] = trimmed.isEmpty ? nil : trimmed
+        })
+    }
+
+    var body: some View {
+        let active = model.filters != CatalogSearchFilters()
+        Button {
+            draft = model.filters
+            editing = true
+        } label: {
+            Image(systemName: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More catalog filters")
+        .accessibilityValue(active ? "Active" : "Any dataset")
+        .help("Filter by provider, footprint, release, rights and availability")
+        .popover(isPresented: $editing) {
+            Form {
+                if !draft.datasetIds.isEmpty {
+                    LabeledContent("Proposal") { Text("\(draft.datasetIds.count) selected") }
+                }
+                TextField("Provider ID", text: text(\.provider), prompt: Text("Any, e.g. usgs"))
+                Toggle("Footprint overlaps chosen area", isOn: $draft.intersectsArea)
+                TextField("Released since", text: text(\.releasedSince), prompt: Text("YYYY-MM-DD"))
+                TextField("Released through", text: text(\.releasedUntil), prompt: Text("YYYY-MM-DD"))
+                Picker("Rights", selection: text(\.rights)) {
+                    Text("Any").tag("")
+                    Text("Known").tag("known")
+                    Text("Check required").tag("check")
+                    Text("Varies").tag("varies")
+                }
+                Picker("Availability", selection: text(\.availability)) {
+                    Text("Any").tag("")
+                    Text("Supported in this build").tag("supported")
+                    Text("Blocked").tag("blocked")
+                    Text("Review required").tag("review")
+                }
+                Text("Unknown footprints and release dates are excluded when filtered. Review each plan before Add.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Reset") { draft = CatalogSearchFilters() }
+                    Spacer()
+                    Button("Apply") { model.chooseFilters(draft); editing = false }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding().frame(width: 360)
         }
     }
 }
@@ -168,7 +248,7 @@ private struct CatalogChipView: View {
     @ViewBuilder private var editor: some View {
         switch chip.kind {
         case .data:
-            Picker("Data", selection: Binding(get: { model.collection }, set: { model.collection = $0; editing = false })) {
+            Picker("Data", selection: Binding(get: { model.collection }, set: { model.chooseCollection($0); editing = false })) {
                 Text(CatalogCollection.suggested.title).tag(CatalogCollection.suggested)
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
@@ -177,6 +257,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
                     Text(CatalogCollection.services.title).tag(CatalogCollection.services)
@@ -278,10 +359,22 @@ struct CatalogResultRow: View {
     var estimateText: String { CatalogText.features(hit.estimates.features) }
     var matchedLines: [String] { CatalogText.matched(hit.matched) }
 
+    private var scopeText: String? {
+        switch hit.coverageMatch {
+        case "contains": "Footprint contains requested area"
+        case "partial": "Partial footprint overlap"
+        case "outside": "Outside advertised footprint"
+        case "unknown": "Footprint unknown"
+        default: nil
+        }
+    }
+
     var accessibilityLabelText: String { "\(hit.title), \(hit.providerName)" }
     var accessibilityValueText: String {
         var parts = [hit.geometry.title, "licence \(licenceStatusWords)", estimateText]
+        if let scopeText { parts.append(scopeText) }
         if let reason = hit.unavailable { parts.append("cannot be added: \(reason)") }
+        else if hit.listing == "blocked" { parts.append("listed only") }
         if let credential = CatalogText.credentialNeed(hit.credential) { parts.append(credential) }
         parts.append(hit.matched.isEmpty ? "matched all datasets"
             : "matched " + hit.matched.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
@@ -315,6 +408,10 @@ struct CatalogResultRow: View {
                     Label("Not addable · \(reason)", systemImage: "nosign")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
+                else if hit.listing == "blocked" {
+                    Label("Listed only", systemImage: "nosign").font(.caption)
+                }
+                if let scopeText { Text(scopeText).font(.caption).foregroundStyle(.secondary) }
                 Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 ForEach(matchedLines, id: \.self) { line in
                     Label(line, systemImage: "text.magnifyingglass")
@@ -364,6 +461,9 @@ struct CatalogCollectionsView: View {
                     .accessibilityHint("Describe a WFS or OGC API Features service by URL")
                 }
                 Section("On This Mac") {
+                    Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
+                }
+                Section("This Project") {
                     Label(CatalogCollection.projectFolder.title, systemImage: "folder").tag(CatalogCollection.projectFolder)
                 }
             }
@@ -373,7 +473,7 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient) { model.servicesDescribed(kind: $0.kind) }
+            CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
         }
     }
 

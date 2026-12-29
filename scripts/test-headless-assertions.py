@@ -35,7 +35,9 @@ def answer_only():
 
 def read_layers(limit=1, operation="layer.tree.query"):
     arguments = {"limit": limit} if operation == "layer.tree.query" else {}
-    return [phase(), tool(operation.replace(".", "_"), arguments) + finish()]
+    # Finish ends the generation. Give the SDK a chance to deliver the read
+    # before that boundary so the scorer sees the intended inspection.
+    return [phase(), tool(operation.replace(".", "_"), arguments), finish()]
 
 
 def assertion(turn=0, expected=0, limit=1):
@@ -169,7 +171,7 @@ class AssertionProcessTests(ProcessCases):
         for script, expected, error in [(read_layers(operation="layer.tree.list"), 0, "tool_missing"),
                                         (read_layers(limit=2), 0, "tool_missing"),
                                         (read_layers(), 1, "tool_result_mismatch")]:
-            with self.subTest(error=error, expected=expected):
+            with self.subTest(read=script[1][0], error=error, expected=expected):
                 code, result, checks, _, _ = self.run_case(script, [assertion(expected=expected)])
                 self.assertEqual(code, 1)
                 self.assertFalse(result["passed"])

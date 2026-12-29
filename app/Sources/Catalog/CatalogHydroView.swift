@@ -28,16 +28,6 @@ enum CatalogHydroRegion: String, CaseIterable, Sendable {
 extension CatalogSearchModel {
     var hydroIDs: [String] { hydroRegion?.ids(level: hydroLevel) ?? [] }
 
-    func chooseHydro(_ region: CatalogHydroRegion?, level: String) {
-        guard collection == .hydrosheds else { return }
-        let previous = selectedDatasetId
-        hydroRegion = region
-        hydroLevel = level
-        let matches = visibleHits.map(\.datasetId)
-        let family = previous?.split(separator: "-").first
-        select(matches.first { $0.split(separator: "-").first == family } ?? matches.first)
-    }
-
     var canCompareHydro: Bool {
         hydroIDs.count == 3 && hydroIDs.allSatisfy { id in visibleHits.contains { $0.datasetId == id } }
     }

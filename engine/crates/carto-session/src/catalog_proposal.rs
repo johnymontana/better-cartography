@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
-    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    ProposalCandidate, ProposalRequest, choose_candidates, proposal_id, proposal_words,
+    uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
@@ -96,13 +96,49 @@ impl Session {
         }
         // The area once, before any plan: a view snapshot that is not one
         // lon/lat rectangle is refused here as catalog_plan refuses it.
-        let frozen = match self.freeze_area(request.area.clone())? {
-            Frozen::Area(area) => area,
-            Frozen::Unsupported { envelope, .. } => envelope,
+        let (frozen, has_footprint) = match self.freeze_area(request.area.clone())? {
+            Frozen::Area(area) => (area, true),
+            // An unsupported map extent has a placeholder envelope for
+            // blocked plans. It cannot provide footprint evidence.
+            Frozen::Unsupported { .. } if request.filters.intersects_area => {
+                return Err(invalid(
+                    "/filters",
+                    "range",
+                    "choose one supported area to filter by footprint",
+                ));
+            }
+            Frozen::Unsupported { envelope, .. } => (envelope, false),
         };
         let words = proposal_words(&request.text);
-        let mut request = request;
-        if request.dataset_ids.is_empty()
+        request
+            .filters
+            .validate(Some(&frozen))
+            .map_err(|reason| invalid("/filters", "range", reason))?;
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && !request.filters.matches(d, Some(&frozen))
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "dataset excluded by filters",
+                ));
+            }
+        }
+        // A regional suggestion narrows the offline search only. It must
+        // never replace a named source or bypass the user's search filters.
+        let hydro = if has_footprint
+            && request.dataset_ids.is_empty()
+            && request.filters.dataset_ids.is_empty()
+            && request
+                .filters
+                .provider
+                .as_deref()
+                .is_none_or(|p| p == carto_catalog::hydrosheds::PROVIDER)
+            && matches!(
+                request.filters.role,
+                None | Some(carto_catalog::SearchRole::Vector | carto_catalog::SearchRole::Bundled)
+            )
             && self
                 .catalog()
                 .provider(carto_catalog::hydrosheds::PROVIDER)
@@ -110,33 +146,30 @@ impl Session {
             && let Some(ids) = carto_catalog::hydrosheds::watershed_products(&words, frozen.bounds)
                 .map_err(|reason| invalid("/area", "conflict", reason))?
         {
-            request.dataset_ids = ids;
-        }
-        let hits: Vec<SearchHit> = if words.is_empty() {
-            Vec::new()
+            Some(
+                ids.into_iter()
+                    .filter(|id| {
+                        self.catalog()
+                            .describe(id)
+                            .is_some_and(|d| request.filters.matches(d, Some(&frozen)))
+                    })
+                    .collect::<Vec<_>>(),
+            )
         } else {
-            self.catalog()
-                .search(
-                    &SearchRequest {
-                        text: words.join(" "),
-                        area: None,
-                        limit: carto_catalog::MAX_SEARCH_LIMIT,
-                        offset: 0,
-                    },
-                    None,
-                )
-                .hits
+            None
         };
+        let ids = hydro.as_deref().unwrap_or(&request.dataset_ids);
+        let hits = self
+            .catalog()
+            .proposal_hits(&words, &request.filters, &frozen, ids);
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
-            if request.dataset_ids.is_empty() {
+            if hydro.is_none() && ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
                     .into_iter()
                     .map(|h| (h.dataset_id.clone(), h.matched.clone()))
                     .collect()
             } else {
-                request
-                    .dataset_ids
-                    .iter()
+                ids.iter()
                     .map(|id| {
                         let matched = hits
                             .iter()
@@ -196,6 +229,7 @@ impl Session {
             not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
+            filters: request.filters,
             area_request: request.area,
             area: frozen,
             cached_on: self.catalog().cached_on().to_string(),
@@ -237,6 +271,7 @@ mod tests {
 
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
+            filters: Default::default(),
             text: text.into(),
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
