@@ -264,7 +264,7 @@ struct ProposalRoutingTests {
         #expect(names.contains("catalog_scene_get"))
         #expect(names.count <= PhaseRouter.maximumTools)
         #expect(!names.contains("catalog_stac_query") && !names.contains("catalog_scene_preview"))
-        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_acquisition_requester_pays"))
+        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_acquisition_run_paid"))
     }
 
     @Test func clearestImageryGoalUsesCachedMasksOnly() throws {
