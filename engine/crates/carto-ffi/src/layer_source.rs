@@ -90,6 +90,7 @@ mod tests {
         assert_eq!(text, direct);
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["snapshot"], result["snapshot"]);
+        assert_eq!(value["rights"]["printing"], "allowed");
         assert_eq!(
             value["attribution_text"],
             "Catalog fixture pack (synthetic)"

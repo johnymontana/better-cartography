@@ -21,12 +21,27 @@ use std::collections::BTreeSet;
 
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
-    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    ProposalCandidate, ProposalRequest, choose_candidates, proposal_id, proposal_words,
+    uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
 use crate::{PlanRequest, Session, SessionError};
+
+/// Inspect only the identity fields, without cloning any asset lists or
+/// passing layer names, signed URLs or paths to the Assistant.
+fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
+    layers.iter().any(|layer| {
+        matches!(&layer.source,
+            Some(carto_core::LayerSource::Catalog { snapshot })
+            if snapshot["provider_id"] == carto_catalog::OVERTURE_PROVIDER_ID
+                && snapshot["dataset_id"] == dataset
+                && snapshot["release"]["id"] == carto_catalog::RETIRED_OVERTURE_RELEASE)
+            || layer
+                .children()
+                .is_some_and(|children| has_retired_source(children, dataset))
+    })
+}
 
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
@@ -83,24 +98,36 @@ impl Session {
         // lon/lat rectangle is refused here as catalog_plan refuses it.
         let frozen = match self.freeze_area(request.area.clone())? {
             Frozen::Area(area) => area,
+            // An unsupported map extent has a placeholder envelope for
+            // blocked plans. It cannot provide footprint evidence.
+            Frozen::Unsupported { .. } if request.filters.intersects_area => {
+                return Err(invalid(
+                    "/filters",
+                    "range",
+                    "choose one supported area to filter by footprint",
+                ));
+            }
             Frozen::Unsupported { envelope, .. } => envelope,
         };
         let words = proposal_words(&request.text);
-        let hits: Vec<SearchHit> = if words.is_empty() {
-            Vec::new()
-        } else {
+        request
+            .filters
+            .validate(Some(&frozen))
+            .map_err(|reason| invalid("/filters", "range", reason))?;
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && !request.filters.matches(d, Some(&frozen))
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "dataset excluded by filters",
+                ));
+            }
+        }
+        let hits =
             self.catalog()
-                .search(
-                    &SearchRequest {
-                        text: words.join(" "),
-                        area: None,
-                        limit: carto_catalog::MAX_SEARCH_LIMIT,
-                        offset: 0,
-                    },
-                    None,
-                )
-                .hits
-        };
+                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
             if request.dataset_ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
@@ -144,12 +171,19 @@ impl Session {
                 .catalog()
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
-            candidates.push(ProposalCandidate::new(
-                descriptor,
-                matched,
-                plan_request,
-                &plan,
-            ));
+            let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
+            if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
+                && (request
+                    .text
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.')
+                    .any(|word| word.trim_end_matches('.') == retired)
+                    || has_retired_source(&self.project.layers, &dataset_id))
+            {
+                candidate.release_review =
+                    carto_catalog::OvertureReleaseReview::for_release(descriptor, retired);
+            }
+            candidates.push(candidate);
         }
         let plan_ids: Vec<&str> = candidates.iter().map(|c| c.plan_id.as_str()).collect();
         let reasons: Vec<carto_catalog::MatchReason> = candidates
@@ -163,6 +197,7 @@ impl Session {
             not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
+            filters: request.filters,
             area_request: request.area,
             area: frozen,
             cached_on: self.catalog().cached_on().to_string(),
@@ -204,6 +239,7 @@ mod tests {
 
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
+            filters: Default::default(),
             text: text.into(),
             area: AreaKind::MapExtent,
             dataset_ids: vec![],

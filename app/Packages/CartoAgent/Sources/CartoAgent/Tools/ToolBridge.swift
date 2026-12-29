@@ -49,7 +49,7 @@ public struct ToolBridge: Sendable {
         // The latched overlap route has fixed engine-enforced tools; the whole
         // style skill would push its 4096-token request over budget (#47).
         guard let skillState, !turn.requiresLabelOverlap else { return }
-        if turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
+        if turn.requiresCatalogRights || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
         case .playbook(let id): skillState.request(id)
         case .clarify: skillState.clarify()
@@ -85,11 +85,14 @@ public struct ToolBridge: Sendable {
 
     private func routedTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
-        if turn.requiresAdviceOnly {
-            return router.controlTools + router.ranking.adviceTools(for: phase, request: request).map { $0 as any Tool }
+        if let inspections = turn.catalogRightsTools(router.ranking) {
+            return router.controlTools + inspections.map { $0 as any Tool }
         }
         if turn.requiresCatalogPlan {
-            return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts).map { $0 as any Tool }
+            return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer).map { $0 as any Tool }
+        }
+        if turn.requiresAdviceOnly {
+            return router.controlTools + router.ranking.adviceTools(for: phase, request: request).map { $0 as any Tool }
         }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,
