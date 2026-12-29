@@ -9,14 +9,90 @@ import Testing
 /// any request (the engine refuses a query string before sending).
 @MainActor
 struct CatalogServiceTests {
+    @Test func arcGISLayerChoiceInvalidatesStaleAccess() throws {
+        #expect(AgentComposerPresentation.directoryTerms("Get public editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find public editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find “editable USFS trails”") == "“editable USFS trails”")
+        #expect(CatalogComposerRoute.query(from: "Find USFS trails") == "USFS trails")
+        let record = CatalogDirectoryPage.Record(id: "fixture", publisherId: String(repeating: "a", count: 32),
+            publisher: "USFS", title: "Synthetic trails", edition: "42", terms: "Public", stale: false, distributions: [])
+        let draft = CatalogArcGISReview(record: record, host: "example.invalid")
+        #expect(draft.request?.layerId == nil)
+        draft.layer = "-1"
+        #expect(draft.request == nil)
+        draft.layer = "0"
+        let ticket = ServiceDescribeControl()
+        draft.control = ticket
+        draft.fields = "CLASS, UPDATED"
+        #expect(ticket.isCancelled())
+        let request = try #require(draft.request)
+        #expect(request.layerId == 0 && request.fields == ["CLASS", "UPDATED"])
+        #expect(try CatalogJSON.encodeText(request).contains("item_id"))
+        let engine = Engine()
+        #expect(try engine.catalogArcgisAccess(terms: "USFS trails").contains("Unavailable"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogArcgisInspect(itemJson: #"{"token":"refused"}"#, control: ServiceDescribeControl())
+        }
+    }
+
+    @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
+        #expect(AgentComposerPresentation.directoryTerms("Get public trails here") == "trails")
+        #expect(AgentComposerPresentation.directoryTerms("  Find public Forest Roads  ") == "Forest Roads")
+        #expect(AgentComposerPresentation.directoryTerms("Get public https://secret.invalid") == nil)
+        #expect(AgentComposerPresentation.directoryTerms("Search my files") == nil)
+        let review = CatalogDirectoryReview()
+        review.terms = "trails"
+        review.portals = [.arcgis]
+        review.area = CatalogGeographicBounds(west: -105.3, south: 40, east: -105.28, north: 40.02)
+        #expect(review.query.bounds == nil)
+        review.useArea = true
+        #expect(review.query.bounds == CatalogGeographicBounds(west: -106, south: 40, east: -105, north: 41))
+        let ticket = ServiceDescribeControl()
+        review.control = ticket
+        review.selected = "old"
+        review.terms = "roads"
+        #expect(ticket.isCancelled())
+        #expect(review.control == nil)
+        #expect(review.selected == nil)
+        #expect(review.pages.isEmpty)
+    }
+
+    @Test func publicCatalogEngineMatchesTheReviewedRequestAndRefusesURLs() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let query = CatalogDirectoryQuery(terms: "trails", portals: [.arcgis])
+        let json = try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(query), offset: 0, saved: false)
+        let page = try CatalogJSON.decode(CatalogDirectoryPage.self, from: json)
+        #expect(page.query == query)
+        #expect(page.pages.map(\.host) == ["www.arcgis.com"])
+        do {
+            _ = try engine.catalogDirectoryLookup(queryJson: #"{"terms":"https://secret.invalid/","portals":["arcgis"]}"#,
+                                                  offset: 0, saved: false)
+            Issue.record("Accepted an unreviewable directory query")
+        } catch {
+            #expect(!CatalogText.message(error).contains("secret"))
+        }
+        #expect(engine.revision() == before)
+    }
+
     @Test func servicesCollectionHoldsOnlyServiceDatasets() throws {
-        let page = try CatalogJSON.decode(CatalogSearchPage.self, from: try Engine().catalogSearch(requestJson: #"{"text":""}"#))
-        #expect(!page.hits.isEmpty)
-        // No bundled dataset is a service dataset; the bundled Earth Search
-        // imagery (#835) is under Imagery.
-        #expect(page.hits.filter(CatalogCollection.services.contains).isEmpty)
-        #expect(page.hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
-                == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-l2a-01fccd95"])
+        let engine = Engine()
+        // New providers can push imagery past the first page.
+        var hits: [CatalogSearchHit] = []
+        while true {
+            let request = #"{"text":"","offset":\#(hits.count)}"#
+            let page = try CatalogJSON.decode(CatalogSearchPage.self, from: try engine.catalogSearch(requestJson: request))
+            try #require(Int(page.offset) == hits.count && !page.hits.isEmpty)
+            hits.append(contentsOf: page.hits)
+            if hits.count >= Int(page.total) {
+                #expect(hits.count == Int(page.total))
+                break
+            }
+        }
+        #expect(hits.filter(CatalogCollection.services.contains).isEmpty)
+        #expect(hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
+                == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-c1-l2a-a7f9cdcd", "stac.sentinel-2-l2a-01fccd95"])
         #expect(CatalogCollection.services.title == "Connected Services")
     }
 

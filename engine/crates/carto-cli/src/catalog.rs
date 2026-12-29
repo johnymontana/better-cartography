@@ -32,6 +32,23 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Search public distribution metadata. The JSON query contains terms,
+    /// portals and optional WGS84 bounds. Offline unless --online is given.
+    Directory {
+        query: String,
+        #[arg(long, conflicts_with = "saved")]
+        online: bool,
+        #[arg(long)]
+        saved: bool,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Pin or remove one returned distribution ID in the local public directory.
+    DirectorySave {
+        id: String,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Inspect cached registry metadata, sample and export evidence as JSON.
     Health { dataset: String },
     /// Preview a signed local update. Repeat with --apply REVIEW_ID after review.
@@ -502,6 +519,11 @@ pub(crate) enum StacAction {
         /// Most eo:cloud_cover, percent.
         #[arg(long)]
         max_cloud: Option<f64>,
+        /// Authorize one Collection 1 pixel read after repeating the
+        /// reviewed metadata search. Pass the exact returned search ID,
+        /// area, scene ID and purpose as JSON. Maximum 64 MiB.
+        #[arg(long)]
+        read_scene: Option<String>,
         /// Items per search page, 1 to 100.
         #[arg(long)]
         limit: Option<u32>,
@@ -638,6 +660,9 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
 /// `carto catalog service …`.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServiceAction {
+    /// Contact ArcGIS Online and the confirmed host. Supply the selected
+    /// item as ArcgisItemRequest JSON. Reads metadata and empty query probes.
+    Arcgis { item: String },
     /// List collections without registering any. Add --collection to inspect
     /// one. This explicitly contacts the named service, never a credential.
     Inspect {
@@ -1459,6 +1484,29 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Directory {
+            query,
+            online,
+            saved,
+            offset,
+        } => {
+            let query = serde_json::from_str(&query)
+                .map_err(|_| anyhow::anyhow!("Invalid public catalog query."))?;
+            let page = if online {
+                carto_session::catalog_directory::search_online(
+                    &query,
+                    offset,
+                    &std::sync::atomic::AtomicBool::new(false),
+                )?
+            } else {
+                carto_session::catalog_directory::lookup(&query, offset, saved)?
+            };
+            Ok(vec![serde_json::to_string(&page)?])
+        }
+        CatalogAction::DirectorySave { id, remove } => {
+            carto_session::catalog_directory::save_distribution(&id, !remove)?;
+            Ok(vec![serde_json::json!({"saved":!remove}).to_string()])
+        }
         CatalogAction::Health { dataset } => Ok(vec![serde_json::to_string(
             &Session::new("Source health").catalog_registry_status(&dataset)?,
         )?]),
@@ -1779,11 +1827,20 @@ pub(crate) fn lines(
                     datetime,
                     max_cloud,
                     limit,
+                    read_scene,
                     service,
                     json,
                 },
         } => {
             let area = plan_area(area, view_extent, (place_name, place_bounds))?;
+            let reviewed = read_scene.map(|text| -> anyhow::Result<carto_session::SceneReadRequest> {
+                let request:carto_session::SceneReadRequest=serde_json::from_str(&text).map_err(|_|anyhow::anyhow!("Expected a search ID, area, item ID and read purpose"))?;
+                if request.area!=area || dataset_id!=carto_catalog::SENTINEL_C1_DATASET || service.is_some()
+                    || request.search_id.len()!=64 || !request.search_id.bytes().all(|b| b.is_ascii_hexdigit()) || request.item_id.is_empty() {
+                    anyhow::bail!("Use the same Collection 1 search, item and area for a reviewed pixel read.");
+                }
+                Ok(request)
+            }).transpose()?;
             let mut session = open(&package)?;
             describe_into(
                 &mut session,
@@ -1800,10 +1857,30 @@ pub(crate) fn lines(
                     limit,
                 })
                 .context("searching scenes")?;
+            if let Some(request) = reviewed {
+                let read = session
+                    .prepare_scene_read(request)?
+                    .run(Default::default())?;
+                return Ok(vec![serde_json::to_string(
+                    &session.finish_scene_read(read)?,
+                )?]);
+            }
             if json {
                 return Ok(vec![serde_json::to_string(&search)?]);
             }
             Ok(scene_lines(&search))
+        }
+        CatalogAction::Service {
+            action: ServiceAction::Arcgis { item },
+        } => {
+            let request = serde_json::from_str(&item)
+                .map_err(|_| anyhow::anyhow!("Invalid ArcGIS item request."))?;
+            let result = carto_session::inspect_arcgis(
+                &request,
+                &Default::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            Ok(vec![serde_json::to_string(&result)?])
         }
         CatalogAction::Service {
             action: ServiceAction::Inspect { url, collection },
@@ -2896,6 +2973,44 @@ mod tests {
     }
 
     #[test]
+    fn arcgis_cli_review_and_refusal() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let url = carto_testkit::catalog::fixtures::arcgis(&server, "FeatureServer");
+        let direct = Session::new("CLI").catalog_describe_service(&url).unwrap();
+        let invoke = |u: &str| lines(action(&["service", "describe", u, "--json"]), |_| panic!());
+        let v: serde_json::Value = serde_json::from_str(&invoke(&url).unwrap()[0]).unwrap();
+        assert_eq!(v, serde_json::to_value(direct).unwrap());
+        let n = server.requests().len();
+        assert!(
+            !invoke(&format!("{url}?token=secret"))
+                .unwrap_err()
+                .to_string()
+                .contains("secret")
+        );
+        assert_eq!(server.requests().len(), n);
+    }
+
+    #[test]
+    fn catalog_cli_directory_offline_and_refusal() {
+        let query = json!({"terms":"trails","portals":["arcgis"]});
+        let invalid = json!({"terms":"https://secret.invalid/","portals":["arcgis"]});
+        let expected = carto_session::catalog_directory::lookup(
+            &serde_json::from_value(query.clone()).unwrap(),
+            0,
+            false,
+        )
+        .unwrap();
+        let invoke =
+            |v: serde_json::Value| lines(action(&["directory", &v.to_string()]), |_| panic!());
+        let text = invoke(query).unwrap()[0].clone();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(!invoke(invalid).unwrap_err().to_string().contains("secret"));
+    }
+
+    #[test]
     fn catalog_cli_health_matches_the_engine() {
         let id = "overture.buildings";
         assert_eq!(
@@ -3202,13 +3317,14 @@ mod tests {
         let out = run_lines(&["search", "sentinel"]);
         assert_eq!(
             out[0],
-            "stac.sentinel-2-l2a-01fccd95  Sentinel-2 Level-2A  Earth Search by Element 84 \
+            "stac.sentinel-2-c1-l2a-a7f9cdcd  Sentinel-2 Collection 1 Level-2A  Earth Search by Element 84 \
              (earth-search.aws.element84.com)  raster  licence known: Copernicus Sentinel data \
              terms  features unknown: unknown until scenes are chosen  matched \
              title:sentinel,product:sentinel,keywords:sentinel"
         );
-        assert_eq!(out.len(), 2, "{out:?}");
-        assert!(out[1].starts_with("descriptors cached "));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  Sentinel-2 Level-2A"));
+        assert!(out[2].starts_with("descriptors cached "));
         let json = run_lines(&["search", "sentinel", "--json"]);
         let app = Session::new("Catalog")
             .catalog_search(CatalogSearchRequest {
@@ -3232,7 +3348,8 @@ mod tests {
             out[at + 1],
             "  unavailable: bands are requester-pays on s3://usgs-landsat; see #834"
         );
-        assert!(out[0].starts_with("stac.sentinel-2-l2a-01fccd95  "));
+        assert!(out[0].starts_with("stac.sentinel-2-c1-l2a-a7f9cdcd  "));
+        assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  "));
     }
 
     #[test]
@@ -4170,6 +4287,25 @@ mod tests {
     /// #347 on loopback: describe a STAC fixture API, search its scenes,
     /// plan a two-scene composite with a fixed stretch and add it; the
     /// package is saved once with the composite in assets/rasters/.
+    #[test]
+    fn catalog_cli_sentinel_c1_refuses_unreviewed_pixel_request_before_contact() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let args = action(&[
+            "stac",
+            "search",
+            "unused.bcarto",
+            carto_catalog::SENTINEL_C1_DATASET,
+            "--read-scene",
+            r#"{"url":"https://secret.invalid/"}"#,
+        ]);
+        let error = lines(args, |_| {
+            panic!("opened a document before validating the request")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("search ID") && !error.contains("secret"));
+    }
+
     #[test]
     fn catalog_cli_stac_search_plan_and_add_on_loopback() {
         use carto_testkit::catalog::fixtures::{read, service_document};

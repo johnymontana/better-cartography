@@ -29,6 +29,7 @@ mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod directory;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
@@ -181,11 +182,18 @@ struct CatalogSchemas {
     recipe: BasemapRecipe,
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
+    arcgis_item_request: ArcgisItemRequest,
+    arcgis_access: ArcgisAccess,
     service_description: ServiceDescription,
     service_inspection: ServiceInspection,
+    directory_query: directory::DirectoryQuery,
+    directory_page: directory::DirectoryPage,
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,
+    scene_evidence_page: SceneEvidencePage,
+    scene_read_request: SceneReadRequest,
+    scene_read_result: SceneReadResult,
     scene_search_request: SceneSearchRequest,
     imagery_delivered: ImageryDelivered,
     elevation_product_search: ElevationProductSearch,

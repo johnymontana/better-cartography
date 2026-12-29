@@ -27,6 +27,79 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    /// Explicit host inspection of a confirmed portal item and service.
+    pub fn catalog_arcgis_inspect(
+        &self,
+        item_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let item = serde_json::from_str(&item_json)
+            .map_err(|_| EngineError::Failed("Invalid ArcGIS item request.".into()))?;
+        let reviewed =
+            carto_session::inspect_arcgis(&item, &Default::default(), &control.cancelled)?;
+        self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.catalog_add_service(reviewed.clone())
+        })?;
+        encoded(serde_json::to_string(&reviewed))
+    }
+
+    pub fn catalog_arcgis_access(&self, terms: String) -> Result<String, EngineError> {
+        let access = self.with(|s| s.catalog_arcgis_access(&terms))?;
+        encoded(serde_json::to_string(&access))
+    }
+
+    /// The host may offer these bounds for local review. No network access.
+    pub fn catalog_directory_view_bounds(
+        &self,
+        extent_json: String,
+    ) -> Result<String, EngineError> {
+        let extent = serde_json::from_str(&extent_json)
+            .map_err(|_| EngineError::Failed("Invalid view extent.".into()))?;
+        let bounds = self.with(|s| s.catalog_directory_view_bounds(extent))?;
+        encoded(serde_json::to_string(&bounds))
+    }
+
+    /// Read cached metadata without any network authority.
+    pub fn catalog_directory_lookup(
+        &self,
+        query_json: String,
+        offset: u32,
+        saved: bool,
+    ) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        let page = carto_session::catalog_directory::lookup(&query, offset, saved)?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// Explicit user approval for this page only. Do not take the session lock.
+    pub fn catalog_directory_search_online(
+        &self,
+        query_json: String,
+        offset: u32,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        let page =
+            carto_session::catalog_directory::search_online(&query, offset, &control.cancelled)?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    pub fn catalog_directory_save(
+        &self,
+        distribution_id: String,
+        saved: bool,
+    ) -> Result<(), EngineError> {
+        Ok(carto_session::catalog_directory::save_distribution(
+            &distribution_id,
+            saved,
+        )?)
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -475,7 +548,7 @@ impl Engine {
 #[derive(uniffi::Object, Default)]
 pub struct ServiceDescribeControl {
     /// Also polled by the elevation products search (#354, `usgs.rs`).
-    pub(crate) cancelled: std::sync::atomic::AtomicBool,
+    pub(crate) cancelled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[uniffi::export]
@@ -547,6 +620,30 @@ impl Engine {
         self.catalog_stac_search_cancellable(request_json, ServiceDescribeControl::new())
     }
 
+    pub fn catalog_scene_evidence(&self, offset: u32) -> Result<String, EngineError> {
+        let page = self.with_infallible(|s| s.catalog_scene_evidence(offset));
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// One host-approved in-memory pixel read, never an acquisition.
+    pub fn catalog_scene_read(
+        &self,
+        request_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request: carto_session::SceneReadRequest = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Choose a scene from the current search.".into()))?;
+        let prepared = self.with(|s| s.prepare_scene_read(request))?;
+        let verified = prepared.run(control.cancelled.clone())?;
+        let result = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.finish_scene_read(verified)
+        })?;
+        encoded(serde_json::to_string(&result))
+    }
+
     /// [`catalog_stac_search`](Self::catalog_stac_search) that
     /// `control.cancel()` stops: the request in flight ends, and once
     /// cancelled nothing is kept (the picker was dismissed). A cancelled
@@ -607,6 +704,60 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn arcgis_ffi_review_and_refusal() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let url = carto_testkit::catalog::fixtures::arcgis(&server, "MapServer");
+        let direct = carto_session::Session::new("FFI")
+            .catalog_describe_service(&url)
+            .unwrap();
+        let engine = Engine::new();
+        let v: serde_json::Value =
+            serde_json::from_str(&engine.catalog_describe_service(url.clone()).unwrap()).unwrap();
+        assert_eq!(v, serde_json::to_value(direct).unwrap());
+        let a: serde_json::Value =
+            serde_json::from_str(&engine.catalog_arcgis_access("USFS trails".into()).unwrap())
+                .unwrap();
+        assert_eq!(a["layer"]["layer_id"], 0);
+        let n = server.requests().len();
+        assert!(
+            !engine
+                .catalog_describe_service(format!("{url}?token=secret"))
+                .unwrap_err()
+                .to_string()
+                .contains("secret")
+        );
+        assert_eq!(server.requests().len(), n);
+    }
+
+    #[test]
+    fn catalog_ffi_directory_offline_and_refusal() {
+        let query = json!({"terms":"trails","portals":["arcgis"]});
+        let invalid = json!({"terms":"https://secret.invalid/","portals":["arcgis"]});
+        let expected = carto_session::catalog_directory::lookup(
+            &serde_json::from_value(query.clone()).unwrap(),
+            0,
+            false,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let bounds = engine
+            .catalog_directory_view_bounds(
+                json!({"min_x":-1., "max_x":1., "min_y":-1., "max_y":1.}).to_string(),
+            )
+            .unwrap();
+        let b: serde_json::Value = serde_json::from_str(&bounds).unwrap();
+        assert!(b["west"].as_f64().unwrap() < b["east"].as_f64().unwrap());
+        let invoke =
+            |v: serde_json::Value| engine.catalog_directory_lookup(v.to_string(), 0, false);
+        let text = invoke(query).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(!invoke(invalid).unwrap_err().to_string().contains("secret"));
+    }
 
     #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {
@@ -1040,6 +1191,23 @@ mod tests {
     /// #347 through the FFI: describe a STAC fixture API, search its scenes
     /// off the lock (kept in the engine, a plan pins them), record the
     /// licence and add one composite off the lock as one undoable layer.
+    #[test]
+    fn catalog_ffi_sentinel_c1_review_is_offline_and_requires_a_returned_id() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        let expected = carto_session::Session::new("July").catalog_scene_evidence(0);
+        let value: serde_json::Value =
+            serde_json::from_str(&engine.catalog_scene_evidence(0).unwrap()).unwrap();
+        assert_eq!(value, serde_json::to_value(expected).unwrap());
+        let error = engine
+            .catalog_scene_read(
+                r#"{"url":"https://secret.invalid/"}"#.into(),
+                super::ServiceDescribeControl::new(),
+            )
+            .unwrap_err();
+        assert!(!error.to_string().contains("secret"));
+    }
+
     #[test]
     fn catalog_ffi_stac_search_off_lock() {
         use carto_testkit::catalog::fixtures::{read, service_document};

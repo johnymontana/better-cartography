@@ -66,6 +66,7 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod arcgis;
 mod checkpoint;
 mod copernicus;
 #[cfg(test)]
@@ -95,6 +96,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
@@ -131,6 +133,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "copernicus",
     "aws",
     "overture",
+    "arcgis",
     "ogc-features",
     "wfs",
     "stac",
@@ -221,6 +224,10 @@ pub enum AcquisitionFailure {
     },
     #[error("{location} changed while it was downloaded, again after a restart; try later")]
     Changed { location: String },
+    #[error(
+        "An RGB band changed since preview or could not be verified. Find scenes and preview the bands again."
+    )]
+    PreviewChanged,
     #[error("verification failed: {reason}")]
     Verify { reason: String },
     /// The delivered data holds no feature in the area (after clipping, or
@@ -287,7 +294,7 @@ impl AcquisitionFailure {
             AcquisitionFailure::SizeCap { .. } => "size_cap",
             AcquisitionFailure::Timeout { .. } => "timeout",
             AcquisitionFailure::Transport { .. } => "transport",
-            AcquisitionFailure::Changed { .. } => "changed",
+            AcquisitionFailure::Changed { .. } | AcquisitionFailure::PreviewChanged => "changed",
             AcquisitionFailure::Verify { .. } => "verify",
             AcquisitionFailure::NoFeatures => "no_features",
         }
@@ -463,6 +470,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
     let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
+        "arcgis" => Runner::Vector(&arcgis::ArcgisRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
@@ -1132,6 +1140,7 @@ impl Session {
             return Err(problem("/plan/release", "stale", reason));
         }
         self.check_plan_matches_catalog(plan)?;
+        self.check_scene_previews(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the
         // envelope was derived from these inputs in this document.
         if plan

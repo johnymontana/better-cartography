@@ -271,6 +271,8 @@ enum CatalogComposerRoute {
         }
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
+        // Keep questions about saved sources, transfers, scene quality and
+        // verified ArcGIS access in the Assistant. Dataset names open Catalog.
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
             if PhaseRouter.prefersCatalogAssistant(text) { return nil }
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)

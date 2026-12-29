@@ -303,12 +303,86 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
-    @Test func savedSourceGoalOffersOnlyInspection() throws {
-        let request = RoutingRequest(text: "Find my saved station collection")
+    @Test(arguments: ["Get", "Find"])
+    func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
+        let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_scene_get"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(!names.contains("catalog_stac_query") && !names.contains("catalog_scene_preview"))
+        #expect(!names.contains("catalog_acquisition_run"))
+    }
+
+    @Test func savedAndPausedSentinelRequestsKeepTheirOfflineRoute() throws {
+        for (goal, tool) in [
+            ("Find my saved Sentinel-2 dataset", "catalog_library_query"),
+            ("Find my paused Sentinel-2 download", "catalog_transfer_get")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains(tool) && !names.contains("catalog_scene_get"))
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}") != nil)
+        }
+    }
+
+    @Test(arguments: ["editable USFS trails", "Find editable USFS trails", "Find editable ArcGIS layers",
+                      "Get public editable USFS trails"])
+    func editableTrailGoalOnlyOffersVerifiedArcGISAccess(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.catalogArcGIS)
+        #expect(tools.filter { $0.hasPrefix("catalog_") } == ["catalog_arcgis_get"])
+        let manifest = bridge.router.ranking.catalog.manifest
+        let list = try #require(manifest.row(id: "catalog.arcgis.list"))
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: list, argumentsJSON: "{}") != nil)
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") != nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Download the map instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+        let access = try engine.catalogArcgisAccess(terms: "USFS trails")
+        #expect(access.contains("Unavailable"))
+        #expect(engine.jobList().isEmpty)
+    }
+
+    @Test func editableRequestsKeepOfflineEvidenceAndDocumentRoutesSeparate() throws {
+        let ordinary = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = ordinary.nextTurnTools(phase: .documentData, request: .init(text: "Get editable trails here")).map(\.name)
+        #expect(names.contains("catalog_proposal_get") && !names.contains("data_editable_apply"))
+        for (goal, operation) in [
+            ("Find my saved editable ArcGIS dataset", "catalog_library_query"),
+            ("Get paused editable USFS trails download", "catalog_transfer_get")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let checks = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(checks.contains(operation) && checks.contains("catalog_arcgis_get"))
+            #expect(!checks.contains("catalog_proposal_get") && !checks.contains("catalog_acquisition_run"))
+        }
+    }
+
+    @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
+        let request = RoutingRequest(text: "Get public trails here")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_directory_query"))
+        #expect(!tools.contains("catalog_directory_list") && !tools.contains("catalog_acquisition_run"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+    }
+
+    @Test(arguments: ["Find my saved station collection", "Find public saved stations",
+                      "Get public saved stations", "Search public catalogs for my saved stations"])
+    func savedSourceGoalOffersOnlyInspection(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
         #expect(bridge.turn.requiresCatalogPlan)
         #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
+        #expect(!tools.contains("catalog_directory_query"))
         #expect(!tools.contains("catalog_acquisition_run"))
         #expect(tools.count <= PhaseRouter.maximumTools)
         let manifest = bridge.router.ranking.catalog.manifest
@@ -368,6 +442,7 @@ struct ProposalRoutingTests {
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
+                     "Find public download status", "Get public paused transfers",
                      "How can I resume the paused catalog download without editing labels?"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -375,6 +450,7 @@ struct ProposalRoutingTests {
             #expect(bridge.turn.requiresCatalogPlan)
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
+            #expect(!names.contains("catalog_directory_query"))
             #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))
@@ -469,7 +545,8 @@ struct ProposalRoutingTests {
 
 extension ProposalRoutingTests {
     @Test(arguments: ["Can I print or redistribute this layer?",
-                      "What licence applies to my selected GNIS lookouts?"])
+                      "What licence applies to my selected GNIS lookouts?",
+                      "Can I print my selected Sentinel-2 layer?"])
     func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
         let request = RoutingRequest(text: goal)
@@ -485,7 +562,7 @@ extension ProposalRoutingTests {
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
         #expect(bridge.nextTurnTools(phase: .output, request: request).map(\.name) == names)
         let manifest = bridge.catalog.manifest
-        for id in ["catalog.proposal.get", "catalog.connection.check", "catalog.acquisition.run",
+        for id in ["catalog.proposal.get", "catalog.scene.get", "catalog.connection.check", "catalog.acquisition.run",
                    "catalog.service_licence.set", "capability.registry.run"] {
             let row = try #require(manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)

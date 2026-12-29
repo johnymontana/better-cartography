@@ -76,11 +76,23 @@
     "recipe_plan": {
       "$ref": "#/$defs/RecipePlan"
     },
+    "arcgis_item_request": {
+      "$ref": "#/$defs/ArcgisItemRequest"
+    },
+    "arcgis_access": {
+      "$ref": "#/$defs/ArcgisAccess"
+    },
     "service_description": {
       "$ref": "#/$defs/ServiceDescription"
     },
     "service_inspection": {
       "$ref": "#/$defs/ServiceInspection"
+    },
+    "directory_query": {
+      "$ref": "#/$defs/DirectoryQuery"
+    },
+    "directory_page": {
+      "$ref": "#/$defs/DirectoryPage"
     },
     "stac_collection": {
       "$ref": "#/$defs/StacCollection"
@@ -90,6 +102,15 @@
     },
     "scene_search": {
       "$ref": "#/$defs/SceneSearch"
+    },
+    "scene_evidence_page": {
+      "$ref": "#/$defs/SceneEvidencePage"
+    },
+    "scene_read_request": {
+      "$ref": "#/$defs/SceneReadRequest"
+    },
+    "scene_read_result": {
+      "$ref": "#/$defs/SceneReadResult"
     },
     "scene_search_request": {
       "$ref": "#/$defs/SceneSearchRequest"
@@ -159,11 +180,18 @@
     "recipe",
     "recipe_summary",
     "recipe_plan",
+    "arcgis_item_request",
+    "arcgis_access",
     "service_description",
     "service_inspection",
+    "directory_query",
+    "directory_page",
     "stac_collection",
     "service_options",
     "scene_search",
+    "scene_evidence_page",
+    "scene_read_request",
+    "scene_read_result",
     "scene_search_request",
     "imagery_delivered",
     "elevation_product_search",
@@ -1073,6 +1101,16 @@
       "description": "How a service's collection is requested: what the job reads, recorded\non a service descriptor as `service`.",
       "type": "object",
       "properties": {
+        "arcgis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArcgisLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/ServiceKind"
         },
@@ -1174,9 +1212,61 @@
         "capabilities"
       ]
     },
+    "ArcgisLayer": {
+      "description": "ArcGIS IDs and native coordinate system. Fields and raw coded values\nare held in the descriptor columns. Never store tokenized URLs.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "server": {
+          "type": "string"
+        },
+        "object_id": {
+          "type": "string"
+        },
+        "global_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wkid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "item_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "server",
+        "object_id",
+        "wkid"
+      ]
+    },
     "ServiceKind": {
       "description": "Which protocol a service speaks.",
       "oneOf": [
+        {
+          "description": "ID-batched queries of one verified FeatureServer or MapServer layer.",
+          "type": "string",
+          "const": "arcgis"
+        },
         {
           "description": "OGC API - Features - Part 1: Core, with GeoJSON.",
           "type": "string",
@@ -2670,6 +2760,18 @@
           "items": {
             "$ref": "#/$defs/SceneRecord"
           }
+        },
+        "preview_keys": {
+          "description": "Reviewed Collection 1 band identities in red, green, blue order by item.\nAdd requires matching session evidence, including after a restart.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
         }
       },
       "additionalProperties": false,
@@ -2714,6 +2816,16 @@
           "format": "uint32",
           "minimum": 0
         },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClearCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "assets": {
           "type": "array",
           "items": {
@@ -2728,10 +2840,77 @@
         "assets"
       ]
     },
+    "ClearCoverage": {
+      "description": "Collection 1 scene classification evidence for the exact frozen\nfootprint. Denominator includes unobserved sites, never just valid cells.",
+      "type": "object",
+      "properties": {
+        "area_key": {
+          "type": "string"
+        },
+        "scene_id": {
+          "type": "string"
+        },
+        "asset_key": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "bytes_read": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "inside": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "clear": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "clear_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area_key",
+        "scene_id",
+        "asset_key",
+        "etag",
+        "bytes_read",
+        "inside",
+        "observed",
+        "clear"
+      ]
+    },
     "SceneAsset": {
       "description": "One asset of a scene as it was read (or recorded for information).",
       "type": "object",
       "properties": {
+        "radiometry": {
+          "description": "Collection 1 RGB facts actually used, including any per-item overrides.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BandRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "key": {
           "type": "string"
         },
@@ -5171,6 +5350,89 @@
         "reason"
       ]
     },
+    "ArcgisItemRequest": {
+      "description": "User-confirmed facts from an ArcGIS Online search. Layer number is only\nrequired when the item names a whole service. An empty field list asks\nfor all supported columns.",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "modified": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "owner",
+        "modified",
+        "host"
+      ]
+    },
+    "ArcgisAccess": {
+      "description": "Session-local evidence for an Assistant answer. The endpoint and bearer\nnever enter the model input.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArcgisLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "retrieved_on": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "capabilities"
+      ]
+    },
     "ServiceDescription": {
       "description": "What describing a service found: one descriptor per collection or\nfeature type it can add.",
       "type": "object",
@@ -5294,10 +5556,229 @@
         "name"
       ]
     },
+    "DirectoryQuery": {
+      "type": "object",
+      "properties": {
+        "terms": {
+          "type": "string"
+        },
+        "portals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Portal"
+          }
+        },
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "terms",
+        "portals"
+      ]
+    },
+    "Portal": {
+      "type": "string",
+      "enum": [
+        "canada",
+        "arcgis",
+        "earth_search"
+      ]
+    },
+    "DirectoryPage": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "$ref": "#/$defs/DirectoryQuery"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PortalPage"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query",
+        "pages"
+      ]
+    },
+    "PortalPage": {
+      "type": "object",
+      "properties": {
+        "portal": {
+          "$ref": "#/$defs/Portal"
+        },
+        "host": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/DirectoryState"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PublicRecord"
+          }
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "portal",
+        "host",
+        "state",
+        "records"
+      ]
+    },
+    "DirectoryState": {
+      "type": "string",
+      "enum": [
+        "cached",
+        "fresh",
+        "empty",
+        "partial",
+        "stale",
+        "unavailable"
+      ]
+    },
+    "PublicRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "portal": {
+          "$ref": "#/$defs/Portal"
+        },
+        "publisher_id": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "string"
+        },
+        "distributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Distribution"
+          }
+        },
+        "retrieved_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "portal",
+        "publisher_id",
+        "publisher",
+        "title",
+        "edition",
+        "terms",
+        "distributions",
+        "retrieved_at",
+        "stale"
+      ]
+    },
+    "Distribution": {
+      "description": "A choice for the user to review, never an instruction to follow a link.\nRepeated distributions on mirrors share protocol, format and publisher ID.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DistributionKind"
+        },
+        "format": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "saved": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "format",
+        "hosts",
+        "saved"
+      ]
+    },
+    "DistributionKind": {
+      "type": "string",
+      "enum": [
+        "service",
+        "file",
+        "collection",
+        "web",
+        "metadata"
+      ]
+    },
     "SceneSearch": {
       "description": "What a scene search found.",
       "type": "object",
       "properties": {
+        "search_id": {
+          "description": "Digest of the original result and area. Ranking annotations do not\nchange the identity of the reviewed metadata.",
+          "type": "string"
+        },
+        "area_key": {
+          "type": "string"
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -5430,6 +5911,16 @@
             "null"
           ]
         },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClearCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "assets": {
           "type": "array",
           "items": {
@@ -5450,6 +5941,189 @@
         "collection",
         "covers_area",
         "assets"
+      ]
+    },
+    "SceneEvidencePage": {
+      "type": "object",
+      "properties": {
+        "area_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date_filter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scenes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneEvidence"
+          }
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "guidance": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scenes",
+        "incomplete",
+        "guidance"
+      ]
+    },
+    "SceneEvidence": {
+      "description": "Bounded Assistant response. It never carries raw asset links or\ncoordinates from an unrelated document.",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "datetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "global_cloud_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "local_clear_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "observed_cells": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "area_cells": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mask_available": {
+          "type": "boolean"
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "mask_available",
+        "usable"
+      ]
+    },
+    "SceneReadRequest": {
+      "description": "Only scene IDs from the reviewed search can be supplied, never asset URLs.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "search_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/SceneReadPurpose"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area",
+        "search_id",
+        "item_id",
+        "purpose"
+      ]
+    },
+    "SceneReadPurpose": {
+      "type": "string",
+      "enum": [
+        "clear_coverage",
+        "preview_bands"
+      ]
+    },
+    "SceneReadResult": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/SceneReadRequest"
+        },
+        "bytes_read": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClearCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preview_png": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "band_ranges": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "bytes_read"
       ]
     },
     "SceneSearchRequest": {

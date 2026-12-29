@@ -276,7 +276,10 @@ struct CatalogShellTests {
         let chat = document.chatModel
         let rows = chat.rows
         for draft in ["Find my saved station collection", "Find my paused download",
-                      "Find editable trails", "Add data: editable trails"] {
+                      "Find editable trails", "Add data: editable trails",
+                      "Find public saved stations", "Find public download status",
+                      "Get public saved stations", "Get public paused transfers",
+                      "Search public catalogs for my saved stations"] {
             chat.composer = draft
             #expect(controller.composerPresentation.catalogQuery(chat) == nil)
             #expect(!controller.composerPresentation.submitCatalogRoute(chat))

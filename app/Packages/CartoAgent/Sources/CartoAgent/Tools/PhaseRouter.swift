@@ -395,6 +395,17 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    private static let qualityWords: Set<String> = ["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]
+
+    static func asksForScenes(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
+              !asksForLibrary(words), !asksForTransfer(words),
+              terms.isDisjoint(with: ["export", "png", "jpg", "jpeg", "svg", "pdf"]) else { return false }
+        return !terms.isDisjoint(with: ["image", "images", "imagery", "scene", "scenes", "sentinel"])
+            && (terms.contains("sentinel") || !qualityWords.isDisjoint(with: terms))
+    }
+
     static func asksForTransfer(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "png", "svg", "pdf", "tiff", "geotiff", "jpeg", "jpg", "upload"]) else { return false }
@@ -410,19 +421,26 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func asksForArcGIS(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return terms.contains("editable") && (terms.contains("arcgis") || terms.isSuperset(of: ["usfs", "trails"]))
+    }
+
     static func asksForLibrary(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.isSuperset(of: ["my", "sources"])
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
-    /// Descriptor search cannot inspect the library or transfer journal,
-    /// or exclude images when the user requires editable features.
+    /// A normal Find request opens descriptor search. The saved-source
+    /// library, transfer journal, scene quality and editable feature access
+    /// need offline inspections.
     public static func prefersCatalogAssistant(_ draft: String) -> Bool {
         let request = RoutingRequest(text: draft)
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return asksForLibrary(words) || asksForTransfer(words)
+        return asksForLibrary(words) || asksForTransfer(words) || asksForArcGIS(words)
+            || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
             || (words.contains("editable") && isCatalogDataRequest(request))
     }
 
@@ -432,8 +450,8 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForTransfer(words) { return true }
-        if asksForLibrary(words) { return true }
+        if asksForTransfer(words) || asksForScenes(words) { return true }
+        if asksForLibrary(words) || asksForArcGIS(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         let findEditable = first == "find" && words.contains("editable")
@@ -493,18 +511,26 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Give the requested transfer status priority
     /// within the domain tool limit, including for a lookout transfer.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false, directory: Bool = false, arcgis: Bool = false) -> [String] {
+        if arcgis {
+            var ids = ["catalog.arcgis.get"]
+            if transfer { ids.append("catalog.transfer.get") }
+            if library { ids.append("catalog.library.query") }
+            return ids
+        }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
+        if scenes { ids.insert("catalog.scene.get", at: 1) }
+        if directory && !library && !transfer { ids.insert("catalog.directory.query", at: 0) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false, directory: Bool = false, arcgis: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes, directory: directory, arcgis: arcgis)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

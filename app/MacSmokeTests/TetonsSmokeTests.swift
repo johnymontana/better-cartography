@@ -36,7 +36,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -292,6 +292,88 @@ private struct Journey {
         }
     }
 
+    /// Exercise the isolated cache through the visible sheet. This replay
+    /// has no authority to use a real account or contact a portal.
+    func inspectDirectory(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        let config = try XCTUnwrap(ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"])
+        guard URL(fileURLWithPath: config).standardizedFileURL.path == root.appending(path: "source-test").standardizedFileURL.path else {
+            throw Failure("Public catalogs require the isolated smoke configuration")
+        }
+        let engine = sample.engine
+        let before = engine.revision()
+        let review = model.directory
+        model.openDirectory(terms: "trails")
+        try await wait("Open cached public catalogs") { window.attachedSheet != nil && review.control == nil }
+        XCTAssertTrue(review.online.isEmpty)
+        XCTAssertEqual(review.pages.map(\.portal), [.canada, .arcgis, .earthSearch])
+        XCTAssertEqual(review.pages.map { $0.records.count }, [1, 1, 0])
+        let arcgis = try XCTUnwrap(review.pages.first(where: { $0.portal == .arcgis })?.records.first)
+        let record = try XCTUnwrap(review.pages.first?.records.first, review.error ?? "Missing cached record")
+        let item = try XCTUnwrap(record.distributions.first)
+        XCTAssertEqual(item.format, "MapServer")
+        XCTAssertFalse(item.saved)
+        review.selected = item.id
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-directory")
+        review.save(engine, distribution: item)
+        try await wait("Save public reference") { !review.saving }
+        XCTAssertNil(review.error)
+        review.search(engine, saved: true)
+        try await wait("Read saved public reference") { review.control == nil }
+        let saved = try XCTUnwrap(review.pages.first?.records.first?.distributions.first)
+        XCTAssertTrue(saved.saved)
+        XCTAssertEqual(saved.id, item.id)
+        review.selected = saved.id
+        review.save(engine, distribution: saved)
+        try await wait("Remove public reference") { !review.saving && review.control == nil }
+        XCTAssertTrue(review.pages.allSatisfy { $0.records.isEmpty })
+        XCTAssertNil(review.error)
+        XCTAssertEqual(engine.revision(), before)
+        model.showingDirectory = false
+        try await wait("Close public catalogs") { window.attachedSheet == nil }
+
+        let address = try String(contentsOf: root.appending(path: "ogc-address"), encoding: .utf8)
+        let base = try XCTUnwrap(URL(string: address)?.deletingLastPathComponent())
+        guard base.host == "127.0.0.1" else { throw Failure("Expected the isolated ArcGIS service") }
+        let layer = base.appending(path: "trails/MapServer/0").absoluteString
+        XCTAssertThrowsError(try engine.catalogDescribeService(url: layer + "?token=secret"))
+        let text = try await Task.detached { try engine.catalogDescribeService(url: layer) }.value
+        let draft = CatalogArcGISReview(record: arcgis, host: "127.0.0.1")
+        draft.report = try CatalogJSON.decode(CatalogArcGISReport.self, from: text)
+        let dataset = try XCTUnwrap(draft.report?.datasets.first)
+        let endpoint = dataset.service
+        XCTAssertEqual(endpoint.arcgis.layerId, 0)
+        XCTAssertEqual(endpoint.arcgis.server, "MapServer")
+        XCTAssertEqual(endpoint.numberMatched, 3)
+        XCTAssertEqual(endpoint.pageSize, 2)
+        let body = CatalogArcGISSheet(engine: engine, review: draft) { _ in XCTFail("Unexpected Add handoff") }
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: body))
+        window.beginSheet(sheet, completionHandler: nil)
+        try await wait("Review feature access") { sheet.isVisible }
+        try await Task.sleep(for: .milliseconds(400))
+        try capture(sheet, "catalog-arcgis")
+        window.endSheet(sheet)
+        try await wait("Dismiss feature review") { window.attachedSheet == nil }
+
+        // Follow the same handoff as the online sheet. Only the explicit
+        // host review can clear the licence blocker on the local plan.
+        model.servicesDescribed(kind: "arcgis", selected: dataset.id)
+        await model.settle()
+        let plan = try XCTUnwrap(model.plan, model.planError ?? "Missing ArcGIS plan")
+        XCTAssertEqual(plan.datasetId, dataset.id)
+        XCTAssertTrue(model.canRecordServiceLicence)
+        XCTAssertFalse(model.canAdd)
+        XCTAssertNil(model.add())
+        let reviewTerms = CatalogPublicationReview(releaseId: plan.release.id, printing: true)
+        let error = await model.recordServiceLicence(name: "Fixture terms", attribution: "Synthetic trails", url: nil,
+                                                      publication: reviewTerms, expectedDataset: dataset.id)
+        XCTAssertNil(error)
+        await model.settle()
+        XCTAssertEqual(model.plan?.datasetId, dataset.id)
+        XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "Expected a reviewed feature plan")
+        XCTAssertEqual(engine.revision(), before)
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -418,6 +500,34 @@ private struct Journey {
             try await verifyOfflineCatalogPaging(sample)
             try await compareElevation(sample, controller: controller, window: window)
             try await inspectSource(sample, model: catalog, window: window)
+            try await inspectDirectory(sample, model: catalog, window: window)
+
+            // The first Collection 1 review must be usable without an account
+            // or a public request. The network path has separate fixture tests.
+            XCTAssertTrue(controller.showCatalog(query: "Sentinel-2 Collection 1"))
+            await catalog.settleInterpretation()
+            let c1 = "stac.sentinel-2-c1-l2a-a7f9cdcd"
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == c1 })
+            catalog.select(c1)
+            await catalog.settle()
+            // The full sample exceeds the pixel cap. Use the small Tetons area
+            // from CatalogStacTests so only scene selection blocks this plan.
+            catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.70, east: -110.75, north: 43.80)))
+            let c1Dates = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z"
+            catalog.setSceneDates(c1Dates)
+            await catalog.settle()
+            let c1Plan = try XCTUnwrap(catalog.plan, catalog.planError ?? "Missing Collection 1 plan")
+            XCTAssertEqual(c1Plan.datasetId, c1)
+            XCTAssertEqual(c1Plan.serviceOptions?.imagery?.datetime, c1Dates)
+            XCTAssertEqual(c1Plan.blockers, [.scenesNotChosen])
+            XCTAssertEqual(CatalogImagerySection.scenesText(catalog.imagery, plan: c1Plan), "Choose in Find Scenes")
+            XCTAssertNil(catalog.sceneSearch)
+            XCTAssertNil(catalog.sceneRead)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertEqual(catalog.descriptor?.title, "Sentinel-2 Collection 1 Level-2A")
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-sentinel-c1")
             controller.showMap()
             window.setFrame(searchFrame, display: true)
         }

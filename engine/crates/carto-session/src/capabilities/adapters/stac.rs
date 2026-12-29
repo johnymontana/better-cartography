@@ -49,7 +49,15 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&search)?, summary))
 }
 
-pub(super) const HANDLERS: &[(&str, Handler)] = &[("catalog.stac.query", query)];
+fn evidence(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = s.catalog_scene_evidence(a.opt::<u32>("offset")?.unwrap_or(0));
+    Ok(Reply::value(result_json(&page)?, page.guidance.clone()))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.stac.query", query),
+    ("catalog.scene.get", evidence),
+];
 
 #[cfg(test)]
 mod tests {
@@ -77,6 +85,24 @@ mod tests {
     }
 
     /// The row through invoke, once approved, is the direct call.
+    #[test]
+    fn catalog_scene_cached_evidence_is_offline_and_pixel_reads_are_host_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("July");
+        let expected = s.catalog_scene_evidence(0);
+        assert!(expected.scenes.is_empty() && expected.incomplete);
+        assert_inspect_matches(
+            &mut s,
+            "catalog.scene.get",
+            json!({"offset":0}),
+            result_json(&expected).unwrap(),
+        );
+        assert_eq!(rule_for(find("catalog.scene.get").unwrap()), Rule::Allow);
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.scene.preview",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
+    }
+
     #[test]
     fn catalog_stac_query_matches_session_after_approval() {
         let server = FaultServer::start();

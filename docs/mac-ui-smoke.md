@@ -33,6 +33,18 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
   offline and reopen the saved copy.
+- In **Add Source**, inspect the connected `s2-fixture` collection on loopback and record
+  its synthetic licence. **Find Scenes** reads four scenes across two pages. Choose
+  `s2-32632`, set the fixed 0–0.3 stretch, then **Add to Map**. Save and close the map,
+  stop the fixture server and reopen the package. Verify the scene date, three band
+  reads and the 8 × 10 grid. Check that the saved snapshot cannot grant print rights.
+  Reapply the same inspection and terms offline, verify that an uncredited export fails,
+  then export a credited 400 × 500 page and check the blue pixels. The artifact includes
+  the page Export sheet in
+  `catalog-connected-stac.png` and the PNG in `catalog-connected-stac-export.png`.
+- The separate `catalog-sentinel-c1.png` capture shows the bundled **Sentinel-2 Collection 1**
+  plan before any provider contact. The connected fixture exercises the shared imagery
+  workflow. Collection 1 mask reads and band previews have separate engine tests.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
