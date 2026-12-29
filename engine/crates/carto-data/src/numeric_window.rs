@@ -25,6 +25,19 @@ pub struct NativeSamples {
     pub codes: Option<Vec<i16>>,
 }
 
+/// Terrain preparation records the resolved horizontal CRS as WKT2.
+/// Compare its definition to EPSG:4326, never just the displayed name.
+pub fn is_wgs84(crs: &carto_core::Crs) -> bool {
+    use carto_core::Crs;
+    use gdal::spatial_ref::SpatialRef;
+    match crs {
+        Crs::Epsg { .. } => *crs == Crs::WGS84,
+        Crs::Proj { definition } => SpatialRef::from_wkt(definition).is_ok_and(|actual| {
+            SpatialRef::from_epsg(4326).is_ok_and(|reference| actual == reference)
+        }),
+    }
+}
+
 impl NativeGrid {
     fn invalid(&self) -> DataError {
         DataError::Raster {
@@ -136,6 +149,15 @@ impl NativeGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_the_prepared_horizontal_definition_but_not_a_different_datum() {
+        use carto_core::Crs;
+        let normalized = |crs: Crs| crate::terrain::projection::horizontal(&crs).unwrap();
+        assert!(is_wgs84(&normalized(Crs::WGS84)));
+        assert!(!is_wgs84(&normalized(Crs::Epsg { code: 4269 })));
+        assert!(!is_wgs84(&Crs::WEB_MERCATOR));
+    }
 
     #[test]
     fn preserves_physical_sign_zero_missing_and_exact_categories() {

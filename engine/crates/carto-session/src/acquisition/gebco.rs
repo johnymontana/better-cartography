@@ -439,7 +439,10 @@ fn checked_local(
     };
     let grid = native_grid(d, w, product);
     if source.provenance.dataset != d.id
-        || source.horizontal_crs != Some(carto_core::Crs::WGS84)
+        || !source
+            .horizontal_crs
+            .as_ref()
+            .is_some_and(carto_data::numeric_window::is_wgs84)
         || source.band.band != 1
         || source.band.scale != 1.
         || source.band.offset != 0.

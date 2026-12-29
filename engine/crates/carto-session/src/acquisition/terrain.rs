@@ -225,8 +225,8 @@ pub(crate) fn prepare_terrain_working_copy(
             source.vertical_unit = Some(VerticalUnit::Metres);
         }
         if descriptor.provider_id == "gebco" {
-            // The native writer verified the delivered EPSG code. Persist
-            // this stable authority identifier for local evidence checks.
+            // Bind the verified source CRS before terrain preparation
+            // resolves its canonical horizontal WKT2 definition.
             source.horizontal_crs = Some(carto_core::Crs::WGS84);
         }
         if let Some(mosaic) = &delivered.mosaic {

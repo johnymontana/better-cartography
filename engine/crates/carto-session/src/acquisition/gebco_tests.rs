@@ -68,7 +68,12 @@ fn gebco_preserves_native_signed_cells_types_and_credits_after_reopen() {
     let doc = s.terrain_document(&id).unwrap();
     assert_eq!(doc.sources.len(), 1);
     assert_eq!(doc.sources[0].band.band, 1);
-    assert_eq!(doc.sources[0].horizontal_crs, Some(carto_core::Crs::WGS84));
+    assert!(
+        doc.sources[0]
+            .horizontal_crs
+            .as_ref()
+            .is_some_and(carto_data::numeric_window::is_wgs84)
+    );
     assert_eq!(doc.sources[0].size, Some([144, 8]));
     let temp = tempfile::tempdir().unwrap();
     s.undo().unwrap();
