@@ -16,7 +16,8 @@ struct CatalogPlaceNamesTests {
         composer.onGoToPlace = { Issue.record("Unexpected geocoder") }
 
         for draft in ["Find a place offline", "FIND  places offline…", "Search offline places for München",
-                      "Locate Springfield offline", "Find a place offline called “Overture Places”"] {
+                      "Locate Springfield offline", "Find a place offline called “Overture Places”",
+                      "Find a place offline called “Natural Earth”"] {
             chat.composer = draft
             #expect(composer.catalogQuery(chat) == nil)
             #expect(!composer.submitCatalogRoute(chat))
@@ -28,7 +29,8 @@ struct CatalogPlaceNamesTests {
     }
 
     @Test func composerKeepsDatasetSearchAndIgnoresQuotedRouteWords() {
-        for query in ["Overture Places offline", "a place dataset offline", "roads offline",
+        for query in ["Overture Places offline", "Natural Earth places offline", "roads offline",
+                      "a place collection offline", "a place dataset offline", "place layers offline",
                       "“Overture Places” offline", "‘place’ offline", "a place called `offline`"] {
             let draft = "Find " + query
             #expect(!PhaseRouter.asksForPlaces(.init(text: draft)))

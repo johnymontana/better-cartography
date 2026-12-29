@@ -77,6 +77,31 @@ impl Session {
                 ),
             ));
         }
+        let mut request = request;
+        let natural_earth = self.natural_earth_intent(&request.text)?;
+        if let Some(comparison) = &natural_earth {
+            let choice = comparison.selected();
+            if let Some(reason) = choice.unavailable.as_ref() {
+                return Err(invalid("/text", "conflict", reason.clone()));
+            }
+            let id = choice.dataset_id.clone().ok_or_else(|| {
+                invalid(
+                    "/text",
+                    "missing_target",
+                    "Choose an available Natural Earth edition.",
+                )
+            })?;
+            if !request.dataset_ids.is_empty()
+                && request.dataset_ids.as_slice() != std::slice::from_ref(&id)
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "The named layer does not match the requested Natural Earth theme, scale and viewpoint.",
+                ));
+            }
+            request.dataset_ids = vec![id];
+        }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
@@ -191,6 +216,7 @@ impl Session {
             .flat_map(|c| c.matched.iter().cloned())
             .collect();
         Ok(CatalogProposal {
+            natural_earth,
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
             uncovered: uncovered_words(&words, &hits, &reasons),

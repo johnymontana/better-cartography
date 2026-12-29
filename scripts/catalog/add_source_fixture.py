@@ -1,0 +1,66 @@
+"""Serve the committed OGC fixtures on a random loopback port for Mac smoke."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import socketserver
+import sys
+
+FIXTURES = Path(__file__).resolve().parents[2] / "testdata/catalog-fixtures/ogc"
+
+
+def documents(base):
+    def fixture(name):
+        return json.loads((FIXTURES / name).read_text().replace("{{base}}", base))
+
+    result = {
+        "/ogc": fixture("landing.json"),
+        "/ogc/conformance": fixture("conformance.json"),
+        "/ogc/collections/stations-31/queryables": fixture("queryables.json"),
+        "/ogc/collections/stations-31/items?limit=1": {
+            "type": "FeatureCollection",
+            "numberMatched": 1,
+            "features": [
+                {"id": 31, "type": "Feature", "properties": {"name": "Station 31"},
+                 "geometry": {"type": "Point", "coordinates": [10.01, 50.02]}}
+            ],
+        },
+    }
+    for start in [0, 20]:
+        path = "/ogc/collections" + ("?offset=20" if start else "")
+        result[path] = {
+            "collections": [
+                {"id": f"stations-{i}", "title": f"River stations · District {i}"}
+                for i in range(start + 1, start + 21)
+            ],
+            "links": [] if start else [{"rel": "next", "href": "?offset=20"}],
+        }
+    return result
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path not in self.server.documents:
+            self.send_error(404)
+            return
+        data = json.dumps(self.server.documents[self.path]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class LoopbackServer(HTTPServer):
+    def server_bind(self):
+        # This test host only serves a numeric loopback address. Never wait
+        # for reverse DNS before publishing it to the smoke harness.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+if __name__ == "__main__":
+    with LoopbackServer(("127.0.0.1", 0), Handler) as server:
+        address = f"http://127.0.0.1:{server.server_port}/ogc"
+        server.documents = documents(address)
+        Path(sys.argv[1]).write_text(address)
+        server.serve_forever()

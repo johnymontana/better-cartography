@@ -17,6 +17,7 @@ import Observation
 
 /// Codable mirror of `catalog.schema.json#/$defs/CatalogProposal`.
 struct CatalogProposalValue: Codable, Equatable, Sendable {
+    var naturalEarth: CatalogNaturalEarthComparison?
     var proposalId: String
     var text: String
     var words: [String]

@@ -96,8 +96,16 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
 
     mutating func added(proposalID: String, plan: CatalogAcquisitionPlan, jobID: String) {
         guard phase == .suggested, proposalID == catalogProposalID,
-              candidates.contains(.init(planID: plan.planId, datasetID: plan.datasetId)),
               plan.area.frozenAtRevision == revision, plan.acquirable, plan.blockers.isEmpty, !jobID.isEmpty else { return }
+        guard candidates.contains(.init(planID: plan.planId, datasetID: plan.datasetId)) else {
+            // Compare Elevation binds a download limit into a new plan ID.
+            // Its Add belongs to Catalog, so retire the original invitation.
+            if plan.transfer?.maxDownloadBytes != nil, CatalogTerrainOptions.includes(plan.datasetId),
+               candidates.contains(where: { $0.datasetID == plan.datasetId }) {
+                block("The terrain plan changed. Check the Add job in Catalog. Once the layer is ready, ask for a new design.")
+            }
+            return
+        }
         planID = plan.planId
         acquisitionJobID = jobID
         acquisitionRoleID = plan.datasetId
