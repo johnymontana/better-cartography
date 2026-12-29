@@ -9,7 +9,8 @@ struct CatalogPlaceNamesTests {
         let document = MapDocument()
         defer { document.close() }
         let client = RecordingCatalogClient(engine: document.engine)
-        let catalog = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        let catalog = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher(),
+                                         pageSize: 1)
         catalog.browse(.placeNames)
         catalog.places.text = "Springfield"
         await catalog.settle()
@@ -18,6 +19,19 @@ struct CatalogPlaceNamesTests {
         #expect(catalog.places.page == nil)
         #expect(catalog.areaKind == .mapExtent)
         #expect(catalog.selectedDatasetId == nil)
+
+        // An empty-text page and the local collection have the same dataset
+        // request. A previously loaded cursor still belongs to datasets only.
+        catalog.chooseCollection(.suggested)
+        await catalog.settle()
+        await catalog.waitForIndex()
+        #expect(catalog.canLoadNextPage)
+        let calls = client.calls.count
+        catalog.browse(.placeNames)
+        #expect(!catalog.canLoadNextPage)
+        catalog.nextPage()
+        await catalog.settle()
+        #expect(catalog.visibleHits.isEmpty && client.calls.count == calls)
     }
 
     @Test func placeRequestsUseTheEngineWireAndRefuseFileArguments() throws {
