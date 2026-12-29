@@ -22,12 +22,25 @@ public enum ReliefShading {
             return i
         }
         guard let output = index(graph["output"]), let operation = nodes[output]["operation"],
-              operation["type"] == .string("shade_to_color_v1"), let shade = index(operation["shade"]) else { return nil }
-        let branches: Set<Int>
-        if let blend = nodes[shade]["operation"], blend["type"] == .string("scale_blend_shade_v1") {
+              operation["type"] == .string("shade_to_color_v1"), let shade = index(operation["shade"]),
+              let blend = nodes[shade]["operation"] else { return nil }
+        var branches = Set<Int>()
+        switch blend["type"]?.stringValue {
+        case "scale_blend_shade_v1":
             guard let fine = index(blend["fine"]), let coarse = index(blend["coarse"]) else { return nil }
             branches = [fine, coarse]
-        } else {
+        case "combine_shade_v1":
+            // Sky visibility has no sun angle. Leave its sampling and the
+            // blend weights alone, and adjust each contributing light once.
+            guard let inputs = blend["inputs"]?.arrayValue, inputs.count <= 256 else { return nil }
+            for input in inputs {
+                guard let weight = input["weight"]?.doubleValue, weight.isFinite, weight >= 0 else { return nil }
+                guard weight > 0 else { continue }
+                guard let i = index(input["input"]) else { return nil }
+                if nodes[i]["operation"]?["type"] != .string("horizon_sky_view_v1") { branches.insert(i) }
+            }
+            guard !branches.isEmpty else { return nil }
+        default:
             branches = [shade]
         }
         for i in branches {
