@@ -15,6 +15,25 @@ struct CatalogCompareView: View {
     @Bindable var model: CatalogCompareModel
     @Environment(\.dismiss) private var dismiss
 
+    /// Keep headers and values aligned, including when macOS shows a
+    /// persistent vertical scroller instead of overlaying the content.
+    struct Columns {
+        let inset: CGFloat = 20
+        let spacing: CGFloat = 12
+        let labelWidth: CGFloat = 100
+        let sourceWidth: CGFloat
+        let scrollHorizontally: Bool
+
+        init(sheetWidth: CGFloat, sources: Int) {
+            let count = CGFloat(max(1, sources))
+            let scrollerAllowance: CGFloat = 20
+            let available = sheetWidth - scrollerAllowance - 2 * inset - labelWidth - count * spacing
+            let proposed = (available / count).rounded(.down)
+            sourceWidth = max(180, proposed)
+            scrollHorizontally = proposed < sourceWidth
+        }
+    }
+
     /// The rows of `c`, in `carto catalog compare`'s field order (title and
     /// provider are the column headers). An unknown is "Unknown · <reason>".
     static func rows(_ c: CatalogComparison) -> [(title: String, values: [String])] {
@@ -60,7 +79,10 @@ struct CatalogCompareView: View {
             .accessibilityAddTraits(.isHeader)
             .padding(20)
             Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            GeometryReader { proxy in
+                content(sheetWidth: proxy.size.width)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
             Divider()
             HStack(alignment: .firstTextBaseline) {
                 if let c = model.comparison {
@@ -78,25 +100,28 @@ struct CatalogCompareView: View {
         .frame(minWidth: 760, idealWidth: 900, minHeight: 520, idealHeight: 640)
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(sheetWidth: CGFloat) -> some View {
         if let c = model.comparison {
-            ScrollView([.vertical, .horizontal]) {
-                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 10) {
+            let columns = Columns(sheetWidth: sheetWidth, sources: c.entries.count)
+            ScrollView(columns.scrollHorizontally ? [.vertical, .horizontal] : .vertical) {
+                Grid(alignment: .topLeading, horizontalSpacing: columns.spacing, verticalSpacing: 10) {
                     GridRow {
                         Color.clear.frame(width: 1, height: 1).gridCellUnsizedAxes([.horizontal, .vertical])
                         ForEach(c.entries, id: \.datasetId) { entry in
                             CatalogCompareColumnHeader(entry: entry)
+                                .frame(width: columns.sourceWidth, alignment: .leading)
                         }
                     }
                     Divider().gridCellUnsizedAxes(.horizontal)
                     ForEach(Array(Self.rows(c).enumerated()), id: \.offset) { _, row in
                         GridRow(alignment: .firstTextBaseline) {
                             Text(row.title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                .frame(width: 120, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: columns.labelWidth, alignment: .leading)
                             ForEach(Array(row.values.enumerated()), id: \.offset) { index, value in
                                 Text(value).font(.callout)
-                                    .frame(width: 220, alignment: .leading)
                                     .fixedSize(horizontal: false, vertical: true)
+                                    .frame(width: columns.sourceWidth, alignment: .leading)
                                     .textSelection(.enabled)
                                     .accessibilityLabel("\(row.title), \(c.entries[index].title)")
                                     .accessibilityValue(value)
@@ -104,7 +129,8 @@ struct CatalogCompareView: View {
                         }
                     }
                 }
-                .padding(20)
+                .lineLimit(nil)
+                .padding(columns.inset)
             }
             .accessibilityLabel("Comparison of \(c.entries.map(\.title).joined(separator: ", "))")
         } else if let error = model.error {
@@ -129,7 +155,7 @@ private struct CatalogCompareColumnHeader: View {
                 CatalogLicenceBadge(status: entry.licenceStatus, name: entry.licenceName, checkedOn: .some(entry.licenceCheckedOn))
             }
         }
-        .frame(width: 220, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 }
