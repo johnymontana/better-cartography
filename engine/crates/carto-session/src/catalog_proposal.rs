@@ -28,6 +28,21 @@ use carto_catalog::{
 use crate::catalog::{Frozen, invalid};
 use crate::{PlanRequest, Session, SessionError};
 
+/// Inspect only the identity fields, without cloning any asset lists or
+/// passing layer names, signed URLs or paths to the Assistant.
+fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
+    layers.iter().any(|layer| {
+        matches!(&layer.source,
+            Some(carto_core::LayerSource::Catalog { snapshot })
+            if snapshot["provider_id"] == carto_catalog::OVERTURE_PROVIDER_ID
+                && snapshot["dataset_id"] == dataset
+                && snapshot["release"]["id"] == carto_catalog::RETIRED_OVERTURE_RELEASE)
+            || layer
+                .children()
+                .is_some_and(|children| has_retired_source(children, dataset))
+    })
+}
+
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
     /// `request.text`, the bundled datasets that match them (or
@@ -171,12 +186,19 @@ impl Session {
                 .catalog()
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
-            candidates.push(ProposalCandidate::new(
-                descriptor,
-                matched,
-                plan_request,
-                &plan,
-            ));
+            let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
+            if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
+                && (request
+                    .text
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.')
+                    .any(|word| word.trim_end_matches('.') == retired)
+                    || has_retired_source(&self.project.layers, &dataset_id))
+            {
+                candidate.release_review =
+                    carto_catalog::OvertureReleaseReview::for_release(descriptor, retired);
+            }
+            candidates.push(candidate);
         }
         let plan_ids: Vec<&str> = candidates.iter().map(|c| c.plan_id.as_str()).collect();
         let reasons: Vec<carto_catalog::MatchReason> = candidates

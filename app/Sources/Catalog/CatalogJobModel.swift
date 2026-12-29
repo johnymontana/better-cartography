@@ -130,6 +130,7 @@ final class CatalogJobModel {
                 receipt = try? CatalogJSON.decode(Receipt.self, from: json)
             }
             last = record
+            if let document { document.activeChat?.workflowJob(record, document: document) }
         }
     }
 

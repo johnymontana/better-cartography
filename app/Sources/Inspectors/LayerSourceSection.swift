@@ -126,6 +126,10 @@ enum LayerSourceText {
         if (s.providerId == "osm" || s.providerId == "osm-local"), let detail = s.deliveredDetail {
             rows.append(("Before area filtering", detail))
         }
+        if let review = report.releaseReview {
+            rows.append(("Edition review", review.message))
+            rows.append(("Checked", CatalogText.date(review.checkedOn)))
+        }
         if let bounds = s.deliveredArea {
             rows.append(("Delivered area", CatalogText.bounds(bounds)))
         }
@@ -134,6 +138,12 @@ enum LayerSourceText {
             ("Attribution", report.attributionText ?? "None given"),
             ("Retrieved", CatalogText.date(s.retrievedOn)),
         ]
+        if let rights = report.rights {
+            rows += rights.rows
+            if let notice = rights.notice { rows.append(("Usage", notice)) }
+        }
+        if let terms = s.licence.url { rows.append(("Terms", terms)) }
+        if let date = s.licence.checkedOn { rows.append(("Reviewed", CatalogText.date(date))) }
         return rows
     }
 

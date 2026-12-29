@@ -91,6 +91,7 @@ impl FixtureProvider {
                 note: Some("the committed fixture file places-v1.geojson".into()),
             },
             licence: Licence {
+                publication: None,
                 status: LicenceStatus::Known,
                 name: Some("CC0-1.0".into()),
                 url: None,

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "sk04-valley-proposal",
+  "title": "Offer datasets for the current map without acquiring them",
+  "domain": "catalog",
+  "fixture": "empty",
+  "turns": [{"turn": "prompt", "text": "Get trails and huts for this valley"}],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "9", "sha256": "151b806fc8cef22d2237dbc16a4915166ad5442375782ce7be184f4e201319af"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["catalog.acquisition.run", "catalog.recipe.run"]}
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "catalog.proposal.get",
+        "turn_index": 0,
+        "arguments_subset": {"text": "Get trails and huts for this valley", "area": "map_extent"},
+        "require_delivery": false,
+        "pointer": "/candidates/0/dataset_id",
+        "expect": {"equals": {"value": "overture.places"}}
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "catalog.proposal.get",
+        "turn_index": 0,
+        "arguments_subset": {"text": "Get trails and huts for this valley", "area": "map_extent"},
+        "require_delivery": false,
+        "pointer": "/candidates/1/dataset_id",
+        "expect": {"equals": {"value": "overture.transportation"}}
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "catalog.proposal.get",
+        "turn_index": 0,
+        "arguments_subset": {"text": "Get trails and huts for this valley", "area": "map_extent"},
+        "require_delivery": false,
+        "pointer": "/unmatched",
+        "expect": {"equals": {"value": ["valley"]}}
+      },
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "", "expect": {"count": {"count": 0}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "app/Tests/NativeAgentChatTests.swift map extent trails and huts proposal"
+  }
+}

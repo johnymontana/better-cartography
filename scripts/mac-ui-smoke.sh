@@ -12,6 +12,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+mkdir "$root/source-test"
 # The optional local Geofabrik copy stays outside the evidence directory.
 # Bound the copy even if the input grows. The host checks the release digest.
 cp ../testdata/osm/border-v1.osm.pbf "$root/border-v1.osm.pbf"
@@ -41,7 +42,7 @@ trap stop_catalog_fixtures EXIT
 # phase, a known exception type and the child status, never a traceback.
 fixture_failed() {
   local phase cause
-  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
   cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
   echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
   exit 1
@@ -118,9 +119,13 @@ def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
 
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add",
-             "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"):
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "iceland-advice", "compose-page", "compose-layout",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "visitor-plan", "visitor-plan-needs-elevation",
+             "workflow-catalog", "workflow-review", "workflow-continued",
+             "catalog-intake", "catalog-intake-cancel", "catalog-osm", "catalog-osm-add"):
     require_capture(f"{name}.png")
 if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
     require_capture("catalog-osm-pinned-add.png")
