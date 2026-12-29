@@ -345,6 +345,38 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.osm.pick",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Select and verify local OpenStreetMap PBF files after the user confirms ODbL terms. File paths stay with the host. Adding a layer requires separate plan review.",
+        arguments: &[],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/DatasetDescriptor",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::HostMediated,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#342",
+        tests: &[
+            "catalog_osm_is_metadata_only",
+            "catalog_ffi_osm_requires_odbl_and_does_not_return_paths",
+            "catalog_cli_osm_matches_regional_review_and_requires_local_consent",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.select_osm_files",
+                "Session.prepare_osm_files",
+                "Session.install_osm_files",
+            ],
+            ffi: &["Engine.catalog_osm_files"],
+            cli: &["catalog plan", "catalog add"],
+            native: &["CatalogOSMChooser"],
+        },
+    },
+    Capability {
         id: "catalog.lookout.describe",
         version: 1,
         domain: Domain::Catalog,
