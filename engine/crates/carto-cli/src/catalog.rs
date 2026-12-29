@@ -1690,6 +1690,14 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&r)?]);
             }
             let mut lines = vec![r.legend.title, r.legend.method];
+            if let (Some(other), Some(comparable)) = (r.compare_with, r.comparable) {
+                let verdict = if comparable {
+                    "comparable by method and legend"
+                } else {
+                    "not directly comparable"
+                };
+                lines.push(format!("{} and {other} are {verdict}", r.legend.id));
+            }
             for (n, c, label) in r.legend.classes {
                 lines.push(format!("{n}  {c}  {label}"));
             }
@@ -3102,6 +3110,83 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_cli_legend_matches_session_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let session = Session::new("Legend");
+        for (id, kind, code, label) in [
+            ("worldcover.map-2020-v100", "classes", 10, "Tree cover"),
+            ("worldcover.map-2021-v200", "classes", 10, "Tree cover"),
+            ("annual-nlcd.conus-2023", "classes", 11, "Open water"),
+            ("corine.clc-2018", "classes", 111, "Continuous urban fabric"),
+            ("jrc.history-2021", "classes", 0, "Unobserved"),
+            ("jrc.occurrence", "percent", 0, "0% · observed, never water"),
+            ("jrc.observations", "count", 0, "Unobserved"),
+        ] {
+            let expected = session.catalog_land_cover(id, None).unwrap();
+            let output = lines(action(&["legend", id, "--json"]), |_| unreachable!()).unwrap();
+            assert_eq!(output, [serde_json::to_string(&expected).unwrap()]);
+            let review: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+            assert_eq!(review["legend"]["kind"], kind, "{id}");
+            let first = &review["legend"]["classes"][0];
+            assert_eq!(first[0], code, "{id}");
+            assert_eq!(first[2], label, "{id}");
+            assert!(review["comparable"].is_null());
+        }
+    }
+
+    #[test]
+    fn catalog_cli_legend_compares_methods_and_displays_the_reviewed_editions() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let session = Session::new("Forest");
+        let id = "worldcover.map-2021-v200";
+        for (other, comparable) in [("worldcover.map-2020-v100", false), (id, true)] {
+            let expected = session.catalog_land_cover(id, Some(other)).unwrap();
+            assert_eq!(expected.comparable, Some(comparable));
+            let args = ["legend", id, "--compare-with", other];
+            let mut json_args = args.to_vec();
+            json_args.push("--json");
+            assert_eq!(
+                run_lines(&json_args),
+                [serde_json::to_string(&expected).unwrap()]
+            );
+            let text = run_lines(&args);
+            assert!(text.contains(&expected.legend.credit));
+            assert!(text.contains(&"10  #006400  Tree cover".to_string()));
+            assert!(text.contains(&expected.guidance));
+            assert!(
+                text.iter()
+                    .any(|line| line.contains(id) && line.contains(other))
+            );
+            if !comparable {
+                assert!(
+                    text.iter()
+                        .any(|line| line.contains("not directly comparable"))
+                );
+                assert!(expected.guidance.contains("documented crosswalk"));
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_cli_legend_refuses_and_redacts_unknown_editions() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let id = "worldcover.map-2021-v200";
+        let unlisted = "https://private.invalid/file?token=hidden";
+        let expected = Session::new("Legend")
+            .catalog_land_cover("unknown", None)
+            .unwrap_err();
+        for args in [
+            vec!["legend", unlisted],
+            vec!["legend", id, "--compare-with", unlisted, "--json"],
+        ] {
+            let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+            assert_eq!(error.to_string(), expected.to_string());
+            let detail = format!("{error:#}");
+            assert!(!detail.contains("private.invalid") && !detail.contains("hidden"));
+        }
     }
 
     #[test]
