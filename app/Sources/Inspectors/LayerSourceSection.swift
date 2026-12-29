@@ -83,7 +83,7 @@ struct LayerSourceSection: View {
                 Button("Preview Refresh…") { refreshing = report }
                     .controlSize(.small)
                     .disabled(document.isLocked)
-                    .help("Fetch the current snapshot of the same request and compare it before anything is replaced")
+                    .help("Inspect saved versions and review what Compare Versions will send")
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {
                     guard let text else { return }

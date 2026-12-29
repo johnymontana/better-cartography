@@ -88,7 +88,7 @@ use crate::{JobHandle, JobId, PreparedVectorImport, Session, SessionError, Vecto
 mod baseline;
 mod cells;
 mod inspection;
-pub use baseline::RefreshHistory;
+pub use baseline::{RefreshHistory, RefreshRecord};
 pub use cells::{
     RefreshAnalysis, RefreshApproval, RefreshConflict, RefreshFieldDelta, RefreshResolution,
 };
@@ -124,9 +124,7 @@ const DROPPED_EVIDENCE: &str = "the new release has no such column: applying rem
                                     the layer under either edits policy, even a column you made; \
                                     Undo restores it";
 
-const EDITS_REASON: &str = "this build keeps no per-feature edit history and no copy of the \
-                            rows first delivered, so a hand edit cannot be told from a provider \
-                            update: every changed feature is listed";
+const EDITS_REASON: &str = "The original provider rows are unavailable for this layer. Local edit history is uncertain. Review the whole-row policy before applying.";
 
 /// What applying does with a changed feature.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -868,6 +866,7 @@ impl Session {
         baseline::record(
             db,
             &RefreshHistory {
+                records: baseline::records(db, &live, &candidate_table, &preview, &overrides)?,
                 previous_table: live.table.clone(),
                 current_table: candidate_table.clone(),
                 previous_release: live.snapshot.release.clone(),

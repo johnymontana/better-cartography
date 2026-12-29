@@ -1837,8 +1837,8 @@ pub use refresh::{
     RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
     RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
     RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
-    RefreshPreview, RefreshReference, RefreshResolution, RefreshSchema, RefreshSnapshot,
-    RefreshVersion,
+    RefreshPreview, RefreshRecord, RefreshReference, RefreshResolution, RefreshSchema,
+    RefreshSnapshot, RefreshVersion,
 };
 pub use refresh::{RefreshFeatureOverride, RefreshFeatureOverrides};
 #[cfg(test)]

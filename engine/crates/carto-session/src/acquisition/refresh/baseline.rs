@@ -40,7 +40,12 @@ pub(super) fn capture(
 }
 
 pub(super) fn present(db: &Database, table: &str) -> Result<bool, SessionError> {
-    Ok(!rows(db,&format!("SELECT 1 FROM duckdb_tables() WHERE database_name=current_database() AND schema_name='main' AND table_name={} LIMIT 1",literal(table)))?.is_empty())
+    let sql = format!(
+        "SELECT 1 FROM duckdb_tables() WHERE database_name=current_database()
+        AND schema_name='main' AND table_name={} LIMIT 1",
+        literal(table)
+    );
+    Ok(!rows(db, &sql)?.is_empty())
 }
 
 /// A bounded account of the last published refresh, readable off line.
@@ -61,6 +66,7 @@ pub struct RefreshHistory {
     pub review_id: String,
     pub decisions: Vec<RefreshResolution>,
     pub label_overrides: RefreshLabelOverrides,
+    pub records: Vec<RefreshRecord>,
 }
 
 pub(super) fn record(
@@ -123,4 +129,75 @@ pub(super) fn signature(
         ),
     )?;
     Ok(sha256_hex(&serde_json::to_vec(&blocks)?))
+}
+
+/// Local, bounded previews for comparing saved versions, excluded from
+/// the Assistant's source summary and the job record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RefreshRecord {
+    pub key: String,
+    pub previous_geometry: Option<String>,
+    pub current_geometry: Option<String>,
+    pub previous_label: Option<LabelOverride>,
+    pub current_label: Option<LabelOverride>,
+}
+
+pub(super) fn records(
+    db: &Database,
+    live: &Live,
+    candidate: &str,
+    preview: &RefreshPreview,
+    labels: &BTreeMap<i64, LabelOverride>,
+) -> Result<Vec<RefreshRecord>, SessionError> {
+    let ids = override_keys(db, live)?;
+    let mut keys = BTreeSet::new();
+    for key in preview
+        .analysis
+        .conflicts
+        .iter()
+        .map(|c| &c.key)
+        .chain(ids.values().flatten())
+        .chain(preview.changed.iter().map(|c| &c.key))
+        .chain(&preview.added)
+        .chain(&preview.removed)
+    {
+        keys.insert(key.as_str());
+        if keys.len() == LISTED {
+            break;
+        }
+    }
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = keys.into_iter().map(literal).collect::<Vec<_>>().join(",");
+    let k = quote_ident(&live.key.column);
+    let g = quote_ident(&live.geometry_column);
+    let version = |table: &str| {
+        format!(
+            "SELECT CAST({k} AS VARCHAR) AS id_key, rowid AS rid,
+         CASE WHEN length(ST_AsText({g}))>512 THEN left(ST_AsText({g}),512)||'…'
+         ELSE ST_AsText({g}) END AS shape
+         FROM {} WHERE CAST({k} AS VARCHAR) IN ({list})
+         QUALIFY count(*) OVER (PARTITION BY CAST({k} AS VARCHAR))=1",
+            quote_ident(table)
+        )
+    };
+    let sql = format!("WITH old AS ({}), fresh AS ({})
+        SELECT coalesce(old.id_key,fresh.id_key) AS id_key,
+        old.rid AS old_row, fresh.rid AS new_row, old.shape AS old_geometry, fresh.shape AS new_geometry
+        FROM old FULL OUTER JOIN fresh ON old.id_key=fresh.id_key ORDER BY 1",version(&live.table),version(candidate));
+    Ok(rows(db, &sql)?
+        .into_iter()
+        .map(|r| RefreshRecord {
+            key: r["id_key"].as_str().unwrap_or_default().into(),
+            previous_geometry: r["old_geometry"].as_str().map(str::to_owned),
+            current_geometry: r["new_geometry"].as_str().map(str::to_owned),
+            previous_label: r["old_row"]
+                .as_i64()
+                .and_then(|id| live.label_overrides.get(&id).cloned()),
+            current_label: r["new_row"]
+                .as_i64()
+                .and_then(|id| labels.get(&id).cloned()),
+        })
+        .collect())
 }

@@ -20,7 +20,9 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
-  offline and reopen the saved copy.
+  offline and reopen the saved copy. Edit a name, compare against the pinned fixture
+  and capture the running Preview Refresh sheet in `catalog-refresh.png`. Verify
+  unreviewed replacement is refused, then apply, undo and redo the refresh.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.

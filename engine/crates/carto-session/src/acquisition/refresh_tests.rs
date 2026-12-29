@@ -1495,6 +1495,16 @@ fn refresh_field_conflicts_bind_to_the_reviewed_values_and_survive_reopening() {
     let opened = Session::open_package(&path).unwrap();
     let history = opened.refresh_history(&f.layer).unwrap().unwrap();
     assert_eq!(history.decisions, [decision]);
+    let d = history.records.iter().find(|r| r.key == "D").unwrap();
+    assert!(d.previous_geometry.as_deref().unwrap().contains("10.05"));
+    assert!(d.current_geometry.as_deref().unwrap().contains("10.055"));
+    assert_eq!(
+        d.previous_label.as_ref().unwrap().text.as_deref(),
+        Some("Dunmore (by hand)")
+    );
+    assert_eq!(d.previous_label, d.current_label);
+    let c = history.records.iter().find(|r| r.key == "C").unwrap();
+    assert!(c.previous_label.is_some() && c.current_label.is_none());
     assert_eq!(history.review_id, p.analysis.review_id);
     assert_eq!(rows_by_key(&opened, &f.layer), new);
     assert_eq!(
