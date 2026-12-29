@@ -161,7 +161,9 @@ pub(crate) enum CatalogAction {
         )]
         restart: Option<String>,
         /// A plan JSON file, or `-` for standard input.
-        #[arg(long)]
+        // Explicit defaults are overrides too. AreaChoiceArgs::given()
+        // cannot distinguish them from values supplied by the parser.
+        #[arg(long, conflicts_with_all = ["distance", "area_rule"])]
         plan: Option<String>,
         #[arg(long, value_enum, default_value_t = PlanArea::MapExtent, conflicts_with = "plan")]
         area: PlanArea,
@@ -2652,6 +2654,26 @@ mod tests {
     use crate::{Cli, Command};
 
     #[test]
+    fn saved_plan_rejects_even_explicit_area_defaults() {
+        for option in [
+            ["--area-rule", "clip"],
+            ["--area-rule", "intersect"],
+            ["--distance", "500"],
+        ] {
+            let mut args = vec![
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "--plan",
+                "plan.json",
+            ];
+            args.extend(option);
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+    }
+
+    #[test]
     fn saved_plan_rejects_ignored_imagery_overrides_before_opening_a_document() {
         for mode in [None, Some("--resume"), Some("--restart")] {
             for option in [["--scenes", "other"], ["--storage", "live"]] {
@@ -4868,7 +4890,7 @@ mod tests {
             assert!(lines(action(&args), open).is_err(), "{args:?}");
         }
         let error = lines(
-            action(&["add", p, "--plan", "-", "--area-rule", "clip"]),
+            action(&["add", p, "--plan", "-", "--bounds", "1,2,3,4"]),
             open,
         )
         .unwrap_err();
