@@ -30,7 +30,11 @@ pub(crate) fn public_path(path: &str) -> bool {
         || decoded.chars().any(char::is_control)
         || decoded
             .split(|ch: char| !ch.is_ascii_alphanumeric())
-            .any(|token| token.eq_ignore_ascii_case("key") || token.eq_ignore_ascii_case("sig"))
+            .any(|token| {
+                ["key", "sig", "auth", "pwd", "authorization", "credential"]
+                    .iter()
+                    .any(|name| token.eq_ignore_ascii_case(name))
+            })
     {
         return false;
     }
