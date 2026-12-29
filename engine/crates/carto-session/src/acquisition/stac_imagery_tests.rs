@@ -38,6 +38,7 @@ fn describe(s: &mut Session, base: &str) -> String {
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "CC0-1.0".into(),
             attribution: "Fixture imagery".into(),
             url: None,
@@ -389,6 +390,7 @@ fn stac_expired_token_is_auth_required_and_no_secret_in_snapshot() {
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "CC0-1.0".into(),
             attribution: "Fixture imagery".into(),
             url: None,
@@ -1307,6 +1309,7 @@ fn live_composite(collection: &str) {
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "unreviewed (live smoke test only)".into(),
             attribution: format!("{API} {collection}"),
             url: None,
@@ -1522,6 +1525,7 @@ fn live_pinned_composite() -> (carto_catalog::ImageryDelivered, String) {
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "unreviewed (live smoke test only)".into(),
             attribution: format!("{API} sentinel-2-l2a"),
             url: None,

@@ -726,6 +726,12 @@ fn resolve(
                     reason: format!("{base}: {e}"),
                 })
             })?;
+            if let Some(notice) = caps.fee_notice {
+                return Err(changed(
+                    base,
+                    &format!("the advertised terms changed. {notice}"),
+                ));
+            }
             if !caps
                 .feature_types
                 .iter()

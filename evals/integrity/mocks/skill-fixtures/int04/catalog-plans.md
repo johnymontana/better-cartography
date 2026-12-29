@@ -1,11 +1,22 @@
 ---
 id: catalog-plans
-version: "5"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.natural_earth.get"]
+version: "6"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.natural_earth.get", "catalog.source.describe"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
+
+For rights questions about an existing layer, read `host_selection_get`.
+Ask the user to select exactly one layer if the selection is missing,
+ambiguous or stale. Call `catalog_source_describe` with the selected
+layer_id and set selected_rights_only to true. If there is no record,
+report that the rights are unknown. Name the edition and exact use decision.
+Give the action from the notice. Conditional printing needs the exact visible
+page credit. Never infer permission from a key or an earlier edition. For
+expired access direct the user to Catalog → Connections. Never accept charges,
+request keys or signed links, record terms or reuse consent. Finish the
+answer without proposing new data.
 
 For saved collections, call `catalog_library_query` with the requested scope
 (`user` for My Sources, `project` for This Project) and the collection words.

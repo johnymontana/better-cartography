@@ -236,16 +236,40 @@ impl Engine {
         provider_profile: String,
         secret: String,
     ) -> Result<(), EngineError> {
+        self.set_scoped_catalog_credential(profile_id, provider_profile, secret, None)
+    }
+
+    /// Host only. The destination is Keychain metadata, never an endpoint
+    /// supplied by a model, document or provider response.
+    pub fn set_scoped_catalog_credential(
+        &self,
+        profile_id: String,
+        provider_profile: String,
+        secret: String,
+        destination_host: Option<String>,
+    ) -> Result<(), EngineError> {
         let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
         CREDENTIALS
-            .set(
+            .set_scoped(
                 ConnectionProfile {
                     profile_id,
                     provider_profile,
                 },
                 secret,
+                destination_host,
             )
             .map_err(credential_error)
+    }
+
+    /// Single user-requested connection test. No provider response body
+    /// crosses this boundary, including an authentication refusal.
+    pub fn test_catalog_connection(
+        &self,
+        profile_id: String,
+        destination_host: String,
+    ) -> Result<bool, EngineError> {
+        let check = self.with(|s| s.prepare_connection_check(&profile_id, &destination_host))?;
+        Ok(check.run()?)
     }
 
     /// Disconnect: forget `profile_id`'s secret (the app also deletes its
@@ -1068,6 +1092,25 @@ mod tests {
         gate.release();
         assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
         assert_eq!(engine.project_json().unwrap(), before);
+    }
+
+    #[test]
+    fn ffi_connection_check_refuses_unreviewed_destinations_without_disclosing_input() {
+        let engine = Engine::new();
+        let canary = "ffi-1144-private";
+        let error = engine
+            .test_catalog_connection("missing".into(), format!("public.example/key/{canary}"))
+            .unwrap_err();
+        assert!(!error.to_string().contains(canary));
+        let invalid = engine
+            .set_scoped_catalog_credential(
+                "test-1144".into(),
+                "fixture".into(),
+                canary.into(),
+                Some("public.example".into()),
+            )
+            .unwrap_err();
+        assert!(!invalid.to_string().contains(canary));
     }
 
     /// #338: a profile set through one engine is listed (names only) and
