@@ -52,7 +52,7 @@ impl Secret {
     /// contains the value, which is zeroed either way.
     pub fn new(value: String) -> Result<Secret, CredentialError> {
         let value = Zeroizing::new(value);
-        let reason = if value.is_empty() {
+        let reason = if value.trim().is_empty() {
             Some("the key is empty")
         } else if value.len() > MAX_SECRET_BYTES {
             Some("the key is longer than 4096 bytes")
@@ -93,7 +93,7 @@ pub enum CredentialError {
     #[error("profile “{profile_id}” is not connected on this Mac")]
     NotConnected { profile_id: String },
     #[error(
-        "“{profile_id}” is not a profile id: 1 to 64 of a-z, 0-9, _ and -, starting with a \
+        "invalid profile id: 1 to 64 of a-z, 0-9, _ and -, starting with a \
          letter or digit"
     )]
     InvalidProfileId { profile_id: String },
@@ -108,6 +108,13 @@ pub enum CredentialError {
 pub trait CredentialStore: Send + Sync {
     /// The secret of `profile_id`.
     fn resolve(&self, profile_id: &str) -> Result<Secret, CredentialError>;
+    /// Check identity and retrieve the key in one store read. A concurrent
+    /// rotation must never substitute a different provider or destination.
+    fn resolve_for(
+        &self,
+        profile: &ConnectionProfile,
+        destination: &str,
+    ) -> Result<Secret, CredentialError>;
     /// The stored profiles, names only, sorted by `profile_id`.
     fn profiles(&self) -> Vec<ConnectionProfile>;
 }
@@ -116,7 +123,7 @@ fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
     for id in [&profile.profile_id, &profile.provider_profile] {
         if !is_profile_id(id) {
             return Err(CredentialError::InvalidProfileId {
-                profile_id: id.clone(),
+                profile_id: "<invalid>".into(),
             });
         }
     }
@@ -126,7 +133,24 @@ fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
 /// Secrets in process memory: the FFI's process-wide store (filled from the
 /// Keychain by the app) and the tests'.
 /// The in-memory store's entries, by profile id.
-type Entries = BTreeMap<String, (ConnectionProfile, Secret)>;
+type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
+
+/// No eligible commercial or requester-pays endpoint has been approved.
+/// Legacy unscoped keys can only be exercised by a local fixture. A future
+/// provider must declare a reviewed origin and its own charging policy.
+fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    matches!(
+        profile.provider_profile.as_str(),
+        "fixture" | "fixture-stac"
+    ) && url::Url::parse(&format!("http://{destination}")).is_ok_and(|url| {
+        url.host_str().is_some_and(crate::catalog_service::loopback)
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.path() == "/"
+    })
+}
 
 #[derive(Default)]
 pub struct MemoryCredentialStore {
@@ -136,9 +160,27 @@ pub struct MemoryCredentialStore {
 impl MemoryCredentialStore {
     /// Store `secret` as `profile`, replacing a profile of the same id.
     pub fn set(&self, profile: ConnectionProfile, secret: Secret) -> Result<(), CredentialError> {
+        self.set_scoped(profile, secret, None)
+    }
+
+    /// Scope a Keychain entry to the exact host and port reviewed in the sheet.
+    pub fn set_scoped(
+        &self,
+        profile: ConnectionProfile,
+        secret: Secret,
+        destination: Option<String>,
+    ) -> Result<(), CredentialError> {
         check_profile(&profile)?;
+        if destination
+            .as_deref()
+            .is_some_and(|host| !eligible(&profile, host))
+        {
+            return Err(CredentialError::InvalidSecret {
+                reason: "this account has no eligible no-charge destination".into(),
+            });
+        }
         self.lock()?
-            .insert(profile.profile_id.clone(), (profile, secret));
+            .insert(profile.profile_id.clone(), (profile, secret, destination));
         Ok(())
     }
 
@@ -162,15 +204,33 @@ impl CredentialStore for MemoryCredentialStore {
     fn resolve(&self, profile_id: &str) -> Result<Secret, CredentialError> {
         self.lock()?
             .get(profile_id)
-            .map(|(_, secret)| secret.duplicate())
+            .map(|(_, secret, _)| secret.duplicate())
             .ok_or_else(|| CredentialError::NotConnected {
                 profile_id: profile_id.into(),
             })
     }
 
+    fn resolve_for(
+        &self,
+        profile: &ConnectionProfile,
+        destination: &str,
+    ) -> Result<Secret, CredentialError> {
+        self.lock()?
+            .get(&profile.profile_id)
+            .filter(|(entry, _, host)| {
+                entry == profile
+                    && eligible(profile, destination)
+                    && host.as_deref().is_none_or(|host| host == destination)
+            })
+            .map(|(_, secret, _)| secret.duplicate())
+            .ok_or_else(|| CredentialError::NotConnected {
+                profile_id: profile.profile_id.clone(),
+            })
+    }
+
     fn profiles(&self) -> Vec<ConnectionProfile> {
         self.lock()
-            .map(|entries| entries.values().map(|(p, _)| p.clone()).collect())
+            .map(|entries| entries.values().map(|(p, _, _)| p.clone()).collect())
             .unwrap_or_default()
     }
 }
@@ -318,8 +378,15 @@ impl FileCredentialStore {
         let text = Zeroizing::new(
             std::fs::read_to_string(&self.path).map_err(|e| self.unavailable("reading", e))?,
         );
-        // serde_json's error names a line and column, never the text.
-        serde_json::from_str(&text).map_err(|e| self.unavailable("parsing", e))
+        // A serde error may repeat a malformed field or its value.
+        let file: FileContents = serde_json::from_str(&text)
+            .map_err(|_| self.unavailable("parsing", "invalid connection file"))?;
+        if file.profiles.iter().any(|entry| {
+            !is_profile_id(&entry.profile_id) || !is_profile_id(&entry.provider_profile)
+        }) {
+            return Err(self.unavailable("reading", "invalid profile id"));
+        }
+        Ok(file)
     }
 
     fn write(&self, contents: &FileContents) -> Result<(), CredentialError> {
@@ -370,6 +437,26 @@ impl CredentialStore for FileCredentialStore {
         Secret::new(entry.secret.as_str().to_owned())
     }
 
+    fn resolve_for(
+        &self,
+        profile: &ConnectionProfile,
+        destination: &str,
+    ) -> Result<Secret, CredentialError> {
+        let file = self.read()?;
+        let entry = file
+            .profiles
+            .iter()
+            .find(|e| {
+                e.profile_id == profile.profile_id
+                    && e.provider_profile == profile.provider_profile
+                    && eligible(profile, destination)
+            })
+            .ok_or_else(|| CredentialError::NotConnected {
+                profile_id: profile.profile_id.clone(),
+            })?;
+        Secret::new(entry.secret.as_str().to_owned())
+    }
+
     fn profiles(&self) -> Vec<ConnectionProfile> {
         let mut profiles: Vec<ConnectionProfile> = self
             .read()
@@ -398,7 +485,101 @@ pub(crate) fn needed_profile(descriptor: &DatasetDescriptor) -> Option<&str> {
     }
 }
 
+/// A single user-requested access check. Resolve the profile immediately
+/// before sending, off the document lock, so revocation wins a pending test.
+pub struct ConnectionCheck {
+    store: Arc<dyn CredentialStore>,
+    profile: ConnectionProfile,
+    destination: String,
+    url: String,
+}
+
+impl ConnectionCheck {
+    pub fn run(self) -> Result<bool, crate::SessionError> {
+        use carto_data::http::{HttpRequest, fetch_same_origin};
+        let secret = self
+            .store
+            .resolve_for(&self.profile, &self.destination)
+            .map_err(|_| {
+                crate::SessionError::Other(
+                    "Check this account and destination in Catalog > Connections.".into(),
+                )
+            })?;
+        // Only the reviewed local fixture is eligible. No map bounds,
+        // account name, capability grants or charge consent travel with it.
+        let request = HttpRequest {
+            url: &self.url,
+            range: Some((0, 0)),
+            bearer: Some(secret.expose()),
+            if_match: None,
+            limit: 4096,
+            timeout: std::time::Duration::from_secs(10),
+        };
+        let response = fetch_same_origin(&request, &std::sync::atomic::AtomicBool::new(false))
+            .map_err(|_| {
+                crate::SessionError::Other(
+                    "Could not verify access. Check the destination and try again.".into(),
+                )
+            })?;
+        match response.status {
+            200 | 206 => Ok(true),
+            401 | 403 => Ok(false),
+            429 => Err(crate::SessionError::Other(
+                "The provider is rate limiting requests. Try again later.".into(),
+            )),
+            _ => Err(crate::SessionError::Other(
+                "The provider could not verify access.".into(),
+            )),
+        }
+    }
+}
+
 impl Session {
+    /// Host-only. Compare the destination visible at consent with the current
+    /// descriptor. A document, model or service cannot select a test endpoint.
+    pub fn prepare_connection_check(
+        &self,
+        profile_id: &str,
+        destination: &str,
+    ) -> Result<ConnectionCheck, crate::SessionError> {
+        let refusal = || {
+            crate::SessionError::Other(
+                "No eligible no-charge test. Review the account and destination in Catalog > Connections.".into(),
+            )
+        };
+        let descriptor = self
+            .catalog()
+            .describe(carto_catalog::FIXTURE_KEYED_DATASET_ID)
+            .ok_or_else(refusal)?;
+        let profile = ConnectionProfile {
+            profile_id: profile_id.to_owned(),
+            provider_profile: carto_catalog::FIXTURE_PROVIDER_PROFILE.into(),
+        };
+        if !is_profile_id(profile_id)
+            || !eligible(&profile, destination)
+            || descriptor.network.destination_host != destination
+            || ![
+                format!(
+                    "http://{destination}{}",
+                    carto_catalog::FIXTURE_KEYED_ASSET_PATH
+                ),
+                format!(
+                    "https://{destination}{}",
+                    carto_catalog::FIXTURE_KEYED_ASSET_PATH
+                ),
+            ]
+            .contains(&descriptor.source_location)
+        {
+            return Err(refusal());
+        }
+        Ok(ConnectionCheck {
+            store: self.credential_store.clone().ok_or_else(refusal)?,
+            profile,
+            destination: destination.to_owned(),
+            url: descriptor.source_location.clone(),
+        })
+    }
+
     /// Resolve connection profiles from `store` (`None`: no profile is
     /// connected). Kept when another document is opened in this session,
     /// like the acquisition catalog. The app installs the FFI's process-wide
@@ -438,14 +619,7 @@ impl Session {
         )
     }
 
-    /// The stored profile `profile_id`, by name.
-    pub(crate) fn connected_profile(&self, profile_id: &str) -> Option<ConnectionProfile> {
-        self.catalog_connections()
-            .profiles
-            .into_iter()
-            .find(|p| p.profile_id == profile_id)
-    }
-
+    #[cfg(test)]
     /// The secret of `profile_id`, or why it cannot be had.
     pub(crate) fn resolve_credential(&self, profile_id: &str) -> Result<Secret, CredentialError> {
         match &self.credential_store {

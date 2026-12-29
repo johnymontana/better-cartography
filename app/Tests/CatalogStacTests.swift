@@ -98,7 +98,13 @@ struct CatalogStacTests {
         let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
         model.query = "sentinel"
         model.search()
+        // Deliver the two edits' pending UI refresh after submitting the search.
+        // The engine already has this revision when it reads the Tetons extent.
+        document.changed()
         await model.settle()
+        #expect(model.searchError == nil)
+        #expect(model.page?.text == "sentinel")
+        #expect(client.calls.count == 1)
         let hit = try #require(model.visibleHits.first)
         #expect(hit.datasetId == "stac.sentinel-2-l2a-01fccd95")
         #expect(hit.providerName.hasPrefix("Earth Search by Element 84"))
