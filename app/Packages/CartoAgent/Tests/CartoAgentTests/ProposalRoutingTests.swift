@@ -256,7 +256,7 @@ struct ProposalRoutingTests {
         #expect(bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name) == SkillReadState.toolNames)
         bridge.skillState?.completeBoundary()
         let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
-        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "host_selection_get"])
+        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "host_selection_get", "catalog_registry_get"])
         // Switching phase keeps the same tools; a later subjective reason does not
         // turn it into a map proposal.
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
@@ -339,13 +339,15 @@ struct ProposalRoutingTests {
     }
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
-        for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
+        for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
+                     "How can I resume the paused catalog download without editing labels?"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
             #expect(bridge.turn.requiresCatalogPlan)
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
+            #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))
             let manifest = bridge.router.ranking.catalog.manifest

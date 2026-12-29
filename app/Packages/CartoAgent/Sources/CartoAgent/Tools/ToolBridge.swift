@@ -88,6 +88,9 @@ public struct ToolBridge: Sendable {
         if turn.requiresCatalogPlan {
             return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, transfer: turn.catalogTransfer, survey: turn.catalogSurvey).map { $0 as any Tool }
         }
+        if turn.requiresAdviceOnly {
+            return router.controlTools + router.ranking.adviceTools(for: phase, request: request).map { $0 as any Tool }
+        }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,
             limit: PhaseRouter.maximumTools - router.controlTools.count, labelOverlap: turn.requiresLabelOverlap).map { $0 as any Tool }
