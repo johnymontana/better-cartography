@@ -37,6 +37,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             Unit::MapUnits,
             "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise.",
         ),
+        super::catalog::SEARCH_FILTERS,
         super::catalog::AREA_BOUNDS,
         super::catalog::AREA_LINE,
         super::catalog::AREA_DISTANCE_M,
@@ -61,6 +62,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     owner: "#362",
     tests: &[
         "catalog_proposal_get_matches_session",
+        "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",

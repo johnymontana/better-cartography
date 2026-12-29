@@ -412,7 +412,7 @@ private struct InspectorBriefView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let brief = model.mapBrief {
-                    AgentMapBriefView(model: model, brief: brief, revision: document.state.revision)
+                    AgentMapBriefView(model: model, brief: brief, revision: document.state.revision, document: document)
                         .id(brief.conversationID)
                         .id(brief.originalEventID)
                 } else if !model.supportsMapBrief {

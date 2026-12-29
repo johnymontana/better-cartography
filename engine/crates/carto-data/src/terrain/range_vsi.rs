@@ -17,12 +17,17 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 static OBJECTS: LazyLock<Mutex<HashMap<String, Weak<RemoteObject>>>> =
     LazyLock::new(Mutex::default);
 
+#[derive(Clone)]
+enum Origin {
+    /// Credentials never enter a VSI path or a diagnostic.
+    Http { url: String, bearer: Option<String> },
+    /// No URL or network fallback. Only the acquisition worker can supply bytes.
+    Acquisition(Arc<dyn Fn(u64, usize) -> Result<Vec<u8>> + Send + Sync>),
+}
+
 pub(crate) struct RemoteObject {
     pub path: String,
-    url: String,
-    /// Sent as `Authorization: Bearer` with every range (#347); never in
-    /// `path` or any error.
-    bearer: Option<String>,
+    origin: Origin,
     /// Bytes of every range fetched for this object (#347's byte count).
     fetched: AtomicU64,
     pub revision: SourceRevision,
@@ -52,26 +57,23 @@ impl RemoteObject {
                 "remote source does not match its recorded revision".into(),
             ));
         }
-        Ok(Self::from_revision(url, revision, bearer, control))
+        Ok(Self::from_revision(
+            Origin::Http { url, bearer },
+            revision,
+            control,
+        ))
     }
     pub fn rebind(&self, control: &TerrainReadControl) -> Arc<Self> {
-        Self::from_revision(
-            self.url.clone(),
-            self.revision.clone(),
-            self.bearer.clone(),
-            control,
-        )
+        Self::from_revision(self.origin.clone(), self.revision.clone(), control)
     }
     fn from_revision(
-        url: String,
+        origin: Origin,
         revision: SourceRevision,
-        bearer: Option<String>,
         control: &TerrainReadControl,
     ) -> Arc<Self> {
         let object = Arc::new(Self {
             path: format!("{PREFIX}{}.tif", NEXT.fetch_add(1, Ordering::Relaxed)),
-            url,
-            bearer,
+            origin,
             fetched: AtomicU64::new(0),
             revision,
             control: control.clone(),
@@ -147,25 +149,40 @@ impl RemoteObject {
         else {
             unreachable!()
         };
-        let payload = http::fetch_with(
-            &self.url,
-            Some((offset, length)),
-            Some(etag),
-            self.bearer.as_deref(),
-            length,
-            &self.control,
-        )?;
-        if payload.missing.is_some() {
-            return Err(TerrainReadError::SourceChanged(
-                "pinned remote object is now missing".into(),
-            ));
-        }
-        let total = http::content_range(&payload, offset, length)?;
-        if total != *content_length || payload.header("etag")? != Some(etag.as_str()) {
-            return Err(TerrainReadError::SourceChanged(
-                "remote range validator or length changed; refresh the source".into(),
-            ));
-        }
+        let payload = match &self.origin {
+            Origin::Acquisition(read) => {
+                let reservation = self
+                    .control
+                    .reserve_bytes(length as u64 + http::METADATA_BYTES)?;
+                let bytes = read(offset, length)?;
+                if bytes.len() != length {
+                    return Err(invalid("incomplete acquisition range"));
+                }
+                http::Payload::validated(bytes, reservation)
+            }
+            Origin::Http { url, bearer } => {
+                let payload = http::fetch_with(
+                    url,
+                    Some((offset, length)),
+                    Some(etag),
+                    bearer.as_deref(),
+                    length,
+                    &self.control,
+                )?;
+                if payload.missing.is_some() {
+                    return Err(TerrainReadError::SourceChanged(
+                        "pinned remote object is now missing".into(),
+                    ));
+                }
+                let total = http::content_range(&payload, offset, length)?;
+                if total != *content_length || payload.header("etag")? != Some(etag.as_str()) {
+                    return Err(TerrainReadError::SourceChanged(
+                        "remote range validator or length changed; refresh the source".into(),
+                    ));
+                }
+                payload
+            }
+        };
         self.fetched
             .fetch_add(payload.bytes.len() as u64, Ordering::Relaxed);
         let payload = Arc::new(payload);
@@ -192,7 +209,11 @@ impl RemoteObject {
         } else {
             return Err(invalid("a remote object needs a remote revision"));
         }
-        Ok(Self::from_revision(url, revision, bearer, control))
+        Ok(Self::from_revision(
+            Origin::Http { url, bearer },
+            revision,
+            control,
+        ))
     }
     /// Read `[offset, offset + out.len())` through the range cache.
     pub fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<usize> {
@@ -422,5 +443,164 @@ fn install() -> Result<()> {
         Err(invalid(
             "could not initialize revision-pinned terrain file handler",
         ))
+    }
+}
+
+/// A synchronous native read can happen on any GDAL thread. Only offsets
+/// cross to the caller, which retains its borrowed job, credentials and
+/// ledger. Every read waits for its reply. Dropping the receiver unblocks
+/// all outstanding reads, including on an error or panic in the caller.
+struct RangeRequest {
+    offset: u64,
+    length: usize,
+    reply: std::sync::mpsc::SyncSender<Vec<u8>>,
+}
+
+struct EndReads(std::sync::mpsc::Sender<Option<RangeRequest>>);
+
+impl Drop for EndReads {
+    fn drop(&mut self) {
+        // Do not rely on GDAL releasing every native file handle to signal EOF.
+        let _ = self.0.send(None);
+    }
+}
+
+impl super::RemoteCog {
+    /// Read a pinned COG through the caller's bounded acquisition transport.
+    /// The caller must validate the ETag, length and exact interval before
+    /// returning bytes, even for a restored block. Only the native reader
+    /// moves to a scoped worker. The fetch closure runs on this thread.
+    pub fn with_range_reader<T, E>(
+        etag: &str,
+        length: u64,
+        control: &TerrainReadControl,
+        mut fetch: impl FnMut(u64, usize) -> std::result::Result<Vec<u8>, E>,
+        window: impl FnOnce(&Self) -> std::result::Result<T, E> + Send,
+    ) -> std::result::Result<T, E>
+    where
+        T: Send,
+        E: From<TerrainReadError> + Send,
+    {
+        http::validate_etag(etag)?;
+        if length == 0 {
+            return Err(invalid("empty cloud-optimized GeoTIFF").into());
+        }
+        install()?;
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let finish = EndReads(tx.clone());
+            let worker = std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    let _finish = finish;
+                    let origin = Origin::Acquisition(Arc::new(move |offset, length| {
+                        let (reply, response) = std::sync::mpsc::sync_channel(0);
+                        tx.send(Some(RangeRequest {
+                            offset,
+                            length,
+                            reply,
+                        }))
+                        .map_err(|_| TerrainReadError::Cancelled)?;
+                        response.recv().map_err(|_| TerrainReadError::Cancelled)
+                    }));
+                    let revision = SourceRevision::Remote {
+                        etag: etag.to_string(),
+                        content_length: length,
+                        last_modified: None,
+                    };
+                    let object = RemoteObject::from_revision(origin, revision.clone(), control);
+                    let cog = Self {
+                        vsi_path: object.path.clone(),
+                        revision,
+                        object,
+                    };
+                    let value = window(&cog);
+                    cog.check()?;
+                    value
+                })
+                .map_err(|_| invalid("could not start a COG window reader"))?;
+            while let Ok(Some(request)) = rx.recv() {
+                control.check_cancelled()?;
+                let bytes = fetch(request.offset, request.length)?;
+                request
+                    .reply
+                    .send(bytes)
+                    .map_err(|_| TerrainReadError::Cancelled)?;
+            }
+            worker
+                .join()
+                .map_err(|_| invalid("COG window reader failed"))?
+        })
+    }
+}
+
+#[cfg(test)]
+mod acquisition_tests {
+    use super::*;
+    use crate::terrain::RemoteCog;
+
+    #[test]
+    fn caller_supplies_only_the_window_across_native_threads() {
+        let control = TerrainReadControl::new(32 << 20).unwrap();
+        let owner = std::thread::current().id();
+        let mut calls = Vec::new();
+        let block = http::RANGE_BYTES as u64;
+        let length = 15 * block + 17;
+        RemoteCog::with_range_reader(
+            "\"a\"",
+            length,
+            &control,
+            |start, size| {
+                assert_eq!(owner, std::thread::current().id());
+                calls.push((start, size));
+                Ok(vec![(start / block) as u8; size])
+            },
+            |cog| -> Result<()> {
+                let mut pair = [0u8; 2];
+                let at = 15 * block - 1;
+                // A window straddles two blocks at the end of a large object.
+                assert_eq!(cog.object.read_at(at, &mut pair)?, 2);
+                assert_eq!(pair, [14, 15]);
+                let clone = cog.object.clone();
+                std::thread::spawn(move || clone.read_at(at, &mut [0; 2]))
+                    .join()
+                    .unwrap()?;
+                assert_eq!(cog.bytes_read(), block + 17);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, [(14 * block, http::RANGE_BYTES), (15 * block, 17)]);
+        assert_eq!(control.used_bytes(), 0);
+    }
+
+    #[test]
+    fn an_invalid_or_failed_range_cannot_reach_the_native_reader() {
+        let control = TerrainReadControl::new(8 << 20).unwrap();
+        let read = |cog: &RemoteCog| cog.object.read_at(0, &mut [0; 1]);
+        let short = RemoteCog::with_range_reader("\"a\"", 2, &control, |_, _| Ok(vec![0]), read);
+        assert!(short.is_err());
+        let failed = RemoteCog::with_range_reader(
+            "\"a\"",
+            2,
+            &control,
+            |_, _| Err(TerrainReadError::Io("ledger full".into())),
+            read,
+        );
+        assert!(matches!(failed, Err(TerrainReadError::Io(message)) if message == "ledger full"));
+        let mut unexpected = |_, _| -> Result<Vec<u8>> { panic!("fetch before validation") };
+        assert!(
+            RemoteCog::with_range_reader("W/\"a\"", 2, &control, &mut unexpected, read).is_err()
+        );
+        let tiny = TerrainReadControl::new(1).unwrap();
+        assert!(matches!(
+            RemoteCog::with_range_reader("\"a\"", 2, &tiny, &mut unexpected, read),
+            Err(TerrainReadError::BudgetExceeded { .. })
+        ));
+        control.cancel();
+        assert!(matches!(
+            RemoteCog::with_range_reader("\"a\"", 2, &control, unexpected, read),
+            Err(TerrainReadError::Cancelled)
+        ));
+        assert_eq!(control.used_bytes(), 0);
     }
 }

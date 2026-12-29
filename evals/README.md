@@ -113,8 +113,15 @@ refuses a context for another document and no id a task names matches a freshly 
 fixture. A record that validates therefore always converts and is accepted: the runner
 calls `carto_session::eval::host_context_from_record` with the open session's document id
 and revision (the revision used only where the record leaves it out) and pushes the result
-with Session::set_host_context. A **manual** turn is applied by the harness through invoke
-with change origin manual, between model turns; its operation must be implemented. An **approval** turn answers the first needs_approval
+with Session::set_host_context. A **manual** turn normally uses invoke with change
+origin manual. Its operation must be implemented. Before the first prompt in an
+explicit mock run, the headless harness can also prepare a locked fixture using
+the app's own lock controls. Supply only the target ID and a true lock flag,
+as in `art.lock.set` with `{"art_id":"$art:Original","locked":true}` or
+`layer.lock.set` with `{"layer_id":"$layer:Countries","locked":true}`.
+This grants no model approval.
+
+An **approval** turn answers the first needs_approval
 outcome whose scope is the turn's operation id (and whose arguments contain
 arguments_subset, when given); approvals are named by operation id, never by an approval
 id, which is a hash of the call and unknown until it happens. Its scope must be a row a
@@ -656,3 +663,86 @@ They add four definitions:
 - call_id on a mock tool step: a literal SDK call id (non-empty, at most 128
   bytes, no NUL) instead of `fake-call-<n>-<m>`, so a case can repeat one. It is
   never an engine operation key.
+
+## Spatial workflow skills (#1098)
+
+App CI runs `scripts/test-skill-evals.py` on `evals/skills/` with explicit
+mocks. The separate integrity lane shares these checks with the hostile skill
+fixture in `evals/integrity/int04-skill-injection.yaml`, including a wrong
+hash and a skipped read. Keep malicious text confined to that mock fixture.
+
+Each entry in `expected.prompt_checks` names one prompt by its zero-based
+index among **all** turns, including manual edits. At most 128 distinct
+prompts may have checks. Each check needs at least one restriction.
+
+- Set `"exact_skill_reads": true` to reject extra or repeated reads. Pair it
+  with `expected.required_skill_reads` for the same turn to require specific
+  versions, hashes and observed deliveries, in any order. With no required
+  reads it requires an explicit empty record for that prompt.
+- List IDs under `"forbidden_skill_ids"` to reject a read at any version,
+  even when the model never observed its delivery.
+- List IDs under `"forbidden_operations"` to reject attempts, including
+  refusals. Set `"inspect_only": true` to allow only inspection rows with
+  inspection effects. Registry dispatch checks its target. These constraints
+  examine the authenticated tool archive, independent of the saved map.
+
+Inspect `result.json` for separate skill and operation codes. Positive
+delivery checks are also in `skill-read-checks.json`. The evidence in
+`assertions.json` compares actual arguments and native results with frozen
+expectations and separately checks the final package. The evaluator cannot
+judge the quality of the model's explanation.
+
+To add a workflow, use JSON-formatted YAML in `evals/skills/` with a matching
+`mocks/<id>.mock.json`. Pin the skill's exact file hash. Include a natural
+request, a close alternative and a blocked or corrected case. Assert a
+result that distinguishes a plausible wrong answer and the effects that
+must stay unchanged. Leave irrelevant calls and their order unconstrained.
+The script uses individual runs because the preview case needs restricted
+scope. Run from the repository root after building the tools.
+
+```sh
+python3 scripts/test-skill-evals.py --root "$PWD" \
+  --carto engine/target/debug/carto \
+  --runner app/build/Build/Products/Debug/carto-agent-runner \
+  --out "$PWD/.claude/evals/skills-mock"
+```
+
+The two Iceland mocks query candidates and read the current CRS in opposite
+orders. Compare the native Assistant's skill row for “Which projection for
+Iceland?” with `sk01-iceland-advice/results/runner-done.json` under the
+output directory. Check the recorded version and SHA-256, observed delivery,
+current CRS, revision and Undo before and after. The script compares live Undo availability in
+`metadata.initial_can_undo` and `metadata.final_can_undo` before saving.
+Reopening a saved package resets Undo.
+The negative runs require specific errors for missing and extra reads, a
+forbidden read, a fabricated completion, a query about Ireland and a
+transparent layer whose visibility is still on.
+
+### Local comparison
+
+Use the same verified local model and explicit full-scope configuration
+described above. Choose a fresh output directory for each repetition.
+
+```sh
+python3 scripts/test-skill-evals.py --root "$PWD" \
+  --carto engine/target/debug/carto \
+  --runner app/build/Build/Products/Debug/carto-agent-runner \
+  --local-config "$HOME/private/local-full.json" \
+  --out "$PWD/.claude/evals/skills-local-01"
+```
+
+This runs only the two Iceland phrasings with guidance on and off in
+opposite orders, each in a fresh process and project. The headless bootstrap
+defaults to `"skill_guidance": true`. False withholds skills and cannot be
+combined with a mock library. Only the required read is removed from the
+control task. The same argument, delivery, map, call, time and scope checks
+apply, with zero skill reads allowed.
+
+Report `local-comparison.json` separately from mock-only results. For each
+arm include the prompt, whether generation started, success, call counts,
+wall time and request statuses. Count refused context budgets separately
+from missingPreparedInput and unmeasured. Null means unavailable. A failed
+provider stream may be a normal tool boundary. Review failed attempts in
+their private directories, including any missing model or timeout, and
+retain them in the denominator. Only an actual generation counts as model
+execution. This comparison provides no release qualification.
