@@ -106,6 +106,7 @@ final class AgentChatModel {
     private(set) var retainedConstraints = false
     private(set) var mapBrief: AgentMapBrief?
     @ObservationIgnored private var briefStore: ConversationStore?
+    @ObservationIgnored private var formatTask: Task<Void, Never>?
     @ObservationIgnored private var briefWrite: Task<Void, Never>?
     var composer = ""
     private var attachesSelection = true
@@ -317,7 +318,8 @@ final class AgentChatModel {
     func stop() {
         guard busy else { return }
         stopping = true; stage = .cancelling; activity = "Stopping; waiting for actual in-flight results"
-        runner?.stop()
+        if let formatTask { formatTask.cancel() }
+        else { runner?.stop() }
         question = nil; approval = nil; nativeInput = nil
     }
 
@@ -725,9 +727,41 @@ extension AgentChatModel {
 
     func closeBrief() {
         guard mapBrief != nil else { return }
+        formatTask?.cancel(); formatTask = nil
         mapBrief = nil; briefStore = nil
         unavailable = nil
         activity = "Ready"
+    }
+
+    func suggestBriefFormat() {
+        guard let provider = backend as? any MapBriefProviding, let brief = mapBrief,
+              canResume, brief.request.planTarget == nil, brief.question == nil else { return }
+        let session = sessionID
+        busy = true; stopping = false; unavailable = nil
+        stage = .planning; activity = "Asking the local model about file formats"
+        formatTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if session == sessionID {
+                    busy = false; stopping = false; formatTask = nil
+                    stage = .idle; activity = "Review map brief"
+                }
+            }
+            do {
+                let suggestion = try await provider.suggestFormat(for: brief)
+                guard !Task.isCancelled, session == sessionID, mapBrief?.origin == brief.origin else { return }
+                mapBrief?.suggestedFormat = suggestion
+            } catch {
+                guard !Task.isCancelled, session == sessionID, mapBrief?.origin == brief.origin else { return }
+                unavailable = "No local suggestion available. Choose a format below or check Models."
+            }
+        }
+    }
+
+    func chooseBriefFormat(_ format: MapBriefRequest.Format) {
+        guard var request = mapBrief?.request else { return }
+        request.chooseFormat(format)
+        updateBrief(request)
     }
 
     func changeBriefOrientation(_ orientation: String) {
@@ -757,7 +791,17 @@ extension AgentChatModel {
         }
         guard !changes.isEmpty else { return }
         brief.request = request
+        brief.suggestedFormat = nil
         saveBrief(brief, correction: changes.joined(separator: "\n"))
+    }
+
+    func toggleManualStep(_ step: MapWorkflowPlan.Step) {
+        guard var brief = mapBrief, step.mode != .reuse,
+              brief.plan?.steps.contains(step) == true else { return }
+        let manual = step.mode != .manual
+        if manual { brief.manualSteps.insert(step.id) }
+        else { brief.manualSteps.remove(step.id) }
+        saveBrief(brief, correction: "\(manual ? "By hand" : "In the plan") → \(step.title)")
     }
 
     func toggleBriefPin(_ label: AgentMapBrief.Label) {

@@ -43,6 +43,7 @@ public struct MapBriefRequest: Equatable, Sendable {
         return [
             #"^map (?:the |total )?population\b"#,
             creation + subject,
+            #"^(?:(?:make|create|plan|design|prepare|build|produce|i want|i need) (?:me )?(?:an? )?)?(?:a[0-6] )?(?:visitor|hiking|trail|map[- ]only) (?:pdf|png|svg)\b"#,
             #"^(?:make|turn) (?:this|the [^".\n]+?) (?:into )?an? "# + subject,
             #"^(?:an? )?(?:a[0-6]|visitor|hiking|trail|population|district) "# + subject
         ].contains { request.range(of: $0, options: .regularExpression) != nil }
