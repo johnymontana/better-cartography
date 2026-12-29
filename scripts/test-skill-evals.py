@@ -112,6 +112,46 @@ def check_mock(output, code, task, control=None):
         raise ValueError(f"{output.parent.name} unexpected checks {failures!r}, exit {code}")
 
 
+def mock_failure(output, code):
+    """Summarize progress without logging private runner output or error messages."""
+    summary = [f"exit={code}"]
+    try:
+        events = output / "events.jsonl"
+        if events.is_file():
+            ready = sum(json.loads(line).get("type") == "turn_ready" for line in events.read_bytes().splitlines())
+            summary.append(f"acknowledged={ready}")
+        done = read(output / "runner-done.json")
+        outcome = done["outcome"]
+        if outcome in ("completed", "clarification", "proposal", "refused", "unavailable"):
+            summary.append(f"outcome={outcome}")
+        if type(done["tool_calls"]) is int:
+            summary.append(f"calls={done['tool_calls']}")
+        receipt = read(output / "result.json")
+        for label, rows in (("prompts", receipt["prompt_checks"]), ("skills", receipt["skill_read_checks"]),
+                            ("assertions", read(output / "assertions.json"))):
+            failed = [i for i, row in enumerate(rows) if row["passed"] is not True]
+            if failed:
+                summary.append(f"{label}={failed}")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        summary.append("incomplete evidence")
+    return " ".join(summary)
+
+
+def check_cases(args, cases):
+    # Each case uses a fresh project and process. Keep testing the others
+    # after an assertion failure, then fail the suite for any failed case.
+    failures = 0
+    for name, task, config, control in cases:
+        output, code, _ = run(args, name, task, config)
+        try:
+            check_mock(output, code, task, control)
+        except (ValueError, FileNotFoundError, KeyError, TypeError):
+            failures += 1
+            print(f"FAILED {name} {mock_failure(output, code)}", flush=True)
+    if failures:
+        raise SystemExit(f"{failures} skill mock cases failed")
+
+
 def compare(args, source):
     config = read(args.local_config)
     if config.get("provider") != "local" or config.get("capability_scope") != "full":
@@ -155,14 +195,15 @@ def main():
     tasks = sorted(source.glob("*.yaml"))
     if len(tasks) < 6:
         raise ValueError("Missing starter tasks")
-    for path in tasks:
-        task = read(path)
-        config = read(source / "mocks" / (path.stem + ".mock.json"))
-        output, code, _ = run(args, path.stem, task, config)
-        check_mock(output, code, task)
-    for name, task, config in controls(source):
-        output, code, _ = run(args, name, task, config)
-        check_mock(output, code, task, name)
+    def cases():
+        for path in tasks:
+            task = read(path)
+            config = read(source / "mocks" / (path.stem + ".mock.json"))
+            yield path.stem, task, config, None
+        for name, task, config in controls(source):
+            yield name, task, config, name
+
+    check_cases(args, cases())
     print(f"Skills mock-only checks passed for {len(tasks)} tasks and six negative controls.")
 
 

@@ -111,14 +111,18 @@ def handler(rate: int, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port-file", type=Path, help="write the assigned loopback port to a new file")
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     args = parser.parse_args()
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+    if args.port_file:
+        with args.port_file.open("x", encoding="ascii") as out:
+            print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
-    print(f"serving {PACK} on http://127.0.0.1:{args.port} at {args.rate} B/s{keyed}")
+    print(f"serving {PACK} on http://127.0.0.1:{server.server_port} at {args.rate} B/s{keyed}")
     server.serve_forever()
 
 
