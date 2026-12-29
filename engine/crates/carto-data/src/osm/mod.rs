@@ -65,7 +65,8 @@ enum Entity {
     },
     Relation {
         tags: Tags,
-        members: Vec<(i32, i64)>,
+        // Compare member roles too when coalescing overlapping extracts.
+        members: Vec<(i32, i64, String)>,
     },
 }
 
@@ -270,7 +271,7 @@ fn feature(
             }
         }
         Entity::Relation { ref members, .. } => {
-            for &(kind, id) in members {
+            for &(kind, id, _) in members {
                 if cancel() {
                     return Err(STOP);
                 }

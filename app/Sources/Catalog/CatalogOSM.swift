@@ -52,6 +52,7 @@ struct CatalogOSMChooser: View {
                 Text("Streets").tag("streets")
                 Text("Water").tag("water")
             }
+            .disabled(preparing)
             Button(preparing ? "Reviewing snapshots…" : "Choose local PBF files…") { choose() }
                 .disabled(preparing)
             Text("Up to four snapshots, 64 MiB total. Select overlapping extracts together.")

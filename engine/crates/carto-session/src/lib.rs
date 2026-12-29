@@ -1743,8 +1743,9 @@ pub struct Session {
     database_query_test_configuration: Option<database_read::QueryTestConfiguration>,
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
-    osm_selection: Option<acquisition::osm::LocalSelection>,
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    /// User-selected PBF paths for this document. Never persisted.
+    osm_selection: Option<acquisition::osm::LocalSelection>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
@@ -11831,6 +11832,7 @@ pub use tnm::{
 };
 // Add to Map as a cancellable network job (#336).
 mod acquisition;
+pub use acquisition::osm::PreparedOsmFiles;
 pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,

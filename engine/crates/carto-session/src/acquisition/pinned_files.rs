@@ -528,7 +528,7 @@ impl Client<'_> {
                 continue;
             }
             // An unapproved full file is never a fallback on a tracked job.
-            let limit = if cx.checkpoint.is_some() {
+            let limit = if cx.checkpoint.is_some() || cx.provider_id == "osm" {
                 requested as usize
             } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
@@ -566,7 +566,7 @@ impl Client<'_> {
                         || got == 0
                         || end.checked_sub(start).and_then(|n| n.checked_add(1)) != Some(got)
                         || end > last
-                        || (checkpoint.is_some()
+                        || ((checkpoint.is_some() || cx.provider_id == "osm")
                             && (end != last || length != total || served_etag != etag))
                     {
                         return Err(AcquisitionFailure::Transport {

@@ -63,12 +63,19 @@ impl Engine {
     ) -> Result<String, EngineError> {
         let preset = serde_json::from_value(serde_json::Value::String(preset))
             .map_err(|e| invalid("OSM preset", e))?;
+        let owner = self.with(|s| Ok(s.document_id()))?;
+        let prepared = carto_session::Session::prepare_osm_files(
+            paths.into_iter().map(Into::into).collect(),
+            preset,
+            confirm_odbl,
+        )?;
         let result = self.with(|s| {
-            s.select_osm_files(
-                paths.into_iter().map(Into::into).collect(),
-                preset,
-                confirm_odbl,
-            )
+            if s.document_id() != owner {
+                return Err(SessionError::Other(
+                    "The document changed. Choose the PBF files again.".into(),
+                ));
+            }
+            Ok(s.install_osm_files(prepared))
         })?;
         encoded(serde_json::to_string(&result))
     }

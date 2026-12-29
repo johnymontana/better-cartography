@@ -119,3 +119,37 @@ fn osm_refuses_truncation_size_limits_cancellation_and_changed_digest() {
     );
     assert!(!out.exists());
 }
+
+#[test]
+fn osm_overlap_rejects_role_drift_and_missing_role_indices() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = file("border-v1.osm.pbf");
+    let mut bytes = std::fs::read(&original.0).unwrap();
+    // Packed role indices precede the relation's two member ID deltas.
+    let start = bytes
+        .windows(6)
+        .position(|w| w == [66, 2, 0, 0, 74, 3])
+        .unwrap()
+        + 2;
+    let alternate = dir.path().join("different.pbf");
+    for index in [5, 120] {
+        bytes[start] = index;
+        std::fs::write(&alternate, &bytes).unwrap();
+        let sha = inspect(std::slice::from_ref(&alternate)).unwrap()[0]
+            .sha256
+            .clone();
+        let result = extract(
+            &[original.clone(), (alternate.clone(), sha)],
+            "trails",
+            &dir.path().join("lines.geojson"),
+            MAX_SCRATCH,
+            &|| false,
+        );
+        let message = result.unwrap_err();
+        if index == 5 {
+            assert!(message.contains("disagree"));
+        } else {
+            assert_eq!(message, INVALID);
+        }
+    }
+}

@@ -799,6 +799,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(|id| id.starts_with("osm.") || id.starts_with("osm-local.")) {
+        bail!("OSM snapshot plans read cached facts only. Omit --service.");
+    }
     let description = session
         .catalog_describe_service(url)
         .context("describing the requested service")?;
@@ -2832,6 +2835,16 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../testdata/osm/border-v1.osm.pbf");
         let mut s = Session::new("Local");
+        for id in ["osm.liechtenstein-trails", "osm-local.trails"] {
+            let error = describe_into(
+                &mut s,
+                Some("https://never.invalid/"),
+                Some(id),
+                &Default::default(),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("Omit --service"));
+        }
         assert!(mount_pbf(&mut s, "osm-local.trails", vec![path.clone()], false).is_err());
         mount_pbf(&mut s, "osm-local.trails", vec![path], true).unwrap();
         assert_eq!(

@@ -120,8 +120,9 @@ struct Node {
     lon: Option<i64>,
 }
 
-// In a Way, field 8 is the delta-coded node list. In a Relation
-// it is a list of role IDs. Both use packed varints.
+// Field 8 contains *unsigned* string-table indices in relations, but
+// zigzag-encoded deltas in ways. Read raw varints and apply zigzag only
+// for way references.
 #[derive(Clone, Message)]
 struct Element {
     #[prost(int64, optional, tag = "1")]
@@ -132,8 +133,8 @@ struct Element {
     vals: Vec<u32>,
     #[prost(message, optional, tag = "4")]
     info: Option<Info>,
-    #[prost(sint64, repeated, tag = "8")]
-    refs_or_roles: Vec<i64>,
+    #[prost(uint64, repeated, tag = "8")]
+    refs_or_roles: Vec<u64>,
     #[prost(sint64, repeated, tag = "9")]
     members: Vec<i64>,
     #[prost(int32, repeated, tag = "10")]
@@ -217,7 +218,7 @@ pub(super) fn header(input: &mut impl Read) -> Result<HeaderFacts> {
         .date
         .map(|v| {
             chrono::DateTime::from_timestamp(v, 0)
-                .filter(|_| v > 0)
+                .filter(|_| (1..=253_402_300_799).contains(&v))
                 .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
                 .ok_or(INVALID)
         })
@@ -246,6 +247,9 @@ pub(super) fn ingest(
     header(input)?;
     let mut blocks = 0;
     while let Some(data) = blob(input, "OSMData")? {
+        if cancel() {
+            return Err(STOP);
+        }
         blocks += 1;
         store.charge_work(data.len())?;
         let block: Block = decode(&data)?;
@@ -310,7 +314,14 @@ pub(super) fn ingest(
                             let refs = e
                                 .refs_or_roles
                                 .into_iter()
-                                .map(|delta| add(&mut id, delta))
+                                .map(|raw| {
+                                    let delta = (raw >> 1) as i64 ^ -((raw & 1) as i64);
+                                    let node = add(&mut id, delta)?;
+                                    if node <= 0 {
+                                        return Err(INVALID);
+                                    }
+                                    Ok(node)
+                                })
                                 .collect::<Result<_>>()?;
                             Entity::Way { tags, refs }
                         }
@@ -319,15 +330,27 @@ pub(super) fn ingest(
                                 && e.members.len() == e.types.len()
                                 && e.members.len() == e.refs_or_roles.len() =>
                         {
+                            let mut role_bytes = 0;
                             let members = e
                                 .members
                                 .into_iter()
                                 .zip(e.types)
-                                .map(|(delta, t)| {
+                                .zip(e.refs_or_roles)
+                                .map(|((delta, t), raw)| {
                                     if !(0..=2).contains(&t) {
                                         return Err(INVALID);
                                     }
-                                    Ok((t, add(&mut id, delta)?))
+                                    let index = usize::try_from(raw).map_err(|_| INVALID)?;
+                                    let role = strings.get(index).ok_or(INVALID)?;
+                                    role_bytes += role.len();
+                                    if role_bytes > 65536 {
+                                        return Err(LIMIT);
+                                    }
+                                    let member = add(&mut id, delta)?;
+                                    if member <= 0 {
+                                        return Err(INVALID);
+                                    }
+                                    Ok((t, member, role.clone()))
                                 })
                                 .collect::<Result<_>>()?;
                             Entity::Relation { tags, members }
