@@ -23,7 +23,7 @@ pub struct AcsRequest {
     pub comparison_end_year: Option<u16>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct AcsVariable {
     pub label: &'static str,
     pub estimate: String,
@@ -54,7 +54,7 @@ impl AcsVariable {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct AcsPlan {
     pub request: AcsRequest,
     pub level: String,
@@ -69,6 +69,35 @@ pub struct AcsPlan {
     pub notice: &'static str,
     pub uncertainty: &'static str,
     pub disclosure: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AcsTarget {
+    pub layer_id: String,
+    pub name: String,
+}
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AcsStatus {
+    pub plan: AcsPlan,
+    pub boundaries: Vec<AcsTarget>,
+    pub connected: bool,
+    pub join: Option<AcsCounts>,
+    pub next: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct AcsCounts {
+    pub matched: usize,
+    pub duplicate_boundaries: usize,
+    pub duplicate_estimates: usize,
+    pub unmatched_boundaries: usize,
+    pub unmatched_estimates: usize,
+    pub suppressed: usize,
+    pub missing: usize,
+    pub zero: usize,
+    pub zero_denominator: usize,
+    pub usable: usize,
+    pub unavailable_margin: usize,
 }
 
 fn invalid(message: &str) -> CatalogError {

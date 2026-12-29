@@ -225,3 +225,116 @@ fn census_state_cancel_retry_clip_empty_and_missing_vintage_are_distinct() {
             .any(|t| t == carto_catalog::CUT_TO_AREA)
     );
 }
+
+#[test]
+fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
+    use crate::acs::{AcsRequest, Source};
+    const BOUNDARY: &str = "census.county-2024-20m";
+    let server = FaultServer::start();
+    let Some(()) = fixture(&server, BOUNDARY, false) else {
+        return;
+    };
+    let mut s = setup(&server);
+    let p = plan(&s, BOUNDARY, [-88.6, 30., -84.7, 35.2], false);
+    let id = s
+        .run_acquisition(p, Default::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .layer
+        .id;
+    drop(server);
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let request = AcsRequest {
+        boundary_id: BOUNDARY.into(),
+        estimate: "B01003_001E".into(),
+        denominator: None,
+        comparison_end_year: Some(2022),
+    };
+    let status = s.catalog_acs_describe(request.clone()).unwrap();
+    assert!(status.plan.overlaps && !status.connected && status.join.is_none());
+    assert_eq!(status.boundaries[0].layer_id, id);
+    assert!(
+        s.prepare_acs_fetch(request.clone(), &id, Source::Api, false)
+            .is_err()
+    );
+    assert!(
+        s.prepare_acs_fetch(request.clone(), &id, Source::Api, true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("API key")
+    );
+    let mut wrong = request.clone();
+    wrong.boundary_id = "census.state-2024-20m".into();
+    assert!(
+        s.prepare_acs_fetch(wrong, &id, Source::Example, false)
+            .is_err()
+    );
+    let preview = |s: &mut Session| {
+        let response = s
+            .prepare_acs_fetch(request.clone(), &id, Source::Example, false)
+            .unwrap()
+            .run()
+            .unwrap();
+        s.preview_acs(response).unwrap()
+    };
+    let stale = preview(&mut s);
+    s.rename_layer(&id, "Counties").unwrap();
+    assert!(s.apply_acs(&stale.id).is_err());
+    let before = s.revision();
+    let review = preview(&mut s);
+    assert_eq!(review.counts.matched, 9);
+    assert_eq!(review.counts.unmatched_estimates, 1);
+    assert!(review.counts.unmatched_boundaries > 0);
+    assert_eq!(review.counts.zero, 1);
+    assert_eq!(review.counts.suppressed, 1);
+    assert_eq!(review.counts.missing, 1);
+    assert_eq!(review.counts.unavailable_margin, 1);
+    assert_eq!(s.revision(), before);
+    assert!(
+        s.catalog_acs_describe(request.clone())
+            .unwrap()
+            .join
+            .is_none(),
+        "practice data must not impersonate an API preview"
+    );
+    let values = |s: &Session| {
+        let table = carto_data::quote_ident(s.layer_table(&id).unwrap().0);
+        s.database().unwrap().query_json(&format!("SELECT GEOID, DEMO24_B01003_001E, DEMO24_B01003_001M, DEMO24_B01003_001EA, DEMO24_B01003_001MA, DEMO24_STATUS, DEMO24_SOURCE FROM {table} ORDER BY GEOID"))
+    };
+    assert!(values(&s).is_err());
+    s.apply_acs(&review.id).unwrap();
+    assert!(s.apply_acs(&review.id).is_err());
+    let expected = values(&s).unwrap();
+    let rows: Vec<serde_json::Value> = expected
+        .iter()
+        .map(|v| serde_json::from_str(v).unwrap())
+        .collect();
+    let row = |key: &str| rows.iter().find(|r| r["GEOID"] == key).unwrap();
+    assert_eq!(row("01001")["DEMO24_B01003_001M"], 840);
+    assert_eq!(row("01003")["DEMO24_B01003_001E"], 0);
+    assert_eq!(row("01005")["DEMO24_B01003_001EA"], "N");
+    assert_eq!(row("01005")["DEMO24_STATUS"], "suppressed");
+    assert_eq!(row("01007")["DEMO24_STATUS"], "missing");
+    assert_eq!(row("01009")["DEMO24_B01003_001MA"], "*****");
+    assert!(row("01019")["DEMO24_STATUS"].is_null());
+    assert!(
+        row("01001")["DEMO24_SOURCE"]
+            .as_str()
+            .unwrap()
+            .contains("Simulated")
+    );
+    let style = s.style(&id).unwrap();
+    s.undo().unwrap();
+    assert!(values(&s).is_err());
+    assert_ne!(s.style(&id).unwrap(), style);
+    s.redo().unwrap();
+    assert_eq!(values(&s).unwrap(), expected);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Join.bcarto");
+    s.save_package(&path).unwrap();
+    let reopened = Session::open_package(&path).unwrap();
+    assert_eq!(values(&reopened).unwrap(), expected);
+    assert_eq!(reopened.style(&id).unwrap(), style);
+}

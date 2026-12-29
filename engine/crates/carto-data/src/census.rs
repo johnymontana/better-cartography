@@ -123,6 +123,37 @@ impl CensusZip<'_> {
 }
 
 impl Database {
+    /// Keep the key as text. Stop if an edited layer exceeds the national
+    /// Census geography limit or tries to pass off a numeric key as text.
+    pub fn census_geoids(&self, table: &str, width: usize) -> Result<Vec<String>, DataError> {
+        let fail =
+            || DataError::Other("Expected Census boundaries with fixed-width GEOID text.".into());
+        if !self
+            .describe(table)?
+            .iter()
+            .any(|c| c.name == "GEOID" && c.data_type == "VARCHAR")
+        {
+            return Err(fail());
+        }
+        let sql = format!(
+            "SELECT left(GEOID, 6) FROM {} ORDER BY GEOID LIMIT 4097",
+            quote_ident(table)
+        );
+        let rows: Vec<Option<String>> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            stmt.query_map([], |r| r.get(0))?.collect()
+        })?;
+        if rows.len() > 4096 || rows.is_empty() {
+            return Err(fail());
+        }
+        rows.into_iter()
+            .map(|v| {
+                v.filter(|s| s.len() == width && s.bytes().all(|b| b.is_ascii_digit()))
+                    .ok_or_else(fail)
+            })
+            .collect()
+    }
+
     /// The table has already passed the usual geometry diagnostics. Check
     /// every key on that same private copy before area filtering or clipping.
     pub fn census_keys_valid(

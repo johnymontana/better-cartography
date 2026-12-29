@@ -292,6 +292,40 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.acs.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect ACS five-year estimates offline. Report variable IDs, uncertainty, compatible boundaries, key requirements and actual reviewed join counts if available. No request, join or style.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/AcsRequest",
+            },
+            Unit::None,
+            "Use boundary_id census.county-2024-20m or census.state-2024-20m and estimate B01003_001E for population. Optional comparison_end_year. Never supply an API key.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/AcsStatus",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1161",
+        tests: &[
+            "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+            "acs_key_scope_and_offline_inspection",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_acs_describe"],
+            ffi: &["Engine.catalog_acs_describe"],
+            cli: &["catalog acs"],
+            native: &["CatalogACSSection"],
+        },
+    },
+    Capability {
         id: "catalog.census.describe",
         version: 1,
         domain: Domain::Catalog,

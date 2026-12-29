@@ -23,9 +23,9 @@
 //!   nothing: plans are inspections. One Undo step per add is #336's
 //!   contract, and [`Stage::as_str`] names are what its job reports.
 
+pub mod acs;
 mod area;
 mod catalog;
-pub mod acs;
 pub mod census;
 mod compare;
 mod connection;
@@ -167,6 +167,8 @@ struct CatalogSchemas {
     transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
+    acs_request: acs::AcsRequest,
+    acs_status: acs::AcsStatus,
     census_request: census::CensusRequest,
     census_review: census::CensusReview,
     search_request: SearchRequest,
