@@ -77,6 +77,7 @@ final class CatalogConnections {
         case unavailable, differentAccount, disabled
         var errorDescription: String? {
             switch self {
+            case .disabled: "OpenTopography commercial access is disabled."
             case .unavailable: "Could not verify this profile. Check Keychain access or replace its key."
             case .differentAccount: "This account belongs to a different provider or destination. Revoke it before connecting a different one."
             }
