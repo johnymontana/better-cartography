@@ -34,5 +34,7 @@ schemes:
         MacSmokeTests: [test]
     test:
       config: Debug
+      environmentVariables:
+        CARTO_CONFIG_DIR: "$(CARTO_SMOKE_ROOT)/config"
       targets:
         - MacSmokeTests

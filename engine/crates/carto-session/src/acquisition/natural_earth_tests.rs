@@ -617,6 +617,27 @@ fn natural_earth_50m_world_pack_once_then_airplane_mode() {
             if source.dataset_id.contains("countries") {
                 assert!(detail.contains("de facto"));
             }
+            let credit = source.attribution_text().unwrap();
+            assert!(credit.contains("1:50M") && credit.contains("edition"));
+            if pass == 2 && source.dataset_id.contains("countries") {
+                let refreshed = s
+                    .run_refresh(
+                        role.layer_id.as_deref().unwrap(),
+                        RefreshApplyRequest {
+                            refresh_id: String::new(),
+                            edits: EditPolicy::KeepMine,
+                            mapping: None,
+                        },
+                        JobRequest::default(),
+                        cached(cache.path()),
+                    )
+                    .unwrap()
+                    .into_new()
+                    .unwrap();
+                assert_eq!(refreshed.snapshot.attribution_text(), Some(credit));
+                assert_eq!(refreshed.snapshot.release, source.release);
+                assert_eq!(refreshed.snapshot.delivered_detail, source.delivered_detail);
+            }
             let asset = &source.resolved_assets[0];
             let name = asset.location.rsplit('/').next().unwrap();
             let log = server.requests_for(&format!("/{name}"));

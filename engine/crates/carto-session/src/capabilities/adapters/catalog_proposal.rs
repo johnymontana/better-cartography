@@ -42,8 +42,8 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             blocked
         )
     };
-    if let Some(comparison)=&proposal.natural_earth {
-        summary.push_str(&format!(". {}",comparison.explanation()));
+    if let Some(comparison) = &proposal.natural_earth {
+        summary.push_str(&format!(". {}", comparison.explanation()));
     }
     if !proposal.unmatched.is_empty() {
         summary.push_str(&format!(

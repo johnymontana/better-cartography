@@ -1130,8 +1130,11 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
 /// rows. Skipped when the file is absent.
 #[test]
 fn natural_earth_descriptors_match_the_fetched_files() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+    let dir = std::env::var_os("NATURAL_EARTH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth")
+        });
     for d in natural_earth_descriptors() {
         let file = dir.join(format!("{}.geojson", d.product));
         let Ok(bytes) = std::fs::read(&file) else {
@@ -1165,11 +1168,19 @@ fn natural_earth_descriptors_match_the_fetched_files() {
                 d.id,
                 key.column
             ),
-            None => assert!(
-                !properties.keys().any(|k| k.eq_ignore_ascii_case("ne_id")),
-                "{}: has an ne_id but no feature key",
-                d.id
-            ),
+            None => {
+                if let Some(key) = properties.keys().find(|k| k.eq_ignore_ascii_case("ne_id")) {
+                    let mut observed = std::collections::HashSet::new();
+                    assert!(
+                        features.iter().any(|f| {
+                            let id = &f["properties"][key];
+                            id.is_null() || !observed.insert(id.to_string())
+                        }),
+                        "{}: has a unique ne_id but no feature key",
+                        d.id
+                    );
+                }
+            }
         }
         for row in &d.sample_rows {
             assert!(

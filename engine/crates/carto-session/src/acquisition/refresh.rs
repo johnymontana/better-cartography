@@ -592,6 +592,22 @@ impl Session {
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
         let (descriptor, runner) = self.check_plan(&plan)?;
+        if let Some(edition) = &descriptor.natural_earth
+            && (old.release.id != descriptor.release.id
+                || old
+                    .delivered_detail
+                    .as_ref()
+                    .is_some_and(|detail| detail != &edition.detail())
+                || old.resolved_assets.len() != 1
+                || descriptor.pinned_assets.len() != 1
+                || old.resolved_assets[0].sha256 != descriptor.pinned_assets[0].sha256)
+        {
+            return Err(problem(
+                "/layer_id",
+                "conflict",
+                "The pinned Natural Earth edition, scale or viewpoint has changed. Compare scales and review a new layer before replacing it.",
+            ));
+        }
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
         };
