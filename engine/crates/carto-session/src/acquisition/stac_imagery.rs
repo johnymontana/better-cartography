@@ -654,7 +654,7 @@ pub(super) fn band_window(
                     grid.extent(),
                     grid.width,
                     grid.height,
-                    &[band.band_index],
+                    &[band_index],
                     Resampling::Nearest,
                     true,
                 )
