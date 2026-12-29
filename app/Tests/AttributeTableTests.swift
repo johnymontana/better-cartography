@@ -123,6 +123,50 @@ struct AttributeTableTests {
         #expect(saved.baseHash == initial.baseHash && saved.sourcePath == initial.sourcePath)
     }
 
+    @Test func sortFilterAndRefreshKeepExactIDsOutsideTheFirstPage() async throws {
+        let engine = Engine()
+        var reader = AttributeTableReader(engine: engine)
+        reader.schema = Self.schema
+        reader.checkFilter = { _, _ in nil }
+        reader.page = { _, query in
+            let total: Int64 = query.filter == nil ? 401 : 2
+            let start = Int64(query.offset)
+            let end = min(total, start + Int64(query.limit))
+            let ids = (start..<end).map { query.sort?.descending == true ? total - 1 - $0 : $0 }
+            return TablePage(columns: Self.columns, rows: ids.map { .init(featureId: $0, cells: [.integer($0)]) },
+                             total: total)
+        }
+        let model = AttributeTableModel(reader: reader)
+        model.show(layerID: "water")
+        try await settle { !model.loading }
+        model.selection = [0]
+        model.sortOrder = [AttributeSort(column: "population", index: 0, order: .reverse)]
+        model.reload(keepingSelection: true)
+        try await settle { !model.loading }
+        #expect(model.rows.first?.id == 400 && model.offPageCount == 1)
+        #expect(model.hostSelection == [0])
+        model.filterText = "population < 2"
+        model.validateFilter(apply: true)
+        try await settle { !model.loading && model.appliedFilter != nil }
+        #expect(model.scopeSummary == "1 selected · 2 matching · 401 total")
+        #expect(model.rows.last?.id == 0 && model.hostSelection == [0])
+        model.clearFilter()
+        try await settle { !model.loading }
+        #expect(model.hostSelection == [0] && model.offPageCount == 1)
+        try engine.setViewExtent(extent: ViewExtent(minX: 1, minY: 1, maxX: 10, maxY: 10))
+        model.refresh(afterViewportRevision: engine.revision())
+        #expect(model.hostSelection == [0])
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        #expect(model.hostSelection.isEmpty)
+        model.reload(keepingSelection: true)
+        try await settle { !model.loading }
+        #expect(model.selection.isEmpty && model.selectionNotice != nil)
+        model.selection = [400]
+        model.show(layerID: "roads")
+        try await settle { !model.loading }
+        #expect(model.selection.isEmpty && model.selectionNotice == nil)
+    }
+
     @Test func pagingUsesServerOffsetsAndSortAcrossAllRows() async throws {
         let queries = OSAllocatedUnfairLock(initialState: [TableQuery]())
         let model = AttributeTableModel(reader: AttributeTableReader(page: { _, query in

@@ -60,6 +60,13 @@ final class DocumentState {
     var selectedFeatureLayerID: String?
     /// The selected attribute-table rows, as feature ids (`rowid`s).
     var selectedFeatureIDs: Set<Int64> = []
+    struct TableSummary: Equatable {
+        var layerID: String
+        var counts: String
+        var filtered: Bool
+        var offPage: Int
+    }
+    var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.
     var selectedLabel: SelectedLabel?
     /// The page items selected on the Layout canvas (#849), as art ids, in

@@ -86,6 +86,13 @@ private struct LayerPropertiesEditor: View {
                     protectionToggle.labelStyle(.iconOnly)
                 }
             }
+            if let table = document.state.tableSummary, table.layerID == layer.id,
+               table.filtered || document.state.selectedFeatureLayerID == layer.id {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(table.counts).monospacedDigit()
+                    Text("Layer properties affect the whole layer.").foregroundStyle(.secondary)
+                }.font(.caption).accessibilityElement(children: .combine)
+            }
             if locked {
                 Label(layer.locked ? "Locked for editing" : "Locked by its group", systemImage: "lock.fill")
                     .font(.callout).foregroundStyle(.secondary)

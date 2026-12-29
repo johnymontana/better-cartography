@@ -19,6 +19,11 @@ struct AttributeTableView: View {
     }
     private var locked: Bool { layer.map { document.state.isLocked($0.id) } ?? true }
 
+    private var summary: DocumentState.TableSummary? {
+        guard let id = layer?.id, id == model.layerID else { return nil }
+        return .init(layerID: id, counts: model.scopeSummary, filtered: model.appliedFilter != nil, offPage: model.offPageCount)
+    }
+
     var body: some View {
         Group {
             if let layer {
@@ -44,7 +49,8 @@ struct AttributeTableView: View {
         .onChange(of: document.state.refreshGeneration) { _, _ in
             model.refresh(afterViewportRevision: document.viewportRevision)
         }
-        .onChange(of: model.sortOrder) { _, _ in model.reload() }
+        .onChange(of: model.sortOrder) { _, _ in model.reload(keepingSelection: true) }
+        .onChange(of: summary, initial: true) { _, value in document.state.tableSummary = value }
         .onChange(of: model.filterText) { _, _ in model.validateFilter() }
         // The engine's host context follows the table's selection (#323).
         .onChange(of: model.selection, initial: true) { _, _ in mirrorSelection() }
@@ -53,11 +59,16 @@ struct AttributeTableView: View {
         .onChange(of: model.hostSelection) { _, _ in mirrorSelection() }
         .onDisappear {
             model.cancel()
-            document.state.selectedFeatureLayerID = nil
-            document.state.selectedFeatureIDs = []
+            document.state.tableSummary = nil
+            if document.state.selectedFeatureLayerID == model.layerID,
+               document.state.selectedFeatureIDs == model.hostSelection {
+                document.state.selectedFeatureLayerID = nil
+                document.state.selectedFeatureIDs = []
+            }
         }
         .onAppear {
-            if model.layerID != nil { model.reload() }
+            if model.layerID != nil { model.reload(keepingSelection: true) }
+            document.state.tableSummary = summary
             mirrorSelection()
         }
         .sheet(item: $calculator) { request in
@@ -101,6 +112,11 @@ struct AttributeTableView: View {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
+            if !model.isTileLayer {
+                Button("Refresh Rows", systemImage: "arrow.clockwise") { model.reload(keepingSelection: true) }
+                    .labelStyle(.iconOnly).help("Refresh rows in this layer")
+                    .disabled(model.loading || model.hasPendingFilter)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack { tableActions(layer: layer) }.fixedSize()
                 Menu("Table Actions") { tableActions(layer: layer) }
@@ -134,12 +150,14 @@ struct AttributeTableView: View {
         .disabled(editsDisabled || model.columns.isEmpty)
         .help(editHelp("Recalculate or delete a column"))
         Button("Edit Representation…") {
-            guard model.layerID == layer.id, let row = model.hostSelection.first,
+            guard model.layerID == layer.id, model.hostSelection.count == 1, !model.hasPendingFilter,
+                  model.error == nil, let row = model.hostSelection.first,
                   let scope = model.rows.first(where: { $0.id == row })?.readScope else { return }
             representation = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: row,
                 revision: scope.revision, history: scope.history)
         }
-        .disabled(model.isTileLayer || model.hostSelection.count != 1)
+        .disabled(model.isTileLayer || model.hostSelection.count != 1 || model.offPageCount != 0 ||
+                  model.hasPendingFilter || model.error != nil)
         .help("Inspect and edit the source-linked nodes of one selected row")
         Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
             zoomToSelection(layerID: layer.id)
@@ -162,7 +180,7 @@ struct AttributeTableView: View {
     /// to the engine as host context. A tile layer's are (layer, fid) pairs
     /// of its current snapshot only.
     private func mirrorSelection() {
-        let selection = model.layerID == nil ? [] : model.hostSelection
+        let selection = model.layerID == layer?.id ? model.hostSelection : []
         let layer = selection.isEmpty ? nil : model.layerID
         if document.state.selectedFeatureLayerID != layer { document.state.selectedFeatureLayerID = layer }
         if document.state.selectedFeatureIDs != selection { document.state.selectedFeatureIDs = selection }
@@ -196,6 +214,9 @@ struct AttributeTableView: View {
                     }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).padding(.top, 4)
                 }
+            }
+            if let note = model.selectionNotice {
+                Label(note, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
             }
             if let error = model.filterError {
                 Text(error).font(.caption).foregroundStyle(.red).lineLimit(2).help(error)
@@ -236,9 +257,17 @@ struct AttributeTableView: View {
 
     private var footer: some View {
         HStack {
-            Text(model.countText)
-            if model.isTileLayer { Text("(not the whole source)").foregroundStyle(.secondary) }
-            if !model.selection.isEmpty { Text("· \(model.selection.count) selected") }
+            Text(model.scopeSummary).monospacedDigit().help(model.countText)
+                .lineLimit(2).layoutPriority(1)
+                .accessibilityLabel("Table scope").accessibilityValue(model.scopeSummary)
+            if !model.selection.isEmpty {
+                if model.offPageCount > 0 && !model.loading {
+                    Text("\(model.offPageCount) outside loaded rows")
+                        .foregroundStyle(.secondary).help("A filter changes visible rows only. Clear Selection to remove all selected features.")
+                }
+                Button("Clear Selection", systemImage: "xmark.circle") { model.selection = [] }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("Clear selected features, including off-page rows")
+            }
             if model.loading { ProgressView().controlSize(.mini) }
             if let error = model.error {
                 Text(error).foregroundStyle(.red).lineLimit(1).help(error)
