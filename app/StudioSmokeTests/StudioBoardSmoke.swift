@@ -36,6 +36,7 @@ extension StudioSmokeTests {
         sample.window.makeFirstResponder(map)
         let undo = try XCTUnwrap(doc.undoManager)
         let preferences = host.shellPreferences
+        let panels = host.layoutState
         let revision = doc.engine.revision()
         let extent = doc.engine.viewExtent()
         let name = undo.undoActionName
@@ -52,6 +53,13 @@ extension StudioSmokeTests {
         XCTAssertEqual(table.hostSelection, [river.id])
         if let frame = canvas.board.placement.frame(in: map.bounds.size), let rect = canvas.inspection.overlay?.selection {
             XCTAssertFalse(frame.intersects(rect))
+        }
+        let rail = try XCTUnwrap(canvas.board.rail)
+        if !rail.isHidden {
+            let origin = rail.frame.origin
+            XCTAssertNil(rail.hitTest(CGPoint(x: origin.x + 1, y: origin.y + 1)))
+            XCTAssertNil(rail.hitTest(CGPoint(x: origin.x + 24, y: origin.y + 44)))
+            XCTAssertNotNil(rail.hitTest(CGPoint(x: origin.x + 24, y: origin.y + 24)))
         }
         try await sample.capture("board-focus")
         map.onPan?(38, 22)
@@ -84,6 +92,8 @@ extension StudioSmokeTests {
         XCTAssertEqual(doc.engine.revision(), nextRevision)
         XCTAssertEqual(host.shellPreferences.inspectorRequested, preferences.inspectorRequested)
         XCTAssertEqual(host.shellPreferences.sidebarRequested, preferences.sidebarRequested)
+        XCTAssertEqual(host.layoutState, panels)
+        XCTAssertFalse(host.studio.restoreTable && table.rows.isEmpty)
         try await sample.capture("board-return")
     }
 }

@@ -79,7 +79,7 @@ final class MapCanvasViewController: NSViewController {
         let map = self.view
         map.translatesAutoresizingMaskIntoConstraints = false
         surface.view.addSubview(map)
-        let header = NSHostingView(rootView: BoardContext(board: board, document: document, inspection: inspection))
+        let header = NSHostingView(rootView: BoardContext(board: board, document: document, inspection: inspection, anchors: anchorEditor))
         header.sizingOptions = []
         header.translatesAutoresizingMaskIntoConstraints = false
         header.setAccessibilityIdentifier("board-context")
@@ -94,7 +94,7 @@ final class MapCanvasViewController: NSViewController {
         }
         board.locate = { [weak self] in self?.studioWindow?.zoomToSelection(nil) }
         board.choose = { [weak self] tool in self?.chooseBoardTool(tool) }
-        let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection,
+        let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection, board: board,
             zoom: { [weak self] step in
                 if step == 0 { self?.zoomToFit(nil) }
                 else if step < 0 { self?.zoomOut(nil) }
@@ -267,7 +267,7 @@ final class MapCanvasViewController: NSViewController {
             guard let self, gestureActive else { return }
             if allowsInput { commitExtent() } else { cancelCanvasGesture() }
         }
-        let rail = NSHostingView(rootView: BoardTools(board: board, document: document, vertical: true))
+        let rail = BoardRailHost(rootView: BoardTools(board: board, document: document, vertical: true))
         rail.sizingOptions = []
         rail.setAccessibilityIdentifier("board-rail")
         rail.isHidden = true
@@ -483,7 +483,7 @@ final class MapCanvasViewController: NSViewController {
     func setAnchorsMode() {
         guard !document.proposalModel.hasComparison else { return }
         setLabelsMode(false)
-        anchorsMode = true; canvas?.anchorsMode = true; anchorBar?.isHidden = false
+        anchorsMode = true; canvas?.anchorsMode = true; anchorBar?.isHidden = board.active
         if let surface = anchorSurface { anchorEditor.activate(surface) }
         canvas?.toolTip = "Edit the drawn feature only. Click its line and drag a square. Escape cancels a drag."
         board.tool = .anchors
@@ -529,6 +529,7 @@ final class MapCanvasViewController: NSViewController {
         board.active = active
         board.headerHeight?.constant = active ? 42 : 0
         board.header?.isHidden = !active
+        anchorBar?.isHidden = active || !anchorsMode
         placeBoardTools()
     }
 

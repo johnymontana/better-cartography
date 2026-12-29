@@ -100,6 +100,7 @@ final class CanvasInspection {
     private(set) var box: ViewExtent?
     private(set) var painted: ViewExtent?
     private(set) var checking = false
+    var horizontalUnit: String?
     var pointer: CGPoint?
     var probe: String?
     var failure: String?

@@ -70,6 +70,16 @@ final class BoardPresentation {
     }
 }
 
+/// Only circular tools consume clicks. Transparent corners, padding and
+/// the two gaps remain part of the canvas for pan, pick and scroll.
+final class BoardRailHost: NSHostingView<BoardTools> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        guard [24.0, 64.0, 104.0].contains(where: { hypot(p.x - 24, p.y - $0) <= 18 }) else { return nil }
+        return super.hitTest(point)
+    }
+}
+
 struct BoardTools: View {
     let board: BoardPresentation
     let document: MapDocument
@@ -115,8 +125,24 @@ struct BoardContext: View {
     let board: BoardPresentation
     let document: MapDocument
     let inspection: CanvasInspection
+    let anchors: RepresentationAnchorEditor
     @State private var precision = false
+    @State private var anchorOptions = false
+
+    private var target: String? {
+        if board.tool == .anchors, let subject = anchors.inspection?.geometry {
+            return "\(anchors.layerName ?? "Feature") · \(subject.key)"
+        }
+        if board.tool == .labels, let label = document.state.selectedLabel {
+            let layer = document.state.layers.first { $0.id == label.layerID }?.name ?? "Missing layer"
+            return "\(layer) · Label #\(label.featureID)"
+        }
+        return nil
+    }
     private var layer: String {
+        if let target { return target }
+        if board.tool == .labels { return "Choose a label" }
+        if board.tool == .anchors { return anchors.inspecting ? "Inspecting…" : "Choose a feature" }
         let state = document.state
         if state.selectedLayerIDs.count > 1 { return "\(state.selectedLayerIDs.count) layers" }
         return state.layers.first { $0.id == state.selectedLayerID }?.name ?? "All layers"
@@ -131,11 +157,19 @@ struct BoardContext: View {
             Label("Map", systemImage: "map")
             chevron
             Text(layer).fontWeight(.medium).truncationMode(.middle).help(layer)
-            if let selected = inspection.selection {
+            if board.tool == .pan, let selected = inspection.selection {
                 Text("\(selected.ids.count) selected").monospacedDigit().foregroundStyle(.secondary)
             }
             chevron
-            Text(board.tool.rawValue).fontWeight(.medium)
+            if board.tool == .anchors {
+                Button("Anchor Options") { anchorOptions.toggle() }
+                    .help("Show source geometry, snapping and reset for this feature")
+                    .popover(isPresented: $anchorOptions) {
+                        RepresentationAnchorBar(editor: anchors).lineLimit(nil).frame(width: 340).padding(8)
+                    }
+            } else {
+                Text(board.tool.rawValue).fontWeight(.medium)
+            }
             Spacer(minLength: 4)
             Button { precision.toggle() } label: {
                 Label("Precision", systemImage: "ruler")
@@ -152,7 +186,10 @@ struct BoardContext: View {
         .font(.callout).lineLimit(1).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.bar).overlay(alignment: .bottom) { Divider() }
-        .onChange(of: board.active) { if !board.active { precision = false } }
+        .onChange(of: board.active) {
+            if !board.active { precision = false; anchorOptions = false }
+        }
+        .onChange(of: board.tool) { anchorOptions = false }
     }
 
     private var chevron: some View {
@@ -163,22 +200,31 @@ struct BoardContext: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             StudioHeading("Map precision", isTarget: true)
-            if let frame = inspection.frame {
-                let center = frame.coordinate(CGPoint(x: frame.size.width/2, y: frame.size.height/2))
-                StudioSourceRow("CRS", document.state.crs)
-                StudioSourceRow("Scale", "1∶" + String(document.state.scaleDenominator))
-                StudioSourceRow("Center X", String(Double(center.x)))
-                StudioSourceRow("Center Y", String(Double(center.y)))
-                StudioSourceRow("Map units per point", String(frame.step))
-                if let box = inspection.box {
-                    Divider()
-                    StudioHeading("Selection bounds")
-                    StudioSourceRow("X", "\(box.minX) … \(box.maxX)")
-                    StudioSourceRow("Y", "\(box.minY) … \(box.maxY)")
-                    Button("Zoom to Selection") { precision = false; board.locate() }
-                        .disabled(!inspection.canZoom || document.proposalModel.hasComparison)
-                }
-            } else { Text("Waiting for the current map frame…") }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let target { StudioSourceRow("Editing", target) }
+                    if let frame = inspection.frame {
+                        let center = frame.coordinate(CGPoint(x: frame.size.width/2, y: frame.size.height/2))
+                        StudioSourceRow("CRS", document.state.crs)
+                        StudioSourceRow("Horizontal unit", inspection.horizontalUnit ?? "Unavailable")
+                        let scale = document.state.scaleDenominator
+                        StudioSourceRow("Scale", scale.isFinite && scale > 0 ? "1∶" + String(scale) : "Unavailable")
+                        StudioSourceRow("Center X", String(Double(center.x)))
+                        StudioSourceRow("Center Y", String(Double(center.y)))
+                        StudioSourceRow("Map units per point", String(frame.step))
+                        if let box = inspection.box, let selected = inspection.selection {
+                            Divider()
+                            StudioHeading("Table selection bounds")
+                            let name = document.state.layers.first { $0.id == selected.layer }?.name ?? "Unavailable layer"
+                            StudioSourceRow(name, "\(selected.ids.count) selected")
+                            StudioSourceRow("X", "\(box.minX) … \(box.maxX)")
+                            StudioSourceRow("Y", "\(box.minY) … \(box.maxY)")
+                            Button("Zoom to Table Selection") { precision = false; board.locate() }
+                                .disabled(!inspection.canZoom || document.proposalModel.hasComparison)
+                        }
+                    } else { Text("Waiting for the current map frame…") }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(height: 228)
             Button("Return to Canvas") { precision = false; board.focus() }
         }.textSelection(.enabled).monospacedDigit().lineLimit(nil)
             .padding(16).frame(width: 330)

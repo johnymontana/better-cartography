@@ -64,6 +64,7 @@ final class RepresentationAnchorEditor {
   @ObservationIgnored private(set) var pending: Task<Void, Never>?
   @ObservationIgnored private var owner: DocumentLifecycleControl?
   @ObservationIgnored private var acceptedRevision: UInt64?
+  @ObservationIgnored private var inspectedSurface: RepresentationAnchorSurface?
   @ObservationIgnored private var allowedRefreshRevision: UInt64?
   var hasDrag: Bool { dragState != nil }
 
@@ -82,6 +83,13 @@ final class RepresentationAnchorEditor {
   }
   func activate(_ newSurface: RepresentationAnchorSurface) {
     guard newSurface != surface else { return }
+    // A change of chrome may resize the same map without changing its
+    // revision. Retain identity, but never reuse hit coordinates.
+    if followsCanvasFrames, case .map = newSurface, case .map = surface, currentOwner {
+      suspendCanvasFrame()
+      surface = newSurface
+      return
+    }
     retire()
     surface = newSurface
     owner = document.engine.documentLifecycleControl()
@@ -122,6 +130,7 @@ final class RepresentationAnchorEditor {
     selectedIndex = nil
     message = nil
     acceptedRevision = nil
+    inspectedSurface = nil
     allowedRefreshRevision = nil
   }
   private var currentOwner: Bool {
@@ -135,7 +144,7 @@ final class RepresentationAnchorEditor {
       return
     }
     let revision = document.engine.revision()
-    if acceptedRevision == revision { return }
+    if acceptedRevision == revision, inspecting || inspection == nil || inspectedSurface == surface { return }
     guard let info = inspection?.geometry else {
       if acceptedRevision != nil { clear() }
       return
@@ -143,7 +152,7 @@ final class RepresentationAnchorEditor {
     dragState = nil
     // An anonymous row number may have been reassigned by a source refresh.
     // Only our own accepted geometry edit can safely carry it forward.
-    guard info.keyColumn != nil || allowedRefreshRevision == revision else {
+    guard info.revision == revision || info.keyColumn != nil || allowedRefreshRevision == revision else {
       clear()
       message = "Map changed. Click the feature again."
       return
@@ -153,7 +162,7 @@ final class RepresentationAnchorEditor {
       previous: info)
   }
   func down(_ point: CGPoint, scale: Double = 1) {
-    guard !waitingForFrame, scale.isFinite, scale > 0, currentOwner, !document.proposalModel.hasComparison,
+    guard !waitingForFrame, !inspecting, scale.isFinite, scale > 0, currentOwner, !document.proposalModel.hasComparison,
       surface != nil
     else { return }
     if let info = inspection, info.geometry.revision == document.engine.revision(),
@@ -244,8 +253,12 @@ final class RepresentationAnchorEditor {
             return
           }
         }
+        if previous?.revision != revision || record == nil ||
+          selectedIndex.map({ record?.drawnDisplay.vertices.indices.contains($0) != true }) == true {
+          selectedIndex = nil
+        }
         inspection = record
-        selectedIndex = nil
+        inspectedSurface = surface
         message = record == nil ? "No editable feature at that location." : nil
       } catch {
         guard let self, generation == epoch else { return }
