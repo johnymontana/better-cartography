@@ -2533,7 +2533,17 @@ fn search_lines(page: &CatalogSearchPage) -> Vec<String> {
         .iter()
         .zip(std::mem::take(&mut out))
         .flat_map(|(h, line)| {
-            std::iter::once(line).chain(
+            let edition = h
+                .matched
+                .iter()
+                .find(|m| m.field == "retired_release")
+                .map(|m| {
+                    format!(
+                        "  {} retired. Review replacement {} before Add.",
+                        m.term, h.release_id
+                    )
+                });
+            std::iter::once(line).chain(edition).chain(
                 h.unavailable
                     .as_ref()
                     .map(|r| format!("  unavailable: {r}")),
@@ -3113,6 +3123,17 @@ mod tests {
     /// bundled Earth Search Sentinel-2 descriptor with its licence and the
     /// estimate unknown until scenes are chosen, and `--json` is exactly the
     /// page the app's `Engine.catalog_search` returns for the same request.
+    #[test]
+    fn catalog_cli_search_identifies_retired_and_replacement_editions() {
+        let old = carto_catalog::RETIRED_OVERTURE_RELEASE;
+        let text = format!("Show buildings from {old}.");
+        let lines = run_lines(&["search", &text]);
+        assert!(lines[1].contains(old) && lines[1].contains(carto_catalog::OVERTURE_RELEASE));
+        let raw = run_lines(&["search", &text, "--json"]);
+        let page: CatalogSearchPage = serde_json::from_str(&raw[0]).unwrap();
+        assert_eq!(page.hits[0].listing, carto_catalog::ListingStatus::Review);
+    }
+
     #[test]
     fn catalog_cli_offline_search_prints_sentinel_2_as_the_app_gets_it() {
         let _denied = carto_data::http::NetworkDenied::enter();

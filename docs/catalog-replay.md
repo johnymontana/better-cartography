@@ -37,7 +37,9 @@ Native measurements use the app's search model, including scheduling, request en
 
 ### Retired edition baseline
 
-The original corpus (SHA-256 starting `904d2ce6`) labelled q12 available. At `9ef29f5a` Rust returned the supported Overture Buildings listing at all three sizes. This scored 55 of 55 relevant sources with zero availability flags. The requested 2026-09-23.1 edition was retired. The corrected corpus classifies q12 as restricted and keeps the same words and expected ID. A supported replacement still counts for relevance and now raises an availability flag for review. The separate Assistant test checks the retired edition warning before any download.
+The original corpus (SHA-256 starting `904d2ce6`) labelled q12 available. At `9ef29f5a` Rust returned the supported Overture Buildings listing at all three sizes. This scored 55 of 55 relevant sources with zero availability flags. The requested 2026-09-23.1 edition was retired. The corrected corpus classifies q12 as restricted and keeps the same words and expected ID.
+
+At `cd06ac35` all three sizes raised an availability flag because the engine offered the supported replacement without distinguishing it from the retired edition. Search now identifies the exact retired release, marks the replacement for review before availability filtering and preserves the pinned release ID. The separate Assistant test checks the retired edition warning before any download.
 
 ## Extend the suite
 

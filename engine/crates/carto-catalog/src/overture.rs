@@ -50,6 +50,27 @@ pub struct OvertureReleaseReview {
 }
 
 impl OvertureReleaseReview {
+    /// Preserve exact edition IDs as qualifiers. Splitting an edition into
+    /// numbers can return unrelated products matching just a version digit.
+    pub fn without_retired_edition(text: &str) -> Option<String> {
+        if !text.contains(RETIRED_OVERTURE_RELEASE) {
+            return None;
+        }
+        let mut found = false;
+        let terms: Vec<_> = text
+            .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '.')
+            .filter(|word| {
+                if word.trim_end_matches('.') == RETIRED_OVERTURE_RELEASE {
+                    found = true;
+                    false
+                } else {
+                    !word.is_empty()
+                }
+            })
+            .collect();
+        found.then(|| terms.join(" "))
+    }
+
     /// Limit the offer to the three reviewed products and the same dataset.
     pub fn for_release(d: &DatasetDescriptor, release: &str) -> Option<Self> {
         if release != RETIRED_OVERTURE_RELEASE

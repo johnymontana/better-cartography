@@ -392,10 +392,25 @@ final class CatalogSearchModel {
     }
 
     private var searchRequest: CatalogSearchRequest {
-        let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        // Interpretation drops numeric words. Keep literal edition IDs from
+        // the user's sentence even when the local model omits the release.
+        let current = interpretationState.current.flatMap { $0.query == query ? $0 : nil }
+        var terms: [String] = []
+        if filters.datasetIds.isEmpty {
+            terms = [searchText, categoryWords]
+            if current != nil {
+                terms += CatalogKeywordInterpreter.tokens(query).filter {
+                    $0.wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+/#) != nil
+                }
+            }
+        } else if let retired = current?.releaseHint {
+            // Named proposals keep every exact ID. Only the verified
+            // replacement notice survives as a search qualifier.
+            terms = [retired]
+        }
+        let words = terms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " ")
-        // A host proposal may explicitly name candidates that did not match a word.
-        return CatalogSearchRequest(text: filters.datasetIds.isEmpty ? words : "", area: areaKind,
+        return CatalogSearchRequest(text: words, area: areaKind,
                                     limit: pageSize, filters: collection.applying(to: filters))
     }
 

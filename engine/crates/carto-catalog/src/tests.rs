@@ -2557,3 +2557,58 @@ fn search_requires_evidence_for_the_subject_of_a_question() {
                 && h.matched.iter().any(|reason| reason.term == "países"))
     );
 }
+
+#[test]
+fn retired_editions_require_review_before_filtering_and_paging() {
+    let catalog = Catalog::bundled();
+    let old = RETIRED_OVERTURE_RELEASE;
+    for product in ["buildings", "places", "transportation"] {
+        let text = format!("Show {product} from {old}.");
+        let id = format!("overture.{product}");
+        let result = search(&text);
+        let hit = &result.hits[0];
+        assert_eq!(hit.dataset_id, id);
+        assert_eq!(hit.listing, ListingStatus::Review);
+        assert_eq!(hit.release_id, OVERTURE_RELEASE);
+        assert!(
+            hit.matched
+                .iter()
+                .any(|m| m.field == "retired_release" && m.term == old)
+        );
+        assert!(
+            !result
+                .hits
+                .iter()
+                .any(|h| h.dataset_id.starts_with("usgs."))
+        );
+        let mut request: SearchRequest = serde_json::from_value(json!({
+            "text": text, "filters": {"availability": "supported", "dataset_ids": [id]}
+        }))
+        .unwrap();
+        assert_eq!(catalog.search(&request, None).unwrap().total, 0);
+        request.filters.availability = Some(ListingStatus::Review);
+        assert_eq!(catalog.search(&request, None).unwrap().hits[0], *hit);
+        for text in [
+            format!("Get {product}"),
+            format!("{product} {OVERTURE_RELEASE}"),
+            format!("{product} {old}0"),
+            format!("{product} v{old}"),
+        ] {
+            let page = search(&text);
+            let current = page.hits.iter().find(|h| h.dataset_id == id).unwrap();
+            assert_eq!(current.listing, ListingStatus::Supported);
+        }
+    }
+    let mut query: SearchRequest = serde_json::from_value(json!({
+        "text": old, "filters": {"availability": "review"}, "limit": 1
+    }))
+    .unwrap();
+    let mut seen = BTreeSet::new();
+    for _ in 0..3 {
+        let page = catalog.search(&query, None).unwrap();
+        assert_eq!(page.total, 3);
+        assert!(seen.insert(page.hits[0].dataset_id.clone()));
+        query.cursor = page.next_cursor;
+    }
+    assert!(query.cursor.is_none());
+}

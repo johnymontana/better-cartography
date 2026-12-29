@@ -70,7 +70,9 @@ enum CatalogProposalChips {
             query: proposal.text, source: .model,
             dataTerms: CatalogQueryInterpretation.terms(data, limit: CatalogQueryInterpretation.maxDataTerms),
             categories: CatalogQueryInterpretation.terms(categories, limit: CatalogQueryInterpretation.maxCategories),
-            area: area(proposal.areaRequest), releaseHint: nil, unresolved: [])
+            area: area(proposal.areaRequest),
+            releaseHint: proposal.candidates.compactMap { $0.releaseReview?.retired }
+                .first { CatalogKeywordInterpreter.tokens(proposal.text).contains($0) }, unresolved: [])
     }
 
     /// The area hint of the proposal's area: only the map extent, which the

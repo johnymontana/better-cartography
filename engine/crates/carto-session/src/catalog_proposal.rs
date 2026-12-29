@@ -109,6 +109,8 @@ impl Session {
             }
             Frozen::Unsupported { envelope, .. } => envelope,
         };
+        let requested_retired =
+            carto_catalog::OvertureReleaseReview::without_retired_edition(&request.text).is_some();
         let words = proposal_words(&request.text);
         request
             .filters
@@ -116,7 +118,9 @@ impl Session {
             .map_err(|reason| invalid("/filters", "range", reason))?;
         for (i, id) in request.dataset_ids.iter().enumerate() {
             if let Some(d) = self.catalog().describe(id)
-                && !request.filters.matches(d, Some(&frozen))
+                && !request
+                    .filters
+                    .matches_for_request(d, Some(&frozen), requested_retired)
             {
                 return Err(invalid(
                     &format!("/dataset_ids/{i}"),
@@ -125,9 +129,13 @@ impl Session {
                 ));
             }
         }
-        let hits =
-            self.catalog()
-                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
+        let hits = self.catalog().proposal_hits_for_edition(
+            &words,
+            &request.filters,
+            &frozen,
+            &request.dataset_ids,
+            requested_retired,
+        );
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
             if request.dataset_ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
@@ -174,11 +182,7 @@ impl Session {
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
-                && (request
-                    .text
-                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.')
-                    .any(|word| word.trim_end_matches('.') == retired)
-                    || has_retired_source(&self.project.layers, &dataset_id))
+                && (requested_retired || has_retired_source(&self.project.layers, &dataset_id))
             {
                 candidate.release_review =
                     carto_catalog::OvertureReleaseReview::for_release(descriptor, retired);
@@ -244,6 +248,32 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn retired_release_filters_agree_for_named_and_ranked_candidates() {
+        let s = Session::new("Release review");
+        let mut req = request(&format!(
+            "Get buildings from {}.",
+            carto_catalog::RETIRED_OVERTURE_RELEASE
+        ));
+        for named in [false, true] {
+            if named {
+                req.dataset_ids = vec!["overture.buildings".into()];
+            }
+            req.filters.availability = Some(carto_catalog::ListingStatus::Review);
+            let proposal = s.catalog_propose(req.clone()).unwrap();
+            assert_eq!(proposal.candidates.len(), 1);
+            assert!(proposal.candidates[0].release_review.is_some());
+            req.filters.availability = Some(carto_catalog::ListingStatus::Supported);
+            let result = s.catalog_propose(req.clone());
+            if named {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().candidates.is_empty());
+            }
+        }
+        assert!(s.job_list().is_empty());
     }
 
     /// #362's acceptance in the engine: "Get trails and huts for this

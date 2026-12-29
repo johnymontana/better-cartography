@@ -57,13 +57,18 @@ fn coverage(d: &DatasetDescriptor, area: Option<&Area>) -> CoverageMatch {
     }
 }
 
-fn listing(d: &DatasetDescriptor) -> ListingStatus {
+fn retired_match(d: &DatasetDescriptor, requested_retired: bool) -> bool {
+    requested_retired
+        && crate::OvertureReleaseReview::for_release(d, crate::RETIRED_OVERTURE_RELEASE).is_some()
+}
+
+fn listing(d: &DatasetDescriptor, retired: bool) -> ListingStatus {
     if d.unavailable.is_some()
         || (d.provider_id == crate::USGS_PROVIDER_ID
             && crate::three_dep_product(&d.product).is_some_and(|p| !p.addable))
     {
         ListingStatus::Blocked
-    } else if d.licence.status != LicenceStatus::Known {
+    } else if retired || d.licence.status != LicenceStatus::Known {
         ListingStatus::Review
     } else {
         ListingStatus::Supported
@@ -121,6 +126,26 @@ impl SearchFilters {
     }
 
     pub fn matches(&self, d: &DatasetDescriptor, area: Option<&Area>) -> bool {
+        self.matches_for_request(d, area, false)
+    }
+
+    /// Explicitly named candidates must pass the same edition-aware
+    /// availability check as ranked results.
+    pub fn matches_for_request(
+        &self,
+        d: &DatasetDescriptor,
+        area: Option<&Area>,
+        requested_retired: bool,
+    ) -> bool {
+        self.matches_listing(d, area, listing(d, retired_match(d, requested_retired)))
+    }
+
+    fn matches_listing(
+        &self,
+        d: &DatasetDescriptor,
+        area: Option<&Area>,
+        status: ListingStatus,
+    ) -> bool {
         let role = match self.role {
             Some(SearchRole::Elevation) => d.elevation.is_some(),
             Some(SearchRole::Imagery) => d.provider_id == crate::STAC_PROVIDER_ID,
@@ -143,7 +168,7 @@ impl SearchFilters {
                     CoverageMatch::Contains | CoverageMatch::Partial
                 ))
             && self.rights.is_none_or(|r| r == d.licence.status)
-            && self.availability.is_none_or(|a| a == listing(d))
+            && self.availability.is_none_or(|a| a == status)
             && self
                 .released_since
                 .as_ref()
@@ -242,6 +267,8 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
+    listing: ListingStatus,
+    retired: bool,
     rank: (bool, u32, bool, bool, u32, bool, bool),
 }
 
@@ -277,7 +304,7 @@ impl Ranked<'_> {
             score: self.fields.iter().filter(|&&mask| mask != 0).count() as u32,
             unavailable: d.unavailable.clone(),
             coverage_match: coverage(d, area),
-            listing: listing(d),
+            listing: self.listing,
         }
     }
 }
@@ -297,6 +324,7 @@ impl Catalog {
         words: &[String],
         filters: &SearchFilters,
         area: Option<&Area>,
+        requested_retired: bool,
     ) -> Vec<Ranked<'_>> {
         let count = self.providers.iter().map(|p| p.descriptors().len()).sum();
         let mut masks = vec![[0u64; FIELDS.len()]; count];
@@ -357,10 +385,17 @@ impl Catalog {
             .flat_map(|p| p.descriptors().iter().map(move |d| (p.as_ref(), d)));
         for ((provider, descriptor), fields) in all.zip(masks) {
             let matched = fields.iter().fold(0, |acc, v| acc | v);
-            if (!words.is_empty() && matched == 0) || !filters.matches(descriptor, area) {
+            if (!words.is_empty() && matched == 0) || (question && matched & subjects == 0) {
                 continue;
             }
-            if question && matched & subjects == 0 {
+            let retired = retired_match(descriptor, requested_retired);
+            // A bare edition ID identifies the products with a reviewed
+            // replacement. A named proposal always keeps all its exact IDs.
+            if requested_retired && words.is_empty() && filters.dataset_ids.is_empty() && !retired {
+                continue;
+            }
+            let status = listing(descriptor, retired);
+            if !filters.matches_listing(descriptor, area, status) {
                 continue;
             }
             let rank = (
@@ -369,8 +404,8 @@ impl Catalog {
                     (matched & subjects).count_ones()
                 } else {
                     matched.count_ones()
-                },
-                (imagery || question) && listing(descriptor) == ListingStatus::Supported,
+                } + u32::from(retired),
+                (imagery || question) && status == ListingStatus::Supported,
                 question && matched & (1u64 << subjects.trailing_zeros()) != 0,
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
@@ -381,6 +416,8 @@ impl Catalog {
                 provider,
                 fields,
                 matched,
+                listing: status,
+                retired,
                 rank,
             });
         }
@@ -402,11 +439,24 @@ impl Catalog {
         area: &Area,
         named: &[String],
     ) -> Vec<SearchHit> {
+        self.proposal_hits_for_edition(words, filters, area, named, false)
+    }
+
+    /// An explicit retired release is a qualifier, not a content word
+    /// in the Assistant's coverage calculation.
+    pub fn proposal_hits_for_edition(
+        &self,
+        words: &[String],
+        filters: &SearchFilters,
+        area: &Area,
+        named: &[String],
+        requested_retired: bool,
+    ) -> Vec<SearchHit> {
         if words.is_empty() || words.len() > crate::PROPOSAL_MAX_WORDS {
             return Vec::new();
         }
         let mut matched = 0;
-        self.ranked(words, filters, Some(area))
+        self.ranked(words, filters, Some(area), requested_retired)
             .into_iter()
             .filter(|row| {
                 let new = row.matched & !matched;
@@ -433,7 +483,8 @@ impl Catalog {
         if request.text.len() > 4096 {
             return Err(SearchError::Text);
         }
-        let mut words = search_words(&request.text);
+        let remaining = crate::OvertureReleaseReview::without_retired_edition(&request.text);
+        let mut words = search_words(remaining.as_deref().unwrap_or(&request.text));
         let mut seen = std::collections::BTreeSet::new();
         words.retain(|w| seen.insert(w.clone()));
         if words.len() > 64 {
@@ -465,7 +516,7 @@ impl Catalog {
             }
             None => request.offset,
         };
-        let rows = self.ranked(&words, &request.filters, area);
+        let rows = self.ranked(&words, &request.filters, area, remaining.is_some());
         let total = rows.len() as u32;
         let mut terms = BTreeMap::new();
         let mut title_match = false;
@@ -495,7 +546,19 @@ impl Catalog {
             .into_iter()
             .skip(offset as usize)
             .take(limit as usize)
-            .map(|row| row.hit(&words, area))
+            .map(|row| {
+                let mut hit = row.hit(&words, area);
+                // Proposals have their own typed release review. Search
+                // reports the exact matched edition alongside the pinned ID.
+                if row.retired {
+                    hit.matched.push(MatchReason {
+                        field: "retired_release".into(),
+                        term: crate::RETIRED_OVERTURE_RELEASE.into(),
+                    });
+                    hit.score += 1;
+                }
+                hit
+            })
             .collect();
         Ok(SearchPage {
             text: request.text.clone(),
