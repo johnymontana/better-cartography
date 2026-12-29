@@ -475,6 +475,14 @@ pub(super) const ROWS: &[Capability] = &[
                 "STAC: the stretch's high end: a percentile, or a physical value with fixed.",
             ),
             opt(
+                "water",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/WaterSelection",
+                },
+                Unit::None,
+                "USGS continuous data only. Confirm one to eight known station_ids, parameter_code 00060 or 00065 and inclusive UTC start and end dates spanning up to 31 days. Monitoring locations and context layers need no measurement.",
+            ),
+            opt(
                 "ogc_imagery",
                 ValueType::Json {
                     schema: "catalog.schema.json#/$defs/OgcImageryRequest",
@@ -532,6 +540,7 @@ pub(super) const ROWS: &[Capability] = &[
             "imagery_plan_resolves_defaults_and_refuses_bad_options",
             "imagery_plan_blocks_an_oversized_area_with_remedy",
             "catalog_acquisition_preview_passes_ogc_imagery",
+            "water_preview_requires_confirmed_station_ids",
             "catalog_acquisition_preview_passes_area_choices",
             "area_choices_round_trip_as_tagged_json",
             "size_km2_measures_the_rectangle_or_the_footprint",

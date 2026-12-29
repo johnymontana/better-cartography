@@ -178,6 +178,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             _ => descriptor.detail.clone(),
         };
         let mut plan = AcquisitionPlan {
+            water: None,
             transfer: Some(crate::TransferPlan::new(
                 descriptor,
                 &credential,
@@ -266,7 +267,9 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
+            "usgs-water" | "usgs-hydro" | "fws-nwi" | "natural-earth" | "gnis" | "ffla" => {
+                Some(Family::PinnedVector)
+            }
             "copernicus" => Some(Family::Copernicus),
             "aws" => Some(Family::AwsTerrain),
             _ => None,
@@ -366,6 +369,11 @@ impl Provider for BundledProvider {
         let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
         };
+        if crate::water::product(&descriptor.id) {
+            return Estimates::unknown(
+                "Live observations and context. At most 64 pages, 25,000 features and 32 MiB per Add.",
+            );
+        }
         match self.family {
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they

@@ -576,6 +576,7 @@ impl StacArgs {
             (_, None) => carto_session::DisplayStretch::default(),
         };
         Ok(Some(carto_session::ServiceOptions {
+            water: None,
             imagery: Some(carto_session::ImageryRequest {
                 scenes: self.scenes.clone(),
                 priority: match self.priority {

@@ -765,7 +765,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "usgs-water" | "usgs-hydro" | "fws-nwi" | "natural-earth" | "gnis" | "ffla" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -2331,6 +2331,7 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
     // Scenes chosen: acquirable, with the composite's estimates.
     let mut chosen = request(SENTINEL_2);
     chosen.service_options = Some(ServiceOptions {
+        water: None,
         imagery: Some(ImageryRequest {
             scenes: vec!["S2B_12TWP_20260605_0_L2A".into()],
             ..ImageryRequest::default()

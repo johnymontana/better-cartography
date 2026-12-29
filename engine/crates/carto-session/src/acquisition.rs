@@ -81,6 +81,9 @@ mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
 mod transfer;
+mod water;
+#[cfg(test)]
+mod water_tests;
 // WMS/WMTS imagery (#348).
 mod lookout;
 mod ogc_imagery;
@@ -128,6 +131,9 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
     "gnis",
+    "usgs-water",
+    "usgs-hydro",
+    "fws-nwi",
     "copernicus",
     "aws",
     "overture",
@@ -462,6 +468,7 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        "usgs-water" | "usgs-hydro" | "fws-nwi" => Runner::Vector(&water::WaterRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
@@ -1202,8 +1209,10 @@ impl Session {
                     "the catalog can no longer produce this plan",
                 )
             })?;
-        let expected = self.refine_imagery_plan(&request, expected)?;
+        let mut expected = self.refine_imagery_plan(&request, expected)?;
+        self.review_water(&mut expected)?;
         let differs = [
+            (expected.water != plan.water, "station review"),
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
             (expected.licence != plan.licence, "licence"),

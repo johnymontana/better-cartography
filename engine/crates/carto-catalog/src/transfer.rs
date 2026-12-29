@@ -23,7 +23,7 @@ impl TransferUnit {
             "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" => Self::FileRange,
             "stac" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
-            "wfs" | "ogc-features" => Self::ServicePage,
+            "usgs-water" | "usgs-hydro" | "fws-nwi" | "wfs" | "ogc-features" => Self::ServicePage,
             "wmts" | "aws" => Self::Tile,
             _ => Self::Image,
         }

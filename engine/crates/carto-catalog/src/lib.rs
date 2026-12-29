@@ -44,6 +44,7 @@ mod snapshot;
 mod stac;
 mod transfer;
 mod usgs;
+pub mod water;
 mod xyz;
 
 use schemars::JsonSchema;

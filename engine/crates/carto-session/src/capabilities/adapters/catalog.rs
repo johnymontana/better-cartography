@@ -148,7 +148,10 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         ),
         None => None,
     };
-    let service_options = imagery_options(a)?;
+    let mut service_options = imagery_options(a)?;
+    if let Some(water) = a.opt("water")? {
+        service_options.get_or_insert_default().water = Some(water);
+    }
     // WMS/WMTS options (#348), as catalog.schema.json's OgcImageryRequest.
     let ogc_imagery: Option<carto_catalog::OgcImageryRequest> = a.opt("ogc_imagery")?;
     // Last, so that every argument is read before an area argument is refused.
@@ -254,6 +257,7 @@ fn imagery_options(
         },
     };
     Ok(Some(carto_catalog::ServiceOptions {
+        water: None,
         imagery: Some(carto_catalog::ImageryRequest {
             scenes: scenes.unwrap_or_default(),
             priority: match priority.as_deref() {
@@ -957,6 +961,7 @@ mod tests {
                 credential: Default::default(),
                 zoom: None,
                 service_options: Some(carto_catalog::ServiceOptions {
+                    water: None,
                     imagery: Some(carto_catalog::ImageryRequest {
                         scenes: vec!["s2-32632".into(), "partial".into()],
                         priority: carto_catalog::ScenePriority::Newest,
@@ -1044,6 +1049,22 @@ mod tests {
     }
 
     #[test]
+    fn water_preview_requires_confirmed_station_ids() {
+        let mut s = Session::new("Water");
+        let request = json!({"dataset_id":"usgs-water.continuous","area":"typed_bounds","bounds":{"west":-105.18,"south":40.05,"east":-105.17,"north":40.06},"water":{"station_ids":["USGS-00000001"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"}});
+        let result = s.invoke(InvokeRequest::new("catalog.acquisition.preview", request));
+        let Outcome::Success { result, .. } = result else {
+            panic!("water review failed")
+        };
+        assert_eq!(result["acquirable"], false);
+        assert_eq!(
+            result["water"]["collections"][20],
+            "coordinate-accuracy-codes"
+        );
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+    }
+
+    #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
         let view = Bbox::new(800_000.0, 5_700_000.0, 900_000.0, 5_800_000.0);
@@ -1084,7 +1105,7 @@ mod tests {
         // and catalog_acquisition_preview_passes_ogc_imagery cover their use).
         let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
             "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
-            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},"water":{"station_ids":["USGS-00000001"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"},
             "bounds":{"west":0,"south":0,"east":1,"north":1},"line":[[0,0],[1,1]],"distance_m":500.0,
             "feature":{"layer_id":"x","feature_id":0},"area_rule":"clip"});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);
