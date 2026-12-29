@@ -47,6 +47,7 @@ enum BoardTool: String, CaseIterable, Hashable {
 
 @MainActor @Observable
 final class BoardPresentation {
+    let labels = LabelPanel()
     var active = false
     var tool = BoardTool.pan
     var placement = BoardRailPlacement.leading
@@ -59,10 +60,11 @@ final class BoardPresentation {
     @ObservationIgnored var focus: () -> Void = {}
 
     func update(_ size: CGSize, selection: CGRect?, probe: CGRect?) {
-        guard active else { rail?.isHidden = true; return }
+        guard active else { rail?.isHidden = true; labels.host?.isHidden = true; return }
         let targets = [selection, probe, labelBounds].compactMap { $0 }
         let next: BoardRailPlacement = tool == .anchors ? .docked : .resolve(in: size, avoiding: targets)
         if placement != next { placement = next }
+        labels.layout(in: size, target: tool == .labels ? labelBounds : nil, rail: next.frame(in: size))
         guard let rect = next.frame(in: size) else { rail?.isHidden = true; return }
         // The rail is vertically centered, independent of the view's flip.
         rail?.frame = rect
@@ -128,6 +130,7 @@ struct BoardContext: View {
     let anchors: RepresentationAnchorEditor
     @State private var precision = false
     @State private var anchorOptions = false
+    @State private var labelOptions = false
 
     private var target: String? {
         if board.tool == .anchors, let subject = anchors.inspection?.geometry {
@@ -167,6 +170,11 @@ struct BoardContext: View {
                     .popover(isPresented: $anchorOptions) {
                         RepresentationAnchorBar(editor: anchors).lineLimit(nil).frame(width: 340).padding(8)
                     }
+            } else if board.tool == .labels, board.labels.docked {
+                Button("Label Options") { labelOptions.toggle() }
+                    .popover(isPresented: $labelOptions) {
+                        LabelActions(panel: board.labels)
+                    }
             } else {
                 Text(board.tool.rawValue).fontWeight(.medium)
             }
@@ -189,7 +197,8 @@ struct BoardContext: View {
         .onChange(of: board.active) {
             if !board.active { precision = false; anchorOptions = false }
         }
-        .onChange(of: board.tool) { anchorOptions = false }
+        .onChange(of: board.tool) { anchorOptions = false; labelOptions = false }
+        .onChange(of: board.labels.docked) { if !board.labels.docked { labelOptions = false } }
     }
 
     private var chevron: some View {
