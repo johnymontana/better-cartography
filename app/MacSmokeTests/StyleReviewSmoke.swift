@@ -72,7 +72,20 @@ extension Journey {
             guard case .success(_, let result, _) = outcome else { throw CocoaError(.fileReadCorruptFile) }
             return try Int(XCTUnwrap(result["preview"]?["placed_count"]?.doubleValue))
         }
+        // Compare the same viewport and pixel grid used to count placements.
+        // The scaled inspector preview alone cannot establish legibility.
+        func proof(_ stage: String) async throws {
+            let copy = try await AgentColorProof.render(engine: engine, width: 768, height: 1024)
+            XCTAssertEqual(copy.revision, engine.revision())
+            for mode in [AgentColorProof.Mode.original, .gray] {
+                let image = try XCTUnwrap(copy.images[mode])
+                XCTAssertEqual(image.width, 768)
+                XCTAssertEqual(image.height, 1024)
+                try write(NSBitmapImageRep(cgImage: image), "map-type-\(stage)-\(mode.rawValue)")
+            }
+        }
         let placed = try placement()
+        try await proof("before")
         var script = [
             FakeTurn(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-typography"}"#)]),
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")])
@@ -102,6 +115,7 @@ extension Journey {
         await document.proposalModel.apply()
         XCTAssertEqual(engine.revision(), revision + 1)
         let after = try placement()
+        try await proof("after")
         XCTAssertGreaterThan(placed, 0)
         XCTAssertGreaterThan(after, 0)
         try log("Type review at 768 × 1024 px. Before \(placed) labels, after \(after). Review individual names in both proofs.")
