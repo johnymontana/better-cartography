@@ -43,7 +43,7 @@ struct CatalogDetailView: View {
                     // Board 05: the running (or last) acquisition's stages
                     // above the Area/Clip/Add bar; empty until a job exists.
                     if d.unavailable == nil, let plan = model.plan {
-                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue))
+                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue), datasetId: d.id)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                             .padding(.horizontal, 20).padding(.bottom, 8)
                     }
