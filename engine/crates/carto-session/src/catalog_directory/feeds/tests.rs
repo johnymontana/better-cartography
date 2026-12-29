@@ -215,3 +215,26 @@ fn directory_feeds_distinguish_unidentified_mirrors_and_refuse_ambiguous_nodes()
         .is_err()
     );
 }
+
+#[test]
+fn directory_feeds_keep_records_but_stop_on_inconsistent_page_counts() {
+    for (p, source) in [
+        (
+            Portal::OgcRecords,
+            OGC.replace("numberMatched\": 2", "numberMatched\": 0"),
+        ),
+        (
+            Portal::OgcRecords,
+            OGC.replace("numberMatched", "numberReturned"),
+        ),
+        (
+            Portal::Dcat,
+            DCAT_JSON.replace("@value\": 2", "@value\": 1"),
+        ),
+    ] {
+        let page = metadata::parse(&query(p), p, 0, source.as_bytes(), 1).unwrap();
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.next, None);
+        assert_eq!(page.state, DirectoryState::Partial);
+    }
+}

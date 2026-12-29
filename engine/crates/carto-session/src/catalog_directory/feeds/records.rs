@@ -135,6 +135,12 @@ pub(super) fn parse(
     }
     let values = v["features"].as_array().ok_or(UNSUPPORTED)?;
     let total = v["numberMatched"].as_u64();
+    let count = values.len() as u64;
+    let end = u64::from(offset) + count;
+    let inconsistent = v
+        .get("numberReturned")
+        .is_some_and(|n| n.as_u64() != Some(count))
+        || total.is_some_and(|n| n < end);
     let mut links = v["links"]
         .as_array()
         .into_iter()
@@ -144,7 +150,9 @@ pub(super) fn parse(
     let next = advertised
         .and_then(|l| metadata::continuation(q, Portal::OgcRecords, offset, l))
         .filter(|n| {
-            links.next().is_none()
+            !inconsistent
+                && total.is_none_or(|n| n > end)
+                && links.next().is_none()
                 && !values.is_empty()
                 && *n == offset + values.len() as u32
                 && *n < PAGE_LIMIT * PAGE_SIZE as u32
@@ -153,7 +161,8 @@ pub(super) fn parse(
         records: vec![],
         total,
         next,
-        partial: values.len() > MAX_ITEMS
+        partial: inconsistent
+            || values.len() > MAX_ITEMS
             || (next.is_none()
                 && (advertised.is_some()
                     || total.is_some_and(|t| t > u64::from(offset) + values.len() as u64))),

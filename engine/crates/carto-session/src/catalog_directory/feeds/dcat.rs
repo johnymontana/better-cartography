@@ -278,15 +278,25 @@ pub(super) fn parse(
                 }
             }
             page.partial |= page.next.is_none();
-        } else if let Some(total) = page.total {
+        }
+        if let Some(total) = page.total {
+            // A final short page does not tell us the size of earlier pages.
             let size = items(info, HYDRA, "itemsPerPage")
                 .first()
                 .and_then(|v| v["@value"].as_u64())
-                .unwrap_or(links.len() as u64);
-            page.partial |= u64::from(offset)
-                .saturating_mul(size)
-                .saturating_add(links.len() as u64)
-                < total;
+                .filter(|s| *s > 0);
+            let count = links.len() as u64;
+            let end = u64::from(offset)
+                .saturating_mul(size.unwrap_or(0))
+                .saturating_add(count);
+            if size.is_some_and(|s| count > s)
+                || end > total
+                || (end == total && page.next.is_some())
+                || (end < total && page.next.is_none() && (offset == 0 || size.is_some()))
+            {
+                page.partial = true;
+                page.next = None;
+            }
         }
     }
     for pointer in links.iter().take(MAX_ITEMS) {
