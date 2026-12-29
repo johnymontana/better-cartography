@@ -358,7 +358,7 @@ fn gebco_remote_ranges_enforce_total_without_a_journal() {
     let (calls, cap) = w.transfer(Product::for_id(DATASET).unwrap());
     for mode in ["success", "redirect", "retry", "ignored"] {
         let server = FaultServer::start();
-        let mut s = Session::new("Bounded GEBCO");
+        let s = Session::new("Bounded GEBCO");
         let plan = s
             .catalog_plan(PlanRequest {
                 dataset_id: DATASET.into(),
