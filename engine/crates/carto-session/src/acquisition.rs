@@ -66,6 +66,7 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod arcgis;
 mod checkpoint;
 mod copernicus;
 #[cfg(test)]
@@ -132,6 +133,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "copernicus",
     "aws",
     "overture",
+    "arcgis",
     "ogc-features",
     "wfs",
     "stac",
@@ -464,6 +466,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
     let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
+        "arcgis" => Runner::Vector(&arcgis::ArcgisRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),

@@ -2197,3 +2197,7 @@ fn publication_evidence_is_edition_bound_and_separate_from_access() {
     assert_eq!(stale.rights.redistribution, crate::UseDecision::Unknown);
     assert_eq!(stale.rights.caching, crate::UseDecision::Unknown);
 }
+
+// Reuse the same session, reviewed licence, area and no-publication assertions.
+#[path = "arcgis_tests.rs"]
+mod arcgis_tests;

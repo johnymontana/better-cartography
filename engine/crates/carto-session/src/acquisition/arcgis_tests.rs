@@ -1,0 +1,146 @@
+use super::*;
+use crate::arcgis::{count_url, feature_url, ids_url};
+use carto_testkit::catalog::fixtures::arcgis;
+const AREA_FILTER: &str = "&geometry=10,50,10.1,50.08&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects";
+const FIELDS: &str = "OBJECTID,GLOBALID,CLASS,UPDATED";
+
+#[test]
+fn arcgis_feature_server_splits_and_map_layer_retries_without_publishing_a_partial_result() {
+    for server_kind in ["FeatureServer", "MapServer"] {
+        let server = FaultServer::start();
+        let base = arcgis(&server, server_kind);
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../testdata/catalog-arcgis/replay.json"
+        ))
+        .unwrap();
+        let metadata = route(&format!("{base}?f=json"));
+        server.script(
+            &metadata,
+            vec![
+                Fault::Status {
+                    code: 503,
+                    body: b"token=secret".to_vec(),
+                    headers: vec![],
+                },
+                Fault::Ok(json(serde_json::to_vec(&fixture["?f=json"]).unwrap())),
+            ],
+        );
+        let (mut s, _dir) = session();
+        let before = s.project_json().unwrap();
+        let error = s.catalog_describe_service(&base).unwrap_err().to_string();
+        assert!(error.contains("503") && !error.contains("secret"));
+        let description = s.catalog_describe_service(&base).unwrap();
+        let requests = server.requests().len();
+        let plan = licence_and_plan(&mut s, &description.datasets[0].id);
+        assert_eq!(server.requests().len(), requests);
+        assert_eq!(s.project_json().unwrap(), before);
+        let roster = route(&ids_url(&base, AREA_FILTER));
+        let original = json(br#"{"objectIdFieldName":"OBJECTID","objectIds":[1,4,9]}"#.to_vec());
+        server.script(
+            &roster,
+            vec![
+                Fault::Ok(original.clone()),
+                Fault::Ok(json(
+                    br#"{"objectIdFieldName":"OBJECTID","objectIds":[1,4,10]}"#.to_vec(),
+                )),
+            ],
+        );
+        refused_and_nothing_added(&mut s, plan.clone(), "IDs changed");
+        server.set_resource(&roster, original);
+        let single = route(&feature_url(&base, FIELDS, "4"));
+        server.set_resource(
+            &single,
+            json(br#"{"type":"FeatureCollection","features":[]}"#.to_vec()),
+        );
+        refused_and_nothing_added(&mut s, plan.clone(), "missing ID");
+        arcgis(&server, server_kind);
+        let job: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+        let registry = s.jobs();
+        let hook = job.clone();
+        let options = AcquisitionOptions {
+            stage_hook: Some(Arc::new(move |stage| {
+                if stage == Stage::Verify
+                    && let Some(id) = hook.get()
+                {
+                    assert!(registry.cancel(id).unwrap());
+                }
+            })),
+            ..Default::default()
+        };
+        let started = s
+            .begin_acquisition(plan.clone(), JobRequest::default(), options)
+            .unwrap()
+            .into_new()
+            .unwrap();
+        job.set(started.job_id().to_string()).unwrap();
+        assert!(matches!(started.prepare(), Err(SessionError::Cancelled)));
+        assert_eq!(s.project_json().unwrap(), before);
+        let mut all = plan.clone();
+        all.clip = false;
+        all.plan_id = all.expected_id();
+        let outcome = run(&mut s, all).unwrap();
+        assert_eq!(outcome.snapshot.delivered_count, Some(3));
+        assert_eq!(
+            outcome.snapshot.feature_key.as_ref().unwrap().column,
+            "GLOBALID"
+        );
+        assert!(
+            outcome
+                .snapshot
+                .resolved_assets
+                .iter()
+                .all(|a| !a.location.contains('?'))
+        );
+        let layer_id: carto_core::LayerId = outcome.layer.id.parse().unwrap();
+        let table = match &s.project().layer(layer_id).unwrap().kind {
+            carto_core::LayerKind::Vector {
+                source: carto_core::VectorSource::Table { table, .. },
+                ..
+            } => table,
+            _ => panic!("expected a local vector layer"),
+        };
+        let rows = s
+            .database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT OBJECTID, CLASS, UPDATED FROM \"{table}\" ORDER BY OBJECTID"
+            ))
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+        for (row, oid) in rows.iter().zip([1, 4, 9]) {
+            let row: serde_json::Value = serde_json::from_str(row).unwrap();
+            assert_eq!(row["OBJECTID"], oid);
+            assert_eq!(row["CLASS"], 1);
+            assert_eq!(row["UPDATED"], 1709164800000_i64);
+        }
+        let added = s.project_json().unwrap();
+        server.set_resource(
+            &single,
+            json(br#"{"error":{"code":498,"message":"never-echo"}}"#.to_vec()),
+        );
+        assert!(
+            s.run_refresh_preview(&outcome.layer.id, Default::default(), Default::default())
+                .is_err()
+        );
+        assert_eq!(s.project_json().unwrap(), added);
+        arcgis(&server, server_kind);
+        s.run_refresh_preview(&outcome.layer.id, Default::default(), Default::default())
+            .unwrap();
+        assert_eq!(s.project_json().unwrap(), added);
+        assert!(s.discard_staged_refresh(None));
+        s.undo().unwrap();
+        assert_eq!(s.list_layers().len(), 1);
+        server.set_resource(
+            &route(&count_url(&base, "")),
+            json(br#"{"count":0}"#.to_vec()),
+        );
+        let empty = s.catalog_describe_service(&base).unwrap();
+        assert!(
+            empty.datasets[0]
+                .unavailable
+                .as_ref()
+                .unwrap()
+                .contains("empty")
+        );
+    }
+}

@@ -658,6 +658,9 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
 /// `carto catalog service …`.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServiceAction {
+    /// Contact ArcGIS Online and the confirmed host. Supply the selected
+    /// item as ArcgisItemRequest JSON. Reads metadata and empty query probes.
+    Arcgis { item: String },
     /// List collections without registering any. Add --collection to inspect
     /// one. This explicitly contacts the named service, never a credential.
     Inspect {
@@ -1847,6 +1850,18 @@ pub(crate) fn lines(
             Ok(scene_lines(&search))
         }
         CatalogAction::Service {
+            action: ServiceAction::Arcgis { item },
+        } => {
+            let request = serde_json::from_str(&item)
+                .map_err(|_| anyhow::anyhow!("Invalid ArcGIS item request."))?;
+            let result = carto_session::arcgis::inspect(
+                &request,
+                &Default::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            Ok(vec![serde_json::to_string(&result)?])
+        }
+        CatalogAction::Service {
             action: ServiceAction::Inspect { url, collection },
         } => {
             let report = carto_session::inspect_service(
@@ -2887,6 +2902,24 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn arcgis_cli_review_and_refusal() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let url = carto_testkit::catalog::fixtures::arcgis(&server, "FeatureServer");
+        let direct = Session::new("CLI").catalog_describe_service(&url).unwrap();
+        let invoke = |u: &str| lines(action(&["service", "describe", u, "--json"]), |_| panic!());
+        let v: serde_json::Value = serde_json::from_str(&invoke(&url).unwrap()[0]).unwrap();
+        assert_eq!(v, serde_json::to_value(direct).unwrap());
+        let n = server.requests().len();
+        assert!(
+            !invoke(&format!("{url}?token=secret"))
+                .unwrap_err()
+                .to_string()
+                .contains("secret")
+        );
+        assert_eq!(server.requests().len(), n);
     }
 
     #[test]

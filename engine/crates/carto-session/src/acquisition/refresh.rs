@@ -592,6 +592,13 @@ impl Session {
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
+        if old.provider_id == "arcgis" && descriptor.feature_key.as_ref() != Some(&live.key) {
+            return Err(problem(
+                "/layer_id",
+                "missing_target",
+                "ArcGIS item, owner, endpoint, selected columns or global ID changed. Inspect and add a separate copy.",
+            ));
+        }
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
         };
