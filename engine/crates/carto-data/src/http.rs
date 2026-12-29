@@ -499,7 +499,7 @@ pub fn requester_pays_fetch(
         }
     {
         return Err(HttpError::InvalidUrl(
-            "Landsat requires a reviewed USGS S3 window".into(),
+            "Requester Pays requires a reviewed S3 imagery window".into(),
         ));
     }
     perform_with_auth(

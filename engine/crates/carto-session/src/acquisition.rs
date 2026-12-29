@@ -885,7 +885,7 @@ impl Session {
             )?;
         } else if options.aws_payer.is_some() {
             return Err(SessionError::Other(
-                "Requester Pays consent applies only to the bundled Landsat collection.".into(),
+                "Only bundled Landsat and NAIP imagery accept Requester Pays approval.".into(),
             ));
         }
         if self.job_journal_root.is_some()
