@@ -228,13 +228,21 @@ impl Session {
             }
             status.budget = ledger.budget;
             status.attempt = Some(ledger.attempt);
+        } else if let Some((plan, job)) = &self.add_without_checkpoint
+            && plan == plan_id
+        {
+            // The IDs only locate a candidate. Recheck the completed job,
+            // live source and revision just as for a committed checkpoint.
+            status.delivery = self.committed_delivery(plan_id, job.as_str());
         }
         Ok(status)
     }
 
     fn committed_delivery(&self, plan_id: &str, job_id: &str) -> Option<CatalogDelivery> {
         let job = self.job_record(job_id)?;
-        if job.operation_id.as_deref() != Some(super::ACQUISITION_OPERATION)
+        if job.id.as_str() != job_id
+            || job.kind != crate::JobKind::Import
+            || job.operation_id.as_deref() != Some(super::ACQUISITION_OPERATION)
             || job.state != crate::JobState::Completed
         {
             return None;
