@@ -320,7 +320,8 @@ struct CatalogPlaceNamesView: View {
         } else {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(page.total) matches · Choose a place").font(.headline)
+                    Text(page.total == 1 ? "1 match · Choose a place" : "\(page.total.formatted()) matches · Choose a place")
+                        .font(.headline)
                     List(page.hits) { hit in
                         Button { places.select(hit) } label: {
                             VStack(alignment: .leading, spacing: 4) {

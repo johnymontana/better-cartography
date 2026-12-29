@@ -36,7 +36,22 @@ struct CatalogPlanInspector: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let plan = model.plan {
+        if model.collection == .placeNames {
+            Form {
+                Section("Catalog Search Area") {
+                    LabeledContent("Current area", value: model.areaKind.title)
+                    if let hit = model.places.selected, case let .place(name, _, bounds) = hit.reviewArea {
+                        LabeledContent("Proposed area", value: name)
+                        Text(CatalogText.bounds(bounds))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("Choose Use Area for Catalog Search to apply these bounds. Saving a label leaves the area unchanged.")
+                            .font(.callout)
+                    } else {
+                        Text("Choose a place to preview its search bounds.").foregroundStyle(.secondary)
+                    }
+                }
+            }.formStyle(.grouped)
+        } else if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
                             layerNames: Dictionary(model.document.state.layers.map { ($0.id, $0.name) },
                                                    uniquingKeysWith: { first, _ in first }),
