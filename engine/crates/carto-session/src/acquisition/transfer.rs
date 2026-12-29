@@ -208,12 +208,6 @@ impl Session {
                 "use the plan ID from the acquisition preview",
             ));
         }
-        let ledger = self
-            .transfer_root()
-            .map(|root| checkpoint::Ledger::inspect(&root, plan_id))
-            .transpose()
-            .map_err(failure)?
-            .flatten();
         let mut status = TransferStatus {
             plan_id: plan_id.to_string(),
             budget: limits(&AcquisitionLimits::default()),
@@ -221,6 +215,22 @@ impl Session {
             can_resume: false,
             delivery: None,
         };
+        // Storage permission can change without changing the plan ID. A
+        // previous pause must not mask a fresh Add without checkpoints.
+        // Prefer it only while the completed job and live source still match.
+        if let Some((plan, job)) = &self.add_without_checkpoint
+            && plan == plan_id
+            && let Some(receipt) = self.committed_delivery(plan_id, job.as_str())
+        {
+            status.delivery = Some(receipt);
+            return Ok(status);
+        }
+        let ledger = self
+            .transfer_root()
+            .map(|root| checkpoint::Ledger::inspect(&root, plan_id))
+            .transpose()
+            .map_err(failure)?
+            .flatten();
         if let Some(ledger) = ledger {
             status.can_resume = ledger.resumable(self.revision());
             if ledger.attempt.state == TransferState::Committed {
@@ -234,7 +244,9 @@ impl Session {
 
     fn committed_delivery(&self, plan_id: &str, job_id: &str) -> Option<CatalogDelivery> {
         let job = self.job_record(job_id)?;
-        if job.operation_id.as_deref() != Some(super::ACQUISITION_OPERATION)
+        if job.id.as_str() != job_id
+            || job.kind != crate::JobKind::Import
+            || job.operation_id.as_deref() != Some(super::ACQUISITION_OPERATION)
             || job.state != crate::JobState::Completed
         {
             return None;

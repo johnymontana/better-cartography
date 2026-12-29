@@ -390,6 +390,16 @@ struct IntakeLayerView: View {
 struct LocalIntakeView: View {
     @Bindable var model: LocalIntakeModel
 
+    // A sheet attaches below the toolbar. At the bottom of a display
+    // leave the action row in reach and scroll the existing preview.
+    private var sheetHeight: CGFloat {
+        let preferred: CGFloat = model.isTable ? 620 : 536
+        guard let window = model.document.windowForSheet,
+              let screen = window.screen else { return preferred }
+        let top = window.convertToScreen(window.contentLayoutRect).maxY
+        return min(preferred, max(340, top - screen.visibleFrame.minY - 24))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
@@ -501,7 +511,7 @@ struct LocalIntakeView: View {
                         .disabled(!model.canImport)
                 }
             }
-        }.padding(20).frame(width: 660, height: model.isTable ? 620 : 536)
+        }.padding(20).frame(width: 660, height: sheetHeight)
             .onAppear { model.inspect() }
             .onDisappear { model.request.cancel() }
     }

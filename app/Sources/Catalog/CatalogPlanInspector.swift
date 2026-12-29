@@ -174,7 +174,9 @@ struct CatalogPlanForm: View {
                     Text(attribution).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 if let rights = plan.rights {
-                    ForEach(Array(rights.rows.enumerated()), id: \.offset) { _, row in
+                    // Form flattens the rows in this section. Keep the six
+                    // fixed right names distinct from numeric blocker offsets.
+                    ForEach(rights.rows, id: \.0) { row in
                         LabeledContent(row.0, value: row.1)
                     }
                     if let notice = rights.notice {

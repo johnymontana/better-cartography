@@ -138,7 +138,12 @@ struct DocumentNativeHostAdapterTests {
         // #52 wraps the map's center in MapCenterController (map | catalog).
         let center = try #require(shell.splitViewItems[1].viewController as? MapCenterController)
         let content = try #require(center.map as? NSSplitViewController)
-        let canvas = try #require(content.splitViewItems[0].viewController as? MapCanvasViewController)
+        // The HUD sits beside the one live map inside the canvas surface.
+        let surface = content.splitViewItems[0].viewController
+        let canvases = surface.children.compactMap { $0 as? MapCanvasViewController }
+        let canvas = try #require(canvases.first)
+        #expect(canvases.count == 1)
+        #expect(canvas.view.isDescendant(of: surface.view))
         return (shell.splitViewItems[0], content.splitViewItems[1], canvas)
     }
 
