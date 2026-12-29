@@ -641,7 +641,7 @@ fn wmts_lv95_plan(s: &Session, id: &str, keep_partial: bool) -> AcquisitionPlan 
         s,
         id,
         OgcImageryRequest {
-            resolution: Some(10.0),
+            tile_matrix: Some("24".into()),
             tile_matrix_set: Some("lv95".into()),
             keep_partial,
             ..Default::default()
@@ -1407,4 +1407,81 @@ fn wmts_mosaic_pixels_land_at_their_crs_position() {
             c.crs
         );
     }
+}
+
+#[test]
+fn map_service_layer_200_is_display_only_and_preserves_the_reviewed_request() {
+    let server = FaultServer::start();
+    let base = server.url("/routes");
+    let caps = imagery_capabilities_url(&base, ServiceKind::Wms, Some("1.3.0"));
+    let bytes = include_bytes!("../../../../../testdata/map-service-layers.xml").to_vec();
+    server.set_resource(&route(&caps), xml(bytes.clone()));
+    let inspect = |name: Option<&str>| {
+        crate::inspect_service(
+            &caps,
+            name,
+            &AcquisitionLimits::default(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    };
+    let listing = inspect(None).unwrap();
+    assert_eq!(listing.uninspected.len(), 205);
+    assert_eq!(listing.uninspected[199].name, "route-200");
+    assert!(listing.description.datasets.is_empty());
+    assert!(inspect(Some("route-999")).is_err());
+    let selected = inspect(Some("route-200")).unwrap();
+    assert_eq!(selected.description.datasets.len(), 1);
+    let (mut s, id) = planned_session(
+        "EPSG:4326",
+        Bbox::new(10., 50., 10.25, 50.125),
+        selected.description,
+        "route-200",
+        true,
+    );
+    let before = server.requests().len();
+    let options = OgcImageryRequest {
+        style: Some("grey".into()),
+        time: Some("2025-01-01".into()),
+        crs: Some("EPSG:4326".into()),
+        resolution: Some(1. / 1024.),
+        ..Default::default()
+    };
+    let p = plan_with(&s, &id, options.clone());
+    assert!(
+        s.catalog_plan(request(
+            &id,
+            Some(OgcImageryRequest {
+                tile_matrix: Some("24".into()),
+                ..options
+            })
+        ))
+        .is_err()
+    );
+    assert_eq!(server.requests().len(), before);
+    let i = p.ogc_imagery.clone().unwrap();
+    assert_eq!((i.width, i.height), (256, 128));
+    let url = get_map_url(&base, &i, i.extent, i.width, i.height);
+    server.set_resource(
+        &route(&url),
+        png(solid_png(i.width, i.height, [85, 85, 85, 255])),
+    );
+    let changed = String::from_utf8(bytes.clone())
+        .unwrap()
+        .replace("<Fees>none", "<Fees>contact provider");
+    server.set_resource(&route(&caps), xml(changed.into_bytes()));
+    fails(&mut s, p.clone(), "capabilities changed");
+    assert!(server.requests_for(&route(&url)).is_empty());
+    server.set_resource(&route(&caps), xml(bytes));
+    let outcome = run(&mut s, p).unwrap();
+    let log = server.requests_for(&route(&url));
+    assert_eq!(log.len(), 1);
+    assert!(
+        log[0]
+            .route
+            .contains("LAYERS=route-200&STYLES=grey&CRS=EPSG%3A4326&BBOX=50,10,50.125,10.25")
+    );
+    assert!(log[0].route.contains("TIME=2025-01-01"));
+    let evidence = outcome.snapshot.ogc_imagery.as_ref().unwrap();
+    assert_eq!(evidence.plan, i);
+    assert!(outcome.snapshot.feature_key.is_none());
 }

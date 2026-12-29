@@ -2794,6 +2794,13 @@
           ],
           "default": null
         },
+        "tile_matrix": {
+          "description": "Select a named WMTS matrix instead of choosing by resolution.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "transparent": {
           "type": [
             "boolean",

@@ -928,6 +928,7 @@ pub(crate) fn is_json_format(format: &str) -> bool {
 /// The schema of one feature type, from DescribeFeatureType.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WfsSchema {
+    pub optional: std::collections::BTreeSet<String>,
     pub columns: Vec<Column>,
     pub geometry: Option<Geometry>,
 }
@@ -979,6 +980,7 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
         })
         .ok_or_else(|| format!("no complex type for {type_name}"))?;
     let mut columns = Vec::new();
+    let mut optional = std::collections::BTreeSet::new();
     let mut geometry = None;
     for e in complex
         .descendants()
@@ -998,6 +1000,9 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             }
             continue;
         }
+        if e.attribute("minOccurs") == Some("0") {
+            optional.insert(name.to_owned());
+        }
         let data_type = if namespace == Some(XSD_NS) {
             format!("xsd:{ty_local}")
         } else {
@@ -1009,7 +1014,11 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             doc: None,
         });
     }
-    Ok(WfsSchema { columns, geometry })
+    Ok(WfsSchema {
+        columns,
+        geometry,
+        optional,
+    })
 }
 
 /// `numberMatched` of a WFS 2.0 FeatureCollection root (`unknown` is
@@ -1286,16 +1295,15 @@ pub(crate) fn describe_imagery_with(
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
-    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch).map_err(
-        |fault| match fault {
+    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch, None)
+        .map_err(|fault| match fault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
                 format!("{location} is not a {} 1.x service: {what}", kind.title()),
             ),
             other => other.into_describe_error(),
-        },
-    )
+        })
 }
 
 /// [`describe_service`] with the requests made by `fetch` and the date

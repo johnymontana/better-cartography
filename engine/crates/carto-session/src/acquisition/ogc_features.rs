@@ -23,9 +23,8 @@
 //!   id (GeoJSON `id`, or `gml:id`) becomes the property `feature_id`;
 //!   every other property is kept as delivered. Ids are checked: a feature
 //!   without one while the descriptor declares a key fails; the same id
-//!   with other content is reported in `duplicate_ids` (and stays complete
-//!   only while the distinct features still reach `numberMatched`); the
-//!   same feature, byte for byte, on two pages is unstable paging.
+//!   with changed content is reported in `duplicate_ids`. Any repeated
+//!   feature ID means the snapshot cannot be verified as complete.
 //!
 //! An incomplete traversal (fewer features than `numberMatched`, or fewer
 //! distinct ones, a cap reached, a next-link cycle or an unusable next
@@ -229,15 +228,31 @@ pub(crate) fn traverse(
             pages.push(page);
             break;
         }
-        // An empty page ends the traversal whatever its links say.
-        let link = page.next.clone().filter(|_| page.returned > 0);
+        // A continuation on an empty page is not evidence of completion.
+        if page.returned == 0 && page.next.is_some() {
+            partial = Some("the service returned an empty page with a continuation".into());
+            pages.push(page);
+            break;
+        }
+        let link = page.next.clone();
         pages.push(page);
         if let Some(link) = link {
             if link.len() > MAX_NEXT_URL_BYTES {
                 partial = Some("the service's next link exceeds the page URL limit".into());
                 break;
             }
-            match usable_next(&link, &paging.authority) {
+            let Ok(absolute) = url::Url::parse(&url).and_then(|base| base.join(&link)) else {
+                partial = Some("the service's next link is not usable".into());
+                break;
+            };
+            if link.is_empty()
+                || link.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+                || absolute.as_str().len() > MAX_NEXT_URL_BYTES
+            {
+                partial = Some("the service's next link is not usable".into());
+                break;
+            }
+            match usable_next(absolute.as_str(), &paging.authority) {
                 Ok(link) => next = Some(link),
                 Err(why) => {
                     partial = Some(format!("the service's next link is not usable: {why}"));
@@ -275,6 +290,14 @@ pub(crate) fn usable_next(link: &str, authority: &str) -> Result<String, String>
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("it carries user information".into());
+    }
+    if parsed.fragment().is_some()
+        || !service::intake::public_path(parsed.path())
+        || parsed
+            .query_pairs()
+            .any(|(key, _)| !service::intake::public_path(&key))
+    {
+        return Err("it carries private or ambiguous parameters".into());
     }
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
     let at = match parsed.port() {
@@ -485,7 +508,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
         let today = utc_today();
 
         cx.enter(Stage::ResolveRelease)?;
-        let capabilities = resolve(endpoint, descriptor, cx, &client)?;
+        let (capabilities, optional) = resolve(endpoint, descriptor, cx, &client)?;
 
         cx.enter(Stage::Download)?;
         let area = plan.area.bounds;
@@ -526,7 +549,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             }
             .into());
         }
-        let merged = merge(cx, descriptor, endpoint, &area, &traversal.pages)?;
+        let merged = merge(cx, descriptor, endpoint, &area, &traversal.pages, &optional)?;
         if let Some(unstable) = &merged.unstable {
             return Err(AcquisitionFailure::Verify {
                 reason: format!("incomplete: {unstable}"),
@@ -546,6 +569,11 @@ impl AcquisitionRunner for OgcFeaturesRunner {
                     merged.count - merged.distinct,
                     merged.duplicates.join(", ")
                 ),
+            }.into());
+        }
+        if !merged.duplicates.is_empty() {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!("incomplete: {} repeated feature IDs. The service changed while paging. Start over.", merged.duplicates.len()),
             }.into());
         }
         if merged.count == 0 {
@@ -707,7 +735,7 @@ fn resolve(
     descriptor: &DatasetDescriptor,
     cx: &StageContext<'_>,
     client: &Client<'_>,
-) -> Result<ResolvedAsset, SessionError> {
+) -> Result<(ResolvedAsset, BTreeSet<String>), SessionError> {
     let base = &endpoint.service_url;
     // A restored descriptor can be stale even though its kind and service
     // URL match. Never let a stored asset select an unreviewed destination.
@@ -801,10 +829,12 @@ fn resolve(
                 Err(e) => return Err(e),
             }
             let described = typed(&descriptor.columns);
-            if descriptor
-                .columns
-                .iter()
-                .all(|c| c.data_type != SAMPLE_TYPE)
+            let mut optional = BTreeSet::new();
+            if !descriptor.columns.is_empty()
+                && descriptor
+                    .columns
+                    .iter()
+                    .all(|c| c.data_type != SAMPLE_TYPE)
             {
                 let url = ogc_url(
                     base,
@@ -815,6 +845,21 @@ fn resolve(
                 );
                 let (queryables, _) = get_json(cx, client, &url, service::SCHEMA_LIMIT)?;
                 let now = service::ogc_queryables(&queryables).unwrap_or_default();
+                // JSON Schema lists mandatory names in "required". Queryable
+                // properties need not appear on each feature, or even in a
+                // narrow subset. The column contract is rechecked above Add.
+                let required: BTreeSet<_> = queryables
+                    .get("required")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .collect();
+                optional.extend(
+                    now.iter()
+                        .filter(|c| !required.contains(c.name.as_str()))
+                        .map(|c| c.name.clone()),
+                );
                 if typed(&now) != described {
                     return Err(changed(
                         base,
@@ -822,7 +867,7 @@ fn resolve(
                     ));
                 }
             }
-            Ok(asset)
+            Ok((asset, optional))
         }
         ServiceKind::Wfs => {
             let response = get(cx, client, &document, limit)?;
@@ -861,7 +906,7 @@ fn resolve(
                     &format!("the columns of {} changed", endpoint.collection),
                 ));
             }
-            Ok(asset)
+            Ok((asset, schema.optional))
         }
         _ => unreachable!("not a features service"),
     }
@@ -921,10 +966,10 @@ fn fetch_page(
         if object
             .get("numberReturned")
             .and_then(|v| v.as_u64())
-            .is_some_and(|n| n > features.len() as u64)
+            .is_some_and(|n| n != features.len() as u64)
         {
             return Err(malformed(
-                "incomplete: received fewer features than numberReturned".into(),
+                "incomplete: the feature count differs from numberReturned".into(),
             ));
         }
         let mut links = object
@@ -952,7 +997,14 @@ fn fetch_page(
     };
     let next = match endpoint.kind {
         ServiceKind::OgcFeatures => next,
-        ServiceKind::Wfs => wfs_next(endpoint, area, start, returned, matched, said_next)?,
+        ServiceKind::Wfs => wfs_next(
+            endpoint,
+            area,
+            start,
+            returned,
+            matched,
+            said_next || next.is_some(),
+        )?,
         _ => unreachable!("not a features service"),
     };
     if cx.checkpoint.is_some() {
@@ -1219,6 +1271,7 @@ fn merge(
     endpoint: &ServiceEndpoint,
     area: &GeographicBounds,
     pages: &[Page],
+    optional: &BTreeSet<String>,
 ) -> Result<Merged, SessionError> {
     let keyed = descriptor.feature_key.is_some();
     // A JSON WFS answer in a lat/lon urn: which order did the service use?
@@ -1334,6 +1387,18 @@ fn merge(
             }
             if let Some(raw_id) = raw_id {
                 feature["properties"][FEATURE_ID] = raw_id;
+            }
+            if count == 0
+                && let Some(props) = feature["properties"].as_object_mut()
+            {
+                // Seed the first row once, never replace a value. GDAL can
+                // then project all optional columns across the merged stream
+                // and represent absences on later rows as database NULLs.
+                for field in optional {
+                    props
+                        .entry(field.clone())
+                        .or_insert(serde_json::Value::Null);
+                }
             }
             if let Some(props) = feature["properties"].as_object() {
                 properties.extend(props.keys().cloned());

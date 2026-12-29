@@ -898,6 +898,7 @@ pub(crate) fn describe_imagery(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
+    index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let url = imagery_capabilities_url(canonical, kind, version);
     let response = fetch(&url, CAPABILITIES_LIMIT)?;
@@ -914,16 +915,44 @@ pub(crate) fn describe_imagery(
             malformed(e)
         }
     };
-    match kind {
+    let mut indexed = false;
+    let mut description = match kind {
         ServiceKind::Wmts => {
-            let caps = parse_wmts_capabilities(&response.bytes).map_err(unsupported_version)?;
-            Ok(describe_wmts(canonical, only, today, &capabilities, caps))
+            let mut caps = parse_wmts_capabilities(&response.bytes).map_err(unsupported_version)?;
+            // Add Source is a bounded index, not permission to expand the
+            // CRS/matrix trees of hundreds of layers into descriptors.
+            if let Some(index) = index
+                && only.is_none()
+                && caps.layers.len() > 64
+            {
+                for layer in caps.layers.drain(..) {
+                    indexed = true;
+                    index.list(layer.identifier, layer.title);
+                }
+            }
+            describe_wmts(canonical, only, today, &capabilities, caps)
         }
         _ => {
-            let caps = parse_wms_capabilities(&response.bytes).map_err(unsupported_version)?;
-            Ok(describe_wms(canonical, only, today, &capabilities, caps))
+            let mut caps = parse_wms_capabilities(&response.bytes).map_err(unsupported_version)?;
+            if let Some(index) = index
+                && only.is_none()
+                && caps.layers.iter().filter(|l| l.name.is_some()).count() > 64
+            {
+                for layer in caps.layers.drain(..) {
+                    if let Some(name) = layer.name {
+                        indexed = true;
+                        index.list(name, layer.title);
+                    }
+                }
+            }
+            describe_wms(canonical, only, today, &capabilities, caps)
         }
+    };
+    if indexed {
+        // The capabilities had layers, but descriptor expansion was deferred.
+        description.unsupported.clear();
     }
+    Ok(description)
 }
 
 fn split_crs(
@@ -1674,6 +1703,27 @@ impl Session {
             )));
         };
         let long = (extent[2] - extent[0]).max(extent[3] - extent[1]);
+        let chosen = if let Some(id) = &asked.tile_matrix {
+            let set = set.ok_or_else(|| {
+                field_problem("tile_matrix", "Only WMTS layers offer tile matrices")
+            })?;
+            let mut matches = set.matrices.iter().filter(|m| &m.identifier == id);
+            let matrix = matches.next().ok_or_else(|| {
+                field_problem(
+                    "tile_matrix",
+                    "Choose an advertised matrix in the selected set.",
+                )
+            })?;
+            if matches.next().is_some() {
+                return Err(field_problem(
+                    "tile_matrix",
+                    "This matrix identifier is ambiguous.",
+                ));
+            }
+            Some(matrix)
+        } else {
+            None
+        };
         let requested_resolution = match asked.resolution {
             Some(r) if r.is_finite() && r > 0.0 => r,
             Some(r) => {
@@ -1682,11 +1732,11 @@ impl Session {
                     format!("{r} is not a positive number of CRS units per pixel"),
                 ));
             }
-            None => long / f64::from(DEFAULT_LONG_SIDE),
+            None => chosen.map_or(long / f64::from(DEFAULT_LONG_SIDE), |m| m.cell_size),
         };
         let (pixel_size, tile_matrix, out_extent, width, height, data_requests) = match set {
             Some(set) => {
-                let m = select_tile_matrix(set, requested_resolution);
+                let m = chosen.unwrap_or_else(|| select_tile_matrix(set, requested_resolution));
                 let limits = set.limits.iter().find(|l| l.tile_matrix == m.identifier);
                 let range = tile_range(m, extent, limits);
                 let Some((c0, r0, c1, r1)) = range else {

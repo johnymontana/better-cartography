@@ -317,6 +317,7 @@ fn fetch_image(
 /// offered. Returns the document as an asset and, for WMTS, the matrix.
 fn resolve(
     plan: &OgcImageryPlan,
+    descriptor: &DatasetDescriptor,
     cx: &StageContext<'_>,
     client: &Client<'_>,
 ) -> Result<(ResolvedAsset, Option<TileMatrix>), SessionError> {
@@ -326,6 +327,19 @@ fn resolve(
         client.send_same_origin(cx, client.request(cx, &url, service::CAPABILITIES_LIMIT))?;
     service::check_response(&url, &response).map_err(job_failure)?;
     let asset = service::document_asset(&url, &response);
+    // A changed capabilities document may revoke storage, change fees,
+    // remove a time or change the matrix origin. Re-inspect before a pixel
+    // request, even for a live link.
+    let prior = descriptor
+        .service
+        .as_ref()
+        .and_then(|service| service.capabilities.sha256.as_ref());
+    if prior.is_none() || prior != asset.sha256.as_ref() {
+        return Err(changed(
+            base,
+            "the reviewed capabilities changed. Check the layer and terms again",
+        ));
+    }
     let offered = |ok: bool, what: String| {
         if ok {
             Ok(())
@@ -641,7 +655,7 @@ fn run_stored(
             credential: &plan.credential,
         };
         cx.enter(Stage::ResolveRelease)?;
-        let (capabilities, matrix) = resolve(imagery, cx, &client)?;
+        let (capabilities, matrix) = resolve(imagery, descriptor, cx, &client)?;
         let mut assets = vec![capabilities];
         let mut bytes = 0u64;
         let mut requests = 1u64;
@@ -958,7 +972,7 @@ impl RasterLinkRunner for OgcImageryLiveRunner {
             credential: &plan.credential,
         };
         cx.enter(Stage::ResolveRelease)?;
-        let (capabilities, matrix) = resolve(imagery, cx, &client)?;
+        let (capabilities, matrix) = resolve(imagery, descriptor, cx, &client)?;
         let mut assets = vec![capabilities];
         let mut bytes = 0u64;
         cx.enter(Stage::Verify)?;
