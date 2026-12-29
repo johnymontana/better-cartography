@@ -614,7 +614,12 @@ final class CatalogSearchModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
+        do {
+            addError = nil
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 

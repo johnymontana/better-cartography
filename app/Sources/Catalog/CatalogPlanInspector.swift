@@ -118,7 +118,7 @@ struct CatalogPlanForm: View {
             if let imagery {
                 CatalogImagerySection(model: imagery)
             }
-            Section("Network") {
+            Section(plan.providerId == "osm-local" ? "Local import" : "Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
                 Label(Self.networkNote(plan), systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
@@ -203,7 +203,8 @@ struct CatalogPlanForm: View {
     static let placeLookup = "Apple Maps · the name you typed was sent when you searched; acquiring sends nothing to Apple"
 
     static func networkNote(_ plan: CatalogAcquisitionPlan) -> String {
-        plan.destination.canRevealArea
+        if plan.providerId == "osm-local" { return "Importing these snapshots makes no network requests." }
+        return plan.destination.canRevealArea
             ? "The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved."
             : "The requests do not depend on your area. No project data or prompts are sent, and the on-device assistant is not involved."
     }

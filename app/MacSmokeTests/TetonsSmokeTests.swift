@@ -261,6 +261,17 @@ private struct Journey {
         try await wait("Local OSM Add did not finish") { document.catalogJobs.last?.id == job }
         let finished = try XCTUnwrap(document.catalogJobs.last)
         guard finished.state == .completed else { throw Failure(finished.diagnostic ?? "Local Add failed") }
+        let stages = plan.stages.map(\.rawValue)
+        let receipt = try XCTUnwrap(document.catalogJobs.presentation(for: finished, stages: stages))
+        XCTAssertEqual(receipt.sourceLabel, "Local files")
+        XCTAssertEqual(receipt.title, plan.layerName)
+        XCTAssertEqual(receipt.detail, "Added to the map")
+        XCTAssertTrue(receipt.liveStages.isEmpty)
+        XCTAssertFalse(receipt.canCancel)
+        // A journal replay has only the engine record, without the live launch.
+        let restored = CatalogJobModel(document: document)
+        restored.observe(finished)
+        XCTAssertEqual(restored.presentation(for: finished, stages: stages), receipt)
         XCTAssertGreaterThan(engine.revision(), original)
         let layers = engine.listLayers()
         XCTAssertEqual(layers.count, 1)
