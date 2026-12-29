@@ -36,12 +36,23 @@ Run this separately from other Xcode builds in the same worktree.
 
 ## What MacSmoke checks
 
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
   cancel a run, then run again with two selected keys. Switch to Drawing Board while
   it runs, return to Geoprocessing and check the same preview after a second round trip.
   Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Start a transfer from the local Catalog fixture. Stop after the first verified range,
+  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
+  Resume the exact job, verify range reuse and measured storage, then prepare the layer
+  offline and reopen the saved copy.
 - Open **Window → Welcome** through the responder chain and press Return for the default
   **Open Sample** action. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
@@ -53,6 +64,8 @@ Run this separately from other Xcode builds in the same worktree.
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.

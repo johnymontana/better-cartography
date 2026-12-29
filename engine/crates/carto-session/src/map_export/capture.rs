@@ -82,6 +82,7 @@ pub struct MapExportCapture {
     scene: SceneOptions,
     terrain: Vec<(LayerId, TerrainRenderCapture)>,
     legacy_preview_sources: bool,
+    preview_only: bool,
     control: TerrainReadControl,
     cancellation: MapExportControl,
     metadata: TerrainMemoryReservation,
@@ -121,6 +122,7 @@ pub struct PreparedMapExport {
 }
 
 pub struct MapExportJob {
+    pub(super) preview_only: bool,
     pub(super) agent: Option<crate::publication::AgentExportBinding>,
     pub(super) options: MapExportOptions,
     pub(super) layout: ExportLayout,
@@ -249,6 +251,19 @@ impl Session {
         options: MapExportOptions,
         cancellation: &MapExportControl,
     ) -> Result<MapExportCapture, SessionError> {
+        self.capture_map_for_use(
+            options,
+            cancellation,
+            crate::catalog_rights::CatalogUse::Printing(&[]),
+        )
+    }
+
+    pub(super) fn capture_map_for_use(
+        &self,
+        options: MapExportOptions,
+        cancellation: &MapExportControl,
+        intended: crate::catalog_rights::CatalogUse<'_>,
+    ) -> Result<MapExportCapture, SessionError> {
         let _span = cancellation.phase(Phase::Capture);
         let control = cancellation.terrain();
         control.check_cancelled()?;
@@ -289,6 +304,7 @@ impl Session {
         let layout =
             ExportLayout::new(options.size, options.extent.unwrap_or(project.view.extent))?;
         let scale = map_scale_denominator(&project, &layout.viewport());
+        self.require_layer_uses(&project.layers, Some(scale), intended)?;
         fn ids(layers: &[Layer], scale: f64, out: &mut Vec<LayerId>) {
             for layer in layers {
                 if !layer.visible || !layer.shows_at_scale(scale) {
@@ -341,6 +357,7 @@ impl Session {
             scene: self.export_scene_options(),
             terrain,
             legacy_preview_sources: false,
+            preview_only: matches!(intended, crate::catalog_rights::CatalogUse::Viewing),
             control: control.clone(),
             cancellation: cancellation.clone(),
             metadata,
@@ -413,6 +430,7 @@ impl Session {
         }
         let capture = candidate.capture;
         Ok(MapExportJob {
+            preview_only: capture.preview_only,
             agent: capture.agent,
             options: capture.options,
             layout: capture.layout,
