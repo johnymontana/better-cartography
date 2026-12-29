@@ -26,6 +26,7 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
     private(set) var planID: String?
     private(set) var acquisitionJobID: String?
     private(set) var acquisitionRoleID: String?
+    private(set) var acquisitionTransfer: CatalogTransferPlan?
     private(set) var acquisitionSnapshotID: String?
     private(set) var designProposalID: String?
     private(set) var exportJobID: String?
@@ -93,12 +94,14 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
         phase = .cancelled
     }
 
-    mutating func added(proposalID: String, planID: String, datasetID: String, jobID: String) {
+    mutating func added(proposalID: String, plan: CatalogAcquisitionPlan, jobID: String) {
         guard phase == .suggested, proposalID == catalogProposalID,
-              candidates.contains(.init(planID: planID, datasetID: datasetID)), !jobID.isEmpty else { return }
-        self.planID = planID
+              candidates.contains(.init(planID: plan.planId, datasetID: plan.datasetId)),
+              plan.area.frozenAtRevision == revision, plan.acquirable, plan.blockers.isEmpty, !jobID.isEmpty else { return }
+        planID = plan.planId
         acquisitionJobID = jobID
-        acquisitionRoleID = datasetID
+        acquisitionRoleID = plan.datasetId
+        acquisitionTransfer = plan.transfer
         phase = .adding
     }
 
@@ -127,7 +130,8 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
                   let text = try? engine.catalogTransferStatus(planId: planID),
                   let status = try? CatalogJSON.decode(CatalogTransferStatus.self, from: text),
                   let receipt = status.verifiedDelivery(plan: planID, job: job.id, role: role,
-                                                        revision: current, acceptedJobs: []),
+                                                        revision: current, acceptedJobs: [],
+                                                        reviewedTransfer: acquisitionTransfer),
                   receipt.layerId == result.layerId, receipt.providerId == result.snapshot.providerId,
                   let source = try? engine.layerSource(layerId: receipt.layerId),
                   let report = try? CatalogJSON.decode(CatalogLayerSourceReport.self, from: source),

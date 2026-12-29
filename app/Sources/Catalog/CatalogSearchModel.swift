@@ -405,7 +405,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
