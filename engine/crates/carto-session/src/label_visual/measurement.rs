@@ -245,6 +245,7 @@ pub(super) fn measure(
                         layer_id,
                         feature_id: label.feature.feature_id,
                         text: label.text,
+                        source: label.source,
                         quad: label.quad,
                         anchor: label.anchor,
                         rotation_deg: label.rotation_deg,

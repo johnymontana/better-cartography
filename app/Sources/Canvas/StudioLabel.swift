@@ -18,16 +18,29 @@ struct LabelNumbers {
         self.angle = String(angle)
     }
 
-    func applying(to base: LabelOverride) -> LabelOverride? {
-        func number(_ input: String) -> Double? {
-            guard let n = Double(input.trimmingCharacters(in: .whitespacesAndNewlines)), n.isFinite else { return nil }
-            return n
+    private func number(_ input: String) -> Double? {
+        guard let n = Double(input.trimmingCharacters(in: .whitespacesAndNewlines)), n.isFinite else { return nil }
+        return n
+    }
+
+    var issue: String? {
+        for (field, input) in [("X", x), ("Y", y), ("Rotation", angle)] where number(input) == nil {
+            return "\(field) needs a finite number. Use a decimal point."
         }
+        return nil
+    }
+
+    func applying(to base: LabelOverride, followsPath: Bool = false) -> LabelOverride? {
         guard let x = number(x), let y = number(y), let angle = number(angle) else { return nil }
         var value = base
         let new = MapPoint(x: x, y: y)
         if new != start { value.position = new }
-        if angle != rotation { value.rotationDeg = angle }
+        if angle != rotation {
+            value.rotationDeg = angle
+            if followsPath { value.position = new }
+        } else if new != start, followsPath {
+            value.rotationDeg = rotation
+        }
         return value
     }
 }
@@ -35,7 +48,7 @@ struct LabelNumbers {
 /// Tries below the type, above its rotation handle and beside it. The
 /// header offers the same controls when no safe rectangle remains.
 enum LabelPalette {
-    static let size = CGSize(width: 372, height: 76)
+    static let size = CGSize(width: 378, height: 92)
     static func frame(in canvas: CGSize, target: CGRect, rail: CGRect?) -> CGRect? {
         let area = CGRect(origin: .zero, size: canvas).insetBy(dx: 12, dy: 12)
         guard area.width >= size.width, area.height >= size.height else { return nil }
@@ -57,17 +70,14 @@ enum LabelPalette {
 struct LabelSubject: Equatable {
     let label: PlacedLabel
     let value: LabelOverride
-    let rule: String
     let locked, protected: Bool
-    var angle: Double { value.rotationDeg ?? Double(label.rotationDeg) }
+    var angle: Double {
+        label.followsPath ? Double(label.rotationDeg) : value.rotationDeg ?? Double(label.rotationDeg)
+    }
     var pinned: Bool { value.position != nil }
-
-    static func scope(_ rows: [CanvasLabelReport.Decision]) -> String {
-        let visible = rows.filter { $0.placed > 0 }
-        if visible.count == 1, let row = visible.first {
-            return "Rule \(row.rule + 1) · Symbol \(row.symbol + 1)"
-        }
-        return visible.isEmpty ? "Class unavailable" : "\(visible.count) classes"
+    var rule: String {
+        guard let rule = label.rule, let symbol = label.symbol else { return "Class unavailable" }
+        return "Rule \(rule + 1) · Symbol \(symbol + 1)"
     }
 }
 
@@ -92,6 +102,16 @@ final class LabelPanel {
     }
 }
 
+/// The title, explanation and surrounding padding never steal a canvas pick.
+final class LabelPaletteHost: NSHostingView<LabelActions> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        let y = isFlipped ? p.y : bounds.height - p.y
+        guard y > 50, y <= 83, p.x >= 10, p.x < bounds.width - 10 else { return nil }
+        return super.hitTest(point)
+    }
+}
+
 struct LabelActions: View {
     let panel: LabelPanel
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -105,6 +125,13 @@ struct LabelActions: View {
                     Spacer(minLength: 0)
                     Text("#\(String(item.label.featureId)) · \(item.rule)").font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
+                HStack(spacing: 6) {
+                    Text(item.label.followsPath ? "All labels on feature · Rotate pins" : "All labels on this feature")
+                    Spacer(minLength: 0)
+                    Label(item.protected ? "Protected" : "Unprotected", systemImage: item.protected ? "shield.fill" : "shield")
+                        .help("Layer protection from Assistant is separate from pinning a label.")
+                        .accessibilityLabel(item.protected ? "Layer protected from Assistant" : "No layer protection from Assistant")
+                }.font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Button("Text…") { panel.editor?.editText(nil) }
                         .help("Edit this feature’s label without changing source data")
@@ -117,11 +144,11 @@ struct LabelActions: View {
                         Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin")
                     }.help("Pin fixes position. Layer locks and Assistant protection are separate.")
                     Menu {
-                        Button("Reset This Label") { panel.editor?.resetLabel(nil) }
+                        Button("Reset Labels on This Feature") { panel.editor?.resetLabel(nil) }
                             .disabled(!item.label.overridden)
-                        Button("Hide This Label") { panel.editor?.hideLabel(nil) }
+                        Button("Hide Labels on This Feature") { panel.editor?.hideLabel(nil) }
                         Divider()
-                        Text(item.protected ? "Layer protected from Assistant" : "No layer protection from Assistant")
+                        Text("[ and ] select names · Return edits")
                         Text("Shift-drag handle to snap 15°")
                     } label: { Image(systemName: "ellipsis.circle") }
                         .menuIndicator(.hidden).fixedSize().accessibilityLabel("More for this label")
@@ -143,19 +170,25 @@ struct LabelActions: View {
 
 struct LabelNumberForm: View {
     @State var draft: LabelNumbers
-    let base: LabelOverride
+    let item: LabelSubject
+    let panel: LabelPanel
+    let valid: () -> Bool
     let validate: (LabelOverride?) -> Void
 
     var body: some View {
+        let canEdit = panel.subject != nil && valid()
+        let value = canEdit ? draft.applying(to: item.value, followsPath: item.label.followsPath) : nil
         VStack(alignment: .leading, spacing: 9) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow { Text("X"); TextField("Baseline X", text: $draft.x) }
                 GridRow { Text("Y"); TextField("Baseline Y", text: $draft.y) }
                 GridRow { Text("Clockwise °"); TextField("Rotation", text: $draft.angle) }
             }.monospacedDigit().textFieldStyle(.roundedBorder)
-            .onChange(of: draft.applying(to: base), initial: true) { _, value in validate(value) }
-            Text(draft.applying(to: base) == nil ? "Enter three finite numbers with decimal points." :
-                    "Changing X or Y pins the baseline centre.").font(.callout)
+            .onChange(of: value, initial: true) { _, value in validate(value) }
+            Text(!canEdit ? "Waiting for the same label. Copy your draft before cancelling if the map changed." :
+                    (draft.issue ?? (item.label.followsPath ? "Moving or turning pins a straight baseline." :
+                                     "Changing X or Y pins the baseline centre.")))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

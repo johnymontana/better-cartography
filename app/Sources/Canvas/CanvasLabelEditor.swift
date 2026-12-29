@@ -38,7 +38,14 @@ final class CanvasLabelEditor: NSObject {
     private struct LabelID: Equatable {
         let layer: String
         let feature: Int64
-        init(_ label: PlacedLabel) { layer = label.layerId; feature = label.featureId }
+        let rule, symbol: UInt64?
+        init(_ label: PlacedLabel) {
+            layer = label.layerId
+            feature = label.featureId
+            rule = label.rule
+            symbol = label.symbol
+        }
+        var target: SelectedLabel { SelectedLabel(layerID: layer, featureID: feature) }
     }
     private struct Drag {
         let label: PlacedLabel
@@ -70,6 +77,7 @@ final class CanvasLabelEditor: NSObject {
         guard let latest = registration() else { suspend(); return }
         frame = latest
         labels = document.engine.placedLabels()
+        if selectedID?.target != document.state.selectedLabel { syncTarget(); return }
         if let selected { readOverride(for: selected) }
         drawSelection()
     }
@@ -91,6 +99,28 @@ final class CanvasLabelEditor: NSObject {
         drag = nil
         overlay.clear()
         if document.state.selectedLabel != nil { document.state.selectedLabel = nil }
+    }
+
+    /// Honor a selection made in diagnostics without guessing between classes.
+    func syncTarget() {
+        let target = document.state.selectedLabel
+        guard enabled, selectedID?.target != target else { return }
+        drag = nil
+        let matches = labels.filter { LabelID($0).target == target }
+        selectedID = nil
+        selectionAnchor = nil
+        panel.subject = nil
+        overlay.clear()
+        if let label = matches.first, matches.allSatisfy({ LabelID($0) == LabelID(label) }) {
+            select(label)
+        }
+    }
+
+    func cycle(forward: Bool) -> Bool {
+        guard current(), !labels.isEmpty, drag == nil else { return false }
+        let index = selected.flatMap { labels.firstIndex(of: $0) } ?? (forward ? -1 : 0)
+        select(labels[(index + (forward ? 1 : labels.count - 1)) % labels.count])
+        return true
     }
 
     func mouseDown(at point: CGPoint, clickCount: Int) {
@@ -142,10 +172,15 @@ final class CanvasLabelEditor: NSObject {
             guard registration() == frame else { return false }
             if drag.rotating {
                 override.rotationDeg = drag.rotation
+                if drag.label.followsPath {
+                    override.position = try engine.labelAnchorFromCanvas(layerId: drag.label.layerId,
+                        xPt: drag.label.anchorPoint.x, yPt: drag.label.anchorPoint.y)
+                }
             } else {
                 let anchor = LabelGeometry.movedAnchor(drag.label.anchorPoint, from: drag.start, to: drag.end)
                 override.position = try engine.labelAnchorFromCanvas(layerId: drag.label.layerId,
                                                                       xPt: anchor.x, yPt: anchor.y)
+                if drag.label.followsPath { override.rotationDeg = Double(drag.label.rotationDeg) }
             }
             return try engine.setLabelOverride(layerId: drag.label.layerId, featureId: drag.label.featureId,
                                                labelOverride: override)
@@ -162,10 +197,12 @@ final class CanvasLabelEditor: NSObject {
         guard overrideAvailable else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
+        let title = "All labels on feature #\(hit.featureId)" + (hit.followsPath ? " · Rotation pins" : "")
+        menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
         for (title, action) in [("Position and Rotation…", #selector(openNumbers(_:))),
                                 (selectedOverride.position == nil ? "Pin Position" : "Unpin Position", #selector(pin(_:))),
-                                ("Hide Label", #selector(hideLabel(_:))), ("Edit Text…", #selector(editText(_:))),
-                                ("Rotate 0°", #selector(rotateZero(_:))), ("Reset Label", #selector(resetLabel(_:)))] {
+                                ("Hide Labels on This Feature", #selector(hideLabel(_:))), ("Edit Text…", #selector(editText(_:))),
+                                ("Rotate 0°", #selector(rotateZero(_:))), ("Reset Labels on This Feature", #selector(resetLabel(_:)))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             item.isEnabled = !locked
@@ -210,16 +247,15 @@ final class CanvasLabelEditor: NSObject {
     private func drawSelection() {
         guard enabled, let selected, overrideAvailable else { panel.subject = nil; overlay.clear(); return }
         if panel.subject?.label != selected || panel.subject?.value != selectedOverride || panel.subject?.locked != locked {
-            let report = try? LabelReview.capture(document.engine).report
-            let rows = report?.decisions.filter { $0.layerId == selected.layerId && $0.featureId == selected.featureId } ?? []
-            panel.subject = LabelSubject(label: selected, value: selectedOverride, rule: LabelSubject.scope(rows),
+            panel.subject = LabelSubject(label: selected, value: selectedOverride,
                                      locked: locked, protected: document.state.isProtectedFromAssistant(selected.layerId))
         }
         overlay.show(quad: selected.points, anchor: selected.anchorPoint, locked: locked)
     }
 
     private func change(_ action: String, _ update: (inout LabelOverride) -> Void) {
-        guard current(), let frame, let selected, overrideAvailable, drag == nil, !locked else { return }
+        guard current(), let frame, let selected, selectedID?.target == document.state.selectedLabel,
+              overrideAvailable, drag == nil, !locked else { return }
         var override = selectedOverride
         update(&override)
         guard override != selectedOverride else { return }
@@ -238,13 +274,23 @@ final class CanvasLabelEditor: NSObject {
     func togglePin() {
         guard current(), let selected, !locked else { return }
         if selectedOverride.position != nil { change("Unpin Label") { $0.position = nil } }
-        else if let position = at(selected.anchorPoint, label: selected) { change("Pin Label") { $0.position = position } }
+        else if let position = at(selected.anchorPoint, label: selected) {
+            change("Pin Label") {
+                $0.position = position
+                if selected.followsPath { $0.rotationDeg = Double(selected.rotationDeg) }
+            }
+        }
     }
 
     func nudge(_ dx: CGFloat, _ dy: CGFloat) {
         guard current(), let selected, !locked, drag == nil else { return }
         let point = CGPoint(x: selected.anchorPoint.x + dx, y: selected.anchorPoint.y + dy)
-        if let position = at(point, label: selected) { change("Nudge Label") { $0.position = position } }
+        if let position = at(point, label: selected) {
+            change("Nudge Label") {
+                $0.position = position
+                if selected.followsPath { $0.rotationDeg = Double(selected.rotationDeg) }
+            }
+        }
     }
 
     @objc private func openNumbers(_ sender: Any?) { editNumbers() }
@@ -261,28 +307,60 @@ final class CanvasLabelEditor: NSObject {
         apply.isEnabled = false
         alert.addButton(withTitle: "Cancel")
         var pending: LabelOverride?
-        let form = LabelNumberForm(draft: LabelNumbers(position: position, angle: item.angle), base: item.value) { value in
+        let form = LabelNumberForm(draft: LabelNumbers(position: position, angle: item.angle), item: item, panel: panel,
+            valid: { [weak self] in self?.sameTarget(item, at: frame) == true }) { value in
             pending = value
             apply.isEnabled = value != nil && value != item.value
         }
         let content = NSHostingView(rootView: form)
-        content.frame = CGRect(x: 0, y: 0, width: 340, height: 146)
+        content.frame = CGRect(x: 0, y: 0, width: 340, height: 164)
         alert.accessoryView = content
-        alert.beginSheetModal(for: window) { [weak self, weak window] response in
-            guard let self, let window, overlay.window === window else { return }
-            if let canvas = overlay.superview { window.makeFirstResponder(canvas) }
-            guard response == .alertFirstButtonReturn, let pending else { return }
-            applyNumbers(pending, item: item, at: frame)
+        present(alert, in: window) { editor in
+            if let pending { editor.applyNumbers(pending, item: item, at: frame) }
         }
     }
 
+    // AppKit still reports the finishing sheet as attached during the
+    // completion callback. Let it unwind before checking canvas admission,
+    // without bypassing a new sheet or a change in the document.
+    private func present(_ alert: NSAlert, in window: NSWindow,
+                         commit: @escaping @MainActor (CanvasLabelEditor) -> Void) {
+        alert.beginSheetModal(for: window) { [weak self, weak window] response in
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.overlay.window === window, window.attachedSheet == nil else { return }
+                if let canvas = self.overlay.superview, !canvas.isHiddenOrHasHiddenAncestor {
+                    window.makeFirstResponder(canvas)
+                }
+                if response == .alertFirstButtonReturn { commit(self) }
+            }
+        }
+    }
+
+    /// A simple resize can change the projected quad under the sheet.
+    /// Preserve layer coordinates and the draft across that redraw.
+    private func sameTarget(_ item: LabelSubject, at frame: CanvasRegistration) -> Bool {
+        guard let latest = registration(), let subject = panel.subject,
+              latest.incarnation == frame.incarnation, latest.revision == frame.revision,
+              LabelID(item.label) == LabelID(subject.label), item.value == subject.value,
+              subject.label.followsPath == item.label.followsPath else { return false }
+        return !locked && selectedID?.target == document.state.selectedLabel
+    }
+
     func applyNumbers(_ pending: LabelOverride, item: LabelSubject, at frame: CanvasRegistration) {
-        guard current(), registration() == frame, panel.subject == item else { return }
+        guard current(), sameTarget(item, at: frame) else { return }
         change(pending.position == item.value.position ? "Rotate Label" : "Position Label") { $0 = pending }
     }
 
     @objc func hideLabel(_ sender: Any?) { change("Hide Label") { $0.hidden = true } }
-    @objc private func rotateZero(_ sender: Any?) { change("Rotate Label") { $0.rotationDeg = 0 } }
+    @objc private func rotateZero(_ sender: Any?) {
+        guard let selected, current() else { return }
+        if selected.followsPath {
+            guard let position = at(selected.anchorPoint, label: selected) else { return }
+            change("Rotate Label") { $0.rotationDeg = 0; $0.position = position }
+        } else {
+            change("Rotate Label") { $0.rotationDeg = 0 }
+        }
+    }
     @objc func resetLabel(_ sender: Any?) {
         change("Reset Label") { $0 = LabelOverride(position: nil, rotationDeg: nil, hidden: false, text: nil) }
     }
@@ -306,16 +384,11 @@ final class CanvasLabelEditor: NSObject {
         let id = LabelID(selected)
         let owner = document.engine.documentLifecycleControl()
         let revision = document.engine.revision()
-        let previous = window.firstResponder as? NSView
-        alert.beginSheetModal(for: window) { [weak self, weak previous, weak window] response in
-            guard let self, let window, self.overlay.window === window else { return }
-            if let previous, previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
-                window.makeFirstResponder(previous)
-            }
-            guard response == .alertFirstButtonReturn, self.selectedID == id,
-                  self.document.engine.documentLifecycleControl().incarnationId() == owner.incarnationId(),
-                  self.document.engine.revision() == revision else { return }
-            self.change("Edit Label Text") { $0.text = field.stringValue.isEmpty ? nil : field.stringValue }
+        present(alert, in: window) { editor in
+            guard editor.selectedID == id,
+                  editor.document.engine.documentLifecycleControl().incarnationId() == owner.incarnationId(),
+                  editor.document.engine.revision() == revision else { return }
+            editor.change("Edit Label Text") { $0.text = field.stringValue.isEmpty ? nil : field.stringValue }
         }
     }
 }

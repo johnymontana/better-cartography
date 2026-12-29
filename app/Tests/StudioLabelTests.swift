@@ -34,6 +34,19 @@ struct StudioLabelTests {
         #expect(placed.rotationDeg == -14.5)
     }
 
+    @Test func rotatingAlongAPathNeedsAnAnchorAndMovingItKeepsItsAngle() throws {
+        let original = LabelOverride(position: nil, rotationDeg: nil, hidden: false, text: "Río")
+        let position = MapPoint(x: 11, y: 12)
+        var draft = LabelNumbers(position: position, angle: -32.4)
+        draft.x = "9"
+        #expect(draft.applying(to: original, followsPath: true)?.rotationDeg == -32.4)
+        draft.x = "11"
+        draft.angle = "20"
+        #expect(draft.applying(to: original, followsPath: true)?.position == position)
+        draft.angle = "?"
+        #expect(draft.issue?.contains("Rotation") == true)
+    }
+
     @Test func numbersNeverRoundTripThroughDisplayPrecisionOrCommitPartialCoordinates() throws {
         let p = MapPoint(x: 110.12598743217652, y: -45.102932987612)
         let base = LabelOverride(position: p, rotationDeg: nil, hidden: false, text: nil)

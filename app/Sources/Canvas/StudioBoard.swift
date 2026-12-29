@@ -39,7 +39,7 @@ enum BoardTool: String, CaseIterable, Hashable {
     var hint: String {
         switch self {
         case .pan: "Pan the map (H). Option-click to inspect a feature."
-        case .labels: "Move or rotate a placed label (L)"
+        case .labels: "Select a name (L, then [ or ]) and press Return for placement. Shift snaps 15°."
         case .anchors: "Edit the drawing without moving source geometry (A)"
         }
     }
