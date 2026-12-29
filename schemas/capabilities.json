@@ -11337,10 +11337,14 @@
       ],
       "bindings": {
         "session": [
-          "Session.add_column"
+          "Session.add_column",
+          "Session.review_calculation",
+          "Session.apply_calculation"
         ],
         "ffi": [
-          "Engine.add_column"
+          "Engine.add_column",
+          "Engine.review_calculation",
+          "Engine.apply_calculation_native"
         ],
         "cli": [
           "column add"
@@ -11519,10 +11523,14 @@
       ],
       "bindings": {
         "session": [
-          "Session.set_column"
+          "Session.set_column",
+          "Session.review_calculation",
+          "Session.apply_calculation"
         ],
         "ffi": [
-          "Engine.set_column"
+          "Engine.set_column",
+          "Engine.review_calculation",
+          "Engine.apply_calculation_native"
         ],
         "cli": [
           "column set"
@@ -12618,10 +12626,14 @@
       "bindings": {
         "session": [
           "Session.join_table",
-          "Session.join_table_job"
+          "Session.join_table_job",
+          "Session.publish_table_copy",
+          "Session.capture_sheet_join"
         ],
         "ffi": [
-          "Engine.join_table"
+          "Engine.join_table",
+          "Engine.review_table_copy",
+          "Engine.publish_table_copy_native"
         ],
         "cli": [
           "join"
@@ -13553,11 +13565,13 @@
         "session": [
           "Session.apply_sheet_join",
           "Session.capture_sheet_join",
-          "Session.publish_sheet_join"
+          "Session.publish_sheet_join",
+          "Session.detach_workbook"
         ],
         "ffi": [
           "Engine.prepare_sheet_join",
-          "Engine.apply_sheet_join_native"
+          "Engine.apply_sheet_join_native",
+          "Engine.detach_workbook_native"
         ],
         "cli": [
           "capability invoke"
@@ -13618,10 +13632,12 @@
       ],
       "bindings": {
         "session": [
-          "Session.review_sheet_join"
+          "Session.review_sheet_join",
+          "Session.workbook_link"
         ],
         "ffi": [
-          "Engine.review_sheet_join"
+          "Engine.review_sheet_join",
+          "Engine.workbook_link"
         ],
         "cli": [
           "capability invoke"

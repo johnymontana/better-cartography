@@ -125,6 +125,30 @@ struct LocalIntakeTests {
         let refreshed = try #require(model.joinResult?.review)
         #expect(refreshed.diagnostics.addedKeys == 1)
         #expect(refreshed.diagnostics.removedKeys == 1)
+        let binding = try #require(try doc.engine.workbookLink(layerId: id))
+        #expect(binding.targets == ["sheet_label"])
+        undo.beginUndoGrouping()
+        let detached = doc.performScopedEngineEdit("Detach Join") { engine, admission in
+            try engine.detachWorkbookNative(admission: admission, saved: binding.saved)
+            return true
+        }
+        undo.endUndoGrouping()
+        #expect(detached)
+        #expect(try doc.engine.workbookLink(layerId: id) == nil)
+        let query = TableQuery(offset: 0, limit: 1, sort: nil, filter: "sheet_label = 'Alpha' AND code = '001'")
+        #expect(try doc.engine.queryTable(layerId: id, query: query).total == 1)
+        undo.undo()
+        #expect(try doc.engine.workbookLink(layerId: id)?.targets == ["sheet_label"])
+        let staleDetach = doc.performScopedEngineEdit("Detach Join", onError: { _ in }) { engine, admission in
+            try engine.detachWorkbookNative(admission: admission, saved: binding.saved)
+            return true
+        }
+        #expect(!staleDetach)
+        undo.redo()
+        #expect(try doc.engine.workbookLink(layerId: id) == nil)
+        undo.undo()
+        undo.undo()
+        #expect(try !doc.engine.describeLayer(layerId: id).columns.contains { $0.name == "sheet_label" })
     }
 
     @Test func aRetiredRowCanNeverIndexOrOverwriteNewDrafts() async throws {

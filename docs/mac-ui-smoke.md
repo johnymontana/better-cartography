@@ -20,6 +20,10 @@ recovery and reopening a copied sample package through the isolated recent-docum
 It saves a fresh Tetons map in Workbench, forks it in Drawing Board, reverts the child
 and saves again in Proof Room. Duplicate and both reopened files must preserve distinct
 identities and layer names. The original project bytes must stay unchanged.
+The calculation and join check filters Rivers down to two features, reviews
+all 24 before cancelling a calculation, refuses duplicate CSV keys, applies
+a corrected file and verifies two exact text identifiers. Detach must
+preserve the values. Undo restores the mapping and then removes the join.
 The width check opens the scope sheet on filtered Rivers, counts all 24,
 applies By Name to both Snake River reaches and undoes it. It refuses a stale
 selection and saves one selected reach. Reopening must show one width of

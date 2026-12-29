@@ -118,8 +118,8 @@ pub(super) const ROWS: &[Capability] = &[
             "refresh_preserves_mapping_and_guards_edits",
         ],
         bindings: Bindings {
-            session: &["Session.review_sheet_join"],
-            ffi: &["Engine.review_sheet_join"],
+            session: &["Session.review_sheet_join", "Session.workbook_link"],
+            ffi: &["Engine.review_sheet_join", "Engine.workbook_link"],
             cli: &["capability invoke"],
             native: &["LocalIntakeModel.reviewJoin"],
         },
@@ -164,10 +164,12 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.apply_sheet_join",
                 "Session.capture_sheet_join",
                 "Session.publish_sheet_join",
+                "Session.detach_workbook",
             ],
             ffi: &[
                 "Engine.prepare_sheet_join",
                 "Engine.apply_sheet_join_native",
+                "Engine.detach_workbook_native",
             ],
             cli: &["capability invoke"],
             native: &["LocalIntakeModel.applyJoin"],

@@ -51,6 +51,7 @@ mod import_tests;
 mod stroke_width;
 mod style;
 mod table;
+mod table_review;
 pub use raster::*;
 mod jobs;
 pub use jobs::*;

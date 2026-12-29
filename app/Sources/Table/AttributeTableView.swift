@@ -12,12 +12,27 @@ struct AttributeTableView: View {
     @State private var calculator: CalculatorRequest?
     @State private var deletingColumn: String?
     @State private var joining: JoinRequest?
+    @State private var savedJoin: WorkbookMapping?
+    @State private var joinReadError: String?
+    @State private var detach: DetachJoin?
     @State private var representation: RepresentationSelection?
 
     private var layer: LayerSummary? {
         document.state.layers.first { $0.id == document.state.selectedLayerID && $0.kind == "vector" }
     }
     private var locked: Bool { layer.map { document.state.isLocked($0.id) } ?? true }
+
+    private struct DetachJoin: Identifiable {
+        let id = UUID()
+        let layer: String
+        let mapping: WorkbookMapping
+        let owner: DocumentLifecycleControl
+    }
+
+    private struct JoinSource: Equatable {
+        let layer: String?
+        let revision: Int
+    }
 
     private struct FeatureSelection: Equatable {
         let layer: String?
@@ -109,6 +124,42 @@ struct AttributeTableView: View {
         .sheet(item: $representation) { target in
             RepresentationGeometrySheet(document: document, selection: target)
         }
+        .task(id: JoinSource(layer: layer?.id, revision: document.state.revision)) {
+            savedJoin = nil
+            joinReadError = nil
+            guard let id = layer?.id, !model.isTileLayer else { return }
+            let engine = document.engine
+            do {
+                let mapping = try await Task.detached { try engine.workbookLink(layerId: id) }.value
+                if !Task.isCancelled, id == layer?.id { savedJoin = mapping }
+            } catch {
+                if !Task.isCancelled { joinReadError = tableErrorMessage(error) }
+            }
+        }
+        .sheet(item: $detach) { request in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Detach Join").font(.title2.weight(.semibold))
+                Text("Stop refreshing from “\(request.mapping.fileName)” and keep the copied values in this map.")
+                ScrollView {
+                    Text(request.mapping.targets.joined(separator: ", ")).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 84)
+                Text("Undo restores the saved mapping.").foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { detach = nil }.keyboardShortcut(.cancelAction)
+                    Button("Detach Join") {
+                        if document.performScopedEngineEdit("Detach Join", expectedHistory: request.owner, onError: {
+                            joinReadError = tableErrorMessage($0)
+                        }, { engine, admission in
+                            try engine.detachWorkbookNative(admission: admission, saved: request.mapping.saved)
+                            return true
+                        }) { detach = nil }
+                    }.disabled(locked || layer?.id != request.layer)
+                }
+                if let joinReadError { Text(joinReadError).foregroundStyle(.secondary) }
+            }.padding(20).frame(width: 424)
+        }
         .sheet(item: $joining) { request in
             JoinTableSheet(document: document, layerID: request.layerID, file: request.file)
         }
@@ -170,6 +221,16 @@ struct AttributeTableView: View {
         // Also accessible from a header's context menu. Keeping this
         // menu makes column operations discoverable to keyboard users.
         Menu("Columns") {
+            if let savedJoin {
+                Button("Detach Join…") {
+                    detach = DetachJoin(layer: layer.id, mapping: savedJoin,
+                                        owner: document.engine.documentLifecycleControl())
+                }
+                Divider()
+            } else if let joinReadError {
+                Text(joinReadError)
+                Divider()
+            }
             ForEach(model.columns, id: \.name) { column in
                 Menu(column.name) {
                     Button("Recalculate…") {

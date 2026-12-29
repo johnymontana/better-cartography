@@ -35,7 +35,9 @@ use serde::{Deserialize, Serialize};
 
 mod vector_import;
 pub mod local {
-    pub use crate::joins::sheet::{PreparedSheetJoin, SheetCapture};
+    pub use crate::joins::sheet::{
+        PreparedSheetJoin, ReviewedTableCopy, SheetCapture, WorkbookLink,
+    };
     pub use crate::vector_import::local::*;
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
@@ -3994,6 +3996,18 @@ impl Session {
         data_type: Option<&str>,
         expr: &str,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        Ok(Some(Box::new(
+            self.checked_add_column(id, name, data_type, expr)?,
+        )))
+    }
+
+    fn checked_add_column(
+        &self,
+        id: &str,
+        name: &str,
+        data_type: Option<&str>,
+        expr: &str,
+    ) -> Result<AddColumn, SessionError> {
         self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_string();
@@ -4033,7 +4047,7 @@ impl Session {
             data_type,
             expr: expr.to_string(),
         };
-        Ok(Some(Box::new(command)))
+        Ok(command)
     }
 
     /// Recompute an existing column of a vector layer's table from `expr`,
@@ -11870,6 +11884,7 @@ pub use credentials::{
 };
 pub mod stroke_width;
 pub mod style_patch;
+pub mod table_review;
 
 mod jobs;
 mod native_resources;

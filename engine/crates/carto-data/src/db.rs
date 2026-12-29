@@ -1452,6 +1452,25 @@ impl Database {
         }
     }
 
+    /// Execute one checked read-only expression over the whole source once.
+    /// Source NULLs and non-NULL values lost during conversion are different.
+    pub fn column_counts(
+        &self,
+        table: &str,
+        expr: &str,
+        data_type: &str,
+    ) -> Result<(i64, i64, i64), DataError> {
+        self.check_column_expr(table, expr, Some(data_type))?;
+        let sql = format!(
+            "SELECT count(*), count(*) FILTER (WHERE v IS NULL),
+            count(*) FILTER (WHERE v IS NOT NULL AND TRY_CAST(v AS {data_type}) IS NULL)
+            FROM (SELECT ({expr}\n) AS v FROM {}) AS computed",
+            quote_ident(table)
+        );
+        one_select(self.parser()?, &sql, 0, &[table])?;
+        self.run(|conn| conn.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))
+    }
+
     /// Refuse attribute types whose UPDATE can replace rows and change the
     /// feature IDs used by selections and label overrides. Shared by joins
     /// and field-calculator commands, including undo of a deleted column.
