@@ -68,18 +68,47 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         .unwrap_or(carto_catalog::DEFAULT_SEARCH_LIMIT);
     let offset = a.opt::<u32>("offset")?.unwrap_or(0);
     let page = s.catalog_search(CatalogSearchRequest {
+        filters: a.opt("filters")?.unwrap_or_default(),
+        cursor: a.opt_str("cursor")?,
         text,
         area,
         limit,
         offset,
     })?;
     let summary = format!(
-        "{} of {} bundled dataset(s), descriptors cached {}",
+        "{} of {} cached dataset(s), descriptors cached {}",
         page.hits.len(),
         page.total,
         page.cached_on
     );
     Ok(Reply::value(result_json(&page)?, summary))
+}
+
+fn registry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("dataset_id")?;
+    if carto_catalog::Catalog::bundled().describe(&id).is_none() {
+        return Ok(unknown_dataset(&id));
+    }
+    let report = s.catalog_registry_status(&id)?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "Cached source health for {id}, registry version {}",
+            report.active.version
+        ),
+    ))
+}
+
+fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let status = s.catalog_transfer_status(&a.str("plan_id")?)?;
+    let summary = if status.delivery.is_some() {
+        "Matching committed layer verified"
+    } else if status.can_resume {
+        "Paused transfer, review Resume in Catalog"
+    } else {
+        "No matching verified delivery"
+    };
+    Ok(Reply::value(result_json(&status)?, summary.to_owned()))
 }
 
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -98,7 +127,8 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         return Ok(unknown_dataset(&id));
     }
     let descriptor = s.catalog_describe(&id)?;
-    let summary = format!("{} ({})", descriptor.title, descriptor.provider_name);
+    // Untrusted service metadata belongs in the fenced result only.
+    let summary = format!("Dataset {}", descriptor.id);
     Ok(Reply::value(result_json(&descriptor)?, summary))
 }
 
@@ -330,6 +360,21 @@ pub(super) fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
 }
 
 /// `catalog.connection.list` (#338): profile names, never a secret.
+fn library(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let scope = a.str("scope")?;
+    let text = a.str("text")?;
+    let offset = a.opt::<u32>("offset")?.unwrap_or(0);
+    let page = s.catalog_library_query(&scope, &text, offset, false)?;
+    Ok(Reply::value(
+        result_json(&page)?,
+        format!(
+            "{} of {} saved references. These are not imported layers.",
+            page.items.len(),
+            page.total
+        ),
+    ))
+}
+
 fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     let listed = s.catalog_connections();
     let summary = match listed.profiles.len() {
@@ -348,10 +393,13 @@ fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.library.query", library),
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
+    ("catalog.registry.get", registry),
     ("catalog.lookout.describe", lookouts),
+    ("catalog.transfer.get", transfer),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
 ];
@@ -449,6 +497,44 @@ mod tests {
     ];
     const RUN: &str = "catalog.acquisition.run";
 
+    #[test]
+    fn catalog_library_query_is_an_offline_inspection() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Library");
+        let version = s
+            .catalog_library_query("project", "", 0, true)
+            .unwrap()
+            .version;
+        let edit = carto_catalog::library::LibraryEdit::Save {
+            dataset_ids: vec!["overture.places".into()],
+        };
+        assert!(s.catalog_library_edit("project", &version, edit).unwrap());
+        // Saving the project reference commits one undoable edit. Both
+        // inspections below must leave the event queue empty.
+        assert_eq!(s.take_change_events().len(), 1);
+        let page = s
+            .catalog_library_query("project", "places", 0, false)
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].dependencies, 0);
+        let op = "catalog.library.query";
+        assert_inspect_matches(
+            &mut s,
+            op,
+            json!({"scope":"project","text":"places","offset":0}),
+            result_json(&page).unwrap(),
+        );
+        assert_eq!(rule_for(find(op).unwrap()), Rule::Allow);
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new(op, json!({"scope":"another","text":""}))),
+            Outcome::Success { .. }
+        ));
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new("catalog.library.set", json!({}))),
+            Outcome::Success { .. }
+        ));
+    }
+
     fn problem(outcome: Outcome) -> (String, String) {
         match outcome {
             Outcome::ValidationError { errors: problems } => {
@@ -456,6 +542,68 @@ mod tests {
             }
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn catalog_registry_matches_offline_inspection() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Catalog");
+        let id = "overture.buildings";
+        let direct = result_json(&s.catalog_registry_status(id).unwrap()).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.registry.get",
+            json!({"dataset_id":id}),
+            direct,
+        );
+        assert_eq!(rule_for(find("catalog.registry.get").unwrap()), Rule::Allow);
+        let (path, code) = problem(s.invoke(InvokeRequest::new(
+            "catalog.registry.get",
+            json!({"dataset_id":"unknown.product"}),
+        )));
+        assert_eq!(
+            (path.as_str(), code.as_str()),
+            ("/dataset_id", "missing_target")
+        );
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new(
+                "catalog.registry.apply",
+                json!({"dataset_id":id})
+            )),
+            Outcome::Success { .. }
+        ));
+    }
+
+    #[test]
+    fn catalog_transfer_is_an_inspection_and_retry_is_host_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Transfers");
+        let plan_id = "a".repeat(64);
+        let status = s.catalog_transfer_status(&plan_id).unwrap();
+        let args = json!({"plan_id": plan_id});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.transfer.get",
+            args.clone(),
+            result_json(&status).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.transfer.get", args);
+        assert_eq!(rule_for(find("catalog.transfer.get").unwrap()), Rule::Allow);
+        assert_eq!(
+            problem(s.invoke(InvokeRequest::new(
+                "catalog.transfer.get",
+                json!({"plan_id":"../job"})
+            )))
+            .0,
+            "/plan_id"
+        );
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let refused = s.invoke_agent_controlled(
+            &control,
+            InvokeRequest::new("catalog.transfer.retry", json!({})),
+        );
+        assert!(!matches!(refused, Outcome::Success { .. }));
+        assert!(s.job_list().is_empty());
     }
 
     #[test]
@@ -475,6 +623,8 @@ mod tests {
         let mut s = Session::new("Catalog");
         let direct = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "buildings".into(),
                 area: None,
                 limit: 20,
@@ -491,6 +641,8 @@ mod tests {
         let view = Bbox::new(-1_000_000.0, -1_000_000.0, 1_000_000.0, 1_000_000.0);
         let direct = s
             .catalog_search(CatalogSearchRequest {
+                filters: Default::default(),
+                cursor: None,
                 text: "elevation".into(),
                 area: Some(AreaKind::CurrentView { extent: view }),
                 limit: 5,
@@ -504,7 +656,14 @@ mod tests {
             full.clone(),
             result_json(&direct).unwrap(),
         );
-        assert_reads_every_argument(&mut s, "catalog.dataset.query", full);
+        let mut all = full;
+        all["filters"] = json!({"role":"elevation"});
+        all["cursor"] = json!("stale");
+        assert_reads_every_argument(&mut s, "catalog.dataset.query", all.clone());
+        assert_eq!(
+            problem(s.invoke(InvokeRequest::new("catalog.dataset.query", all))).0,
+            "/cursor"
+        );
         // current_view needs view_extent; view_extent needs current_view.
         let (path, code) = problem(s.invoke(InvokeRequest::new(
             "catalog.dataset.query",

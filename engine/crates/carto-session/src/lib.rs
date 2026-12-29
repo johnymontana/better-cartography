@@ -11805,11 +11805,12 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // `catalog_describe` and `catalog_plan`, offline inspections over the
 // bundled descriptors of `carto-catalog`.
 mod catalog;
+mod catalog_library;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{
     AcquisitionPlan, Area, AreaKind, Blocker, Catalog, CredentialRef, DatasetDescriptor, Estimates,
-    GeographicBounds, Licence, LicenceStatus, PLACE_PROVIDERS, PlanRequest, Release,
+    GeographicBounds, Licence, LicenceStatus, PLACE_PROVIDERS, PlanRequest, Release, SearchFilters,
     SearchPage as CatalogSearchPage, SourceSnapshot, Stage,
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
@@ -11824,6 +11825,7 @@ mod catalog_compare;
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
+mod catalog_registry;
 pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest};
 // Connect a Service (#349): WFS 2.0.0 and OGC API Features descriptors,
 // described on request and kept in the session.

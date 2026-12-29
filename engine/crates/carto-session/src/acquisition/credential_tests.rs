@@ -265,6 +265,41 @@ fn connected_plan_names_the_profile() {
 }
 
 #[test]
+fn revoking_or_rotating_after_prepare_refuses_publication_without_a_new_request() {
+    for rotate in [false, true] {
+        let server = FaultServer::start();
+        require_key(&server, Fault::Ok(places()));
+        let profiles = store(true);
+        let (mut s, _dir) = session(&server, profiles.clone());
+        let plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+        let before = s.project_json().unwrap();
+        let prepared = s
+            .begin_acquisition(plan, JobRequest::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let sent = server.requests().len();
+        assert!(profiles.remove("fixture"));
+        if rotate {
+            profiles
+                .set(
+                    ConnectionProfile {
+                        profile_id: "fixture".into(),
+                        provider_profile: "fixture".into(),
+                    },
+                    Secret::new("rotated-test-credential".into()).unwrap(),
+                )
+                .unwrap();
+        }
+        assert!(s.commit_acquisition(prepared).is_err());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(server.requests().len(), sent);
+    }
+}
+
+#[test]
 fn unconnected_profile_is_refused_before_any_request() {
     let server = FaultServer::start();
     require_key(&server, Fault::Ok(places()));

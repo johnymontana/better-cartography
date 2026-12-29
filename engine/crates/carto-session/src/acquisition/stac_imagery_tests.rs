@@ -33,6 +33,10 @@ fn session() -> Session {
 
 /// Describe the fixture API and record a licence for its dataset.
 fn describe(s: &mut Session, base: &str) -> String {
+    describe_with_storage(s, base, false)
+}
+
+fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> String {
     let d = s.catalog_describe_service(base).unwrap();
     let id = d.datasets[0].id.clone();
     s.set_service_licence(
@@ -43,7 +47,7 @@ fn describe(s: &mut Session, base: &str) -> String {
             attribution: "Fixture imagery".into(),
             url: None,
             note: None,
-            permits_storage: false,
+            permits_storage,
         },
     )
     .unwrap();
@@ -169,7 +173,15 @@ fn stac_add_is_one_undo_step_with_managed_composite_and_snapshot() {
     let base = serve_api(&server);
     let mut s = session();
     let id = describe(&mut s, &base);
+    let dir = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
     let p = plan(&s, &id, scenes(&["s2-32632"]));
+    assert!(
+        p.transfer
+            .as_ref()
+            .is_none_or(|t| t.checkpoint_budget.is_none()),
+        "recording a licence without storage permission cannot enable a durable copy"
+    );
     assert_eq!(
         p.stages.iter().map(Stage::as_str).collect::<Vec<_>>(),
         [
@@ -181,6 +193,12 @@ fn stac_add_is_one_undo_step_with_managed_composite_and_snapshot() {
         ]
     );
     let outcome = run(&mut s, p.clone()).unwrap();
+    assert!(
+        s.catalog_transfer_status(&p.plan_id)
+            .unwrap()
+            .attempt
+            .is_none()
+    );
     assert_eq!(s.undo_label(), Some("Add “Imagery”"));
     let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
     let LayerKind::Raster { source, style } = &layer.kind else {
@@ -688,6 +706,428 @@ fn stac_cancel_at_each_stage_adds_nothing() {
     }
 }
 
+/// Pause at Verify after all windows reached durable storage but before
+/// any layer exists. Drop the reader and look up the ledger independently.
+fn pause_windows(s: &mut Session, plan: &AcquisitionPlan) -> String {
+    let jobs = s.jobs();
+    let key = Arc::new(OnceLock::<String>::new());
+    let hook = key.clone();
+    let options = AcquisitionOptions {
+        stage_hook: Some(Arc::new(move |stage| {
+            if stage == Stage::Verify {
+                assert!(jobs.cancel(hook.get().unwrap()).unwrap());
+            }
+        })),
+        ..Default::default()
+    };
+    let initial = s
+        .begin_acquisition(plan.clone(), JobRequest::default(), options)
+        .unwrap()
+        .into_new()
+        .unwrap();
+    key.set(initial.job_id().to_string()).unwrap();
+    assert!(matches!(initial.prepare(), Err(SessionError::Cancelled)));
+    let status = s.catalog_transfer_status(&plan.plan_id).unwrap();
+    assert!(status.can_resume && status.delivery.is_none());
+    assert!(s.list_layers().is_empty());
+    let attempt = status.attempt.unwrap();
+    assert_eq!(&attempt.job_id, key.get().unwrap());
+    assert_eq!(attempt.usage.checkpoint_bytes, 3 * 700);
+    attempt.job_id
+}
+
+#[test]
+fn cog_interruption_keeps_progress_and_fetches_only_unfinished_windows() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe_with_storage(&mut s, &base, true);
+    let dir = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let green = SUBJECT_BANDS[1];
+    server.script(green, vec![Fault::Reset]);
+    assert!(run(&mut s, p.clone()).is_err());
+    let progress = last_job(&s).progress.unwrap();
+    assert_eq!(progress.stage, "download");
+    assert_eq!(progress.done, 700);
+    let paused = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(paused.can_resume && paused.delivery.is_none());
+    let prior = paused.attempt.unwrap();
+    assert_eq!(prior.usage.checkpoint_bytes, progress.done);
+    assert!(prior.usage.staged_bytes > 0);
+    server.set_resource(green, band(&green[1..]));
+    let start = server.requests().len();
+    s.resume_acquisition(p.clone(), &prior.job_id, Default::default())
+        .unwrap();
+    let done = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert_eq!(done.attempt.unwrap().usage.reused_bytes, 700);
+    let requests = server.requests();
+    let bands = requests[start..]
+        .iter()
+        .filter(|r| r.method == "GET" && r.route.ends_with(".tif"))
+        .map(|r| r.route.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(bands, SUBJECT_BANDS[1..]);
+}
+
+#[test]
+fn changed_live_collection_terms_or_item_membership_refuse_before_band_reads() {
+    for change_terms in [false, true] {
+        let server = FaultServer::start();
+        let base = serve_api(&server);
+        let mut s = session();
+        let id = describe_with_storage(&mut s, &base, true);
+        let p = plan(&s, &id, scenes(&["s2-32632"]));
+        let (file, route, key, code, reason) = if change_terms {
+            (
+                "stac/api/collection-s2.json",
+                "/stac/api/collections/s2-fixture",
+                "license",
+                "changed",
+                "collection changed",
+            )
+        } else {
+            (
+                "stac/items/s2-32632.json",
+                "/stac/api/collections/s2-fixture/items/s2-32632",
+                "collection",
+                "verify",
+                "different collection",
+            )
+        };
+        let mut document: serde_json::Value = serde_json::from_slice(&doc(&server, file)).unwrap();
+        document[key] = "unexpected".into();
+        server.set_resource(
+            route,
+            carto_testkit::catalog::server::Resource::new(
+                serde_json::to_vec(&document).unwrap(),
+                "\"new\"",
+                "application/json",
+            ),
+        );
+        refused(&mut s, p, code, reason);
+        assert!(server.requests_for(SUBJECT_BANDS[0]).is_empty());
+    }
+}
+
+#[test]
+fn licence_replaced_after_untracked_prepare_prevents_publication() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let before = s.project_json().unwrap();
+    let prepared = s
+        .begin_acquisition(p, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let count = server.requests().len();
+    s.set_service_licence(
+        &id,
+        ServiceLicence {
+            name: "Replacement terms".into(),
+            attribution: "New credit".into(),
+            url: None,
+            note: None,
+            permits_storage: false,
+        },
+    )
+    .unwrap();
+    assert!(s.commit_acquisition(prepared).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(server.requests().len(), count);
+}
+
+#[test]
+fn untracked_band_probe_and_head_fallback_stay_on_the_reviewed_origin() {
+    for fallback in [false, true] {
+        let server = FaultServer::start();
+        let other = FaultServer::start();
+        let base = serve_api(&server);
+        let mut s = session();
+        let id = describe(&mut s, &base);
+        let p = plan(&s, &id, scenes(&["s2-32632"]));
+        let redirect = Fault::Redirect {
+            code: 307,
+            location: other.url("/unreviewed"),
+        };
+        let fault = if fallback {
+            Fault::RefuseHead {
+                status: 405,
+                then: Box::new(redirect),
+            }
+        } else {
+            redirect
+        };
+        server.script(SUBJECT_BANDS[0], vec![fault]);
+        refused(&mut s, p, "transport", "another host");
+        let sent = server.requests_for(SUBJECT_BANDS[0]);
+        assert_eq!(sent[0].method, "HEAD");
+        assert_eq!(sent.len(), if fallback { 2 } else { 1 });
+        if fallback {
+            assert_eq!(sent[1].method, "GET");
+            assert_eq!(sent[1].headers["range"], "bytes=0-0");
+        }
+        assert!(other.requests().is_empty());
+    }
+}
+
+#[test]
+fn partial_stac_documents_cannot_authorize_band_reads() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe_with_storage(&mut s, &base, true);
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    server.script(
+        "/stac/api/collections/s2-fixture/items/s2-32632",
+        vec![Fault::Status {
+            code: 206,
+            body: doc(&server, "stac/items/s2-32632.json"),
+            headers: vec![],
+        }],
+    );
+    refused(&mut s, p, "verify", "partial STAC");
+    assert!(server.requests_for(SUBJECT_BANDS[0]).is_empty());
+}
+
+#[test]
+fn reviewed_cog_resume_rechecks_windows_and_meters_metadata_and_probes() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe_with_storage(&mut s, &base, true);
+    let dir = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let first = SUBJECT_BANDS[0];
+    server.set_resource(first, band(&first[1..]).without_content_length());
+    let start = server.requests().len();
+    let prior = pause_windows(&mut s, &p);
+    let at_resume = server.requests().len();
+    let outcome = s
+        .resume_acquisition(p.clone(), &prior, Default::default())
+        .unwrap();
+    assert!(server.wait_idle(std::time::Duration::from_secs(2)));
+    let all = server.requests();
+    let initial = &all[start..at_resume];
+    let resumed = &all[at_resume..];
+    // Each band gets a fresh HEAD, but only the length-less one needs
+    // another GET and even that asks for exactly one byte.
+    for route in SUBJECT_BANDS {
+        assert!(
+            resumed
+                .iter()
+                .any(|r| r.route == route && r.method == "HEAD")
+        );
+        let get = initial
+            .iter()
+            .find(|r| {
+                r.route == route && r.headers.get("range").is_some_and(|h| h == "bytes=0-699")
+            })
+            .unwrap();
+        assert_eq!(get.status, Some(206));
+        assert_eq!(get.headers.get("if-match"), band(&route[1..]).etag.as_ref());
+    }
+    let rechecks = resumed
+        .iter()
+        .filter(|r| r.route.ends_with(".tif") && r.method == "GET")
+        .collect::<Vec<_>>();
+    assert_eq!(rechecks.len(), 1);
+    assert_eq!(rechecks[0].route, first);
+    assert_eq!(rechecks[0].headers["range"], "bytes=0-0");
+    assert_eq!(
+        rechecks[0].headers.get("if-match"),
+        band(&first[1..]).etag.as_ref()
+    );
+    let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert_eq!(status.delivery.unwrap().layer_id, outcome.layer.id);
+    let usage = status.attempt.unwrap().usage;
+    let measured = &all[start..];
+    let bytes = measured
+        .iter()
+        .map(|r| r.sent_body_bytes as u64)
+        .sum::<u64>();
+    assert_eq!(usage.requests, measured.len() as u64);
+    assert_eq!(usage.observed_body_bytes, bytes);
+    assert_eq!(usage.reserved_body_bytes, bytes);
+    assert_eq!(usage.reused_bytes, 3 * 700);
+    assert_eq!(usage.checkpoint_bytes, 0);
+    assert!(usage.metadata_bytes >= bytes - 3 * 700 - 2);
+    let path = composite_path(&s, &outcome.layer.id);
+    assert_eq!(
+        usage.final_disk_bytes,
+        Some(std::fs::metadata(path).unwrap().len())
+    );
+}
+
+#[test]
+fn cog_resume_after_reopen_accepts_only_the_same_freshly_recorded_grant() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("map.bcarto");
+    let journal = dir.path().join("jobs");
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    // Reproduce a prior process's catalog without depending on wall-clock
+    // midnight. All provider bytes and HTTP validators remain identical.
+    let mut service = s.catalog_describe_service(&base).unwrap();
+    let id = service.datasets[0].id.clone();
+    let old = "2001-01-01";
+    let licence = ServiceLicence {
+        name: "CC0-1.0".into(),
+        attribution: "Fixture imagery".into(),
+        url: None,
+        note: Some("Credit entered in 2001-01-01".into()),
+        permits_storage: true,
+    };
+    let mut descriptor = s.set_service_licence(&id, licence.clone()).unwrap();
+    descriptor.release.date = Some(old.into());
+    descriptor.release.verified_on = Some(old.into());
+    descriptor.release.note = Some(format!(
+        "a live catalog has no release: the collection document read on {old}; each \
+         composite records the items and assets it read"
+    ));
+    descriptor.licence.checked_on = Some(old.into());
+    descriptor.licence.note = Some(format!(
+        "Credit entered in 2001-01-01; entered by the user on {old}"
+    ));
+    service.retrieved_on = old.into();
+    service.datasets[0] = descriptor;
+    s.catalog_add_service(service).unwrap();
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let prior = pause_windows(&mut s, &p);
+    drop(s);
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    reopened.catalog_describe_service(&base).unwrap();
+    let count = server.requests().len();
+    for changed in [
+        ServiceLicence {
+            permits_storage: false,
+            ..licence.clone()
+        },
+        ServiceLicence {
+            note: Some("Credit entered in 2002-01-01".into()),
+            ..licence.clone()
+        },
+        ServiceLicence {
+            name: "other terms".into(),
+            ..licence.clone()
+        },
+    ] {
+        reopened.set_service_licence(&id, changed).unwrap();
+        assert!(
+            reopened
+                .begin_acquisition_resume(p.clone(), &prior, Default::default())
+                .is_err()
+        );
+    }
+    let current = reopened.set_service_licence(&id, licence).unwrap();
+    let mut altered = p.clone();
+    altered.release.note = Some("different release".into());
+    assert!(
+        reopened
+            .begin_acquisition_resume(altered, &prior, Default::default())
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), count);
+    let outcome = reopened
+        .resume_acquisition(p.clone(), &prior, Default::default())
+        .unwrap();
+    assert_eq!(outcome.snapshot.release, current.release);
+    assert_eq!(outcome.snapshot.licence, current.licence);
+    let status = reopened.catalog_transfer_status(&p.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.reused_bytes, 3 * 700);
+}
+
+#[test]
+fn cog_resume_refuses_missing_or_changed_validators_and_a_changed_scene() {
+    for change in ["missing", "revision", "size", "scene"] {
+        let server = FaultServer::start();
+        let base = serve_api(&server);
+        let mut s = session();
+        let id = describe_with_storage(&mut s, &base, true);
+        let dir = tempfile::tempdir().unwrap();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let p = plan(&s, &id, scenes(&["s2-32632"]));
+        let prior = pause_windows(&mut s, &p);
+        let route = SUBJECT_BANDS[0];
+        let mut resource = band(&route[1..]);
+        match change {
+            "missing" => resource.etag = None,
+            "revision" => resource.etag = Some("\"v2\"".into()),
+            "size" => Arc::make_mut(&mut resource.bytes).push(0),
+            "scene" => {
+                let item = String::from_utf8(doc(&server, "stac/items/s2-32632.json")).unwrap();
+                let edited = item.replace("\"file:size\":700", "\"file:size\":701");
+                assert_ne!(edited, item);
+                server.set_resource(
+                    "/stac/api/collections/s2-fixture/items/s2-32632",
+                    carto_testkit::catalog::server::Resource::new(
+                        edited.into_bytes(),
+                        "\"v2\"",
+                        "application/json",
+                    ),
+                );
+            }
+            _ => unreachable!(),
+        }
+        server.set_resource(route, resource);
+        let start = server.requests().len();
+        assert!(
+            s.resume_acquisition(p.clone(), &prior, Default::default())
+                .is_err(),
+            "{change}"
+        );
+        let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+        assert!(status.delivery.is_none());
+        assert_eq!(status.attempt.unwrap().usage.reused_bytes, 0);
+        assert!(s.list_layers().is_empty());
+        assert!(
+            server.requests()[start..]
+                .iter()
+                .all(|r| !r.route.ends_with(".tif") || r.method == "HEAD")
+        );
+    }
+}
+
+#[test]
+fn cog_refuses_a_server_ignoring_range_even_when_the_file_fits() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe_with_storage(&mut s, &base, true);
+    let dir = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let route = SUBJECT_BANDS[0];
+    let file = band(&route[1..]);
+    server.script(
+        route,
+        vec![Fault::Status {
+            code: 200,
+            body: file.bytes.as_ref().clone(),
+            headers: vec![("ETag".into(), file.etag.unwrap())],
+        }],
+    );
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    assert!(run(&mut s, p.clone()).is_err());
+    let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.checkpoint_bytes, 0);
+    let requests = server.requests_for(route);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, "HEAD");
+    assert_eq!(requests[1].headers["range"], "bytes=0-699");
+    assert!(s.list_layers().is_empty());
+}
+
 /// A band file whose ETag changes between the probe and the reads fails as
 /// changed, and so does a pinned scene whose published identity changed;
 /// nothing is published.
@@ -928,6 +1368,14 @@ const SUBJECT_BANDS: [&str; 3] = [
 ];
 
 impl ConformanceSubject for Subject {
+    // An approved band host may redirect within its own origin. A new
+    // origin needs fresh review, even if the server presents it as a CDN.
+    // The suite verifies the first hop, zero requests to the second
+    // origin, and no publication after refusal.
+    fn same_origin_redirects_only(&self) -> bool {
+        true
+    }
+
     fn stage_names(&self) -> Vec<String> {
         [
             "resolve_release",
@@ -1219,6 +1667,8 @@ fn describe_from_fixtures(base: &str) -> carto_catalog::ServiceDescription {
             let mut headers = std::collections::BTreeMap::new();
             headers.insert("etag".into(), vec!["\"fixture\"".into()]);
             Ok(carto_data::http::HttpResponse {
+                request_bytes: 0,
+                header_bytes: 0,
                 status: 200,
                 headers,
                 bytes,

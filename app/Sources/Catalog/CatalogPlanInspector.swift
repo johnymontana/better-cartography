@@ -29,7 +29,8 @@ struct CatalogPlanInspector: View {
                 CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
                                            releaseId: target.releaseId,
                                            advertised: target.advertised,
-                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts.")) {
+                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts."),
+                                           offersRangeStorage: CatalogStac.isStac(target.id)) {
                     name, attribution, url, permitsStorage, publication in
                     await model.recordServiceLicence(name: name, attribution: attribution, url: url,
                                                      permitsStorage: permitsStorage, publication: publication,
@@ -133,6 +134,31 @@ struct CatalogPlanForm: View {
             }
             Section("Estimates") {
                 ForEach(Self.estimateRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
+            }
+            if let budget = plan.transfer?.checkpointBudget {
+                Section("Transfer limits") {
+                    LabeledContent("Requests", value: CatalogText.count(budget.requests))
+                    LabeledContent("Download", value: CatalogText.bytes(budget.bodyBytes))
+                    LabeledContent("Metadata", value: CatalogText.bytes(budget.metadataBytes))
+                    LabeledContent("Largest response", value: CatalogText.bytes(budget.bufferBytes))
+                    LabeledContent("Temporary data", value: CatalogText.bytes(budget.scratchBytes))
+                    if budget.approvedChargeCents == 0 {
+                        Text("No charges authorized. Final disk use is unknown until the working copy is written.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if plan.transfer?.unit == "service_page" {
+                        Text("Pages can change during a break. After Stop, review the plan and choose Start Over to read from the first page.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Stop saves verified ranges when the server confirms a version and size. Resume rechecks each source. Older transfers can expire.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else if plan.transfer != nil {
+                Section("Transfer") {
+                    Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Usage") {
                 CatalogLicenceBadge(plan.licence)
