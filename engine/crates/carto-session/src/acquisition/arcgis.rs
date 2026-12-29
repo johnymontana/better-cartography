@@ -163,10 +163,7 @@ impl Rows {
             )
         };
         let features = page["features"].as_array().ok_or_else(bad)?;
-        if page["type"] != "FeatureCollection"
-            || features.len() != requested.len()
-            || page.get("crs").is_some()
-        {
+        if !geographic_collection(page) || features.len() != requested.len() {
             return Err(bad());
         }
         let mut expected: BTreeSet<_> = requested.iter().copied().collect();
