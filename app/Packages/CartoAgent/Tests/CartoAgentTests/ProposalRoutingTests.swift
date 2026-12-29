@@ -287,13 +287,15 @@ struct ProposalRoutingTests {
     }
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
-        for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
+        for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
+                     "How can I resume the paused catalog download without editing labels?"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
             #expect(bridge.turn.requiresCatalogPlan)
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
+            #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))
             let manifest = bridge.router.ranking.catalog.manifest
