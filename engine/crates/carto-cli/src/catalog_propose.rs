@@ -108,6 +108,14 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
         out.push("candidates none: no bundled dataset matches the words".into());
     }
     for c in &p.candidates {
+        if let Some(b) = &c.boundary {
+            out.push(format!(
+                "{}  {}  credit {}",
+                b.source,
+                b.detail(),
+                b.credit.as_deref().unwrap_or("unverified")
+            ));
+        }
         let matched: Vec<String> = c
             .matched
             .iter()

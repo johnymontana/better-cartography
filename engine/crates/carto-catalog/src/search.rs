@@ -20,6 +20,7 @@ pub enum SearchRole {
     Imagery,
     Services,
     NaturalEarth,
+    AdministrativeBoundaries,
     Vector,
     /// The small built-in index used for the sidebar, never connected services.
     Bundled,
@@ -129,6 +130,7 @@ impl SearchFilters {
                 "wms" | "wmts" | "wfs" | "ogc-features"
             ),
             Some(SearchRole::NaturalEarth) => d.provider_id == crate::NATURAL_EARTH_PROVIDER_ID,
+            Some(SearchRole::AdministrativeBoundaries) => d.boundary.is_some(),
             Some(SearchRole::Vector) => !matches!(d.geometry, Geometry::Raster { .. }),
             Some(SearchRole::Bundled) => Catalog::bundled()
                 .describe(&d.id)
@@ -286,6 +288,7 @@ fn collection(d: &DatasetDescriptor) -> &str {
     match d.provider_id.as_str() {
         crate::OVERTURE_PROVIDER_ID => &d.id,
         crate::NATURAL_EARTH_PROVIDER_ID => "natural-earth",
+        _ if d.boundary.is_some() => "administrative-boundaries",
         _ if d.elevation.is_some() => "elevation",
         _ => "other",
     }

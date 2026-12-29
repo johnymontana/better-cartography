@@ -591,6 +591,10 @@ impl Session {
                 ),
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
+        if let Some(next) = self.catalog().describe(&old.dataset_id) {
+            carto_catalog::boundary::review_refresh(old, next)
+                .map_err(|reason| problem("/layer_id", "conflict", reason))?;
+        }
         let (descriptor, runner) = self.check_plan(&plan)?;
         if let Some(edition) = &descriptor.natural_earth
             && (old.release.id != descriptor.release.id
@@ -1020,7 +1024,7 @@ impl RefreshSnapshot {
             if !job.progress(REFRESH_COMPARE_STAGE, 0, None) || cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }
-            let comparison = compare(&prepared, &live)?;
+            let comparison = compare(&prepared, &live, descriptor.boundary.as_ref())?;
             if cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }
@@ -1145,7 +1149,11 @@ fn with_unique(live: &str, candidate: &str, key: &str) -> String {
 
 /// The diff of the candidate table against the live one, both in the
 /// candidate's private database.
-fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, SessionError> {
+fn compare(
+    prepared: &PreparedVectorImport,
+    live: &Live,
+    boundary: Option<&carto_catalog::boundary::BoundaryEdition>,
+) -> Result<Comparison, SessionError> {
     let db = prepared.candidate();
     let (candidate_table, candidate_geometry) = prepared
         .table()
@@ -1168,6 +1176,42 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             reason: format!("the delivered data has no {key} column, its feature key"),
         }
         .into());
+    }
+    if let Some(b) = boundary {
+        // Compare complete identity tuples including duplicate multiplicity.
+        // Labels, original names and styling attributes never identify a unit.
+        let mut fields = vec![b.identity.as_str(), b.parent.as_str()];
+        if b.viewpoint == carto_catalog::boundary::BoundaryViewpoint::Census {
+            fields.push("shapeType");
+        }
+        let conflict = || {
+            problem(
+                "/layer_id",
+                "conflict",
+                "Boundary IDs or hierarchy changed. Keep the original and compare a new layer.",
+            )
+        };
+        if fields.iter().any(|f| {
+            !live_columns.iter().any(|col| col.name == *f)
+                || !candidate_columns.iter().any(|col| col.name == *f)
+        }) {
+            return Err(conflict());
+        }
+        let columns = fields
+            .into_iter()
+            .map(quote_ident)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let a = format!("SELECT {columns} FROM {}", quote_ident(l));
+        let b = format!("SELECT {columns} FROM {}", quote_ident(c));
+        if !rows(
+            db,
+            &format!("({a} EXCEPT ALL {b}) UNION ALL ({b} EXCEPT ALL {a}) LIMIT 1"),
+        )?
+        .is_empty()
+        {
+            return Err(conflict());
+        }
     }
     // Totals and unkeyed rows.
     let totals = rows(

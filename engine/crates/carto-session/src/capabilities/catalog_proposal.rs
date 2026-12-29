@@ -62,6 +62,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     owner: "#362",
     tests: &[
         "catalog_proposal_get_matches_session",
+        "gbopen_commercial_and_restricted_goals_are_offline_and_redacted",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",

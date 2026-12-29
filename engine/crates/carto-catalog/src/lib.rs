@@ -24,6 +24,7 @@
 //!   contract, and [`Stage::as_str`] names are what its job reports.
 
 mod area;
+pub mod boundary;
 mod catalog;
 mod compare;
 mod connection;

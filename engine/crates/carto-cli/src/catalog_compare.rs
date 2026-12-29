@@ -190,6 +190,22 @@ pub(crate) fn compare_lines(c: &Comparison) -> Vec<String> {
             format!("{name} {}", values.join(" | "))
         })
         .collect();
+    if c.entries.iter().any(|e| e.boundary.is_some()) {
+        for entry in &c.entries {
+            if let Some(b) = &entry.boundary {
+                out.push(format!(
+                    "{}  {}  {}  build {}  ID {}  parent {}  credit {}",
+                    entry.dataset_id,
+                    b.source,
+                    b.detail(),
+                    b.build_date.as_deref().unwrap_or("unknown"),
+                    b.identity,
+                    b.parent,
+                    b.credit.as_deref().unwrap_or("unverified")
+                ));
+            }
+        }
+    }
     let b = &c.area.bounds;
     out.push(format!(
         "area {:.6},{:.6},{:.6},{:.6} {} {}, frozen at revision {}",
@@ -215,6 +231,36 @@ mod tests {
             } => super::lines(args, |p| crate::open_cli_session_in(p, None)),
             _ => panic!("expected carto catalog compare"),
         }
+    }
+
+    #[test]
+    fn gbopen_cli_compares_build_dates_credit_and_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        carto_session::Session::new("Compare")
+            .save_package(&package)
+            .unwrap();
+        let request: carto_session::CompareRequest = serde_json::from_str(include_str!(
+            "../../../../testdata/boundary-examples/usa-adm1.json"
+        ))
+        .unwrap();
+        let mut args = vec![package.to_str().unwrap()];
+        args.extend(request.dataset_ids.iter().map(String::as_str));
+        let text = run_lines(&args).unwrap().join("\n");
+        for word in [
+            "2018",
+            "2026-11-06",
+            "Census Bureau",
+            "shapeID",
+            "geoBoundaries",
+            "permission",
+        ] {
+            assert!(text.contains(word), "{word}");
+        }
+        args.push("--json");
+        let json: serde_json::Value = serde_json::from_str(&run_lines(&args).unwrap()[0]).unwrap();
+        assert_eq!(json["entries"][1]["boundary"]["geometry"], "simplified");
+        assert_eq!(json["entries"][2]["acquirable"], false);
     }
 
     #[test]

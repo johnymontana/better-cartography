@@ -28,6 +28,66 @@ use carto_catalog::{
 use crate::catalog::{Frozen, invalid};
 use crate::{PlanRequest, Session, SessionError};
 
+/// Preserve an explicit provider, level or detail. Named restricted assets
+/// stay visible with their reason. The ordinary commercial request lists
+/// only eligible alternatives. A place name never changes the user's area.
+fn boundary_choices(text: &str) -> Result<Option<Vec<String>>, SessionError> {
+    use carto_catalog::boundary::{FULL, GADM, SIMPLIFIED};
+    let lower = text.to_lowercase().replace("u.s.", "us");
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |word: &str| words.contains(&word);
+    let gadm = has("gadm");
+    let us = has("us") || has("usa") || lower.contains("united states");
+    let state = has("state") || has("states") || has("adm1");
+    let boundaries = has("boundary") || has("boundaries") || has("borders");
+    if !(gadm || has("gbopen") || has("geoboundaries") || (us && state && boundaries)) {
+        return Ok(None);
+    }
+    if lower.contains("://")
+        || lower.contains('@')
+        || lower.contains('=')
+        || ["password", "token", "bearer", "secret", "apikey"]
+            .iter()
+            .any(|word| has(word))
+    {
+        return Err(invalid(
+            "/text",
+            "range",
+            "Use only a source, region and use case. Remove account details, links and credentials.",
+        ));
+    }
+    if words.iter().any(|word| {
+        word.strip_prefix("adm")
+            .is_some_and(|n| n.parse::<u16>().is_ok() && n != "1")
+    }) || has("counties")
+        || has("county")
+        || has("districts")
+        || lower.contains("natural earth")
+        || has("iso")
+        || has("viewpoint") && !has("census") && !gadm
+    {
+        return Err(invalid(
+            "/text",
+            "conflict",
+            "Compare United States ADM1 boundaries as published. No other level or viewpoint is available here.",
+        ));
+    }
+    let mut choices = Vec::new();
+    if gadm {
+        choices.push(GADM.into());
+    }
+    if (!has("simplified") && !gadm) || has("full") {
+        choices.push(FULL.into());
+    }
+    if !has("full") || has("simplified") {
+        choices.push(SIMPLIFIED.into());
+    }
+    Ok(Some(choices))
+}
+
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
     /// `request.text`, the bundled datasets that match them (or
@@ -63,7 +123,34 @@ impl Session {
             ));
         }
         let mut request = request;
-        let natural_earth = self.natural_earth_intent(&request.text)?;
+        let boundaries = boundary_choices(&request.text)?;
+        let natural_earth = if let Some(choices) = boundaries {
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids = choices
+                    .into_iter()
+                    .filter(|id| self.catalog().describe(id).is_some())
+                    .collect();
+                if request.dataset_ids.is_empty() {
+                    return Err(invalid(
+                        "/text",
+                        "missing_target",
+                        "No United States ADM1 edition is installed.",
+                    ));
+                }
+            } else if request.dataset_ids.iter().any(|id| !choices.contains(id))
+                || (choices[0] == carto_catalog::boundary::GADM
+                    && !request.dataset_ids.contains(&choices[0]))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Keep the requested administrative level, provider and geometry in the comparison.",
+                ));
+            }
+            None
+        } else {
+            self.natural_earth_intent(&request.text)?
+        };
         if let Some(comparison) = &natural_earth {
             let choice = comparison.selected();
             if let Some(reason) = choice.unavailable.as_ref() {
