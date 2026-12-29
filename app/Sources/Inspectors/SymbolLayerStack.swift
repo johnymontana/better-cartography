@@ -13,7 +13,7 @@ struct SymbolLayerStack: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Symbol layers").font(.subheadline.weight(.semibold))
+            StudioHeading("Symbol layers")
             List(selection: $selection) {
                 ForEach(Array(layers.indices.reversed()), id: \.self) { index in
                     HStack(spacing: 6) {
