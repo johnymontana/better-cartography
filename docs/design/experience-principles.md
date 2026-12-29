@@ -1,5 +1,7 @@
 # Experience brief and principles
 
+> **Studio UI · milestone 20.** Use the [Studio contract](studio.md#adoption) for the replacement. This earlier reference retains its original scope and behavioral requirements.
+
 Draft v0.1 · 2026-10-15 · Review with #699/#700.
 
 ## Audience and outcome

@@ -90,7 +90,7 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         assert_eq!(d.release.pinned, d.release.id != "unpinned", "{}", d.id);
         // Natural Earth's release was checked live (#339, 2026-10-20: every
         // pinned file's SHA-256 matched), GLO-30's (#353, below) and
-        // Overture's (#340, 2026-10-21: every part listed and its footer
+        // Overture's (#1139, 2026-12-28: every part listed and its footer
         // read); nothing else is claimed.
         if d.id == crate::lookout::DATASET {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-11-01"));
@@ -112,7 +112,7 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-11"));
         } else if d.provider_id == OVERTURE_PROVIDER_ID {
-            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-28"));
             // Land cover's licence stays unreviewed.
             let checked = d.licence.status == LicenceStatus::Known;
             assert_eq!(d.licence.checked_on.is_some(), checked, "{}", d.id);
@@ -212,7 +212,7 @@ fn every_known_licence_has_name_and_attribution() {
             .licence
             .name
             .as_deref(),
-        Some("CDLA-Permissive-2.0")
+        Some("CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source")
     );
     for id in ["overture.buildings", "overture.transportation"] {
         let d = Catalog::bundled().describe(id).unwrap();
@@ -1753,7 +1753,33 @@ fn terrain_tiles_rebased_reads_tiles_from_the_base_url() {
     assert!(terrain_tiles_rebased("http://x", Some(17)).is_err());
 }
 
-/// Overture's descriptors pin release 2026-09-23.1 and every part of it,
+#[test]
+fn overture_retirement_requires_a_reviewed_replacement_for_the_same_product() {
+    let catalog = Catalog::bundled();
+    for d in catalog.descriptors() {
+        let review = OvertureReleaseReview::for_release(d, RETIRED_OVERTURE_RELEASE);
+        if matches!(
+            d.id.as_str(),
+            "overture.places" | "overture.buildings" | "overture.transportation"
+        ) {
+            let review = review.unwrap();
+            assert_eq!(review.replacement, d.release.id);
+            assert_eq!(review.checked_on, "2026-12-28");
+            assert_eq!(Some(&review.replacement_licence), d.licence.name.as_ref());
+            assert!(review.message.contains("Preview Refresh"));
+        } else {
+            assert_eq!(review, None, "{}", d.id);
+        }
+        assert_eq!(OvertureReleaseReview::for_release(d, "2026-11-18.0"), None);
+        assert_eq!(
+            OvertureReleaseReview::for_release(d, OVERTURE_RELEASE),
+            None
+        );
+    }
+    assert!(overture_bundled_parts("overture.buildings", RETIRED_OVERTURE_RELEASE).is_empty());
+}
+
+/// Overture's descriptors pin release 2026-12-16.0 and every part of it,
 /// as `scripts/overture-parts.py` listed them live: size, multipart ETag,
 /// and the bbox of each part's GeoParquet footer; never a content digest.
 #[test]
@@ -1770,7 +1796,7 @@ fn overture_descriptors_pin_parts_with_bboxes() {
     ] {
         let d = catalog.describe(id).unwrap();
         assert_eq!(d.release.id, OVERTURE_RELEASE, "{id}");
-        assert_eq!(d.release.date.as_deref(), Some("2026-09-23"));
+        assert_eq!(d.release.date.as_deref(), Some("2026-12-16"));
         assert!(d.release.pinned && d.release.verified_on.is_some(), "{id}");
         assert_eq!(
             d.source_location,
@@ -1790,6 +1816,16 @@ fn overture_descriptors_pin_parts_with_bboxes() {
         assert!(d.network.can_reveal_area, "{id}");
         assert_eq!(d.credential, CredentialNeed::None);
         assert_eq!(d.feature_key.as_ref().unwrap().column, "id");
+        // The pinned GeoParquet files omit `crs`. DuckDB reads their source
+        // geometry as longitude-first CRS84 before any project reprojection.
+        assert_eq!(
+            d.columns
+                .iter()
+                .find(|c| c.name == "geometry")
+                .map(|c| c.data_type.as_str()),
+            Some("GEOMETRY('OGC:CRS84')"),
+            "{id}"
+        );
         let prefix = format!("{OVERTURE_HTTPS_BASE}/release/{OVERTURE_RELEASE}/{theme}/part-");
         let mut seen = BTreeSet::new();
         for asset in &d.part_index {
@@ -1809,7 +1845,10 @@ fn overture_descriptors_pin_parts_with_bboxes() {
         }
     }
     let places = catalog.describe("overture.places").unwrap();
-    assert_eq!(places.licence.name.as_deref(), Some("CDLA-Permissive-2.0"));
+    assert_eq!(
+        places.licence.name.as_deref(),
+        Some("CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source")
+    );
     assert!(places.licence.checked_on.is_some());
     for id in ["overture.buildings", "overture.transportation"] {
         let d = catalog.describe(id).unwrap();
@@ -1856,8 +1895,8 @@ fn overture_rebased_serves_the_fixture_parts() {
     assert_eq!(
         locations,
         [
-            "http://127.0.0.1:8124/release/2026-09-23.1/theme=places/type=place/part-0.parquet",
-            "http://127.0.0.1:8124/release/2026-09-23.1/theme=places/type=place/part-1.parquet",
+            "http://127.0.0.1:8124/release/2026-12-16.0/theme=places/type=place/part-0.parquet",
+            "http://127.0.0.1:8124/release/2026-12-16.0/theme=places/type=place/part-1.parquet",
         ]
     );
     assert_eq!(places.network.destination_host, "127.0.0.1:8124");
@@ -1870,7 +1909,7 @@ fn overture_rebased_serves_the_fixture_parts() {
     assert!(
         buildings.part_index[0]
             .location
-            .starts_with("http://127.0.0.1:8124/release/2026-09-23.1/theme=buildings/")
+            .starts_with("http://127.0.0.1:8124/release/2026-12-16.0/theme=buildings/")
     );
     assert_eq!(
         overture_part_url("https://h/", "/release/x/part-0.parquet"),

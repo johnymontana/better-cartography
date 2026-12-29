@@ -155,6 +155,11 @@ struct CatalogStacTests {
         await model.settle()
         #expect(model.plan?.blockers.isEmpty == true)
         #expect(model.canAdd)
+        let sentinel = try #require(model.plan)
+        // A payment confirmation must never fall through to a free Add,
+        // even if the selection changes while the dialog is visible.
+        #expect(model.add(approvedPlan: sentinel) == nil)
+        #expect(launcher.planIds.isEmpty)
 
         model.query = "satellite imagery"
         model.search()
