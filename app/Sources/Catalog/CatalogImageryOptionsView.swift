@@ -78,6 +78,8 @@ struct CatalogOgcImageryLayer: Codable, Equatable, Sendable {
 
 /// The imagery part of a descriptor's `service`.
 struct CatalogServiceImagery: Codable, Equatable, Sendable {
+    var serviceUrl: String?
+    var collection: String?
     var kind: String
     var version: String
     var ogcImagery: CatalogOgcImageryLayer?
