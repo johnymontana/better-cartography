@@ -78,13 +78,15 @@ struct CatalogJobCard: View {
                 if let attempt = completed?.attempt, attempt.jobId == record.id {
                     CatalogTransferMeasurements(usage: attempt.usage, providerId: completed?.delivery?.providerId)
                 }
-                HStack {
-                    Text("Nothing is added to the map until every check passes.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Stop") { model.cancel() }
-                        .disabled(!job.canCancel)
-                        .accessibilityLabel("Stop Download")
+                if job.isLive {
+                    HStack {
+                        Text("Nothing is added to the map until every check passes.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Stop") { model.cancel() }
+                            .disabled(!job.canCancel)
+                            .accessibilityLabel("Stop Download")
+                    }
                 }
             }
             .padding(16)
@@ -106,9 +108,13 @@ struct CatalogTransferMeasurements: View {
     let usage: CatalogTransferStatus.Usage
     let providerId: String?
 
+    static func requestsText(_ count: UInt64) -> String {
+        count == 1 ? "1 request" : "\(CatalogText.count(count)) requests"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("\(CatalogText.count(usage.requests)) requests · \(CatalogText.bytes(usage.observedBodyBytes)) received · \(CatalogText.bytes(usage.reusedBytes)) reused")
+            Text("\(Self.requestsText(usage.requests)) · \(CatalogText.bytes(usage.observedBodyBytes)) received · \(CatalogText.bytes(usage.reusedBytes)) reused")
             if usage.reservedBodyBytes > usage.observedBodyBytes {
                 Text("\(CatalogText.bytes(usage.reservedBodyBytes - usage.observedBodyBytes)) reserved for unfinished requests")
             }
