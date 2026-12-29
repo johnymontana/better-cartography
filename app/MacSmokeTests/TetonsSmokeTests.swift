@@ -257,6 +257,9 @@ struct Journey {
         XCTAssertEqual(sample.engine.revision(), beforeSearch)
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-sentinel-c1")
+        // A text search respects the previous board's manual collection.
+        catalog.browse(.landCover)
+        await catalog.settle()
         XCTAssertTrue(controller.showCatalog(query: "WorldCover"))
         await catalog.settleInterpretation()
         let landCover = "worldcover.map-2021-v200"
