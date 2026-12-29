@@ -1226,10 +1226,9 @@ mod project {
             &a,
             vec![
                 Fault::Ok(fx::tile(443)),
-                Fault::Status {
-                    code: 200,
-                    body: vec![0; 4096],
-                    headers: vec![],
+                Fault::Truncate {
+                    resource: fx::tile(443),
+                    after_bytes: 4096,
                 },
             ],
         );
@@ -1237,7 +1236,8 @@ mod project {
         options.limits.max_download_bytes = 1024 * 1024;
         let err = s
             .run_acquisition(p, Default::default(), options)
-            .unwrap_err();
+            .err()
+            .expect("a server ignoring a range must stop before reading the body");
         assert!(err.to_string().contains("ignored"), "{err}");
         assert_eq!(server.requests_for(&a).len(), 2);
         assert!(s.list_layers().is_empty());
