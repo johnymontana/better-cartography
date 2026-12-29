@@ -1,0 +1,40 @@
+# Replay Catalog search and Add
+
+Use the fixed offline suite before qualifying a provider. The HTML report runs locally. It needs no server, account or model. Its companion JSON includes every warm sample and the first three dataset IDs and listing states.
+
+## Engine run
+
+From the checkout root with Cargo dependencies cached, run
+
+```sh
+(cd engine && cargo build --release --locked --offline -p carto-catalog --example catalog-replay)
+python3 scripts/catalog/replay.py --engine engine/target/release/examples/catalog-replay \
+  --output /tmp/catalog-engine --repetitions 3
+```
+
+Open `/tmp/catalog-engine/index.html`. For one raw size, use `carto --offline catalog replay --rows 1000 --repetitions 3`. The portable example and CLI call the same engine entry point.
+
+Add `--faults` on a configured engine development host for the session tests. They use the pinned #335 fixtures and loopback only. The report records completed cases and #363 transfer counters for the interrupted Places download, including observed body and wire bytes, process high-water mark, peak buffer, checkpoint reuse and staging. A test failure, skipped case or missing usage prevents publication. Upload only the report, never the temporary package, logs with provider input, credentials or job journal.
+
+## Mac run
+
+Run the **Mac app smoke** workflow on the branch, or follow its engine, bindings and sample setup and run `scripts/mac-ui-smoke.sh`. Setup can fetch dependencies and the pinned Tetons sample. Replay itself uses an isolated smoke document and loopback. Keep the workflow summary, `catalog-report` and the four comparison captures.
+
+1. The scripted local SDK asks “Get trails and elevation here”. Compare `catalog-assistant.png` with `catalog-replay.png` after Open in Catalog. The proposed dataset and plan stay selected. No job starts.
+2. The tester selects the pinned fixture Places control instead of downloading the suggested providers. Review `catalog-add.png`, then compare `catalog-transfer.png` after Stop and reopen. The smoke host starts Add and Resume through the same model as the buttons.
+3. The host checks exact job, plan, role, layer, snapshot and revision evidence. It rejects duplicate or stale delivery. Prepare Offline must remain ready after Save As and reopening without the fixture or journal. This verifies the Places control only.
+4. At compact size check the accessibility observations in the report. Repeat manually using Tab, Shift-Tab and Return. With VoiceOver, check that the card's Open in Catalog, search, selected result, rights, Add state or refusal, Stop, Resume and offline status are spoken in context. Check that focus returns to the selected result and no navigation step authorizes a download. Record version, machine and observed failures separately. In-process accessibility inspection cannot verify speech.
+
+Native measurements use the app's search model, including scheduling, request encoding, UniFFI, the session and result decoding. They end when observable state settles, before paint. Mac smoke uses a debug app and the workflow's release engine. Search disables inference. The scripted Assistant run has a separate result. An installed local model requires a separate opt-in run with model revision, cold load and warm latency recorded. Keep authorized provider probes separate too. See [source health](catalog-registry.md) for the opt-in policy.
+
+## Read the scores
+
+- Each fresh index contains exactly 1,000, 10,000 or 50,000 records including bundled sources. Synthetic WMS records require rights review. The paging regression checks 200 distinct results including hostile metadata, continuing beyond page one.
+- Cold index construction and first search precede one complete warm-up. The starting question rotates by 17 positions on each measured pass. Warm p50 and p95 use nearest rank across the individual timings. The process peak includes earlier work in the same Mac process. Rust uses a fresh process per size. There is no OS cache flush.
+- Top-three relevance counts a hit on any expected ID among available and restricted questions. It measures retrieval of a relevant source, including partial answers to compound requests. The 90% goal and 200 ms warm native p95 target are advisory. Review every miss. Engine timings alone cannot qualify a Mac.
+- False availability flags supported results for absent data or a restricted expected source returned as supported. A listing cannot confirm usable cells, rights or successful acquisition. Ambiguous questions are shown separately. The engine has no HTTP client. Native replay denies and counts HTTP attempts on the search worker. An attempted request fails the run.
+- Compare runs with matching corpus digest, build settings and hardware. Keep the report alongside the commit used to build the runner. No performance claim transfers from a simulator or loopback to a live service.
+
+## Extend the suite
+
+Append a stable ID and reviewed expectation to `testdata/catalog-replay/questions.json`. Keep previous IDs and expected answers unless the supported catalog changes. Include ambiguous wording, unavailable data and at least one non-English prompt. Add provider-specific loopback tests under `carto-session` and register each deterministic test name in `FAULTS` in `scripts/catalog/replay.py`. Never register a live or ignored test. Run `python3 -m unittest scripts.tests.test_catalog_replay` and `cargo test -p carto-catalog --lib catalog_replay` from their respective roots. Rebuild both native bindings and the example when changing the corpus.

@@ -1,0 +1,1 @@
+- Replay Catalog searches at three index sizes, inspect relevance and latency in a local report, and verify the Assistant handoff and interrupted downloads in Mac smoke tests.
