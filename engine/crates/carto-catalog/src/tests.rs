@@ -98,6 +98,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.id == crate::lookout::FFLA_DATASET {
             assert!(d.release.verified_on.is_none() && d.unavailable.is_some());
             assert_eq!(d.licence.status, LicenceStatus::Check);
+        } else if d.provider_id == "census" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.status, LicenceStatus::Known);
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
@@ -749,7 +752,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "natural-earth" | "gnis" | "ffla" | "census" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -2382,5 +2385,139 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
             plan.estimates.disk_bytes.reason,
             Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
         );
+    }
+}
+
+#[test]
+fn census_editions_preserve_national_counts_precision_and_area_rules() {
+    assert_eq!(search("census").total, 18);
+    let catalog = Catalog::bundled();
+    let d = catalog.describe("census.county-2025-20m").unwrap();
+    assert_eq!(d.feature_count, Some(3222));
+    assert_eq!(d.pinned_assets[0].bytes, Some(907162));
+    assert_eq!(
+        d.source_location,
+        "https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_county_20m.zip"
+    );
+    assert_eq!(
+        d.columns
+            .iter()
+            .find(|c| c.name == "GEOID")
+            .unwrap()
+            .data_type,
+        "VARCHAR"
+    );
+    let outside = area(144.65, 13.35, 144.8, 13.5);
+    let blocked = catalog.plan(&request(&d.id), outside.clone()).unwrap();
+    assert!(
+        !blocked.acquirable
+            && blocked
+                .blockers
+                .iter()
+                .any(|b| matches!(b, Blocker::AreaUnsupported { .. }))
+    );
+    assert!(
+        catalog
+            .plan(&request("census.county-2025-500k"), outside)
+            .unwrap()
+            .acquirable
+    );
+    assert!(
+        !catalog
+            .plan(
+                &request("census.county-2025-tiger"),
+                area(13., 52., 14., 53.)
+            )
+            .unwrap()
+            .acquirable
+    );
+    let alabama = area(-86.6, 32.4, -86.5, 32.5);
+    let mut plans = BTreeSet::new();
+    for d in catalog.descriptors().filter(|d| d.provider_id == "census") {
+        let p = catalog.plan(&request(&d.id), alabama.clone()).unwrap();
+        assert!(p.acquirable && !d.network.can_reveal_area);
+        assert!(d.attribution_required);
+        assert_eq!(d.edition_rights().printing, UseDecision::Conditional);
+        assert!(plans.insert(p.plan_id));
+        assert!(p.requested_detail.unwrap().contains("NAD83"));
+        assert!(
+            d.feature_key
+                .as_ref()
+                .unwrap()
+                .scope
+                .contains(&census::archive(&d.id).unwrap().vintage.to_string())
+        );
+    }
+}
+
+#[test]
+fn census_preflight_names_the_failed_key_without_echoing_untrusted_values() {
+    use census::*;
+    let mut r = CensusRequest {
+        level: "county".into(),
+        vintage: 2025,
+        product: "20m".into(),
+        table: None,
+    };
+    let first = review(&r).unwrap();
+    assert_eq!(first.choices.len(), 4);
+    assert_eq!(first.available_years, vec![2026, 2025, 2024]);
+    assert!(first.statistics.contains("01001") && first.statistics.contains("no population"));
+    assert!(!first.table_compatible);
+    let good = CensusTable {
+        level: "county".into(),
+        vintage: 2025,
+        geoid_text_width: Some(5),
+        has_measure: true,
+    };
+    r.table = Some(good.clone());
+    assert!(review(&r).unwrap().table_compatible);
+    for (table, why) in [
+        (
+            CensusTable {
+                level: "secret".into(),
+                ..good.clone()
+            },
+            "GEOID geography",
+        ),
+        (
+            CensusTable {
+                vintage: 2024,
+                ..good.clone()
+            },
+            "GEOID vintage",
+        ),
+        (
+            CensusTable {
+                geoid_text_width: None,
+                ..good.clone()
+            },
+            "GEOID must",
+        ),
+        (
+            CensusTable {
+                has_measure: false,
+                ..good.clone()
+            },
+            "no statistical measure",
+        ),
+    ] {
+        r.table = Some(table);
+        let msg = review(&r).unwrap_err().to_string();
+        assert!(msg.contains(why) && !msg.contains("secret"), "{msg}");
+    }
+    r.table = None;
+    r.vintage = 2023;
+    assert!(review(&r).unwrap_err().to_string().contains("missing"));
+    r.vintage = 2026;
+    assert!(review(&r).unwrap_err().to_string().contains("unavailable"));
+    r.product = "tiger".into();
+    assert_eq!(review(&r).unwrap().choices.len(), 1);
+    for unsafe_base in [
+        "https://www2.census.gov",
+        "http://127.0.0.1:4020/?token=abc",
+        "http://127.0.0.1:4020@evil.test",
+    ] {
+        assert!(rebased(unsafe_base).is_err());
     }
 }

@@ -25,6 +25,7 @@
 
 mod area;
 mod catalog;
+pub mod census;
 mod compare;
 mod connection;
 mod copernicus;
@@ -165,6 +166,8 @@ struct CatalogSchemas {
     transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
+    census_request: census::CensusRequest,
+    census_review: census::CensusReview,
     search_request: SearchRequest,
     search_page: SearchPage,
     estimates: Estimates,

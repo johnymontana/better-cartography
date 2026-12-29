@@ -280,7 +280,7 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
+            "natural-earth" | "gnis" | "ffla" | "census" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
             "aws" => Some(Family::AwsTerrain),
             _ => None,
@@ -553,7 +553,17 @@ impl Provider for BundledProvider {
         })
     }
 
-    fn extra_blockers(&self, _descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+    fn extra_blockers(&self, descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+        if let Some(source) = crate::census::archive(&descriptor.id)
+            && !source.meets(&area.bounds)
+        {
+            return vec![Blocker::AreaUnsupported {
+                reason: format!(
+                    "This area is outside the indexed United States coverage. {}",
+                    source.regions()
+                ),
+            }];
+        }
         match self.family {
             Family::Copernicus => {
                 let (present, _) = self.tile_index().tiles_for(&area.bounds);
