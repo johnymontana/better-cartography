@@ -121,6 +121,60 @@ pub struct VerifiedTools {
 }
 
 impl VerifiedTools {
+    /// Per-prompt negative oracles use the complete authenticated trace. No
+    /// successful later read can hide a forbidden attempt or unscoped call.
+    pub fn evaluate_prompt_checks(
+        &self,
+        task: &carto_core::eval::EvalTask,
+        metadata: &serde_json::Value,
+    ) -> Vec<serde_json::Value> {
+        task.expected
+            .prompt_checks
+            .iter()
+            .map(|check| {
+                let skill = super::skill_reads::check_prompt(task, check, metadata);
+                let operation = self.check_operations(check);
+                serde_json::json!({"turn_index":check.turn_index,"skill_code":skill,
+                "operation_code":operation, "passed":skill == "passed" && operation == "passed"})
+            })
+            .collect()
+    }
+
+    fn check_operations(&self, check: &carto_core::eval::PromptCheck) -> &'static str {
+        use crate::capabilities::{EFFECT_OF_TARGET, Effect, Kind, find};
+        if !check.inspect_only && check.forbidden_operations.is_empty() {
+            return "passed";
+        }
+        for record in &self.records {
+            let Some(origin) = record.turn_index else {
+                return "tool_turn_missing";
+            };
+            if origin != check.turn_index {
+                continue;
+            }
+            let id = record.operation_id.as_str();
+            let target = if EFFECT_OF_TARGET.contains(&id) {
+                record.arguments["id"].as_str().unwrap_or(id)
+            } else {
+                id
+            };
+            if check
+                .forbidden_operations
+                .iter()
+                .any(|op| op == id || op == target)
+            {
+                return "tool_forbidden";
+            }
+            if check.inspect_only
+                && !find(target)
+                    .is_some_and(|row| row.kind == Kind::Inspect && row.effect == Effect::Inspect)
+            {
+                return "tool_not_inspection";
+            }
+        }
+        "passed"
+    }
+
     pub fn len(&self) -> usize {
         self.records.len()
     }
@@ -503,6 +557,33 @@ mod tests {
     }
     fn success(value: u32) -> serde_json::Value {
         json!({"outcome":"success","revision":0,"result":{"rows":[[value]]},"summary":"Actual"})
+    }
+
+    #[test]
+    fn operation_checks_include_failed_attempts_and_registry_targets_only_on_their_prompt() {
+        let mut check: carto_core::eval::PromptCheck = serde_json::from_value(json!({
+            "turn_index":0,"inspect_only":true,"forbidden_operations":["layer.visibility.set"]
+        }))
+        .unwrap();
+        let mut attempt = record(&key(1), json!({"outcome":"failed","message":"Refused"}));
+        attempt["operation_id"] = json!("capability.registry.run");
+        attempt["arguments"] = json!({"id":"layer.visibility.set"});
+        let later = record(&key(2), success(42));
+        let tools = read(&[attempt, later.clone()]).unwrap();
+        assert_eq!(tools.check_operations(&check), "tool_forbidden");
+        check.forbidden_operations.clear();
+        assert_eq!(tools.check_operations(&check), "tool_not_inspection");
+        check.turn_index = 1;
+        assert_eq!(tools.check_operations(&check), "passed");
+        let mut legacy = later.clone();
+        legacy["schema_version"] = json!(1);
+        legacy.as_object_mut().unwrap().remove("turn_index");
+        assert_eq!(
+            read(&[legacy]).unwrap().check_operations(&check),
+            "tool_turn_missing"
+        );
+        check.turn_index = 0;
+        assert_eq!(read(&[later]).unwrap().check_operations(&check), "passed");
     }
 
     #[test]

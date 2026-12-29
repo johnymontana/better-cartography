@@ -46,6 +46,36 @@ final class CatalogJobModel {
         relay = nil
     }
 
+    /// Keep the slots distinct. On the first Stop the same job ID moves
+    /// from live to last, and the action bar needs a fresh offline status.
+    struct TransferKey: Equatable, Sendable {
+        let planId: String?
+        let live: String?
+        let last: String?
+    }
+
+    func transferKey(for planId: String?) -> TransferKey {
+        TransferKey(planId: planId, live: live?.id, last: last?.id)
+    }
+
+    /// A successful Add advances the revision, so the current plan will
+    /// already be different. Read actual storage only for the completed job.
+    func completedTransfer(_ job: JobRecord) async -> CatalogTransferStatus? {
+        struct Result: Decodable { var snapshot: CatalogSourceSnapshot }
+        guard let document, job.state == .completed, let json = job.resultJson,
+              let result = try? CatalogJSON.decode(Result.self, from: json) else { return nil }
+        let engine = document.engine
+        let id = result.snapshot.planId
+        let status = await Task.detached(priority: .utility) {
+            try? CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
+        }.value
+        guard let status,
+              status.verifiedDelivery(plan: id, job: job.id, role: result.snapshot.datasetId,
+                                      revision: engine.revision(), acceptedJobs: []) != nil,
+              !Task.isCancelled else { return nil }
+        return status
+    }
+
     /// Cancel the running acquisition through the engine's registry.
     func cancel() {
         guard let document, let live, live.state == .queued || live.state == .running else { return }
@@ -73,6 +103,7 @@ final class CatalogJobModel {
             sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
             last = record
+            if let document { document.activeChat?.workflowJob(record, document: document) }
         }
     }
 

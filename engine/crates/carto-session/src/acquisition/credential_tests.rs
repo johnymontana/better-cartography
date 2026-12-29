@@ -265,6 +265,41 @@ fn connected_plan_names_the_profile() {
 }
 
 #[test]
+fn revoking_or_rotating_after_prepare_refuses_publication_without_a_new_request() {
+    for rotate in [false, true] {
+        let server = FaultServer::start();
+        require_key(&server, Fault::Ok(places()));
+        let profiles = store(true);
+        let (mut s, _dir) = session(&server, profiles.clone());
+        let plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+        let before = s.project_json().unwrap();
+        let prepared = s
+            .begin_acquisition(plan, JobRequest::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let sent = server.requests().len();
+        assert!(profiles.remove("fixture"));
+        if rotate {
+            profiles
+                .set(
+                    ConnectionProfile {
+                        profile_id: "fixture".into(),
+                        provider_profile: "fixture".into(),
+                    },
+                    Secret::new("rotated-test-credential".into()).unwrap(),
+                )
+                .unwrap();
+        }
+        assert!(s.commit_acquisition(prepared).is_err());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(server.requests().len(), sent);
+    }
+}
+
+#[test]
 fn unconnected_profile_is_refused_before_any_request() {
     let server = FaultServer::start();
     require_key(&server, Fault::Ok(places()));
@@ -612,4 +647,97 @@ fn secret_absent_everywhere() {
     for r in server.requests() {
         assert_absent(&format!("{r:?}"), &secrets);
     }
+}
+
+#[test]
+fn connection_check_requires_the_reviewed_destination() {
+    let server = FaultServer::start();
+    let other = FaultServer::start();
+    require_key(&server, Fault::Ok(places()));
+    let profiles = store(false);
+    let (mut s, _dir) = session(&server, profiles.clone());
+    let host = server.base_url().trim_start_matches("http://").to_string();
+    let profile = ConnectionProfile {
+        profile_id: "fixture".into(),
+        provider_profile: "fixture".into(),
+    };
+    profiles
+        .set_scoped(
+            profile.clone(),
+            Secret::new(SECRET.into()).unwrap(),
+            Some(host.clone()),
+        )
+        .unwrap();
+    let mut plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+    let scope = plan.connection_scope.as_mut().unwrap();
+    assert_eq!(scope.destination_host, host);
+    assert_eq!(scope.cost, carto_catalog::ConnectionCost::NoCharge);
+    scope.destination_host = "public.example".into();
+    assert!(run(&mut s, plan).is_err());
+    assert!(
+        s.prepare_connection_check("fixture", "public.example")
+            .is_err()
+    );
+    assert!(
+        s.set_catalog_fixture_base_url(Some("https://public.example"))
+            .is_err()
+    );
+    assert!(server.requests().is_empty());
+
+    let pending = s.prepare_connection_check("fixture", &host).unwrap();
+    profiles.remove("fixture");
+    assert!(pending.run().is_err());
+    assert!(server.requests().is_empty());
+    profiles
+        .set_scoped(
+            profile,
+            Secret::new(SECRET.into()).unwrap(),
+            Some(host.clone()),
+        )
+        .unwrap();
+    assert!(
+        s.prepare_connection_check("fixture", &host)
+            .unwrap()
+            .run()
+            .unwrap()
+    );
+    server.expire_auth();
+    assert!(
+        !s.prepare_connection_check("fixture", &host)
+            .unwrap()
+            .run()
+            .unwrap()
+    );
+    s.set_catalog_fixture_base_url(Some(&other.base_url()))
+        .unwrap();
+    let wrong_host = other.base_url().trim_start_matches("http://").to_string();
+    assert!(
+        s.prepare_connection_check("fixture", &wrong_host)
+            .unwrap()
+            .run()
+            .is_err()
+    );
+    assert!(other.requests().is_empty());
+}
+
+#[test]
+fn connection_test_refuses_a_cross_host_redirect_without_revealing_its_url() {
+    let server = FaultServer::start();
+    let other = FaultServer::start();
+    require_key(
+        &server,
+        Fault::Redirect {
+            code: 307,
+            location: other.url(&format!("/key/{SECRET}")),
+        },
+    );
+    let (s, _dir) = session(&server, store(true));
+    let base = server.base_url();
+    let error = s
+        .prepare_connection_check("fixture", base.trim_start_matches("http://"))
+        .unwrap()
+        .run()
+        .unwrap_err();
+    assert_absent(&format!("{error:?}"), &[SECRET]);
+    assert!(other.requests().is_empty());
 }

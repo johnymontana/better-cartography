@@ -9175,12 +9175,14 @@
         "overture_add_is_one_undo_step_with_snapshot",
         "overture_cancel_at_each_stage_commits_nothing",
         "overture_area_outside_every_part_sends_nothing",
-        "overture_retired_release_and_changed_part_fail_before_download",
+        "overture_missing_and_changed_part_fail_before_download",
+        "overture_retired_plan_requires_review_and_never_contacts_a_host",
+        "overture_temporary_failure_and_schema_drift_leave_one_retryable_plan",
         "overture_size_cap_refuses_before_download",
         "overture_probe_reuses_the_pinned_client_rules",
         "overture_base_url_override_is_explicit_and_reversible",
         "catalog_cli_add_runs_overture_on_loopback",
-        "provider_connection_loads_httpfs_but_project_connections_do_not",
+        "only_the_isolated_extension_probe_loads_httpfs",
         "provider_connection_reads_only_the_row_groups_whose_bbox_statistics_intersect",
         "ogc_paged_items_follow_next_links_as_one_undo_step",
         "ogc_malformed_or_other_host_next_link_is_partial_and_adds_nothing",
@@ -9377,6 +9379,61 @@
       }
     },
     {
+      "id": "catalog.connection.check",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Test a saved account at its reviewed no-charge destination. Only the host can start a check. This build supports the local keyed fixture only.",
+      "arguments": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The account selected in Catalog > Connections."
+        },
+        {
+          "name": "destination_host",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The exact host and port shown when the user chose Test Access."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1144",
+      "tests": [
+        "connection_check_requires_the_reviewed_destination",
+        "catalog_connection_list_matches_session_without_secrets"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_connection_check"
+        ],
+        "ffi": [
+          "Engine.test_catalog_connection"
+        ],
+        "cli": [
+          "catalog connections"
+        ],
+        "native": [
+          "CatalogConnectionsSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.connection.list",
       "version": 1,
       "domain": "catalog",
@@ -9469,7 +9526,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "action",
-      "summary": "Connect a provider that needs an API key: the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
+      "summary": "Connect or replace a provider account for no-charge acquisitions to the declared host only. In Catalog > Connections the user can test Keychain access or revoke the profile. To connect, the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
       "arguments": [
         {
           "name": "profile_id",
@@ -9516,14 +9573,16 @@
           "Session.set_credential_store"
         ],
         "ffi": [
-          "Engine.set_catalog_credential"
+          "Engine.set_catalog_credential",
+          "Engine.set_scoped_catalog_credential"
         ],
         "cli": [
           "catalog connect"
         ],
         "native": [
           "CatalogConnectSheet",
-          "CatalogKeychain"
+          "CatalogKeychain",
+          "CatalogConnectionsSheet"
         ]
       }
     },
@@ -10433,6 +10492,7 @@
       "owner": "#362",
       "tests": [
         "catalog_proposal_get_matches_session",
+        "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",
@@ -10981,6 +11041,14 @@
           "doc": "Where the terms are published."
         },
         {
+          "name": "publication",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/PublicationReview",
+          "unit": "none",
+          "required": false,
+          "doc": "The user's review of printing, embedding and redistribution for this release. Missing decisions remain unknown and prevent the corresponding export."
+        },
+        {
           "name": "permits_storage",
           "type": "boolean",
           "unit": "none",
@@ -11184,11 +11252,18 @@
           "unit": "none",
           "required": true,
           "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "selected_rights_only",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "For a rights question, set true and pass the single current layer_id from host.selection.get. Return compact edition rights without the file inventory. Refuse a stale, ambiguous or changed selection."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source."
+        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only."
       },
       "availability": {
         "state": "implemented"
@@ -11202,6 +11277,7 @@
       "owner": "#57",
       "tests": [
         "catalog_source_describe_matches_session",
+        "overture_retired_source_reopens_and_draws_offline_without_replacement",
         "catalog_source_rows_are_inspections_the_policy_allows_without_network",
         "an_added_catalog_layer_carries_its_source_through_undo_save_and_reopen",
         "a_layer_without_a_source_reports_none",
@@ -11367,6 +11443,117 @@
         ],
         "native": [
           "CatalogStacScenePicker"
+        ]
+      }
+    },
+    {
+      "id": "catalog.transfer.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Read this document's transfer budget, progress and committed layer by plan ID. No network or changes. Only matching, complete job and role evidence can satisfy a workflow.",
+      "arguments": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The plan ID returned by catalog.acquisition.preview."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/TransferStatus"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1143",
+      "tests": [
+        "catalog_transfer_is_an_inspection_and_retry_is_host_only",
+        "catalog_transfer_ffi_checks_identity_before_any_request",
+        "catalog_cli_transfer_is_offline_and_requires_review_for_resume"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_transfer_status"
+        ],
+        "ffi": [
+          "Engine.catalog_transfer_status"
+        ],
+        "cli": [
+          "catalog transfer"
+        ],
+        "native": [
+          "CatalogPlanInspector"
+        ]
+      }
+    },
+    {
+      "id": "catalog.transfer.retry",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "job",
+      "summary": "The user resumes the exact paused Add or confirms Start Over for that attempt. Check the plan, document, source validators and all reused ranges before publishing once. Only the host can request a retry.",
+      "arguments": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The paused job ID from catalog.transfer.get."
+        },
+        {
+          "name": "plan",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/AcquisitionPlan",
+          "unit": "none",
+          "required": true,
+          "doc": "The reviewed acquisition plan."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "A new catalog.acquisition.run job ID. Use the job registry for progress and Stop."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "download",
+      "prerequisites": [
+        "open_document",
+        "network",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#1143",
+      "tests": [
+        "catalog_transfer_is_an_inspection_and_retry_is_host_only",
+        "resume_rechecks_the_exact_plan_and_commits_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_acquisition_restart",
+          "Session.begin_acquisition_resume",
+          "Session.restart_acquisition",
+          "Session.resume_acquisition"
+        ],
+        "ffi": [
+          "Engine.catalog_acquisition_restart",
+          "Engine.catalog_acquisition_resume"
+        ],
+        "cli": [
+          "catalog add"
+        ],
+        "native": [
+          "CatalogActionBar"
         ]
       }
     },

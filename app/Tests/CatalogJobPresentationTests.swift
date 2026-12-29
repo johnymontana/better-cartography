@@ -19,6 +19,82 @@ struct CatalogJobPresentationTests {
                   outputs: [], resultJson: nil, diagnostic: diagnostic, recoveryDirectory: nil)
     }
 
+    @Test func transferInspectionRejectsWrongPlanAndNeverStartsAdd() throws {
+        let engine = Engine()
+        let id = String(repeating: "a", count: 64)
+        let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
+        #expect(status.planId == id && !status.canResume)
+        #expect(status.attempt == nil && status.delivery == nil)
+        #expect(throws: (any Error).self) { try engine.catalogTransferStatus(planId: "../unsafe") }
+        #expect(engine.jobList().isEmpty)
+        let usage = CatalogTransferStatus.Usage(requests: 3, observedBodyBytes: 600, reservedBodyBytes: 800,
+                                                 metadataBytes: 12, peakBufferBytes: 300, checkpointBytes: 600,
+                                                 reusedBytes: 0, stagedBytes: 600)
+        var paused = CatalogTransferStatus(planId: id, canResume: true,
+                                           attempt: .init(jobId: "job-1", state: "paused", usage: usage))
+        #expect(paused.pausedJob(for: id) == "job-1")
+        #expect(paused.pausedJob(for: "other-plan") == nil)
+        paused.canResume = false
+        paused.attempt?.usage.checkpointBytes = 0
+        #expect(paused.pausedJob(for: id) == nil)
+        #expect(paused.restartJob(for: id) == "job-1")
+        #expect(paused.restartJob(for: "other-plan") == nil)
+        paused.attempt?.retryAfterUnix = 500
+        #expect(paused.restartJob(for: id, at: Date(timeIntervalSince1970: 499)) == nil)
+        #expect(paused.restartJob(for: id, at: Date(timeIntervalSince1970: 500)) == "job-1")
+        paused.attempt?.state = "publishing"
+        #expect(paused.restartJob(for: id) == nil)
+    }
+
+    @Test func transferEvidenceMatchesOnlyOneReviewedCommittedRole() {
+        let usage = CatalogTransferStatus.Usage(requests: 2, observedBodyBytes: 120,
+                                                observedWireBytes: 420, processPeakBytes: 64_000,
+                                                reservedBodyBytes: 120, metadataBytes: 90,
+                                                peakBufferBytes: 120, checkpointBytes: 0,
+                                                reusedBytes: 0, stagedBytes: 120)
+        var status = CatalogTransferStatus(planId: "p", canResume: false,
+                                           attempt: .init(jobId: "j", state: "committed", usage: usage),
+                                           delivery: .init(jobId: "j", planId: "p", datasetId: "places",
+                                                           providerId: "fixture", roleId: "places",
+                                                           snapshotId: "s", layerId: "l", revision: 7))
+        func accept(_ seen: Set<String> = []) -> String? {
+            status.verifiedDelivery(plan: "p", job: "j", role: "places", revision: 7,
+                                    acceptedJobs: seen)?.layerId
+        }
+        #expect(accept() == "l")
+        #expect(accept(["j"]) == nil)
+        status.attempt?.state = "paused"
+        #expect(accept() == nil)
+        status.attempt?.state = "committed"
+        status.delivery?.roleId = "roads"
+        #expect(accept() == nil)
+        status.delivery?.roleId = "places"
+        status.delivery?.revision = 6
+        #expect(accept() == nil)
+        status.delivery?.revision = 7
+        status.delivery?.jobId = "unrelated"
+        #expect(accept() == nil)
+        status.delivery = nil
+        #expect(accept() == nil)
+    }
+
+    @Test func firstStopRefreshesTheSelectedPlansTransferStatus() {
+        let document = MapDocument()
+        defer { document.close() }
+        let jobs = CatalogJobModel(document: document)
+        let initial = jobs.transferKey(for: "p")
+        jobs.observe(record(.running, stage: "download", done: 100))
+        let running = jobs.transferKey(for: "p")
+        #expect(running != initial)
+        jobs.observe(record(.running, stage: "download", done: 200))
+        #expect(jobs.transferKey(for: "p") == running)
+        jobs.observe(record(.cancelled, stage: "download", done: 200))
+        let stopped = jobs.transferKey(for: "p")
+        #expect(stopped != running && stopped != initial)
+        #expect(stopped.live == nil && stopped.last == running.live)
+        #expect(stopped != jobs.transferKey(for: "another"))
+    }
+
     @Test func otherJobsAreNotNetworkJobs() {
         #expect(NetworkJobPresentation(record: record(.running, stage: "commit", operation: "export.raster.run"),
                                        stages: stages) == nil)

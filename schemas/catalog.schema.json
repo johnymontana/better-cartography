@@ -28,6 +28,9 @@
     "plan": {
       "$ref": "#/$defs/AcquisitionPlan"
     },
+    "transfer_status": {
+      "$ref": "#/$defs/TransferStatus"
+    },
     "snapshot": {
       "$ref": "#/$defs/SourceSnapshot"
     },
@@ -146,6 +149,7 @@
     "area_kind",
     "plan_request",
     "plan",
+    "transfer_status",
     "snapshot",
     "lookout_inventory",
     "search_request",
@@ -546,6 +550,17 @@
       "description": "The terms of use, as reviewed. A generic acknowledgement never turns\n`check` or `varies` into `known`.",
       "type": "object",
       "properties": {
+        "publication": {
+          "description": "Host-reviewed publication terms for a connected service edition.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicationReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "$ref": "#/$defs/LicenceStatus"
         },
@@ -593,6 +608,37 @@
       "required": [
         "status",
         "restrictions"
+      ]
+    },
+    "PublicationReview": {
+      "description": "Publication evidence entered by the host after reading the service's terms.\nOmitted or null decisions have not been reviewed. They do not allow export.",
+      "type": "object",
+      "properties": {
+        "release_id": {
+          "type": "string"
+        },
+        "printing": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "embedding": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "redistribution": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "release_id"
       ]
     },
     "LicenceStatus": {
@@ -2840,6 +2886,17 @@
           "description": "Lowercase hex SHA-256 of the canonical JSON of `{area, clip,\ndataset_id, layer_name, release_id}`, plus `zoom` when the plan has\none ([`plan_id_with`]); #336 binds its job to it.",
           "type": "string"
         },
+        "transfer": {
+          "description": "The provider's unit of work and its checkpoint limits when eligible.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -2884,6 +2941,30 @@
         },
         "licence": {
           "$ref": "#/$defs/Licence"
+        },
+        "rights": {
+          "description": "Use decisions for this edition. Recomputed before acquisition.",
+          "$ref": "#/$defs/EditionRights",
+          "default": {
+            "viewing": "unknown",
+            "processing": "unknown",
+            "caching": "unknown",
+            "printing": "unknown",
+            "embedding": "unknown",
+            "redistribution": "unknown",
+            "notice": null
+          }
+        },
+        "connection_scope": {
+          "description": "This disclosure never authorizes a request or makes a payment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectionScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "attribution": {
           "type": [
@@ -2980,6 +3061,86 @@
         "cached_on"
       ]
     },
+    "TransferPlan": {
+      "description": "A tracked transfer records usage and progress when local job storage\nis enabled. Only immutable, strongly validated ranges can be reused.\nMutable pages require an explicitly reviewed traversal from page one.",
+      "type": "object",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/TransferUnit"
+        },
+        "checkpoint_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferBudget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ]
+    },
+    "TransferUnit": {
+      "description": "The work unit the provider must validate before reuse. An advertised\nstrategy is not permission to issue a request or fall back to a full file.",
+      "type": "string",
+      "enum": [
+        "file_range",
+        "cog_window",
+        "parquet_group",
+        "service_page",
+        "tile",
+        "image"
+      ]
+    },
+    "TransferBudget": {
+      "description": "Limits for one Add, including its resumes. Scratch counts transfer\npayloads (both the private staging copy and durable blocks). Decode,\ndocument storage, and transport overhead are separate from these limits.",
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "body_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "metadata_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "buffer_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "scratch_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "approved_charge_cents": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "requests",
+        "body_bytes",
+        "metadata_bytes",
+        "buffer_bytes",
+        "scratch_bytes",
+        "approved_charge_cents"
+      ]
+    },
     "Estimates": {
       "description": "What acquiring would cost, as far as is known before any request.",
       "type": "object",
@@ -3068,6 +3229,95 @@
         }
       },
       "additionalProperties": false
+    },
+    "EditionRights": {
+      "description": "The accompanying release and licence hold the edition, terms, credit,\nreview date, restrictions and evidence. A conditional print needs the\nexact credit on the exported page. Conditional data uses stay unavailable.",
+      "type": "object",
+      "properties": {
+        "viewing": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "processing": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "caching": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "printing": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "embedding": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "redistribution": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "viewing",
+        "processing",
+        "caching",
+        "printing",
+        "embedding",
+        "redistribution"
+      ]
+    },
+    "UseDecision": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "conditional",
+        "blocked",
+        "unknown"
+      ]
+    },
+    "ConnectionScope": {
+      "description": "Disclosure only. The host must still start the operation and resolve this\naccount against the installed destination. No paid requests are supported.",
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "type": "string"
+        },
+        "provider_profile": {
+          "type": "string"
+        },
+        "destination_host": {
+          "type": "string"
+        },
+        "intended_use": {
+          "$ref": "#/$defs/ConnectionUse"
+        },
+        "cost": {
+          "$ref": "#/$defs/ConnectionCost"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "provider_profile",
+        "destination_host",
+        "intended_use",
+        "cost"
+      ]
+    },
+    "ConnectionUse": {
+      "type": "string",
+      "enum": [
+        "acquire_snapshot"
+      ]
+    },
+    "ConnectionCost": {
+      "type": "string",
+      "enum": [
+        "no_charge"
+      ]
     },
     "Stage": {
       "description": "One stage of an acquisition job, in the order a provider declares them.\n#336 reports `JobProgress.stage` with exactly these strings.",
@@ -3360,6 +3610,225 @@
         "crs",
         "extent",
         "rings"
+      ]
+    },
+    "TransferStatus": {
+      "description": "Local inspection. No URL, path, credential, remote text, or reusable grant.\nAn absent attempt means no matching record in this document.",
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/TransferBudget"
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferAttempt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_resume": {
+          "type": "boolean"
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "budget",
+        "can_resume"
+      ]
+    },
+    "TransferAttempt": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TransferState"
+        },
+        "usage": {
+          "$ref": "#/$defs/TransferUsage"
+        },
+        "retry_after_unix": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "usage"
+      ]
+    },
+    "TransferState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "running",
+            "paused",
+            "committed"
+          ]
+        },
+        {
+          "description": "A crash at the publication boundary requires an inspection, never a replay.",
+          "type": "string",
+          "const": "publishing"
+        }
+      ]
+    },
+    "TransferUsage": {
+      "description": "Counters are measured at the HTTP client boundary. A failed transport can\nconsume unobserved bytes, in which case its reservation stays charged.",
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observed_body_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observed_wire_bytes": {
+          "description": "Completed HTTP exchanges, including outbound and inbound headers.\nExcludes TCP/TLS framing and interrupted exchanges.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "process_peak_bytes": {
+          "description": "Process high-water mark, not private memory attributed to one job.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reserved_body_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "metadata_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_buffer_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "checkpoint_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reused_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "staged_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "final_disk_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "charge_cents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "requests",
+        "observed_body_bytes",
+        "reserved_body_bytes",
+        "metadata_bytes",
+        "peak_buffer_bytes",
+        "checkpoint_bytes",
+        "reused_bytes",
+        "staged_bytes"
+      ]
+    },
+    "CatalogDelivery": {
+      "description": "For a single-source Add the dataset is the role key. Hosts still have to\nmatch it to their requested role, reviewed plan, document, job and revision.",
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "snapshot_id": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "role_id": {
+          "description": "For a single Add the reviewed dataset identifies the requested role.",
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "job_id",
+        "snapshot_id",
+        "dataset_id",
+        "provider_id",
+        "role_id",
+        "layer_id",
+        "revision"
       ]
     },
     "SourceSnapshot": {
@@ -6207,6 +6676,17 @@
           "items": {
             "$ref": "#/$defs/Blocker"
           }
+        },
+        "release_review": {
+          "description": "An older edition requested here or saved in this map is no longer published.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureReleaseReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -6227,6 +6707,35 @@
         "estimates",
         "acquirable",
         "blockers"
+      ]
+    },
+    "OvertureReleaseReview": {
+      "description": "Offline comparison for an explicitly requested or saved retired edition.\nThis is a review offer. It never changes a plan or a stored snapshot.",
+      "type": "object",
+      "properties": {
+        "retired": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "checked_on": {
+          "type": "string"
+        },
+        "replacement_licence": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "retired",
+        "replacement",
+        "checked_on",
+        "replacement_licence",
+        "message"
       ]
     }
   }

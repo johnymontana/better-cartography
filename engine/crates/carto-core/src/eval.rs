@@ -296,7 +296,29 @@ pub struct Expected {
     /// Actual bundled-skill reads, separately correlated to their trusted prompt.
     #[serde(default)]
     pub required_skill_reads: Vec<RequiredSkillRead>,
+    /// Optional restrictions on the skills and operations used for each prompt.
+    #[serde(default)]
+    pub prompt_checks: Vec<PromptCheck>,
     pub assertions: Vec<Assertion>,
+}
+
+/// Negative checks use the original prompt index, including across approvals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PromptCheck {
+    pub turn_index: u32,
+    /// Reject any read beyond this prompt's required identities, including repeats.
+    #[serde(default)]
+    pub exact_skill_reads: bool,
+    /// Reject even an unobserved read of these IDs at any version.
+    #[serde(default)]
+    pub forbidden_skill_ids: Vec<String>,
+    /// Reject attempts at these operations, including refused attempts.
+    #[serde(default)]
+    pub forbidden_operations: Vec<String>,
+    /// Reject every operation outside the manifest's read-only inspection rows.
+    #[serde(default)]
+    pub inspect_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
