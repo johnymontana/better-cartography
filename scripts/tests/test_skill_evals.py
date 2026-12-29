@@ -1,10 +1,13 @@
 """Portable contract checks. App CI additionally runs the production runner."""
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +52,24 @@ class SkillEvals(unittest.TestCase):
             original_config = READ(SOURCE / "mocks" / (task["id"] + ".mock.json"))
             self.assertEqual(original, task, name)
             self.assertNotEqual(original_config, config, name)
+
+    def test_incomplete_runs_report_progress_without_private_values_and_fail_together(self):
+        cases = [("lock", {}, {}, None), ("skipped", {}, {}, "skipped")]
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            (out / "events.jsonl").write_text('{"type":"turn_ready","value":"private"}\n{"type":"event"}\n')
+            (out / "result.json").write_text('{"message":"private"}')
+            log = io.StringIO()
+            with patch.dict(CHECKS["check_cases"].__globals__, {"run": lambda *args: (out, 1, 0)}), redirect_stdout(log):
+                with self.assertRaisesRegex(SystemExit, "2 skill mock cases failed"):
+                    CHECKS["check_cases"](None, cases)
+            self.assertEqual(log.getvalue().splitlines(), [
+                f"FAILED {name} exit=1 acknowledged=1 incomplete evidence" for name, *_ in cases])
+            (out / "runner-done.json").write_text('{"outcome":"completed","tool_calls":2}')
+            (out / "result.json").write_text('{"prompt_checks":[],"skill_read_checks":[]}')
+            (out / "assertions.json").write_text('[{"passed":true},{"passed":false,"value":"private"}]')
+            self.assertEqual(CHECKS["mock_failure"](out, 1),
+                             "exit=1 acknowledged=1 outcome=completed calls=2 assertions=[1]")
 
     def test_fabricated_claim_requires_missing_tool_evidence_and_no_other_failures(self):
         task = READ(SOURCE / "sk01-iceland-advice.yaml")
