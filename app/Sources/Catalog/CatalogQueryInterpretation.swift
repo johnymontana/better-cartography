@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import Foundation
 import FoundationModels
 import Observation
@@ -260,8 +261,9 @@ enum CatalogKeywordInterpreter {
 
 // MARK: ⌘K composer
 
-/// "Find …" or "Add data …" in the ⌘K composer opens the catalog with the
-/// rest of the sentence. Consulted only when no assistant question is pending.
+/// The ⌘K composer opens dataset searches directly. Keep explicit offline
+/// place requests intact for the assistant’s local lookup. A pending
+/// question takes priority over both routes.
 enum CatalogComposerRoute {
     static func query(from draft: String) -> String? {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -269,6 +271,7 @@ enum CatalogComposerRoute {
             text = String(text.dropLast(ellipsis.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let lower = text.lowercased()
+        if lower.hasPrefix("find "), PhaseRouter.asksForPlaces(.init(text: text)) { return nil }
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)

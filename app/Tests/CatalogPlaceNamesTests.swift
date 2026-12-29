@@ -1,10 +1,41 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import CartoEngine
 import Foundation
+import FoundationModels
 import Testing
 
 @MainActor
 struct CatalogPlaceNamesTests {
+    @Test func composerLeavesOfflinePlaceDraftsIntactForLocalLookup() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let chat = document.chatModel
+        let composer = AgentComposerPresentation()
+        composer.onOpenCatalog = { _ in Issue.record("Unexpected dataset search"); return false }
+        composer.onGoToPlace = { Issue.record("Unexpected geocoder") }
+
+        for draft in ["Find a place offline", "FIND  places offline…", "Search offline places for München",
+                      "Locate Springfield offline", "Find a place offline called “Overture Places”"] {
+            chat.composer = draft
+            #expect(composer.catalogQuery(chat) == nil)
+            #expect(!composer.submitCatalogRoute(chat))
+            #expect(chat.composer == draft)
+            let bridge = try ToolBridge(invoker: document.engine, runID: UUID())
+            let tools = bridge.nextTurnTools(phase: .documentData, request: .init(text: chat.composer))
+            #expect(tools.map(\.name) == ControlToolName.all + ["catalog_place_query"])
+        }
+    }
+
+    @Test func composerKeepsDatasetSearchAndIgnoresQuotedRouteWords() {
+        for query in ["Overture Places offline", "a place dataset offline", "roads offline",
+                      "“Overture Places” offline", "‘place’ offline", "a place called `offline`"] {
+            let draft = "Find " + query
+            #expect(!PhaseRouter.asksForPlaces(.init(text: draft)))
+            #expect(CatalogComposerRoute.query(from: draft) == query)
+        }
+    }
+
     @Test func offlinePlaceTextDoesNotSearchDatasetsOrSelectAnArea() async throws {
         let document = MapDocument()
         defer { document.close() }

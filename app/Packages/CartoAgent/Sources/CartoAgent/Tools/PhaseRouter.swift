@@ -353,25 +353,31 @@ extension PhaseRouter {
     /// A data request (#362): "Get trails and huts for this valley", "Fetch
     /// buildings for this map", "Add data: rivers". The trusted goal starts with a
     /// request verb and names data, not a layer edit; the run then presents the
-    /// catalog inspections, proposes plans and never adds data itself. "Find …"
-    /// is not one: the ⌘K composer opens the catalog for it (#777) and the
-    /// assistant reads it as a question. Quoted names and code spans are
-    /// arguments, not intent.
+    /// catalog inspections, proposes plans and never adds data itself.
+    /// The ⌘K composer opens dataset searches directly (#777) and passes
+    /// explicit offline place lookups through to the assistant (#1163).
     static func asksForLibrary(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.isSuperset(of: ["my", "sources"])
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
-    /// Named-place lookups use only the user's local index. Quoted text
-    /// is a potential name or title and cannot switch the trusted route.
-    static func asksForPlaces(_ request: RoutingRequest) -> Bool {
-        let words = request.text.lowercased()
+    /// Shared by the ⌘K composer and the assistant. Quoted names and
+    /// dataset titles cannot switch the trusted route.
+    public static func asksForPlaces(_ request: RoutingRequest) -> Bool {
+        let text = request.text.lowercased()
+        guard text.contains("offline") else { return false }
+        let words = text
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
             .split { !$0.isLetter }.map(String.init)
-        guard let first = words.first, ["locate", "find", "search"].contains(first) else { return false }
-        return words.contains("offline") && (first == "locate" || words.contains("place") || words.contains("places"))
+        guard let first = words.first, words.contains("offline") else { return false }
+        if first == "locate" { return true }
+        guard first == "find" || first == "search",
+              words.contains("place") || words.contains("places") else { return false }
+        // Overture Places and explicit requests for layers or datasets
+        // still use the dataset search even when the user is offline.
+        return !words.contains { ["overture", "layer", "layers", "dataset", "datasets"].contains($0) }
     }
 
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
