@@ -152,6 +152,8 @@ final class DocumentIdentitySaves: Sendable {
             let copy = try contents.withNewDocumentIdentity()
             try LinkedImageGrantStore.standard.copyGrants(contents.linkedImageBookmarks(),
                                                            from: contents.documentId(), to: copy.documentId())
+            try LinkedImageGrantStore.catalogFolders.copyGrants(contents.catalogFolderBookmarks(),
+                                                               from: contents.documentId(), to: copy.documentId())
             return copy
         }
         switch operation {

@@ -38,9 +38,13 @@ mod proposal;
 mod provider;
 mod recipe;
 pub mod registry;
+mod rights;
+pub use rights::{EditionRights, PublicationReview, UseDecision};
+mod search;
 mod service;
 mod snapshot;
 mod stac;
+mod transfer;
 mod usgs;
 mod xyz;
 
@@ -59,7 +63,10 @@ pub use compare::{
     COMPARE_MAX, COMPARE_MIN, CompareRequest, Comparison, ComparisonEntry,
     OBSERVED_COLLECTION_EXTENT, OBSERVED_NOT_IN_DESCRIPTOR, comparison_entry,
 };
-pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
+pub use connection::{
+    CatalogConnections, ConnectionCost, ConnectionProfile, ConnectionScope, ConnectionUse,
+    is_profile_id,
+};
 pub use copernicus::{
     COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
     COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,
@@ -75,14 +82,15 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
-    overture_rebased,
+    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
+    overture_fixture_parts, overture_part_url, overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
     Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, SCENES_NOT_CHOSEN, Stage,
     UNTIL_SCENES_CHOSEN, plan_id, plan_id_full, plan_id_with, plan_id_with_extras,
 };
+pub use search::{CoverageMatch, ListingStatus, SearchError, SearchFilters, SearchRole};
 // The assistant's catalog plan proposal (#362, CAT-07).
 pub use proposal::{
     CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
@@ -99,6 +107,7 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
 pub use usgs::*;
@@ -110,6 +119,7 @@ pub use stac::*;
 pub use ogc_imagery::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;
+pub mod library;
 pub use fixture::{
     FIXTURE_ASSET_BYTES, FIXTURE_ASSET_PATH, FIXTURE_ASSET_SHA256, FIXTURE_DATASET_ID,
     FIXTURE_FEATURE_COUNT, FIXTURE_KEYED_ASSET_PATH, FIXTURE_KEYED_DATASET_ID, FIXTURE_PROVIDER_ID,
@@ -155,6 +165,7 @@ struct CatalogSchemas {
     area_kind: AreaKind,
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
+    transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,
@@ -184,6 +195,8 @@ struct CatalogSchemas {
     area_outline: AreaOutline,
     compare_request: CompareRequest,
     comparison: Comparison,
+    library_page: library::LibraryPage,
+    library_edit: library::LibraryEdit,
     proposal_request: ProposalRequest,
     proposal: CatalogProposal,
 }
