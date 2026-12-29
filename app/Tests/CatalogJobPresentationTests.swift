@@ -63,6 +63,9 @@ struct CatalogJobPresentationTests {
         }
         #expect(accept() == "l")
         #expect(accept(["j"]) == nil)
+        status.canResume = true
+        #expect(accept() == nil)
+        status.canResume = false
         status.attempt?.state = "paused"
         #expect(accept() == nil)
         status.attempt?.state = "committed"
@@ -76,6 +79,38 @@ struct CatalogJobPresentationTests {
         #expect(accept() == nil)
         status.delivery = nil
         #expect(accept() == nil)
+    }
+
+    @Test func onlyAnExplicitUncheckpointedPlanAcceptsAReceiptWithoutAnAttempt() {
+        let reviewed = CatalogTransferPlan(unit: "file_range", checkpointBudget: nil)
+        var tracked = reviewed
+        tracked.checkpointBudget = .init(requests: 4, bodyBytes: 512, metadataBytes: 128,
+                                          bufferBytes: 256, scratchBytes: 1024, approvedChargeCents: 0)
+        var status = CatalogTransferStatus(planId: "p", canResume: false,
+            delivery: .init(jobId: "j", planId: "p", datasetId: "places", providerId: "fixture",
+                            roleId: "places", snapshotId: "s", layerId: "l", revision: 7))
+        func accept(_ transfer: CatalogTransferPlan?, seen: Set<String> = []) -> String? {
+            status.verifiedDelivery(plan: "p", job: "j", role: "places", revision: 7,
+                                    acceptedJobs: seen, reviewedTransfer: transfer)?.layerId
+        }
+        #expect(accept(nil) == nil)
+        #expect(accept(tracked) == nil)
+        #expect(accept(reviewed) == "l")
+        #expect(accept(reviewed, seen: ["j"]) == nil)
+        status.canResume = true
+        #expect(accept(reviewed) == nil)
+        status.canResume = false
+        status.delivery?.jobId = "unrelated"
+        #expect(accept(reviewed) == nil)
+        status.delivery?.jobId = "j"
+        status.attempt = .init(jobId: "j", state: "committed",
+            usage: .init(requests: 1, observedBodyBytes: 120, reservedBodyBytes: 120, metadataBytes: 0,
+                         peakBufferBytes: 120, checkpointBytes: 0, reusedBytes: 0, stagedBytes: 120))
+        #expect(accept(tracked) == "l")
+        #expect(accept(reviewed) == nil)
+        status.attempt = nil
+        status.delivery = nil
+        #expect(accept(reviewed) == nil)
     }
 
     @Test func firstStopRefreshesTheSelectedPlansTransferStatus() {
