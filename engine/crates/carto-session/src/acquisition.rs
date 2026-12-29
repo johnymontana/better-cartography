@@ -1399,7 +1399,16 @@ impl Session {
                 "duplicate_ids": o.duplicate_ids,
             })
         });
-        job.finish(outcome, Vec::new(), value)
+        let added = job.finish(outcome, Vec::new(), value)?;
+        // Only a reviewed plan that explicitly excludes checkpoints can
+        // advance without a ledger. A missing or interrupted ledger for a
+        // checkpointed Add is never evidence of completion.
+        self.add_without_checkpoint = plan
+            .transfer
+            .as_ref()
+            .filter(|transfer| transfer.checkpoint_budget.is_none())
+            .map(|_| (plan.plan_id, added.job_id.clone()));
+        Ok(added)
     }
 
     /// Begin, prepare and commit on the caller's thread: the CLI and the
