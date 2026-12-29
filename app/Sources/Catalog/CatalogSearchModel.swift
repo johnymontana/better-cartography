@@ -92,6 +92,7 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 final class CatalogSearchModel {
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
+    @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
 
     var query = ""
@@ -485,7 +486,15 @@ final class CatalogSearchModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
+        do {
+            addError = nil
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            if let source = workflowSource {
+                document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
+                    plan: plan, jobID: jobID, document: document)
+            }
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 
