@@ -25,6 +25,9 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
     private(set) var candidates: [Candidate] = []
     private(set) var planID: String?
     private(set) var acquisitionJobID: String?
+    private(set) var acquisitionRoleID: String?
+    private(set) var acquisitionTransfer: CatalogTransferPlan?
+    private(set) var acquisitionSnapshotID: String?
     private(set) var designProposalID: String?
     private(set) var exportJobID: String?
     private(set) var reason: String?
@@ -91,11 +94,14 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
         phase = .cancelled
     }
 
-    mutating func added(proposalID: String, planID: String, datasetID: String, jobID: String) {
+    mutating func added(proposalID: String, plan: CatalogAcquisitionPlan, jobID: String) {
         guard phase == .suggested, proposalID == catalogProposalID,
-              candidates.contains(.init(planID: planID, datasetID: datasetID)), !jobID.isEmpty else { return }
-        self.planID = planID
+              candidates.contains(.init(planID: plan.planId, datasetID: plan.datasetId)),
+              plan.area.frozenAtRevision == revision, plan.acquirable, plan.blockers.isEmpty, !jobID.isEmpty else { return }
+        planID = plan.planId
         acquisitionJobID = jobID
+        acquisitionRoleID = plan.datasetId
+        acquisitionTransfer = plan.transfer
         phase = .adding
     }
 
@@ -109,18 +115,33 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
         case .cancelled: cancel()
         case .unknownEffect, .failed: block("The Add job did not confirm a layer. Check Catalog before continuing.")
         case .completed:
+            struct AddResult: Decodable {
+                let layerId: String
+                let snapshot: CatalogSourceSnapshot
+            }
             let current = engine.revision()
-            guard let json = job.resultJson, let result = try? JSONValue.parse(json),
-                  let layer = result["layer_id"]?.stringValue,
-                  let source = try? engine.layerSource(layerId: layer),
+            // Only .adding can accept the one bound job. Moving to .dataReady
+            // consumes it, including a second callback from jobRecord.
+            guard job.kind == .import, let role = acquisitionRoleID,
+                  let json = job.resultJson, let result = try? CatalogJSON.decode(AddResult.self, from: json),
+                  result.snapshot.planId == planID, result.snapshot.datasetId == role,
+                  result.snapshot.completeness == .complete,
+                  result.snapshot.requestedArea.frozenAtRevision == revision,
+                  let text = try? engine.catalogTransferStatus(planId: planID),
+                  let status = try? CatalogJSON.decode(CatalogTransferStatus.self, from: text),
+                  let receipt = status.verifiedDelivery(plan: planID, job: job.id, role: role,
+                                                        revision: current, acceptedJobs: [],
+                                                        reviewedTransfer: acquisitionTransfer),
+                  receipt.layerId == result.layerId, receipt.providerId == result.snapshot.providerId,
+                  let source = try? engine.layerSource(layerId: receipt.layerId),
                   let report = try? CatalogJSON.decode(CatalogLayerSourceReport.self, from: source),
-                  report.layerId == layer, report.snapshot.planId == planID,
-                  candidates.contains(.init(planID: planID, datasetID: report.snapshot.datasetId)),
-                  engine.listLayers().contains(where: { $0.id == layer }), engine.revision() == current else {
+                  report.layerId == receipt.layerId, report.snapshot == result.snapshot,
+                  engine.listLayers().contains(where: { $0.id == receipt.layerId }), engine.revision() == current else {
                 block("The new layer could not be verified against the reviewed Catalog plan.")
                 return
             }
-            layers = [layer]
+            acquisitionSnapshotID = receipt.snapshotId
+            layers = [receipt.layerId]
             revision = current
             phase = .dataReady
         }

@@ -518,6 +518,9 @@ impl MapExportJob {
         progress: &mut dyn FnMut(ExportProgress) -> bool,
         job: Option<&crate::JobHandle>,
     ) -> Result<MapExportResult, SessionError> {
+        if self.preview_only {
+            return Err(SessionError::Other("A viewing preview cannot be saved as an export. Review the layer’s printing rights.".into()));
+        }
         let agent = self.agent.clone();
         let MapExportFormat::Raster {
             format,
