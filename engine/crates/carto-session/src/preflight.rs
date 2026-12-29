@@ -10,6 +10,25 @@ use sha2::{Digest, Sha256};
 use crate::{InvokeRequest, PdfxRequest, Session, SessionError};
 
 mod artwork;
+
+/// Shared by preflight and the publication check. Hidden or transparent
+/// artwork is filtered by the callers before measuring the actual text ink.
+pub(crate) fn credit_ink_on_page(
+    project: &Project,
+    page: &Page,
+    id: ArtId,
+    bounds: [f64; 4],
+) -> bool {
+    let [w, h] = page.size_pt;
+    bounds[0] >= 0.0
+        && bounds[1] >= 0.0
+        && bounds[2] <= w
+        && bounds[3] <= h
+        && bounds[2] > bounds[0]
+        && bounds[3] > bounds[1]
+        && carto_render::page::ink_box_unclipped(project, id, bounds)
+}
+
 #[cfg(test)]
 mod tests;
 
