@@ -375,6 +375,23 @@ fn map_service_surplus_features_are_incomplete_even_when_zero_matched() {
     }
 }
 
+#[test]
+fn ogc_mismatched_number_returned_cannot_publish_a_complete_snapshot() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    serve_items(&server, &ogc_first_route(&plan, &s));
+    let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(3, None)).unwrap();
+    page["numberReturned"] = 2.into();
+    server.set_resource("/ogc/next/3", json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: the feature count differs from numberReturned",
+    );
+}
+
 /// Duplicate feature IDs, including edits during a traversal, never
 /// publish two rows under one key or claim completeness.
 #[test]
@@ -1725,6 +1742,10 @@ impl Subject {
 }
 
 impl ConformanceSubject for Subject {
+    fn rejects_repeated_page_ids(&self) -> bool {
+        true
+    }
+
     /// A service's requests stay on its own origin: a redirect elsewhere is
     /// refused (review of #820).
     fn same_origin_redirects_only(&self) -> bool {
@@ -2345,7 +2366,7 @@ fn map_service_get_editable_trails_excludes_raster_even_by_id() {
         &route(&caps),
         Resource::new(
             include_bytes!("../../../../../testdata/map-service-layers.xml").to_vec(),
-            "caps",
+            "\"caps\"",
             "application/xml",
         ),
     );

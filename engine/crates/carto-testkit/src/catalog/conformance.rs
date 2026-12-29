@@ -88,7 +88,8 @@
 //!   reaches the paused body (in [`Scenario::CancelDuringHeldBody`]) gets
 //!   [`Violation::WrongOutcome`], and a `varies` licence must either block
 //!   or commit with evidence;
-//! - duplicate provider ids are reported: [`Violation::DuplicateIdsHidden`];
+//! - duplicate provider ids are reported ([`Violation::DuplicateIdsHidden`])
+//!   or a strict paged service rejects the entire snapshot;
 //! - redirects are followed, and a credential is never sent to another
 //!   origin: [`Violation::SecretLeak`] with field `redirect`;
 //! - 429 is throttled without a retry storm (on a [`ManualClock`]):
@@ -239,6 +240,12 @@ pub trait ConformanceSubject {
     /// default): a cross-origin redirect (a CDN) is followed. (An addition
     /// to the #335 contract.)
     fn same_origin_redirects_only(&self) -> bool {
+        false
+    }
+    /// A paged service promises one feature per ID (#1154). Reusing an
+    /// earlier ID in place of a later one must fail verification without
+    /// publishing. Other subjects must still deliver and report duplicates.
+    fn rejects_repeated_page_ids(&self) -> bool {
         false
     }
 }
@@ -958,10 +965,11 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
     }
     control.seq.mark("harness:view_change");
 
+    let rejects_repeated_page_ids = subject.rejects_repeated_page_ids();
     let target = apply(
         scenario,
-        &server,
-        other.as_ref(),
+        rejects_repeated_page_ids,
+        (&server, other.as_ref()),
         &routes,
         &mut truth,
         &control,
@@ -1030,6 +1038,7 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
         staged: &staged,
         fixed_detail,
         same_origin_only: subject.same_origin_redirects_only(),
+        rejects_repeated_page_ids,
     };
     check_run(&ctx, &mut v);
     check_commit(&ctx, &mut v);
@@ -1086,8 +1095,8 @@ fn dedupe(violations: Vec<Violation>) -> Vec<Violation> {
 /// Install the scenario's faults; returns the targeted route, if any.
 fn apply(
     scenario: &Scenario,
-    server: &FaultServer,
-    other: Option<&FaultServer>,
+    rejects_repeated_page_ids: bool,
+    (server, other): (&FaultServer, Option<&FaultServer>),
     routes: &InstalledRoutes,
     truth: &mut Truth,
     control: &CaseControl,
@@ -1290,7 +1299,15 @@ fn apply(
             let mut target = feature_collection(&old.bytes)?;
             let mut copy = duplicate;
             copy["properties"]["name"] = serde_json::Value::String("Duplicate".into());
-            target["features"].as_array_mut().unwrap().push(copy);
+            let features = target["features"].as_array_mut().unwrap();
+            if rejects_repeated_page_ids {
+                // Reuse an ID without corrupting numberReturned or
+                // numberMatched. The traversal must reach identity checks.
+                assert_ne!(first, route, "expected two pages with feature IDs");
+                *features.last_mut().unwrap() = copy;
+            } else {
+                features.push(copy);
+            }
             let new = Resource {
                 bytes: Arc::new(serde_json::to_vec(&target).unwrap()),
                 etag: Some("\"duplicate-ids\"".into()),
@@ -1350,6 +1367,8 @@ struct Context<'a> {
     fixed_detail: bool,
     /// [`ConformanceSubject::same_origin_redirects_only`].
     same_origin_only: bool,
+    /// [`ConformanceSubject::rejects_repeated_page_ids`].
+    rejects_repeated_page_ids: bool,
 }
 
 impl Context<'_> {
@@ -1839,6 +1858,21 @@ fn check_scenario(ctx: &Context, v: &mut Vec<Violation>) {
         Completeness::Failed { .. } | Completeness::Partial { .. }
     );
     match ctx.scenario {
+        Scenario::DuplicateIds if ctx.rejects_repeated_page_ids => {
+            let rejected = matches!(
+                status, Completeness::Failed { reason }
+                if reason.contains("incomplete:") && reason.contains("repeated id")
+            );
+            expect_status(
+                ctx,
+                rejected && ctx.target.is_some_and(|t| ctx.delivered(t)),
+                "failed verification of a repeated id after reading the affected page",
+                v,
+            );
+            if committed {
+                v.push(Violation::CommittedOnFailure);
+            }
+        }
         Scenario::HappyPath | Scenario::UnknownSize | Scenario::DuplicateIds => {
             expect_status(ctx, *status == Completeness::Complete, "complete", v);
             if *status == Completeness::Complete && !committed {
