@@ -152,6 +152,11 @@ public struct PhaseRanking: Sendable {
         return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
     }
 
+    func adviceTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
+        let ranked = proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools)
+        return ranked.filter { $0.row.kind == "inspect" }
+    }
+
     func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int, labelOverlap: Bool = false) -> [ManifestTool] {
         if labelOverlap || PhaseRouter.isLabelOverlapRequest(request) {
             // A comparison inspection replaces one slot, never adds a sixth.
@@ -194,6 +199,9 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if StyleRequest(text).emphasis {
+            add("style.simple.get"); add("layer.style.get"); add("label.override.list")
+        }
         if needsLabelPlacement(words) {
             add("label.preview.render")
             add("label.placed.list")
@@ -280,6 +288,20 @@ public struct PhaseRouter: Sendable {
         controlTools + domainTools(for: phase, request: request).map { $0 as any Tool }
     }
 
+    /// Give the first relevant inspection one existing slot immediately after
+    /// delivery. Leave the remaining slots, explicit citations, requested tool
+    /// phase and the prerequisite layer read under the normal ranking rules.
+    func prioritizingInspections(_ ids: [String], phase: ToolPhase, request: RoutingRequest) -> RoutingRequest {
+        let candidates = ranking.candidates(for: phase)
+        guard ranking.citedRows(in: request.text).isEmpty,
+              let first = ids.first(where: { id in
+                  candidates.contains { $0.id == id && $0.isImplemented && $0.kind == "inspect" }
+              }) else { return request }
+        var ranked = request
+        ranked.requestedOperationIDs.insert(first)
+        return ranked
+    }
+
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
         if ranking.collaborationRoute(for: request) == .proposal {
             return ranking.proposalTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
@@ -346,16 +368,48 @@ public struct PhaseRouter: Sendable {
     }
 }
 
+extension PhaseRouter {
+    /// Rights questions concern an existing source. Keep selection and the
+    /// edition report available even when the goal also names GNIS lookouts.
+    /// A quoted layer name or URL cannot turn an edit into a rights inquiry.
+    static func catalogRightsInspections(_ request: RoutingRequest) -> [String]? {
+        let text = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
+        let words = literalIntentWords(text)
+        let terms = Set(words)
+        let lookouts = !terms.isDisjoint(with: ["gnis", "lookout", "lookouts"])
+        let reads = ["can", "may", "am", "are", "is", "do", "does", "what", "which", "how",
+                     "check", "inspect", "explain", "get", "show", "describe"]
+        guard let first = words.first, reads.contains(first),
+              lookouts || !terms.isDisjoint(with: ["selected", "selection", "layer", "layers", "source", "dataset", "edition"]),
+              !terms.isDisjoint(with: ["rights", "licence", "license", "terms", "credit", "attribution", "permission",
+                                      "permissions", "permitted", "allowed", "licensed", "restrictions", "redistribute", "redistribution", "reuse",
+                                      "embed", "embedding", "share", "sharing", "publish", "print", "printing", "cache", "caching"])
+        else { return nil }
+        return ["host.selection.get", "catalog.source.describe"]
+    }
+}
+
 /// A collaboration path is selected from the trusted human goal, separately from
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
-    /// A data request (#362): "Get trails and huts for this valley", "Fetch
-    /// buildings for this map", "Add data: rivers". The trusted goal starts with a
-    /// request verb and names data, not a layer edit; the run then presents the
-    /// catalog inspections, proposes plans and never adds data itself.
-    /// The ⌘K composer opens dataset searches directly (#777) and passes
-    /// explicit offline place lookups through to the assistant (#1163).
+    static func asksForTransfer(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "png", "svg", "pdf", "tiff", "geotiff", "jpeg", "jpg", "upload"]) else { return false }
+        return !terms.isDisjoint(with: ["transfer", "transfers", "download", "downloads"])
+            && !terms.isDisjoint(with: ["catalog", "status", "paused", "stopped", "interrupted", "resume", "retry",
+                                        "checkpoint", "delivery", "progress", "budget", "remaining", "eligible", "eligibility"])
+    }
+
+    static func catalogRequestText(_ request: RoutingRequest) -> String {
+        request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func asksForLibrary(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.isSuperset(of: ["my", "sources"])
@@ -365,13 +419,9 @@ extension PhaseRouter {
     /// Shared by the ⌘K composer and the assistant. Quoted names and
     /// dataset titles cannot switch the trusted route.
     public static func asksForPlaces(_ request: RoutingRequest) -> Bool {
-        let text = request.text.lowercased()
-        guard text.contains("offline") else { return false }
-        let words = text
-            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
-            .split { !$0.isLetter }.map(String.init)
-        guard let first = words.first, words.contains("offline") else { return false }
+        let words = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard let first = words.first, words.contains("offline"),
+              !asksForLibrary(words), !asksForTransfer(words) else { return false }
         if first == "locate" { return true }
         guard first == "find" || first == "search",
               words.contains("place") || words.contains("places") else { return false }
@@ -380,13 +430,22 @@ extension PhaseRouter {
         return !words.contains { ["overture", "layer", "layers", "dataset", "datasets"].contains($0) }
     }
 
+    /// A normal Find request opens descriptor search. The saved-source
+    /// library, transfer journal and place index need offline inspections.
+    public static func prefersCatalogAssistant(_ draft: String) -> Bool {
+        let request = RoutingRequest(text: draft)
+        let text = catalogRequestText(request)
+        let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForLibrary(words) || asksForTransfer(words) || asksForPlaces(request)
+    }
+
+    /// The trusted goal names data or asks for local Catalog evidence.
+    /// Quoted names and code spans are arguments. Only the host can start Add.
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
-        let text = request.text.lowercased()
-            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if asksForTransfer(words) { return true }
         if asksForLibrary(words) || asksForPlaces(request) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
@@ -439,19 +498,21 @@ extension PhaseRouter {
 }
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
-    /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, places: Bool = false) -> [String] {
+    /// offline inspections. Give the requested transfer status priority
+    /// within the domain tool limit, including for a lookout transfer.
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, places: Bool = false) -> [String] {
         if places { return ["catalog.place.query"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
+        if transfer { ids.insert("catalog.transfer.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, places: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, places: places)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, places: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, places: places)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
@@ -483,7 +544,7 @@ extension PhaseRouter {
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
-        if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if StyleRequest(text).emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }

@@ -18,6 +18,7 @@ struct CatalogWorkspaceView: View {
     /// Compare up to three results (#779).
     @Bindable var compare: CatalogCompareModel
     @FocusState private var searchFocused: Bool
+    @State private var showingConnections = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,6 +49,9 @@ struct CatalogWorkspaceView: View {
         }
         .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
+            CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
+        }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
     }
 
@@ -75,10 +79,13 @@ struct CatalogWorkspaceView: View {
             .background(.regularMaterial, in: .capsule)
             .overlay(Capsule().strokeBorder(.separator))
             chipRow
-            Label {
-                Text("Searches cached descriptions on this Mac. Footprints do not verify valid cells or gaps.")
-            } icon: { Image(systemName: "lock.shield") }
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Label("Searches cached descriptions on this Mac. Footprints do not verify valid cells or gaps.", systemImage: "lock.shield")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Connections…", systemImage: "key") { showingConnections = true }
+                    .accessibilityHint("Check a saved provider account, replace a key or revoke access on this Mac")
+            }
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
     }
@@ -242,6 +249,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
                     Text(CatalogCollection.services.title).tag(CatalogCollection.services)

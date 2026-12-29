@@ -87,7 +87,7 @@ static size_t header_callback(char *bytes, size_t size, size_t count, void *user
 CPLHTTPResult *carto_http_fetch(
     const char *url, const char *headers, GDALProgressFunc progress,
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
-    long *http_status, int head, int follow) {
+    long *http_status, int head, int follow, long *sent, long *received) {
     *http_status = 0;
     pthread_once(&curl_once, initialize_curl);
     if (curl_initialization != CURLE_OK) return NULL;
@@ -135,6 +135,8 @@ CPLHTTPResult *carto_http_fetch(
     if (head) SET(CURLOPT_NOBODY, 1L);
     result->nStatus = (int)curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, http_status);
+    if (sent) curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, sent);
+    if (received) curl_easy_getinfo(curl, CURLINFO_HEADER_SIZE, received);
     if (*http_status >= 400) {
         char diagnostic[64];
         snprintf(diagnostic, sizeof(diagnostic), "HTTP error code : %ld", *http_status);
@@ -158,5 +160,5 @@ CPLHTTPResult *carto_terrain_http_fetch(
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
     long *http_status) {
     return carto_http_fetch(url, headers, progress, progress_arg, write,
-                            write_arg, http_status, 0, 1);
+                            write_arg, http_status, 0, 1, NULL, NULL);
 }

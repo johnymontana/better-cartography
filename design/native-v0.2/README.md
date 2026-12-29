@@ -1,6 +1,8 @@
 # Native concept v0.2 — Better Cartography
 
-**Status: current design basis** (owner direction, 2026-10-16). This runnable **SwiftUI** concept
+For the planned full replacement, start with [Studio v1](../studio-v1/README.md) and its [adoption contract](../../docs/design/studio.md). These older boards remain useful for detailed controls, recovery and M5 acceptance. Keep their original state numbers separate from Studio.
+
+**Status: existing implementation reference** (owner direction, 2026-10-16). This runnable **SwiftUI** concept
 supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, the
 assistant surfaces, the catalog, geoprocessing and vector editing. The v0.1 specifications keep
 their requirement IDs (SH, COLLAB, CAT, GEO, VEC) as behavioural contracts; this concept shows

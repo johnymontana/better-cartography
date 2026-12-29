@@ -26,6 +26,8 @@ import hashlib
 import hmac
 import http.server
 import re
+import socketserver
+import sys
 import time
 from pathlib import Path
 
@@ -108,17 +110,31 @@ def handler(rate: int, key):
     return Handler
 
 
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn() before publishing
+        # the port. Offline QA does not need or want a reverse DNS lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port-file", type=Path, help="write the assigned loopback port to a new file")
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     args = parser.parse_args()
-    server = http.server.ThreadingHTTPServer(
+    print("fixture-start: bind loopback", file=sys.stderr, flush=True)
+    server = LoopbackServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+    if args.port_file:
+        print("fixture-start: publish port", file=sys.stderr, flush=True)
+        with args.port_file.open("x", encoding="ascii") as out:
+            print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
-    print(f"serving {PACK} on http://127.0.0.1:{args.port} at {args.rate} B/s{keyed}")
+    print(f"serving {PACK} on http://127.0.0.1:{server.server_port} at {args.rate} B/s{keyed}")
     server.serve_forever()
 
 
