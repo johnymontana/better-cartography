@@ -617,6 +617,10 @@ public actor AgentRunner {
         if let delivery = current.pageDelivery {
             monitor.beginCompute()
             let status = await delivery.verify(pending: pending, outcome: outcome, monitor: monitor, bridge: current.bridge)
+            // A synchronous page export can finish before its queued progress
+            // and terminal callbacks. Drain them before retiring this monitor.
+            // The registry and publication checks above remain authoritative.
+            await jobRelay.drainEnqueued()
             monitor.endCompute()
             await reportPageSetup(status, runID: current.id)
             return

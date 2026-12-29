@@ -65,8 +65,10 @@ struct PageSkillFixture {
         let provider = Fixtures.textProvider([.init(steps: [.toolCall(name: "read_skill", argumentsJSON: args)])])
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
         await coordinator.register(provider, role: .text)
+        let bridge = export.map { _ in coordinator.attach(to: engine) }
+        defer { bridge?.detach() }
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
-                                 store: store, conversationID: conversation, capabilityScope: .full,
+                                 store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: .full,
                                  skillLibrary: try SkillTestFixtures.library(), sourceNotices: notices, layoutTarget: layout)
         ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
