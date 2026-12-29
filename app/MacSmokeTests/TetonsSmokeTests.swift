@@ -228,7 +228,8 @@ private struct Journey {
         let text = try await Task.detached { try engine.catalogDescribeService(url: layer) }.value
         let draft = CatalogArcGISReview(record: arcgis, host: "127.0.0.1")
         draft.report = try CatalogJSON.decode(CatalogArcGISReport.self, from: text)
-        let endpoint = try XCTUnwrap(draft.report?.datasets.first?.service)
+        let dataset = try XCTUnwrap(draft.report?.datasets.first)
+        let endpoint = dataset.service
         XCTAssertEqual(endpoint.arcgis.layerId, 0)
         XCTAssertEqual(endpoint.arcgis.server, "MapServer")
         XCTAssertEqual(endpoint.numberMatched, 3)
@@ -241,6 +242,23 @@ private struct Journey {
         try capture(sheet, "catalog-arcgis")
         window.endSheet(sheet)
         try await wait("Dismiss feature review") { window.attachedSheet == nil }
+
+        // Follow the same handoff as the online sheet. Only the explicit
+        // host review can clear the licence blocker on the local plan.
+        model.servicesDescribed(kind: "arcgis", selected: dataset.id)
+        await model.settle()
+        let plan = try XCTUnwrap(model.plan, model.planError ?? "Missing ArcGIS plan")
+        XCTAssertEqual(plan.datasetId, dataset.id)
+        XCTAssertTrue(model.canRecordServiceLicence)
+        XCTAssertFalse(model.canAdd)
+        XCTAssertNil(model.add())
+        let reviewTerms = CatalogPublicationReview(releaseId: plan.release.id, printing: true)
+        let error = await model.recordServiceLicence(name: "Fixture terms", attribution: "Synthetic trails", url: nil,
+                                                      publication: reviewTerms, expectedDataset: dataset.id)
+        XCTAssertNil(error)
+        await model.settle()
+        XCTAssertEqual(model.plan?.datasetId, dataset.id)
+        XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "Expected a reviewed feature plan")
         XCTAssertEqual(engine.revision(), before)
     }
 

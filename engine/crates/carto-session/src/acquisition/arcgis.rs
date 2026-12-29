@@ -10,7 +10,7 @@ use carto_catalog::{
 use carto_data::http::HttpRequest;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 
 pub(crate) struct ArcgisRunner;
 fn io_error(_: std::io::Error) -> SessionError {
@@ -53,6 +53,16 @@ impl Transfer<'_, '_> {
         })?;
         self.size += reply.bytes.len() as u64;
         self.cx.bytes(self.size, None)?;
+        if self.cx.stage != Stage::Download
+            && let Some(cache) = self.cx.checkpoint
+        {
+            // Both roster checks and layer documents share the job's
+            // metadata allowance, including errors and repeated checks.
+            cache
+                .borrow_mut()
+                .metadata_payload(reply.bytes.len() as u64)
+                .map_err(super::transfer::failure)?;
+        }
         let body = response(&reply)?;
         let mut asset = document_asset(url, &reply);
         asset.etag = None;
@@ -278,7 +288,11 @@ impl AcquisitionRunner for ArcgisRunner {
             return Err(fail("Too many pages. Reduce the area."));
         }
         let file = t.cx.staging().join("arcgis.geojson");
-        let mut writer = BufWriter::new(std::fs::File::create(&file).map_err(io_error)?);
+        let mut writer = super::ogc_features::MergedOutput::buffered(
+            std::fs::File::create(&file).map_err(io_error)?,
+            t.cx,
+            0,
+        );
         writer
             .write_all(br#"{"type":"FeatureCollection","features":["#)
             .map_err(io_error)?;
@@ -302,6 +316,7 @@ impl AcquisitionRunner for ArcgisRunner {
         }
         writer.write_all(b"]}").map_err(io_error)?;
         writer.flush().map_err(io_error)?;
+        drop(writer);
         t.cx.enter(Stage::Verify)?;
         if t.roster(base, &area, layer)? != start || rows.count != start.len() {
             return Err(fail(
