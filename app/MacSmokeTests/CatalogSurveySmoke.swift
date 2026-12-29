@@ -36,8 +36,8 @@ final class CatalogSurveySmoke: XCTestCase {
         XCTAssertTrue(controller.isCatalogVisible)
         catalog.browse(.elevation)
         await catalog.settle()
-        catalog.chooseArea(.typedBounds(bounds: .init(west: -105.34254, south: 39.99389,
-                                                     east: -105.34105, north: 39.99503)))
+        catalog.chooseArea(.typedBounds(bounds: .init(west: -105.342537, south: 39.993888,
+                                                     east: -105.341055, north: 39.995027)))
         catalog.select(CatalogSurveyChoice.dataset)
         await catalog.settle()
         XCTAssertFalse(catalog.canAdd)
