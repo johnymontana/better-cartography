@@ -202,6 +202,39 @@ struct CatalogSearchModelTests {
         #expect(document.engine.listLayers().count == layers)
     }
 
+    @Test func gebcoEditionAndSourceTypesRequireReviewedAdd() async throws {
+        let client = RecordingCatalogClient()
+        let launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        model.browse(.elevation)
+        await model.settle()
+        model.chooseArea(CatalogGebco.solent)
+        var choice = try #require(CatalogGebco(id: "gebco.2026-surface"))
+        model.select(choice.id)
+        await model.settle()
+        let firstID = model.plan?.planId
+        choice.subIce = true
+        choice.includeTypes = true
+        model.select(choice.id)
+        await model.settle()
+        let plan = try #require(model.plan)
+        #expect(plan.datasetId == "gebco.2026-sub-ice-tid")
+        #expect(plan.planId != firstID)
+        #expect(plan.release.id == "GEBCO_2026")
+        #expect(plan.estimates.requests.value == 0)
+        #expect(!plan.destination.canRevealArea)
+        #expect(launcher.planIds.isEmpty)
+        model.clip = false
+        await model.settle()
+        #expect(!model.canAdd && model.add() == nil)
+        #expect(launcher.planIds.isEmpty)
+        model.clip = true
+        await model.settle()
+        #expect(model.add() == "job-1")
+        #expect(launcher.planIds == [plan.planId])
+    }
+
     @Test func collectionsFilterTheEnginePageAndChipsEdit() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
@@ -214,6 +247,7 @@ struct CatalogSearchModelTests {
         model.collection = .elevation
         #expect(Set(model.visibleHits.map(\.datasetId)) == [
             "aws.terrain-tiles", "copernicus.glo-30",
+            "gebco.2026-sub-ice", "gebco.2026-sub-ice-tid", "gebco.2026-surface", "gebco.2026-surface-tid",
             // #354: USGS 3DEP through The National Map.
             "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
         ])

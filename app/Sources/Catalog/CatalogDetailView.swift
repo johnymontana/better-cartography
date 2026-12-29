@@ -15,6 +15,9 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let choice = CatalogGebco(id: d.id) {
+                        CatalogGebcoOptions(model: model, choice: choice, descriptor: d)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     // #347: a STAC dataset's scenes, searched on request;
@@ -193,8 +196,8 @@ struct CatalogDescriptorFacts: View {
         }
         if let e = d.elevation {
             facts += [
-                ("Surface", CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
-                ("Native resolution", e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
+                ("Surface", CatalogGebco(id: d.id).map { $0.subIce ? "Sub-ice" : "Ice surface" } ?? CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
+                ("Native resolution", d.providerId == "gebco" ? "15 arc-seconds" : e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
                 ("Nodata", e.nodata ?? "None declared"),
             ]
         }

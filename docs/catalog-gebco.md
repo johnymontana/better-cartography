@@ -23,3 +23,9 @@ For a reproducible offline example use typed bounds **−1.8, 50.7, −1.2, 50.7
 GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. [DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa](https://doi.org/10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa).
 
 The April release is public domain with acknowledgement. Credit the source, describe modifications accurately and avoid implying endorsement by GEBCO, IHO or IOC. The raw TID header truncates the DOI to end in `036f`. The official DOI ends in `036fa`. The application pairs the exact reviewed files by edition, layout, header and per-object validators. It never accepts a DOI prefix match as evidence.
+
+### Inspect and export
+
+Select one imported layer and ask the local Assistant “Which depths here are measured?” to count categories over the saved window. The Assistant can only read the current selection. In **Source**, use **Export Numeric GeoTIFF** to create a new file. Band 1 stores signed Int16 metres. Band 2, when present, stores exact source codes as Int16. Both use −32767 as the missing value because GeoTIFF shares one nodata marker. The source TID missing code 127 maps to that marker. The map uses a separate projected processing grid of approximately 464 metres per cell.
+
+Use `carto catalog gebco-evidence <project> <layer-id>` for the same local evidence and `carto catalog export-gebco <project> <layer-id> <new-file.tif>` to export it. Neither command transfers data. Export refuses an existing destination.

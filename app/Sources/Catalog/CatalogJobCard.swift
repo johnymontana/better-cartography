@@ -121,7 +121,7 @@ struct CatalogTransferMeasurements: View {
             if let bytes = usage.finalDiskBytes {
                 if providerId == "stac" {
                     Text("Managed image · \(CatalogText.bytes(bytes))")
-                } else if ["aws", "copernicus", "usgs"].contains(providerId ?? "") {
+                } else if ["aws", "copernicus", "gebco", "usgs"].contains(providerId ?? "") {
                     Text("Managed terrain files · \(CatalogText.bytes(bytes))")
                 } else {
                     Text("Whole working database including journal · \(CatalogText.bytes(bytes))")
