@@ -321,6 +321,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn map_service_pmtiles_subset_draws_on_a_cold_offline_reopen() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("subset.pmtiles");
+        let mut bytes = test_archives::archive(
+            TileType::Png,
+            &[(1, 1, 0, carto_testkit::tiles::png(1, 1, 0, 256))],
+            json!({"attribution":"Local subset"}),
+        );
+        // One tile in the north-east quadrant. PMTiles v3 stores geographic
+        // bounds in 10^-7 degrees at header offsets 102, 106, 110 and 114.
+        bytes[102..110].fill(0);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut session = Session::new("subset");
+        session
+            .set_view_extent(TileCoord::new(1, 1, 0).unwrap().bounds())
+            .unwrap();
+        let blank = session.render_png(256, 256).unwrap();
+        session
+            .add_pmtiles(path.to_str().unwrap(), PmtilesSpec::default())
+            .unwrap();
+        let package = dir.path().join("fresh.bcarto");
+        session.save_package(&package).unwrap();
+        drop(session);
+
+        let opened = Session::open_package(&package).unwrap();
+        let status = opened.offline_readiness(None).unwrap();
+        let bounds = status.layers[0].covered_area.unwrap();
+        assert_eq!((bounds.west, bounds.south, bounds.east), (0., 0., 180.));
+        assert_ne!(opened.render_png(256, 256).unwrap(), blank);
+        assert!(opened.last_render_warnings().is_empty());
+        // A truncated archive cannot pass on the strength of a valid header
+        // or an in-memory rendering from a preceding frame.
+        std::fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(!opened.offline_readiness(None).unwrap().ready);
+    }
+
+    #[test]
     fn pmtiles_raster_dispatch_and_vector_order_preserve_the_view() {
         let dir = tempfile::tempdir().unwrap();
         let raster = dir.path().join("raster.pmtiles");

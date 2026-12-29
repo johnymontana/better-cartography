@@ -311,6 +311,13 @@ fn imagery_describe_refuses_foreign_hosts_and_formats() {
         same_authority(base, "https://user@maps.example.org/wms"),
         None
     );
+    for path in [
+        "/key/token%3Dprivate",
+        "/v=1/tile?signature=private",
+        "/public#private",
+    ] {
+        assert!(same_authority(base, &format!("{base}{path}")).is_none());
+    }
     // No PNG or JPEG: unsupported with the formats listed.
     let tiff_only = doc.replace("<Format>image/png</Format><Format>image/jpeg</Format>", "");
     let mut fetch = fetch_of(vec![(caps_url.clone(), tiff_only.into_bytes())]);

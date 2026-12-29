@@ -53,8 +53,9 @@ use carto_catalog::{
 };
 
 use crate::catalog_service::{
-    CAPABILITIES_LIMIT, Fetch, ServiceFault, authority_of, check_response, document_asset, invalid,
-    parse_xml, without_query,
+    CAPABILITIES_LIMIT, Fetch, ServiceFault, authority_of, check_response, document_asset,
+    intake::{licence_href, public_path},
+    invalid, parse_xml, without_query,
 };
 use crate::{Session, SessionError};
 
@@ -300,7 +301,10 @@ fn wms_layer(
         styles.push(ImageryStyle {
             name,
             title: text(kid(s, "Title")),
-            legend_url: kid(s, "LegendURL").and_then(|l| href(kid(l, "OnlineResource"))),
+            legend_url: kid(s, "LegendURL")
+                .and_then(|l| href(kid(l, "OnlineResource")))
+                .as_deref()
+                .and_then(licence_href),
             is_default: false,
         });
     }
@@ -341,8 +345,13 @@ fn wms_layer(
     let dimensions = wms_dimensions(node, v13);
     let attribution = kid(node, "Attribution").map(|a| ImageryAttribution {
         title: text(kid(a, "Title")),
-        url: href(kid(a, "OnlineResource")),
-        logo_url: kid(a, "LogoURL").and_then(|l| href(kid(l, "OnlineResource"))),
+        url: href(kid(a, "OnlineResource"))
+            .as_deref()
+            .and_then(licence_href),
+        logo_url: kid(a, "LogoURL")
+            .and_then(|l| href(kid(l, "OnlineResource")))
+            .as_deref()
+            .and_then(licence_href),
     });
     let scale = |v13_name: &'static str| {
         if v13 {
@@ -519,7 +528,8 @@ pub(crate) fn parse_wmts_capabilities(bytes: &[u8]) -> Result<WmtsCapabilities, 
                     name: text(kid(s, "Identifier"))?,
                     title: text(kid(s, "Title")),
                     legend_url: kid(s, "LegendURL")
-                        .and_then(|u| u.attribute("href").map(str::to_owned)),
+                        .and_then(|u| u.attribute("href"))
+                        .and_then(licence_href),
                     is_default: flag(s.attribute("isDefault")),
                 })
             })
@@ -650,7 +660,7 @@ fn xy(order: ImageryAxisOrder, a: f64, b: f64) -> [f64; 2] {
 }
 
 /// `url` (an OnlineResource, a template, a GetTile href) on the service's
-/// own authority, without its query; http on the same host is upgraded to
+/// own authority. Templates can include non-secret query dimensions; http on the same host is upgraded to
 /// https (unless the service itself is plain http to this Mac). `None`
 /// when it names another authority.
 pub(crate) fn same_authority(service: &str, url: &str) -> Option<String> {
@@ -661,6 +671,9 @@ pub(crate) fn same_authority(service: &str, url: &str) -> Option<String> {
         return None;
     }
     let path_and_more = &rest[rest.find('/').unwrap_or(rest.len())..];
+    if !public_path(path_and_more) || path_and_more.contains('#') {
+        return None;
+    }
     let scheme = match (scheme.to_ascii_lowercase().as_str(), service_scheme) {
         ("https", _) => "https",
         ("http", "http") => "http",
@@ -1037,7 +1050,7 @@ fn describe_wms(
             Some((given, None)) => {
                 unsupported.push(skip(format!(
                     "its GetMap address {} is on another host than {}; it is not followed",
-                    without_query(given),
+                    licence_href(given).unwrap_or_else(|| "withheld".into()),
                     authority_of(base)
                 )));
                 continue;
@@ -1207,7 +1220,7 @@ fn describe_wmts(
         if let Some(other) = foreign {
             unsupported.push(skip(format!(
                 "its tile address {} is on another host than {}; it is not followed",
-                without_query(&other),
+                licence_href(&other).unwrap_or_else(|| "withheld".into()),
                 authority_of(base)
             )));
             continue;

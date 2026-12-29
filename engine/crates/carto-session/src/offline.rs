@@ -59,6 +59,9 @@ pub struct LayerOfflineReadiness {
     /// Availability and the completeness of an acquired map are independent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_delivery: Option<String>,
+    /// The display source kind. Never include a service URL or archive path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_source: Option<String>,
 }
 
 /// Whether a layer renders with the network denied.
@@ -304,7 +307,35 @@ impl Session {
                 }
             }
         };
+        let tile_source = match &layer.kind {
+            LayerKind::Raster {
+                source: RasterSource::Xyz { .. },
+                ..
+            }
+            | LayerKind::Vector {
+                source:
+                    VectorSource::Tiles {
+                        url: TileUrl::Xyz(_),
+                        ..
+                    },
+                ..
+            } => Some("XYZ"),
+            LayerKind::Raster {
+                source: RasterSource::Pmtiles { .. },
+                ..
+            }
+            | LayerKind::Vector {
+                source:
+                    VectorSource::Tiles {
+                        url: TileUrl::Pmtiles(_),
+                        ..
+                    },
+                ..
+            } => Some("PMTiles"),
+            _ => None,
+        };
         LayerOfflineReadiness {
+            tile_source: tile_source.map(str::to_owned),
             layer_id: layer.id.to_string(),
             layer_name: layer.name.clone(),
             kind: kind.into(),
@@ -360,6 +391,11 @@ impl Session {
                          the package"
                             .into(),
                     ));
+                }
+                if snapshot.ogc_imagery.as_ref().is_some_and(|d| d.plan.storage.mode ==
+                    carto_catalog::OgcImageryStorageMode::Live) {
+                    return AssetPlan::Gap(OfflineGap::new(Some(location), OfflineGapCode::LiveService,
+                        "Live reference only. There is no stored image to verify and no tiles will be fetched.".into()));
                 }
                 if carto_catalog::ServiceKind::of_provider(&snapshot.provider_id).is_some() {
                     return AssetPlan::Gap(OfflineGap::new(

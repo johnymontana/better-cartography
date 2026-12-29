@@ -8,8 +8,8 @@ import SwiftUI
 /// the read-only record of where a catalog layer's data came from, as
 /// `Engine.layerSource(layerId:)` reports it. The engine composes every
 /// value, the attribution included; this view only lays it out. Nothing is
-/// shown for a layer without a catalog source; a record this build cannot
-/// read is shown as an error, never as no source.
+/// shown for an unrelated layer. Tile sources show their local availability,
+/// and a record this build cannot read is shown as an error.
 struct LayerSourceSection: View {
     let document: MapDocument
     var selectedLayerID: String?
@@ -23,6 +23,7 @@ struct LayerSourceSection: View {
     private struct Loaded: Equatable {
         var key: String
         var report: CatalogLayerSourceReport?
+        var tile: CatalogLayerOfflineReadiness?
         var error: String?
     }
 
@@ -37,6 +38,18 @@ struct LayerSourceSection: View {
             if let loaded, loaded.key == key {
                 if let report = loaded.report {
                     section(report)
+                } else if let tile = loaded.tile, let source = tile.tileSource {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Divider()
+                        Text("\(source) · Display tiles").font(.headline)
+                        LabeledContent("Offline", value: LayerOfflineText.offline(tile))
+                            .font(.callout).textSelection(.enabled)
+                        if !tile.linkedFiles.isEmpty {
+                            Text("Keep the linked archive available. Its bounds may include gaps.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(12)
                 } else if let error = loaded.error {
                     VStack(alignment: .leading, spacing: 6) {
                         Divider()
@@ -48,10 +61,10 @@ struct LayerSourceSection: View {
                 }
             }
         }
-        .task(id: key) { load() }
+        .task(id: key) { await load() }
     }
 
-    private func load() {
+    private func load() async {
         copied = false
         guard let key, let id = key.split(separator: "#").first.map(String.init) else {
             loaded = nil
@@ -60,8 +73,21 @@ struct LayerSourceSection: View {
         do {
             let report = try document.engine.layerSource(layerId: id)
                 .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
-            loaded = Loaded(key: key, report: report)
+            var tile: CatalogLayerOfflineReadiness?
+            if report == nil, let layer = document.state.layers.first(where: { $0.id == id }),
+               layer.kind == "vector" || layer.kind == "raster" {
+                // A local PMTiles subset has no catalog receipt. Keep its
+                // bounded header and index reads off the main actor.
+                let engine = document.engine
+                let json = try await Task.detached(priority: .utility) {
+                    try engine.catalogOfflineReadiness(layerId: id)
+                }.value
+                tile = try CatalogJSON.decode(CatalogOfflineReport.self, from: json).layers.first
+            }
+            guard !Task.isCancelled, self.key == key else { return }
+            loaded = Loaded(key: key, report: report, tile: tile)
         } catch {
+            guard !Task.isCancelled, self.key == key else { return }
             loaded = Loaded(key: key, error: CatalogText.message(error))
         }
     }

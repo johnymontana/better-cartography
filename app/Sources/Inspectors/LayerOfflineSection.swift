@@ -24,6 +24,7 @@ struct CatalogLayerOfflineReadiness: Codable, Equatable, Sendable {
     var linkedFiles: [String]
     var sourcePinning: CatalogSourcePinning
     var mapDelivery: String?
+    var tileSource: String?
 }
 
 /// A size that may be unknown, with why.
@@ -236,6 +237,9 @@ enum LayerOfflineText {
     static func offline(_ r: CatalogLayerOfflineReadiness) -> String {
         switch r.state {
         case .offline:
+            if r.tileSource == "PMTiles", let bounds = r.coveredArea {
+                return "Local archive · bounds \(area(bounds))"
+            }
             return r.coveredArea.map { "Ready · covers \(area($0))" } ?? "Ready"
         case let .needsNetwork(reason, owner, _):
             return owner.map { "Needs network: \(reason) (\($0))" } ?? "Needs network: \(reason)"
