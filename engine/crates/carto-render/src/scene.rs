@@ -1233,7 +1233,7 @@ fn build_fragment_turned(
     // entirely for this layer. Outside a named range or on a stale source,
     // preserve the complete original coverage, including protected keys.
     let generalized = if !layer.coverage.is_empty() {
-        layer.coverage.iter().find(|v|style.generalize && v.settings.matches(scale_denominator)).and_then(|v|{
+        carto_core::coverage::at_scale(&layer.coverage, scale_denominator).filter(|_|style.generalize).and_then(|v|{
             if db.coverage_current(table,geometry_column,&source_crs,v).unwrap_or(false){
                 Some(v.table.clone())
             }else{

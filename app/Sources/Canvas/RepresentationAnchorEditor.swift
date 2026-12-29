@@ -66,6 +66,19 @@ final class RepresentationAnchorEditor {
   private(set) var inspecting = false
   var showSource = true
   var snapToSource = true
+  @ObservationIgnored var tableSelection: () -> CanvasSelection? = { nil }
+  var canPickSelection: Bool {
+    if case .map = surface {
+      return !waitingForFrame && !inspecting && !hasDrag && tableSelection()?.ids.count == 1
+    }
+    return false
+  }
+  func inspectSelection() {
+    guard canPickSelection, let selected = tableSelection(), currentOwner,
+          !document.proposalModel.hasComparison else { return }
+    clear()
+    read(selector: [:], from: selected)
+  }
   private struct Drag {
     let index: Int
     let start: CGPoint
@@ -139,6 +152,18 @@ final class RepresentationAnchorEditor {
     commit(["type": "move", "vertex": selectedIndex, "point": [end.x, end.y], "snap_radius": 0],
            label: "Nudge Representation Anchor")
   }
+  func place(x: String, y: String) {
+    guard canChange, let index = selectedIndex, let info = inspection,
+          info.drawnDisplay.vertices.indices.contains(index) else { return }
+    guard let x = Double(x), let y = Double(y), x.isFinite, y.isFinite,
+          contains(CGPoint(x: x, y: y), in: info) else {
+      message = "Enter finite coordinates inside the visible drawing."
+      return
+    }
+    commit(["type": "move", "vertex": index, "point": [x, y], "snap_radius": 0],
+           label: "Position Representation Anchor")
+  }
+
   func activate(_ newSurface: RepresentationAnchorSurface) {
     guard newSurface != surface else { return }
     // A change of chrome may resize the same map without changing its
@@ -277,7 +302,8 @@ final class RepresentationAnchorEditor {
     commit(["type": "reset"], label: inspection?.drawing == nil ? "Reset Representation to Source" : "Reset Scale Drawing")
   }
 
-  private func read(selector: [String: Any], previous: RepresentationInspection? = nil) {
+  private func read(selector: [String: Any], previous: RepresentationInspection? = nil,
+                    from selection: CanvasSelection? = nil) {
     guard let surface, currentOwner else { return }
     invalidatePending()
     let epoch = generation
@@ -293,10 +319,26 @@ final class RepresentationAnchorEditor {
     pending = Task { [weak self] in
       do {
         let record = try await Task.detached(priority: .userInitiated) {
-          try AnchorInspection.decode(engine.featureAnchorInspect(requestJson: payload))
+          let request: String
+          if let selection, let row = selection.ids.first {
+            let info = try RepresentationInspection.decode(
+              engine.featureGeometryInspectRow(layerId: selection.layer, rowid: row, frameId: nil))
+            guard info.revision == revision else { return nil as AnchorInspection? }
+            request = try Self.json(["surface": surface.arguments, "selector": [
+              "type": "feature", "layer_id": selection.layer, "key": info.key
+            ]])
+          } else {
+            request = payload
+          }
+          return try AnchorInspection.decode(engine.featureAnchorInspect(requestJson: request))
         }.value
         guard let self, generation == epoch, self.surface == surface, currentOwner else { return }
         inspecting = false
+        if let selection, tableSelection() != selection {
+          clear()
+          message = "Selection changed. Choose the table row again."
+          return
+        }
         guard engine.revision() == revision else {
           clear()
           message = "Map changed. Click the feature again."
@@ -359,7 +401,7 @@ final class RepresentationAnchorEditor {
       }
     } catch { message = tableErrorMessage(error) }
   }
-  private static func json(_ object: [String: Any]) throws -> String {
+  nonisolated private static func json(_ object: [String: Any]) throws -> String {
     String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
   }
   private func nearest(in path: RepresentationPath, point: CGPoint, radius: Double, visibleIn inspection: AnchorInspection) -> Int? {
@@ -439,6 +481,17 @@ final class RepresentationAnchorEditor {
 struct RepresentationAnchorBar: View {
   @Bindable var editor: RepresentationAnchorEditor
   var selectScale: ((Double) -> Void)? = nil
+  @State private var positionOpen = false
+  @State private var x = ""
+  @State private var y = ""
+  @State private var positionRevision: UInt64?
+  @State private var positionSurface: RepresentationAnchorSurface?
+  @State private var positionIndex: Int?
+  private var positionCurrent: Bool {
+    editor.canChange && editor.inspection?.geometry.revision == positionRevision &&
+      editor.surface == positionSurface && editor.selectedIndex == positionIndex &&
+      Double(x)?.isFinite == true && Double(y)?.isFinite == true
+  }
   private func nudge(_ direction: String, _ x: Double, _ y: Double) -> some View {
     Button { editor.nudge(dx: x, dy: y) } label: {
       Image(systemName: "arrow." + direction)
@@ -451,6 +504,15 @@ struct RepresentationAnchorBar: View {
         Text(editor.scopeName).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 4)
         if editor.inspection != nil { Text(editor.scaleSummary).monospacedDigit() }
+      }
+      if selectScale != nil {
+        Button("Inspect Selected Table Row") { editor.inspectSelection() }
+          .disabled(!editor.canPickSelection)
+          .help("Select one visible feature in the attribute table, then return to Drawing Board")
+        if editor.inspection == nil && !editor.canPickSelection {
+          Text("Select one visible row in the attribute table for keyboard editing.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       }
       if editor.waitingForFrame || editor.inspecting {
         Text("Updating the map…").foregroundStyle(.secondary)
@@ -501,11 +563,30 @@ struct RepresentationAnchorBar: View {
               }
             }
             HStack(spacing: 5) {
-              Text("Move 1 pt")
+              Text("1 pt")
               nudge("left", -1, 0)
               nudge("up", 0, -1)
               nudge("down", 0, 1)
               nudge("right", 1, 0)
+              Button("Position…") {
+                guard let index = editor.selectedIndex, points.indices.contains(index) else { return }
+                let p = points[index].position
+                x = String(p.x)
+                y = String(p.y)
+                positionRevision = selected.geometry.revision
+                positionSurface = editor.surface
+                positionIndex = index
+                positionOpen = true
+              }
+              .alert("Position Anchor", isPresented: $positionOpen) {
+                TextField("X (pt)", text: $x)
+                TextField("Y (pt)", text: $y)
+                Button("Position") { if positionCurrent { editor.place(x: x, y: y) } }
+                  .disabled(!positionCurrent)
+                Button("Cancel", role: .cancel) {}
+              } message: {
+                Text(editor.scopeName + " · " + editor.space + ". Enter X from the left and Y from the top.")
+              }
             }.disabled(editor.selectedIndex == nil || !editor.canChange)
           }
         }

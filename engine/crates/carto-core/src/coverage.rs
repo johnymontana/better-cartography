@@ -114,6 +114,28 @@ pub struct CoverageVariant {
     pub drawings: BTreeMap<String, GeometryOverride>,
     pub counts: CoverageCounts,
 }
+/// Subtracting large projected coordinates can shift a fitted viewport a
+/// few ulps past an inclusive endpoint. Always prefer an exact interval.
+/// If two very close ranges could match by roundoff, fall back to source.
+pub fn at_scale(variants: &[CoverageVariant], scale: f64) -> Option<&CoverageVariant> {
+    if !scale.is_finite() || scale <= 0. {
+        return None;
+    }
+    if let Some(exact) = variants.iter().find(|v| v.settings.matches(scale)) {
+        return Some(exact);
+    }
+    let margin = (scale * 1e-10).clamp(1e-8, 1e-5);
+    let mut candidates = variants.iter().filter(|v| {
+        v.settings.enabled
+            && (scale - v.settings.min_scale)
+                .abs()
+                .min((scale - v.settings.max_scale).abs())
+                <= margin
+    });
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
+}
+
 pub fn validate_layer(layer: &Layer) -> Result<(), String> {
     if layer.coverage.is_empty() {
         return Ok(());

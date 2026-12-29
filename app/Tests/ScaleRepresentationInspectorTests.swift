@@ -12,6 +12,10 @@ struct ScaleRepresentationInspectorTests {
         #expect(changed.matchesReview(reviewed))
         changed.protectedKeys = ["cafe\u{0301}"]
         #expect(!changed.matchesReview(reviewed))
+        changed = reviewed
+        reviewed.name = "caf\u{00e9}"
+        changed.name = "cafe\u{0301}"
+        #expect(!changed.matchesReview(reviewed))
     }
 
     @Test func settingsCarryLiteralKeysAndExplicitOptOut() throws {

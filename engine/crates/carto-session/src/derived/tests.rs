@@ -1192,10 +1192,87 @@ fn coverage_variants_preserve_shared_edges_and_authoritative_source() {
     assert_eq!(moved.source_display, start.source_display);
     let moved_url = dir.path().join("shift.bcarto");
     s.save_package(&moved_url).unwrap();
-    let reopened = Session::open_package(&moved_url).unwrap();
+    let mut reopened = Session::open_package(&moved_url).unwrap();
     assert_eq!(svg(&reopened, 2540.), displaced);
     assert_eq!(svg(&reopened, 25.4), raw_detail);
     assert_eq!(snapshot(&reopened), basis);
+    // A frame can override its inherited scale drawing. Resetting a second
+    // time must not bring that drawing back.
+    let page = reopened
+        .add_page(serde_json::from_value(json!({"size_pt":[240.,240.]})).unwrap())
+        .unwrap()
+        .id
+        .to_string();
+    let frame = reopened
+        .add_frame(
+            &page,
+            serde_json::from_value(json!({
+                "at_pt":[20.,20.],"size_pt":[200.,200.],"center":[10.,5.],
+                "scale_denominator":10000.,"rotation_deg":0.
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let frame_surface = AnchorSurface::Frame {
+        page_id: page,
+        frame_id: frame,
+    };
+    let probe = |s: &Session| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: frame_surface.clone(),
+            selector: AnchorSelector::Feature {
+                layer_id: id.clone(),
+                key: west.key.clone(),
+            },
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let reset_frame = |s: &Session| AnchorEdit {
+        surface: frame_surface.clone(),
+        layer_id: id.clone(),
+        key: west.key.clone(),
+        document_id: s.document_id().to_string(),
+        revision: s.revision(),
+        base_hash: west.base_hash.clone(),
+        drawing_token: None,
+        action: AnchorAction::Reset,
+    };
+    assert_ne!(
+        probe(&reopened).drawn_display,
+        probe(&reopened).source_display
+    );
+    assert!(
+        reopened
+            .feature_anchor_edit(reset_frame(&reopened))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        probe(&reopened).drawn_display,
+        probe(&reopened).source_display
+    );
+    assert!(
+        !reopened
+            .feature_anchor_edit(reset_frame(&reopened))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        probe(&reopened).drawn_display,
+        probe(&reopened).source_display
+    );
+    assert_eq!(svg(&reopened, 2540.), displaced);
+    let mut edge = initial.variants[0].clone();
+    edge.settings.max_scale = 10_000.;
+    assert!(
+        carto_core::coverage::at_scale(std::slice::from_ref(&edge), 10_000.000_000_000_09)
+            .is_some()
+    );
+    assert!(carto_core::coverage::at_scale(&[edge], 10_000.1).is_none());
     drop(reopened);
     s.feature_anchor_edit(edit(&s, AnchorAction::Reset))
         .unwrap();

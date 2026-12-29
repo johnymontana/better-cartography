@@ -45,19 +45,15 @@ impl ScaleContext {
             return Ok(Self::default());
         }
         let map = target.scope == FeatureScope::Layer;
-        if geometry.representation.is_some() {
-            return Ok(if map {
-                Self::blocked(
-                    "An all-scale path takes precedence. Review it in the attribute table before editing a scale drawing.",
-                )
-            } else {
-                Self::default()
-            });
+        // A frame override obscures the inherited path. We still need
+        // that path to decide whether Reset requires a source override.
+        if map && geometry.representation.is_some() {
+            return Ok(Self::blocked(
+                "An all-scale path takes precedence. Review it in the attribute table before editing a scale drawing.",
+            ));
         }
-        let Some(variant) = layer
-            .coverage
-            .iter()
-            .find(|v| style.generalize && v.settings.matches(scale))
+        let Some(variant) =
+            carto_core::coverage::at_scale(&layer.coverage, scale).filter(|_| style.generalize)
         else {
             return Ok(if !map {
                 Self::default()

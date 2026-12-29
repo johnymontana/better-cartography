@@ -56,6 +56,14 @@ struct RepresentationAnchorEditorTests {
     #expect(abs(delta + 1) < 0.00001)
     #expect(moved.drawnDisplay.vertices[0].position == initial.drawnDisplay.vertices[0].position)
     #expect(editor.selectedIndex == 1)
+    editor.place(x: "NaN", y: "-")
+    #expect(document.engine.revision() == before + 1)
+    editor.place(x: "304.25", y: "102.5")
+    await editor.pending?.value
+    let positioned = try #require(editor.inspection?.drawnDisplay.vertices[1].position)
+    #expect(abs(positioned.x - 304.25) < 0.00001)
+    #expect(abs(positioned.y - 102.5) < 0.00001)
+    #expect(try document.engine.undo() != nil)
     #expect(try document.engine.undo() != nil)
     let restored = try RepresentationInspection.decode(document.engine.featureGeometryGet(
       layerId: initial.geometry.layerId, key: initial.geometry.key, frameId: nil))

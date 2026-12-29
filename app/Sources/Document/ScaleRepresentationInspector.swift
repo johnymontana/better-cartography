@@ -17,7 +17,7 @@ struct ScaleRepresentationSettings: Codable, Equatable, Sendable {
 
     // Canonically equivalent keys can protect different source features.
     func matchesReview(_ other: Self) -> Bool {
-        self == other && keyColumn.utf8.elementsEqual(other.keyColumn.utf8) &&
+        self == other && name.utf8.elementsEqual(other.name.utf8) && keyColumn.utf8.elementsEqual(other.keyColumn.utf8) &&
             protectedKeys.elementsEqual(other.protectedKeys) { $0.utf8.elementsEqual($1.utf8) }
     }
 
