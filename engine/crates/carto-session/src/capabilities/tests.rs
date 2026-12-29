@@ -1304,6 +1304,13 @@ fn menu_actions_have_rows() {
         .filter(|s| !cited.contains(s.as_str()))
         // Welcome chooses a new human-owned document; it is not a model action.
         .filter(|s| s != "AppDelegate.showWelcome")
+        // #1224: local informational windows have no document operation.
+        .filter(|s| {
+            !matches!(
+                s.as_str(),
+                "AppDelegate.showStudioAbout" | "AppDelegate.showStudioHelp"
+            )
+        })
         // #726: these exact human-owned shell actions only select or hide a
         // retained inspector under its pending-draft guards. Presentation does
         // not grant model authority or invoke an engine capability.
