@@ -11,18 +11,53 @@ Rust engine, the verified Tetons sample and one test-only Metal readback hook.
 `app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
 XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
 
-## What it checks
+## Focused Studio checks
 
+With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
+The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
+899 and 800 points, including a 500-point window height and expansion to 1280.
+It also edits the Rivers stroke width, checks the complete engine rule before and after
+Undo and verifies focus, units and selection in light, dark and high-contrast appearances.
+For the contrast capture, the test adds the same Increase Contrast and Reduce Transparency
+inputs used by the native component previews. Only the sample panels receive those inputs.
+The test leaves system accessibility preferences alone.
+The script prints the local output directory for the Xcode result and window captures.
+ScreenCaptureKit sees only the sample window belonging to this test process.
+Run this separately from other Xcode builds in the same worktree.
+
+## What MacSmoke checks
+
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
-  cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
+  cancel a run, then run again with two selected keys. Switch to Drawing Board while
+  it runs, return to Geoprocessing and check the same preview after a second round trip.
+  Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Start a transfer from the local Catalog fixture. Stop after the first verified range,
+  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
+  Resume the exact job, verify range reuse and measured storage, then prepare the layer
+  offline and reopen the saved copy.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
+- Use View to switch the same document through Workbench, Drawing Board and Proof Room.
+  Require a rendered map preview, then restore the map, selection, revision and Undo name.
+  Verify a nonblank Metal frame with Final terrain and placed labels both before leaving
+  Workbench and after returning. The three mode comparisons use ScreenCaptureKit
+  restricted to this test host’s own sample window, including its native toolbar.
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
