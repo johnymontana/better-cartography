@@ -980,6 +980,8 @@ impl RefreshSnapshot {
             cancel: &cancel,
             staging: staging.path(),
             limits: &options.limits,
+            #[cfg(test)]
+            natural_earth_cache: options.natural_earth_cache.as_deref(),
             sleeper: options
                 .sleeper
                 .as_deref()

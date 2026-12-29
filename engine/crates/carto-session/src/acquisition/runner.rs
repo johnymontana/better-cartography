@@ -55,6 +55,8 @@ pub(crate) struct Delivered {
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
     pub(super) job: &'a JobHandle,
+    #[cfg(test)]
+    pub(super) natural_earth_cache: Option<&'a Path>,
     /// Shared, so a provider connection can interrupt DuckDB with it (#340).
     pub(super) cancel: &'a Arc<AtomicBool>,
     pub(super) staging: &'a Path,
