@@ -1160,6 +1160,14 @@ pub(crate) fn add(
     else {
         unreachable!("add runs CatalogAction::Add")
     };
+    if plan.is_some() && choice.given() {
+        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
+    }
+    if plan.is_some() && (stac.service_options()?.is_some() || imagery.request().is_some()) {
+        bail!(
+            "--plan uses the reviewed imagery options. Create a new plan to change scenes or image settings."
+        );
+    }
     let mut session = open(&package)?;
     if let Some(url) = &fixture_base_url {
         session
@@ -1187,9 +1195,6 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
-    if plan.is_some() && choice.given() {
-        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
-    }
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
             let text = if file == "-" {
@@ -2626,6 +2631,24 @@ mod tests {
 
     use super::*;
     use crate::{Cli, Command};
+
+    #[test]
+    fn saved_plan_rejects_ignored_imagery_overrides_before_opening_a_document() {
+        for mode in [None, Some("--resume"), Some("--restart")] {
+            for option in [["--scenes", "other"], ["--storage", "live"]] {
+                let mut args = vec!["add", "map.bcarto", "--plan", "plan.json"];
+                if let Some(flag) = mode {
+                    args.extend([flag, "job"]);
+                }
+                args.extend(option);
+                let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+                assert!(
+                    error.to_string().contains("reviewed imagery options"),
+                    "{error}"
+                );
+            }
+        }
+    }
 
     fn action(args: &[&str]) -> CatalogAction {
         let mut command = vec!["carto", "catalog"];
