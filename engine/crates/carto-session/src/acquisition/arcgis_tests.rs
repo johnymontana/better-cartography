@@ -25,7 +25,7 @@ fn arcgis_feature_server_splits_and_map_layer_retries_without_publishing_a_parti
                 Fault::Ok(json(serde_json::to_vec(&fixture["?f=json"]).unwrap())),
             ],
         );
-        let (mut s, _dir) = session();
+        let (mut s, dir) = session();
         let before = s.project_json().unwrap();
         let error = s.catalog_describe_service(&base).unwrap_err().to_string();
         assert!(error.contains("503") && !error.contains("secret"));
@@ -78,7 +78,22 @@ fn arcgis_feature_server_splits_and_map_layer_retries_without_publishing_a_parti
         let mut all = plan.clone();
         all.clip = false;
         all.plan_id = all.expected_id();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
         let outcome = run(&mut s, all).unwrap();
+        let status = s
+            .catalog_transfer_status(&outcome.snapshot.plan_id)
+            .unwrap();
+        let usage = status.attempt.unwrap().usage;
+        let assets = &outcome.snapshot.resolved_assets;
+        let metadata: u64 = assets
+            .iter()
+            .take(3)
+            .chain(assets.iter().rev().take(3))
+            .map(|a| a.bytes.unwrap())
+            .sum();
+        assert!(usage.metadata_bytes >= metadata);
+        assert!(usage.staged_bytes > 0 && usage.staged_bytes <= status.budget.scratch_bytes);
+        assert_eq!(usage.checkpoint_bytes, 0);
         assert_eq!(outcome.snapshot.delivered_count, Some(3));
         assert_eq!(
             outcome.snapshot.feature_key.as_ref().unwrap().column,
