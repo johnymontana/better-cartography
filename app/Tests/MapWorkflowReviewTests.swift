@@ -24,9 +24,19 @@ struct MapWorkflowReviewTests {
                                                 incarnation: UUID(), conversationID: UUID()))
         let candidate = try #require(flow.candidates.first)
         let proposal = try #require(flow.catalogProposalID)
-        flow.added(proposalID: proposal, planID: "changed", datasetID: candidate.datasetID, jobID: "other")
-        #expect(flow.phase == .suggested)
-        flow.added(proposalID: proposal, planID: candidate.planID, datasetID: candidate.datasetID, jobID: "add")
+        let request = CatalogPlanRequest(datasetId: candidate.datasetID, area: .mapExtent)
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self,
+            from: engine.catalogPlan(requestJson: CatalogJSON.encodeText(request)))
+        #expect(plan.planId == candidate.planID && plan.transfer?.checkpointBudget != nil)
+        var changed = plan
+        changed.planId = "changed"
+        changed.transfer?.checkpointBudget = nil
+        flow.added(proposalID: proposal, plan: changed, jobID: "other")
+        #expect(flow.phase == .suggested && flow.acquisitionTransfer == nil)
+        flow.added(proposalID: proposal, plan: plan, jobID: "add")
+        changed.planId = candidate.planID
+        flow.added(proposalID: proposal, plan: changed, jobID: "other")
+        #expect(flow.acquisitionJobID == "add" && flow.acquisitionTransfer == plan.transfer)
         func job(_ id: String) -> JobRecord {
             .init(id: id, kind: .import, operationId: "catalog.acquisition.run", idempotencyKey: candidate.planID,
                 label: "Added", state: .completed, cancelRequested: false, progress: nil, outputs: [],

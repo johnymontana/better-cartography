@@ -60,6 +60,16 @@ pub(crate) struct Payload {
     _reservation: TerrainMemoryReservation,
 }
 impl Payload {
+    /// A range already validated by the acquisition client or its checkpoint.
+    pub(super) fn validated(bytes: Vec<u8>, reservation: TerrainMemoryReservation) -> Self {
+        Self {
+            bytes,
+            headers: BTreeMap::new(),
+            missing: None,
+            _reservation: reservation,
+        }
+    }
+
     pub fn header(&self, name: &str) -> Result<Option<&str>> {
         match self.headers.get(name) {
             None => Ok(None),
