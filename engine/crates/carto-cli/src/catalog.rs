@@ -3209,13 +3209,22 @@ mod tests {
             })
             .unwrap();
         assert_eq!(json, [serde_json::to_string(&app).unwrap()]);
-        // Landsat is available with a reviewed AWS account.
+        // Both Sentinel editions precede Landsat. All three need a scene
+        // selection before the provider can estimate the transfer.
         let out = run_lines(&["search", "satellite", "imagery"]);
         let at = out
             .iter()
             .position(|l| l.starts_with("stac.landsat-c2-l2-4f81f7d4  "))
             .unwrap();
-        assert!(out[at].contains("features unknown  "), "{}", out[at]);
+        assert!(
+            out[at].starts_with(
+                "stac.landsat-c2-l2-4f81f7d4  Landsat Collection 2 Level-2  Earth Search by Element 84 \
+                 (earth-search.aws.element84.com)  raster  licence known: Public domain  \
+                 features unknown: unknown until scenes are chosen  matched "
+            ),
+            "{}",
+            out[at]
+        );
         assert!(
             out.get(at + 1)
                 .is_none_or(|s| !s.starts_with("  unavailable:"))
