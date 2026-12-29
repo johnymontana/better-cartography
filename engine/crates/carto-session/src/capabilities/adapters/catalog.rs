@@ -593,7 +593,7 @@ mod tests {
         let _offline = carto_data::http::NetworkDenied::enter();
         let mut s = Session::new("ACS");
         let id = "catalog.acs.describe";
-        let mut args =
+        let args =
             json!({"request":{"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}});
         let status = s
             .catalog_acs_describe(serde_json::from_value(args["request"].clone()).unwrap())
@@ -602,10 +602,24 @@ mod tests {
         assert_inspect_matches(&mut s, id, args.clone(), result_json(&status).unwrap());
         assert_reads_every_argument(&mut s, id, args.clone());
         assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
-        args["request"]["key"] = json!("secret-token");
-        let refused = s.invoke(InvokeRequest::new(id, args));
-        assert!(!refused.to_json().contains("secret-token"));
-        assert_eq!(problem(refused).0, "/request");
+        for field in ["key", "secretfield", "private/token~name"] {
+            let mut invalid = args.clone();
+            invalid["request"][field] = json!("secret-token");
+            let refused = s.invoke(InvokeRequest::new(id, invalid));
+            let text = refused.to_json();
+            assert!(!text.contains("secret-token"));
+            assert!(!text.contains("secretfield") && !text.contains("private"));
+            assert_eq!(
+                problem(refused),
+                ("/request".into(), "unknown_field".into())
+            );
+        }
+        for action in ["catalog.acs.preview", "catalog.acs.apply"] {
+            assert!(matches!(
+                s.invoke(InvokeRequest::new(action, json!({}))),
+                Outcome::Unavailable { ref state, .. } if state == "host-only"
+            ));
+        }
         assert!(s.job_list().is_empty() && s.list_layers().is_empty());
     }
 
