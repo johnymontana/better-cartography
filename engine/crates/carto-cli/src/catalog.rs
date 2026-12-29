@@ -1225,6 +1225,11 @@ pub(crate) fn add(
             };
             let plan: AcquisitionPlan =
                 serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
+            if service.is_some()
+                && carto_catalog::ServiceKind::of_provider(&plan.provider_id).is_none()
+            {
+                bail!("--service requires a saved plan for a service dataset");
+            }
             // The saved plan never supplies a URL or authorizes discovery.
             describe_into(
                 &mut session,
@@ -3921,6 +3926,23 @@ mod tests {
         let requests = server.requests().len();
         let error = lines(action(&reviewed), open).unwrap_err();
         assert!(format!("{error:#}").contains("not an AcquisitionPlan"));
+        assert_eq!(server.requests().len(), requests);
+
+        // A public service cannot replace the provider in a saved file plan.
+        let countries = run_lines(&[
+            "plan",
+            p,
+            "natural-earth.ne_110m_admin_0_countries",
+            "--json",
+        ]);
+        std::fs::write(&plan_path, &countries[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--service requires a saved plan"),
+            "{error}"
+        );
         assert_eq!(server.requests().len(), requests);
 
         // A saved plan supplies the dataset identity for the edition check,
