@@ -12,9 +12,17 @@ pub(super) const ROWS: &[Capability] = &[
         domain: Domain::Catalog,
         kind: Kind::Inspect,
         summary: "The source record of a layer added from the catalog: provider, dataset, release, the plan, requested and delivered area and detail, features delivered, completeness, transformations, licence, the attribution to copy, retrieval date and the files read. A layer without a catalog source returns null.",
-        arguments: &[LAYER],
+        arguments: &[
+            LAYER,
+            opt(
+                "selected_rights_only",
+                ValueType::Boolean,
+                Unit::None,
+                "For a rights question, set true and pass the single current layer_id from host.selection.get. Return compact edition rights without the file inventory. Refuse a stale, ambiguous or changed selection.",
+            ),
+        ],
         result: ValueType::Object {
-            doc: "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source.",
+            doc: "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

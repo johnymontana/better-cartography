@@ -346,6 +346,29 @@ public struct PhaseRouter: Sendable {
     }
 }
 
+extension PhaseRouter {
+    /// Rights questions concern an existing source. Keep selection and the
+    /// edition report available even when the goal also names GNIS lookouts.
+    /// A quoted layer name or URL cannot turn an edit into a rights inquiry.
+    static func catalogRightsInspections(_ request: RoutingRequest) -> [String]? {
+        let text = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
+        let words = literalIntentWords(text)
+        let terms = Set(words)
+        let lookouts = !terms.isDisjoint(with: ["gnis", "lookout", "lookouts"])
+        let reads = ["can", "may", "am", "are", "is", "do", "does", "what", "which", "how",
+                     "check", "inspect", "explain", "get", "show", "describe"]
+        guard let first = words.first, reads.contains(first),
+              lookouts || !terms.isDisjoint(with: ["selected", "selection", "layer", "layers", "source", "dataset", "edition"]),
+              !terms.isDisjoint(with: ["rights", "licence", "license", "terms", "credit", "attribution", "permission",
+                                      "permissions", "permitted", "allowed", "licensed", "restrictions", "redistribute", "redistribution", "reuse",
+                                      "embed", "embedding", "share", "sharing", "publish", "print", "printing", "cache", "caching"])
+        else { return nil }
+        return ["host.selection.get", "catalog.source.describe"]
+    }
+}
+
 /// A collaboration path is selected from the trusted human goal, separately from
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }

@@ -356,5 +356,5 @@ pub(crate) fn authority_matches(url: &str, host: &str) -> bool {
 /// `url` without its query and fragment: what a snapshot records, so a
 /// signed query (a credential) never reaches it.
 pub(crate) fn without_query(url: &str) -> String {
-    url.split(['?', '#']).next().unwrap_or(url).to_string()
+    crate::catalog_service::without_query(url)
 }

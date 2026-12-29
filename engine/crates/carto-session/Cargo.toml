@@ -36,6 +36,7 @@ zeroize = "1"
 # The authority of a request URL, compared with the descriptor's host before a
 # credential is attached (#338).
 url = "2"
+percent-encoding = "2"
 # Reads WFS capabilities and schemas (#349). Its defaults refuse a DTD, so no
 # entity is expanded and nothing external is read.
 roxmltree = "0.20"

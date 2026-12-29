@@ -7,6 +7,7 @@ import Security
 struct CatalogConnectionProfile: Codable, Equatable, Hashable, Sendable {
     var profileId: String
     var providerProfile: String
+    var destinationHost: String?
 }
 
 /// `CatalogConnections` JSON (`{"profiles":[…]}`), as the engine sends it.
@@ -61,7 +62,8 @@ struct CatalogKeychain: CatalogSecretStore {
     func save(_ profile: CatalogConnectionProfile, secret: String) throws {
         let data = Data(secret.utf8)
         let attributes: [String: Any] = [kSecValueData as String: data,
-                                         kSecAttrLabel as String: profile.providerProfile]
+                                         kSecAttrLabel as String: profile.providerProfile,
+                                         kSecAttrComment as String: profile.destinationHost ?? ""]
         var add = base(profileId: profile.profileId)
         add.merge(attributes) { $1 }
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -103,7 +105,9 @@ struct CatalogKeychain: CatalogSecretStore {
         return rows.compactMap { row in
             guard let account = row[kSecAttrAccount as String] as? String else { return nil }
             let label = row[kSecAttrLabel as String] as? String ?? account
-            return CatalogConnectionProfile(profileId: account, providerProfile: label)
+            let host = row[kSecAttrComment as String] as? String ?? ""
+            return CatalogConnectionProfile(profileId: account, providerProfile: label,
+                                            destinationHost: host.isEmpty ? nil : host)
         }
         .sorted { $0.profileId < $1.profileId }
     }
