@@ -267,6 +267,15 @@ impl From<carto_session::RasterInfo> for RasterInfoSpec {
     }
 }
 
+/// Inspector readout. The sampled envelope is in map coordinates. It
+/// cannot establish pixel coverage or the absence of NoData.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RasterLayerInspection {
+    pub info: RasterInfoSpec,
+    pub display_crs: String,
+    pub sampled_extent: Option<crate::ViewExtent>,
+}
+
 /// Validated off-thread without mutating history. The app applies this
 /// once on its main actor, together with NSUndoManager registration.
 #[derive(uniffi::Object)]
@@ -449,6 +458,23 @@ impl Engine {
     pub fn layer_raster_info(&self, layer_id: String) -> Result<RasterInfoSpec, EngineError> {
         let source = self.with(|s| s.raster_source_snapshot(&layer_id))?;
         source.read_info().map(Into::into).map_err(Into::into)
+    }
+
+    /// Snapshot source and display CRS together. Reuse the same sampled
+    /// footprint as Zoom to All. Neither GDAL nor PROJ holds the session.
+    pub fn layer_raster_inspection(
+        &self,
+        layer_id: String,
+    ) -> Result<RasterLayerInspection, EngineError> {
+        let (source, display_crs) =
+            self.with(|s| Ok((s.raster_source_snapshot(&layer_id)?, s.crs())))?;
+        let info = source.read_info()?;
+        let sampled_extent = info.extent_in(&display_crs).map(Into::into);
+        Ok(RasterLayerInspection {
+            info: info.into(),
+            display_crs,
+            sampled_extent,
+        })
     }
 
     /// Add a layer for any file: a raster (`carto_session::is_raster_file`)
@@ -746,7 +772,17 @@ mod tests {
         let engine = Engine::new();
         let layer = engine.import_file(path, None).unwrap();
         assert_eq!(layer.kind, "raster");
-        assert_eq!(engine.layer_raster_info(layer.id).unwrap().bands, 3);
+        let report = engine.layer_raster_inspection(layer.id.clone()).unwrap();
+        assert_eq!(report.display_crs, engine.crs());
+        let extent = report.sampled_extent.unwrap();
+        assert!(extent.min_x < extent.max_x && extent.min_y < extent.max_y);
+        assert_eq!(
+            report.info,
+            engine.layer_raster_info(layer.id.clone()).unwrap()
+        );
+        assert_eq!(report.info.bands, 3);
+        std::fs::remove_file(dir.path().join("rgb.tif")).unwrap();
+        assert!(engine.layer_raster_inspection(layer.id).is_err());
         assert!(engine.layer_raster_info("nope".into()).is_err());
     }
 }

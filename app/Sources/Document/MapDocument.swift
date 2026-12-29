@@ -606,6 +606,8 @@ class MapDocument: DraftAwareDocument {
             state.selectedFeatureLayerID = nil
             state.selectedFeatureIDs = []
         }
+        if receipt.integrityFailure || receipt.document.contains(.data) ||
+            receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.sourcesChanged() }
         inspectorHistory.append(receipt)
         if receipt.document.contains(.page) { state.pagesChanged(); state.pruneSelectedArt(engine) }
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
@@ -634,6 +636,7 @@ class MapDocument: DraftAwareDocument {
         agentChat?.refreshBinding()
         proposalModel.refreshBinding()
         inspectorHistory.reset()
+        state.sourcesChanged()
         let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
         for (step, target) in removed {
             undoManager?.removeAllActions(withTarget: target)

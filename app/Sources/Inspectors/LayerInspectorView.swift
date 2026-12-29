@@ -124,9 +124,15 @@ private struct LayerPropertiesEditor: View {
                         Slider(value: $opacity, in: 0...100) { editing in
                             if !editing { commitOpacity() }
                         }
-                        Text("\(Int(opacity.rounded())) %")
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
+                        if layer.kind == "raster" {
+                            InspectorNumberField(title: "Opacity percent", value: $opacity, onCommit: commitOpacity)
+                                .labelsHidden().multilineTextAlignment(.trailing).frame(width: 52)
+                            Text("%").foregroundStyle(.secondary)
+                        } else {
+                            Text("\(Int(opacity.rounded())) %")
+                                .monospacedDigit()
+                                .frame(width: 44, alignment: .trailing)
+                        }
                     }
                 }
                 Picker("Blend", selection: blendBinding) {
@@ -202,6 +208,7 @@ private struct LayerPropertiesEditor: View {
 
     /// One engine call when the slider is released: one undo step per drag.
     private func commitOpacity() {
+        opacity = opacity.clamped(to: 0...100)
         let value = Float((opacity / 100).clamped(to: 0...1))
         let changed = document.performEngineEdit("Change Opacity") { engine in
             try engine.setLayerOpacity(id: layer.id, opacity: value)

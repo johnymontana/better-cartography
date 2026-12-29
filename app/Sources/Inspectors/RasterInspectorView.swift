@@ -12,8 +12,9 @@ import SwiftUI
 #endif
 
 struct RasterStylePendingError: LocalizedError {
+    var reason: String? = nil
     var errorDescription: String? {
-        "The raster style is still being checked. Wait for the check to finish, then try saving or closing again. Your edit is retained."
+        reason ?? "The raster style is still being checked. Wait for the check to finish, then try saving or closing again. Your edit is retained."
     }
 }
 
@@ -80,7 +81,23 @@ private struct RasterStyleEditor: View {
     @State private var preparing = false
     /// The raster's bands as GDAL reports them, read once per layer off the
     /// main actor; `nil` while it loads or when the file cannot be read.
-    @State private var info: RasterInfoSpec?
+    @State private var source: RasterLayerInspection?
+    @State private var sourceError: String?
+    @State private var editError: String?
+    @State private var effects: [EffectsTarget.Record.Row] = []
+    @State private var effectsError: String?
+    @State private var retry = 0
+    @State private var documentLocked = false
+    private var info: RasterInfoSpec? { source?.info }
+    private struct ReadKey: Equatable {
+        let id, crs: String
+        let generation, retry: Int
+        let warnings: [String]
+    }
+    private var readKey: ReadKey {
+        ReadKey(id: layerID, crs: document.state.crs, generation: document.state.sourceGeneration,
+                retry: retry, warnings: warnings)
+    }
     @State private var ramps: [ColorRamp] = []
     /// Each ramp's menu image, by name.
     @State private var rampImages: [String: NSImage] = [:]
@@ -96,13 +113,29 @@ private struct RasterStyleEditor: View {
                     flush()
                     preparing = true
                 }
-                .disabled(saving)
+                .disabled(saving || editError != nil || sourceError != nil)
                 .help("Crop, mask, reproject or export prepared GeoTIFFs")
                 .sheet(isPresented: $preparing) {
                     RasterPreparationSheet(document: document, layerID: layerID)
                 }
             }
+            RasterReadout(state: document.state, layerID: layerID, source: source,
+                          failure: sourceError, retry: { retry &+= 1 })
+            if !warnings.isEmpty {
+                Text("Last render · Check the source and bands, then redraw the map.").font(.callout)
+                TerrainDiagnosticsView(messages: warnings)
+            }
             if let style {
+                Divider()
+                if let editError {
+                    TerrainDiagnosticsView(messages: [editError])
+                    HStack {
+                        Button("Retry Edit") { flush() }.disabled(saving || locked || documentLocked)
+                        Button("Discard Edit") { discardPendingStyle() }
+                    }.controlSize(.small)
+                } else if let info, let reason = RasterDisplay.problem(style.bands, count: info.bands) {
+                    Text(reason).font(.callout)
+                }
                 Group {
                     modePicker(style.bands)
                     switch style.bands {
@@ -119,11 +152,11 @@ private struct RasterStyleEditor: View {
                     }
                     .help("How source pixels are resampled to the screen: Nearest keeps cells crisp, "
                         + "Bilinear and Cubic smooth them")
-                    Toggle("Transparent nodata", isOn: nodataTransparent)
+                    Toggle("Transparent NoData", isOn: nodataTransparent)
                         .help("Pixels holding a band’s nodata value are transparent; off draws the nodata "
                             + "value as a value. Outside the raster is always transparent")
                 }
-                .disabled(locked || saving)
+                .disabled(locked || saving || documentLocked || sourceError != nil)
             }
             if saving {
                 HStack {
@@ -131,13 +164,31 @@ private struct RasterStyleEditor: View {
                     Text("Checking raster…").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if !warnings.isEmpty {
-                RenderWarnings(warnings: warnings)
+            Divider()
+            HStack {
+                Button("Layer Effects…") {
+                    guard document.state.selectedLayerID == layerID, ownsCurrentDocument else { return }
+                    (document.windowForSheet?.windowController as? MapWindowController)?.editLayerEffects(nil)
+                }
+                .disabled(locked || documentLocked || saving || pendingStyle.isPending ||
+                          document.state.selectedLayerID != layerID)
+                Spacer()
+                if effectsError == nil {
+                    Text(effects.isEmpty ? "None" : "\(effects.filter(\.enabled).count) of \(effects.count) on")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let effectsError { TerrainDiagnosticsView(messages: [effectsError]) }
+            ForEach(effects) { effect in
+                Label(effect.kind.type.replacingOccurrences(of: "_", with: " ").capitalized,
+                      systemImage: effect.enabled ? "checkmark.circle" : "circle")
+                    .font(.callout).accessibilityValue(effect.enabled ? "Enabled" : "Off")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: revision, initial: true) { load() }
-        .task { await loadInfo() }
+        .task(id: readKey) { await loadInfo(readKey) }
+        .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { documentLocked = $0 }
         .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
     }
 
@@ -153,7 +204,7 @@ private struct RasterStyleEditor: View {
         .pickerStyle(.segmented)
         // RGB's default bands depend on how many the raster has: wait for
         // GDAL's answer rather than guess bands the file may not have.
-        .disabled(info == nil)
+        .disabled((info?.bands ?? 0) == 0)
         .help("Draw one band through a colour ramp, or three bands as red, green and blue")
     }
 
@@ -278,7 +329,7 @@ private struct RasterStyleEditor: View {
         })) {
             Text("None").tag(UInt32?.none)
             ForEach(bandChoices(used), id: \.self) { band in
-                Text("Band \(band)").tag(UInt32?.some(band))
+                bandTitle(band).tag(UInt32?.some(band)).disabled(!RasterOptions.available(band, count: info?.bands))
             }
         }
         .help("The band drawn as opacity, if any")
@@ -337,9 +388,16 @@ private struct RasterStyleEditor: View {
     private func bandPicker(_ title: String, selection: Binding<UInt32>, used: [UInt32]) -> some View {
         Picker(title, selection: selection) {
             ForEach(bandChoices(used), id: \.self) { band in
-                Text("Band \(band)").tag(band)
+                bandTitle(band).tag(band).disabled(!RasterOptions.available(band, count: info?.bands))
             }
         }
+    }
+
+    private func bandTitle(_ band: UInt32) -> Text {
+        if let info, !RasterOptions.available(band, count: info.bands) {
+            return Text("Band \(band) · Missing")
+        }
+        return Text("Band \(band)")
     }
 
     private var resampling: Binding<Resampling> {
@@ -383,12 +441,13 @@ private struct RasterStyleEditor: View {
     private func scheduleCommit() {
         guard ownsCurrentDocument else { return }
         debounce?.cancel()
+        editError = nil
         guard style != committed else { clearPendingStyle(); return }
         // Raw fields are accepted by inspectorEdits. The existing throwing
         // value/work registry covers this later phase without blocking another
         // raw Return during the debounce or inventing a second style/history.
         pendingStyle.set(in: document.terrainEdits,
-                         validate: { throw RasterStylePendingError() },
+                         validate: { throw RasterStylePendingError(reason: editError) },
                          commit: { throw RasterStylePendingError() },
                          discard: { discardPendingStyle() })
         presentation?.setPending(pendingStyleID, true)
@@ -399,14 +458,22 @@ private struct RasterStyleEditor: View {
         }
     }
 
-    /// Send the edited style now: one engine call, one undo step. A style
-    /// the engine refuses (Min above Max, a band the raster lacks) is
-    /// reported, and the editor goes back to the engine's.
+    // A refused edit stays bound to this layer until corrected or discarded.
     private func flush() {
         debounce?.cancel()
         debounce = nil
         guard ownsCurrentDocument else { return }
         guard !saving, let committed, let edit = style, edit != committed else { return }
+        guard !document.isLocked, !document.state.isLocked(layerID) else {
+            editError = "Unlock the map and layer, then retry or discard this edit."
+            return
+        }
+        if let sourceError { editError = sourceError; return }
+        if let info, let problem = RasterDisplay.problem(edit.bands, count: info.bands) {
+            editError = problem
+            return
+        }
+        editError = nil
         saving = true
         let requestID = UUID()
         preparationID = requestID
@@ -432,15 +499,25 @@ private struct RasterStyleEditor: View {
                 }
                 // Apply and register undo in the same main-actor turn, so
                 // another edit or Undo cannot interleave those operations.
-                document.performEngineEdit("Change Raster Style") { engine in
-                    try engine.applyPreparedRasterStyle(layerId: id, prepared: prepared)
+                document.performEngineEdit("Change Raster Style", onError: {
+                    editError = tableErrorMessage($0)
+                }) { engine in
+                    guard !document.isLocked else { throw EngineError.Failed(message: "Unlock this map to edit the raster.") }
+                    return try engine.applyPreparedRasterStyle(layerId: id, prepared: prepared)
                 }
             } catch {
                 if ownsCurrentDocument, !Task.isCancelled, preparationID == requestID {
-                    document.presentError(error)
+                    editError = tableErrorMessage(error)
+                    retry &+= 1
                 }
             }
             guard ownsCurrentDocument, !Task.isCancelled, preparationID == requestID else { return }
+            if editError != nil {
+                preparation = nil
+                preparationID = nil
+                saving = false
+                return
+            }
             let current = try? engine.rasterStyle(layerId: id)
             self.committed = current
             if let current, current != style { style = current }
@@ -462,6 +539,7 @@ private struct RasterStyleEditor: View {
         preparationID = nil
         saving = false
         style = committed
+        editError = nil
         clearPendingStyle()
     }
 
@@ -471,6 +549,13 @@ private struct RasterStyleEditor: View {
     private func load() {
         if editorID == nil { editorID = presentation?.editorID }
         guard ownsCurrentDocument else { return }
+        do {
+            effects = try EffectsTarget.layer(layerID).read(document.engine).effects
+            effectsError = nil
+        } catch {
+            effects = []
+            effectsError = tableErrorMessage(error)
+        }
         let current = try? document.engine.rasterStyle(layerId: layerID)
         if committed != nil && current == committed { return }
         if committed == nil {
@@ -489,12 +574,24 @@ private struct RasterStyleEditor: View {
         return presentation.acceptsEditor(editorID)
     }
 
-    /// GDAL opens the file: off the main actor, once per layer (the editor
-    /// is recreated for another layer).
-    private func loadInfo() async {
+    // The layer can stay selected across a source refresh, reprojection
+    // or Save As. Never attach a late file read to a different source.
+    private func loadInfo(_ key: ReadKey) async {
         let engine = document.engine
-        let id = layerID
-        info = await Task.detached { try? engine.layerRasterInfo(layerId: id) }.value
+        let owner = engine.documentLifecycleControl()
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try engine.layerRasterInspection(layerId: key.id) }
+        }.value
+        guard !Task.isCancelled, key == readKey, !owner.isClosed(),
+              owner.sharesHistoryWith(other: engine.documentLifecycleControl()) else { return }
+        switch result {
+        case .success(let inspection):
+            source = inspection
+            sourceError = nil
+        case .failure(let error):
+            source = nil
+            sourceError = tableErrorMessage(error)
+        }
     }
 }
 
