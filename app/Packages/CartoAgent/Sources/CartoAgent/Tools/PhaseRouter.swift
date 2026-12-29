@@ -443,8 +443,13 @@ extension PhaseRouter {
         // document operation keeps the goal on its existing route. A word with
         // a routing hint (export, png, svg, reproject, hide, …) names a
         // non-catalog row, so it is one too.
-        // "visible" and "show" are area phrases too ("in the visible area").
-        if words.contains(where: { ($0 != "visible" && $0 != "show" && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0) }) {
+        // "visible" and "show" can refer to the area. "Editable" can
+        // require features instead of an image. Layer and table requests
+        // still go through the document checks below.
+        if words.contains(where: {
+            (ToolPhase.hints[$0] != nil && !["visible", "show", "editable"].contains($0))
+                || ToolPhase.colourWords.contains($0)
+        }) {
             return false
         }
         if !nonCatalogWords.isDisjoint(with: words) { return false }
