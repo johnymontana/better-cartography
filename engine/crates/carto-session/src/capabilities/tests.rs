@@ -1311,6 +1311,10 @@ fn menu_actions_have_rows() {
                 "AppDelegate.showStudioAbout" | "AppDelegate.showStudioHelp"
             )
         })
+        // #1226: picking the human pointer tool neither changes geometry
+        // nor invokes an agent action. Edits keep their own capability rows.
+        .filter(|s| s != "MapWindowController.choosePan")
+        .filter(|s| s != "MapWindowController.chooseAnchors")
         // #726: these exact human-owned shell actions only select or hide a
         // retained inspector under its pending-draft guards. Presentation does
         // not grant model authority or invoke an engine capability.
