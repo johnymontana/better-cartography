@@ -104,12 +104,14 @@ final class TerrainEditorController {
             pending.cancel()
             draft.clear()
             sourceRequest.cancel()
+            endLightRequest()
             unavailable = true
             self.error = TerrainEditorError.message(error)
         }
     }
 
     func reload() {
+        endLightRequest()
         guard let document, !shuttingDown else { return }
         // A clean focused field may outlive its accepted/autosaved draft.
         // Explicit reload also retires that presentation and its callbacks,
@@ -147,7 +149,111 @@ final class TerrainEditorController {
         } catch { self.error = TerrainEditorError.message(error) }
     }
 
+    // A quality-only request is transient and never registers Undo. Retire it
+    // before starting a draft, on a baseline change, or when leaving the board.
+    @ObservationIgnored private var lightRequest: TerrainEditHandle?
+    private(set) var previewingLight = false
+    private var initialLights: [String: TerrainNodeSpec] = [:]
+
+    func prepareLight() {
+        guard let nodes = pipeline?.nodes else { return }
+        for node in nodes where initialLights[node.id] == nil {
+            initialLights[node.id] = node
+        }
+        guard let engine = document?.engine else { return }
+        func first(with key: String) -> String? {
+            nodes.first { node in
+                node.enabled && (try? engine.terrainNodeParameters(node: node).contains { $0.key == key }) == true
+            }?.id
+        }
+        if let id = first(with: "azimuth_deg") ?? first(with: "altitude_deg") {
+            selectedNode = id
+            refreshRows()
+        }
+    }
+
+    func requestLightPreview(_ enabled: Bool) {
+        guard enabled != previewingLight else { return }
+        if !enabled { endLightRequest(); return }
+        guard editable, !draft.isDirty, let baseline, let committedPipeline, let committedScale else {
+            error = "Finish the edit and verify the terrain grid and scale before previewing."
+            return
+        }
+        do {
+            let document = try permission()
+            let request = try document.engine.beginTerrainEditorEdit(baseline: baseline,
+                expectedPipeline: committedPipeline, expectedMapScaleDenominator: committedScale)
+            do {
+                try document.engine.previewTerrainCandidate(edit: request, pipeline: committedPipeline,
+                    mapScaleDenominator: committedScale)
+            } catch {
+                try? document.engine.cancelTerrainEdit(edit: request)
+                throw error
+            }
+            lightRequest = request
+            previewingLight = true
+            error = nil
+            document.changed()
+        } catch { self.error = TerrainEditorError.message(error) }
+    }
+
+    private func endLightRequest() {
+        guard let request = lightRequest else { return }
+        lightRequest = nil
+        previewingLight = false
+        guard let document, !document.terrainRequests.isClosed else { return }
+        do { try document.engine.cancelTerrainEdit(edit: request) }
+        catch { self.error = TerrainEditorError.message(error) }
+        document.changed()
+    }
+
+    func makeDirectional(_ expected: TerrainNodeSpec) {
+        guard selected == expected, !draft.isDirty, expected.enabled,
+              case let .multidirectional(input, _, altitude, z) = expected.operation else { return }
+        if structural({
+            let document = try permission()
+            guard selected == expected, var pipeline, let index = pipeline.nodes.firstIndex(of: expected) else {
+                throw TerrainDraftError.message("The operation changed. Choose the shade again.")
+            }
+            let base = try document.engine.defaultTerrainNode(key: "classic",
+                bindings: [TerrainPortBindingSpec(key: "elevation", input: input)], polygonLayer: nil)
+            guard case let .classic(_, algorithm, angle, _, _) = base.operation else {
+                throw TerrainDraftError.message("Classic shading is unavailable.")
+            }
+            pipeline.nodes[index].operation = .classic(elevation: input, algorithm: algorithm, azimuthDeg: angle,
+                                                        altitudeDeg: altitude, zFactor: z)
+            self.pipeline = pipeline
+        }), let selected {
+            initialLights[selected.id] = selected
+        }
+    }
+
+    func canRestoreLight(_ node: TerrainNodeSpec) -> Bool {
+        guard let original = initialLights[node.id], node.enabled,
+              let engine = document?.engine,
+              (try? engine.terrainOperationKey(node: node)) == (try? engine.terrainOperationKey(node: original)),
+              let values = try? engine.terrainNodeParameters(node: original) else { return false }
+        return values.contains { value in
+            ["azimuth_deg", "altitude_deg"].contains(value.key)
+                && parameters.contains { $0.key == value.key && $0.value != value.value }
+        }
+    }
+
+    func restoreLight(_ expected: TerrainNodeSpec) {
+        guard selected == expected, !draft.isDirty, let original = initialLights[expected.id],
+              canRestoreLight(expected) else { return }
+        _ = structural {
+            let document = try permission()
+            guard selected == expected else { throw TerrainDraftError.message("Choose the current shade again.") }
+            for value in try document.engine.terrainNodeParameters(node: original)
+                where ["azimuth_deg", "altitude_deg"].contains(value.key) {
+                try update(value.key, value: value.value)
+            }
+        }
+    }
+
     private func registerDraft() {
+        endLightRequest()
         guard let document, !shuttingDown else { return }
         pending.set(in: document.terrainEdits,
                     validate: { [weak self] in
@@ -259,6 +365,7 @@ final class TerrainEditorController {
     }
 
     func cancelDraft() {
+        endLightRequest()
         pending.cancel()
         // A comparison has no pending draft, but Escape still returns Current.
         if comparing { discardCandidate() }
@@ -280,6 +387,7 @@ final class TerrainEditorController {
     }
 
     func shutdown() {
+        endLightRequest()
         guard !shuttingDown else { return }
         cancelDraft()
         sourceRequest.cancel()
@@ -502,6 +610,7 @@ final class TerrainEditorController {
     }
 
     func compare(_ enabled: Bool) {
+        endLightRequest()
         guard flush() else { return }
         do {
             let document = try permission()

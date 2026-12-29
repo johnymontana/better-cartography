@@ -94,6 +94,16 @@ final class MapCanvasViewController: NSViewController {
         }
         board.locate = { [weak self] in self?.studioWindow?.zoomToSelection(nil) }
         board.choose = { [weak self] tool in self?.chooseBoardTool(tool) }
+        let light = NSHostingView(rootView: StudioLightPanel(document: document, board: board))
+        light.sizingOptions = []
+        light.translatesAutoresizingMaskIntoConstraints = false
+        light.isHidden = true
+        light.setAccessibilityIdentifier("relief-light")
+        surface.view.addSubview(light)
+        let lightWidth = light.widthAnchor.constraint(equalToConstant: 0)
+        board.lightWidth = lightWidth
+        board.lightHost = light
+        board.showLight = { [weak self] layer in self?.showRelief(layer) }
         let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection, board: board,
             zoom: { [weak self] step in
                 if step == 0 { self?.zoomToFit(nil) }
@@ -111,7 +121,11 @@ final class MapCanvasViewController: NSViewController {
             height,
             map.topAnchor.constraint(equalTo: header.bottomAnchor),
             map.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
-            map.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            map.trailingAnchor.constraint(equalTo: light.leadingAnchor),
+            light.topAnchor.constraint(equalTo: map.topAnchor),
+            light.bottomAnchor.constraint(equalTo: map.bottomAnchor),
+            light.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            lightWidth,
             map.bottomAnchor.constraint(equalTo: hud.topAnchor),
             hud.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
             hud.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
@@ -566,8 +580,30 @@ final class MapCanvasViewController: NSViewController {
         redraw()
     }
 
+    private func showRelief(_ layer: String?) {
+        if let layer {
+            guard board.light == nil, board.active, let owner = studioWindow, owner.canvas === self,
+                  owner.allowsCanvasTool, document.state.layers.contains(where: { $0.kind == "terrain" && $0.id == layer })
+            else { return }
+            chooseBoardTool(.pan)
+            let model = TerrainEditorController(document: document, layerID: layer)
+            model.prepareLight()
+            board.light = model
+            board.lightHost?.isHidden = false
+            board.lightWidth?.constant = 332
+        } else if let model = board.light {
+            if model.draft.isDirty, !model.flush() { return }
+            model.shutdown()
+            board.light = nil
+            board.lightHost?.isHidden = true
+            board.lightWidth?.constant = 0
+            board.focus()
+        }
+    }
+
     func showBoard(_ active: Bool) {
         guard board.active != active else { return }
+        if !active { showRelief(nil) }
         board.active = active
         board.headerHeight?.constant = active ? 42 : 0
         board.header?.isHidden = !active

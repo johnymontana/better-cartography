@@ -48,6 +48,10 @@ enum BoardTool: String, CaseIterable, Hashable {
 @MainActor @Observable
 final class BoardPresentation {
     let labels = LabelPanel()
+    var light: TerrainEditorController?
+    @ObservationIgnored var showLight: (String?) -> Void = { _ in }
+    @ObservationIgnored weak var lightWidth: NSLayoutConstraint?
+    @ObservationIgnored weak var lightHost: NSView?
     var active = false
     var tool = BoardTool.pan
     var placement = BoardRailPlacement.leading
@@ -179,6 +183,22 @@ struct BoardContext: View {
                 Text(board.tool.rawValue).fontWeight(.medium)
             }
             Spacer(minLength: 4)
+            if board.light != nil {
+                Button("Close Relief") { board.showLight(nil) }
+            } else {
+                let terrain = document.state.layers.filter { $0.kind == "terrain" }
+                if terrain.count == 1, let layer = terrain.first {
+                    Button("Relief", systemImage: "sun.max") { board.showLight(layer.id) }
+                        .help("Edit lighting for \(layer.name)")
+                } else {
+                    Menu("Relief", systemImage: "sun.max") {
+                        if terrain.isEmpty { Text("Import elevation data to add a terrain layer.") }
+                        ForEach(terrain, id: \.id) { layer in
+                            Button(layer.name) { board.showLight(layer.id) }
+                        }
+                    }.fixedSize()
+                }
+            }
             Button { precision.toggle() } label: {
                 Label("Precision", systemImage: "ruler")
             }.buttonStyle(.borderless)

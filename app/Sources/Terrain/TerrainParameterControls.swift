@@ -21,10 +21,12 @@ struct TerrainParameterControls: View {
             case let .number(value):
                 number(value, title: title) { .number(value: $0) }
                 if parameter.key == "azimuth_deg" {
-                    HStack {
+                    let field = model.draft.fieldCallbacks()
+                    HStack(spacing: 12) {
                         TerrainAzimuthControl(value: value, changed: { next in
-                            model.number(parameter, text: String(next)) { .number(value: $0) }
-                        }, editingChanged: model.gesture)
+                            field.perform { model.number(parameter, text: String(next)) { .number(value: $0) } }
+                        }, editingChanged: { active in field.perform { model.gesture(active) } })
+                            .id(field.nativeRevision)
                         Text("Clockwise from processing-grid north. Map rotation is not applied to this light.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
