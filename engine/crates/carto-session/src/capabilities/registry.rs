@@ -844,8 +844,36 @@ pub(crate) fn validate_in(
         }
         None => arguments,
     };
-    let problems = schema_problems(&validator, arguments, "");
+    let mut problems = schema_problems(&validator, arguments, "");
     if !problems.is_empty() {
+        // JSON Schema formats a rejected value into its error text before
+        // the adapter gets a chance to redact it. A catalog request can
+        // contain service data, including pasted credentials. Preserve
+        // actionable paths and codes, never echo the rejected payload.
+        if row.id.starts_with("catalog.") {
+            for issue in &mut problems {
+                issue.message = match issue.code.as_str() {
+                    "unknown_field" => {
+                        // Keep a simple top-level argument name for tool
+                        // repair. A nested object key can itself be data.
+                        if let Some((parent, field)) = issue.path.rsplit_once('/')
+                            && (!parent.is_empty()
+                                || field.len() > 64
+                                || !field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+                        {
+                            issue.path.truncate(parent.len());
+                        }
+                        "Remove the unsupported catalog field."
+                    }
+                    "missing_required" => "Supply the required catalog field.",
+                    "enum" => "Choose one of the documented catalog values.",
+                    "range" => "Use a value within the supported catalog range.",
+                    "type" => "Use the catalog argument type shown in the schema.",
+                    _ => "Check the catalog argument format.",
+                }
+                .into();
+            }
+        }
         return Err(problems);
     }
     match arguments {

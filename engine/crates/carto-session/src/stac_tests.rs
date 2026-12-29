@@ -716,6 +716,8 @@ fn stac_session_search_is_kept_and_pins_scenes_for_the_plan() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: Some(carto_catalog::ServiceOptions {
+                survey: None,
+                overture: None,
                 imagery: Some(carto_catalog::ImageryRequest {
                     scenes: vec!["s2-32632".into()],
                     ..Default::default()
@@ -800,17 +802,25 @@ fn bundled_sentinel_2_is_found_offline_and_nothing_is_sent() {
             offset: 0,
         })
         .unwrap();
-    let hit = &page.hits[0];
-    assert_eq!(hit.dataset_id, BUNDLED_SENTINEL_2);
-    assert_eq!(hit.licence_status, LicenceStatus::Known);
+    // Collection 1 leads while the original collection stays selectable.
     assert_eq!(
-        hit.licence_name.as_deref(),
-        Some("Copernicus Sentinel data terms")
+        page.hits
+            .iter()
+            .map(|hit| hit.dataset_id.as_str())
+            .collect::<Vec<_>>(),
+        [carto_catalog::SENTINEL_C1_DATASET, BUNDLED_SENTINEL_2]
     );
-    assert_eq!(
-        hit.estimates.features.reason.as_deref(),
-        Some(carto_catalog::UNTIL_SCENES_CHOSEN)
-    );
+    for hit in &page.hits {
+        assert_eq!(hit.licence_status, LicenceStatus::Known);
+        assert_eq!(
+            hit.licence_name.as_deref(),
+            Some("Copernicus Sentinel data terms")
+        );
+        assert_eq!(
+            hit.estimates.features.reason.as_deref(),
+            Some(carto_catalog::UNTIL_SCENES_CHOSEN)
+        );
+    }
     let d = s.catalog_describe(BUNDLED_SENTINEL_2).unwrap();
     assert_eq!(d.service.as_ref().unwrap().kind, ServiceKind::Stac);
     let plan = s
@@ -903,6 +913,8 @@ fn bundled_sentinel_2_searches_scenes_without_a_describe() {
     };
     assert!(!s.catalog_plan(request.clone()).unwrap().acquirable);
     request.service_options = Some(carto_catalog::ServiceOptions {
+        survey: None,
+        overture: None,
         imagery: Some(carto_catalog::ImageryRequest {
             scenes: vec!["S2B_32UNA_20260801_0_L2A".into()],
             ..carto_catalog::ImageryRequest::default()
@@ -940,6 +952,38 @@ fn bundled_sentinel_2_searches_scenes_without_a_describe() {
     assert_eq!(now.title, "Sentinel-2 Level-2A (described)");
     // The bundled Landsat stays beside it.
     assert!(s.catalog_describe("stac.landsat-c2-l2-4f81f7d4").is_ok());
+}
+
+#[test]
+fn intake_stac_discloses_relative_licence_without_following_it() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut collection: Value =
+        serde_json::from_slice(&doc(&server, "stac/api/collection-s2.json")).unwrap();
+    collection["links"] = serde_json::json!([
+        {"rel": "license", "href": "../terms/v1?signature=never-echo#private"},
+        {"rel": "license", "href": "//other.example/never-echo"}
+    ]);
+    server.set_resource(
+        "/stac/api/collections/s2-fixture",
+        json(serde_json::to_vec(&collection).unwrap()),
+    );
+    let report = crate::inspect_service(
+        &base,
+        Some("s2-fixture"),
+        &crate::AcquisitionLimits::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let note = report.description.datasets[0]
+        .licence
+        .note
+        .as_deref()
+        .unwrap();
+    assert!(note.contains("licence link: ../terms/v1"), "{note}");
+    let evidence = serde_json::to_string(&report).unwrap();
+    assert!(!evidence.contains("never-echo") && !evidence.contains("#private"));
+    assert!(server.requests().iter().all(|r| !r.route.contains("terms")));
 }
 
 #[test]

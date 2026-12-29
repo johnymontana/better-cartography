@@ -10,14 +10,16 @@ struct CatalogJobCard: View {
     @State private var completed: CatalogTransferStatus?
     let model: CatalogJobModel
     let stages: [String]
+    let datasetId: String?
     /// The job operations this card shows: the acquisition under a
     /// dataset's plan, the recipe job under a basemap card (#361).
     let operations: Set<String>
 
-    init(model: CatalogJobModel, stages: [String],
+    init(model: CatalogJobModel, stages: [String], datasetId: String? = nil,
          operations: Set<String> = [NetworkJobPresentation.operationID]) {
         self.model = model
         self.stages = stages
+        self.datasetId = datasetId
         self.operations = operations
     }
 
@@ -28,8 +30,7 @@ struct CatalogJobCard: View {
     @ViewBuilder private var content: some View {
         // The plan's stages describe an acquisition; a refresh preview (#360)
         // shows in its own sheet and the toolbar pill, not under a plan.
-        let record = model.live ?? model.last
-        if let record, let operation = record.operationId, operations.contains(operation),
+        if let record = model.cardRecord(for: datasetId, operations: operations),
            let job = model.presentation(for: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -58,7 +59,7 @@ struct CatalogJobCard: View {
                                 .foregroundStyle(index <= job.currentStageIndex ? .primary : .tertiary)
                         }
                         if ["download", "list_tiles"].contains(NetworkJobPresentation.baseStage(stage))
-                            && index == job.currentStageIndex && !job.localFiles && job.canCancel {
+                            && index == job.currentStageIndex && job.source == .network && job.canCancel {
                             Group {
                                 if let fraction = job.progress {
                                     ProgressView(value: fraction) { Text(job.detail).font(.caption).monospacedDigit() }
@@ -76,7 +77,7 @@ struct CatalogJobCard: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("Stop") { model.cancel() }
-                            .accessibilityLabel(job.localFiles ? "Stop Import" : "Stop Download")
+                            .accessibilityLabel(job.source != .network ? "Stop Import" : "Stop Download")
                     }
                 } else {
                     Text(job.detail).font(.caption)
@@ -90,7 +91,7 @@ struct CatalogJobCard: View {
             .frame(maxWidth: 340)
             .task(id: job.state == .completed ? record.id : nil) {
                 completed = nil
-                guard job.state == .completed, !job.localFiles, record.operationId == NetworkJobPresentation.operationID else { return }
+                guard job.state == .completed, job.source != .localFiles, record.operationId == NetworkJobPresentation.operationID else { return }
                 let status = await model.completedTransfer(record)
                 if !Task.isCancelled { completed = status }
             }
@@ -121,7 +122,7 @@ struct CatalogTransferMeasurements: View {
             if let bytes = usage.finalDiskBytes {
                 if providerId == "stac" {
                     Text("Managed image · \(CatalogText.bytes(bytes))")
-                } else if ["aws", "copernicus", "usgs"].contains(providerId ?? "") {
+                } else if ["aws", "copernicus", "gebco", "usgs"].contains(providerId ?? "") {
                     Text("Managed terrain files · \(CatalogText.bytes(bytes))")
                 } else {
                     Text("Whole working database including journal · \(CatalogText.bytes(bytes))")

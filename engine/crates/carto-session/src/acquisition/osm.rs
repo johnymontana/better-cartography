@@ -144,6 +144,8 @@ impl Session {
             "Selected files only. No network requests. Up to 256 MiB of scratch space.".into();
         descriptor.pinned_assets = assets;
         let catalog = Catalog::from_bundle(DescriptorBundle {
+            include_census: false,
+            include_hydrosheds: false,
             schema_version: carto_catalog::BUNDLE_SCHEMA_VERSION,
             cached_on: utc_today(),
             descriptors: vec![descriptor.clone()],

@@ -176,7 +176,7 @@ struct CatalogOSMSection: View {
                     Text(report.coverage).font(.callout)
                     Text(report.members).foregroundStyle(.secondary)
                     Text(report.terms).font(.caption)
-                    if let plan = model.plan, plan.datasetId == descriptor.id, plan.acquirable {
+                    if !model.isPlanning, let plan = model.plan, plan.datasetId == descriptor.id, plan.acquirable {
                         Toggle("Download the whole Liechtenstein file when I choose Add to Map", isOn: Binding(
                             get: { model.confirmedOSMPlan == plan.planId },
                             set: { model.confirmedOSMPlan = $0 ? plan.planId : nil }

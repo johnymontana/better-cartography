@@ -115,6 +115,14 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.install_hydro_smoke_river",
+        "#345 Mac smoke host only. Install a single pinned loopback river fixture without starting a job or exposing a model operation.",
+    ),
+    (
+        "Engine.set_catalog_overture_fixture_port",
+        "#1149 Mac smoke setup only. Point the QA engine at a loopback fixture without running Add or granting the model any endpoint selection.",
+    ),
+    (
         "Engine.save_new_package_snapshot",
         "#331 host-only exclusive final eval artifact through the shared immutable package writer; no model tool or policy grant",
     ),
