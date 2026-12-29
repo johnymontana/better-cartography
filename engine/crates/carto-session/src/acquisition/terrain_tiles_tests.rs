@@ -326,13 +326,11 @@ fn terrain_tiles_add_is_one_undo_step_with_snapshot() {
             .unwrap()
             .starts_with("z2 Terrarium tiles")
     );
-    let grid = reopened
-        .terrain_document(&outcome.layer.id)
-        .unwrap()
-        .processing
-        .as_ref()
-        .unwrap();
-    assert_eq!(grid.grid.resolution_m, 40_075_016.685_578_49 / 64.0);
+    let restored = reopened.terrain_document(&outcome.layer.id).unwrap();
+    assert_eq!(
+        restored.processing.unwrap().grid.resolution_m,
+        40_075_016.685_578_49 / 64.0
+    );
 }
 
 #[test]
