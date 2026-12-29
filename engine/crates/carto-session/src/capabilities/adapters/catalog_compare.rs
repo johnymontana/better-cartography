@@ -17,15 +17,16 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let comparison = s
         .catalog_compare(CompareRequest { dataset_ids, area })
         .map_err(area_argument_paths)?;
-    let titles: Vec<&str> = comparison
+    // Keep service titles inside the fenced result. A summary is a model instruction context.
+    let ids: Vec<&str> = comparison
         .entries
         .iter()
-        .map(|e| e.title.as_str())
+        .map(|e| e.dataset_id.as_str())
         .collect();
     let blocked = comparison.entries.iter().filter(|e| !e.acquirable).count();
     let summary = format!(
         "Compared {} for one area frozen at revision {}: {} blocked; nothing was sent",
-        titles.join(", "),
+        ids.join(", "),
         comparison.area.frozen_at_revision,
         blocked
     );

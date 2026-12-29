@@ -113,8 +113,15 @@ refuses a context for another document and no id a task names matches a freshly 
 fixture. A record that validates therefore always converts and is accepted: the runner
 calls `carto_session::eval::host_context_from_record` with the open session's document id
 and revision (the revision used only where the record leaves it out) and pushes the result
-with Session::set_host_context. A **manual** turn is applied by the harness through invoke
-with change origin manual, between model turns; its operation must be implemented. An **approval** turn answers the first needs_approval
+with Session::set_host_context. A **manual** turn normally uses invoke with change
+origin manual. Its operation must be implemented. Before the first prompt in an
+explicit mock run, the headless harness can also prepare a locked fixture using
+the app's own lock controls. Supply only the target ID and a true lock flag,
+as in `art.lock.set` with `{"art_id":"$art:Original","locked":true}` or
+`layer.lock.set` with `{"layer_id":"$layer:Countries","locked":true}`.
+This grants no model approval.
+
+An **approval** turn answers the first needs_approval
 outcome whose scope is the turn's operation id (and whose arguments contain
 arguments_subset, when given); approvals are named by operation id, never by an approval
 id, which is a hash of the call and unknown until it happens. Its scope must be a row a

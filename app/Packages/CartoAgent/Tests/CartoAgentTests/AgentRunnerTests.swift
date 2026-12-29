@@ -1397,3 +1397,34 @@ final class RunnerManifestGate: Sendable {
     func hold() { entered.open(); gate.wait() }
     func release() { gate.signal() }
 }
+
+extension AgentRunnerTests {
+    @Test func selectedLookoutRightsReachTheModelWithoutAnAcquisitionProposal() async throws {
+        let layer = UUID().uuidString.lowercased()
+        let arguments = JSONValue.object(["layer_id": .string(layer), "selected_rights_only": .bool(true)])
+        let selection: JSONValue = .object(["selected_layer_ids": .array([.string(layer)]), "stale": .array([])])
+        let report: JSONValue = .object([
+            "layer_id": .string(layer), "dataset_id": .string("gnis.montana-lookout-sites"),
+            "release_id": .string("fixture"), "attribution_text": .null,
+            "rights": .object(["printing": .string("unknown"), "notice": .string("Review this edition in Catalog.")]),
+        ])
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "catalog_source_describe", argumentsJSON: arguments.jsonText)]),
+            FakeTurn(steps: [.text("Printing rights for this edition are unknown. Review the edition in Catalog.")]),
+        ], outcomes: [
+            "host.selection.get": [.success(revision: 0, result: selection, summary: "One layer selected")],
+            "catalog.source.describe": [.success(revision: 0, result: report, summary: "Saved edition")],
+        ])
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Can I print the selected Montana lookouts layer?", profile: Self.profile)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(summary.catalogPlan == nil && summary.stagedProposal == nil)
+        #expect(fixture.host.calls.map(\.operationID) == ["host.selection.get", "catalog.source.describe"])
+        let source = try #require(summary.toolCompletions.last)
+        #expect(source.arguments == arguments)
+        #expect(summary.presentationObservedKeys.contains(source.key))
+        #expect(summary.resultDeliveries[source.key]?.presentedJSON == report.jsonText)
+    }
+}
