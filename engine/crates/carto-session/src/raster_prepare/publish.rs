@@ -84,7 +84,14 @@ impl Session {
             style,
         );
         let id = layer.id;
+        // The receipt describes the grid. Only the source in the verified
+        // document can supply publication evidence, including on a rerun.
+        let source = self
+            .project
+            .layer(request.source)
+            .ok_or_else(|| SessionError::LayerNotFound(request.source.to_string()))?;
         layer.source = Some(LayerSource::RasterPreparationV1 {
+            catalog_snapshot: crate::layer_source::retained_snapshot(source)?,
             recipe: Box::new(report.recipe),
         });
         let mut candidate = self.project.clone();
@@ -158,7 +165,7 @@ impl Session {
             .layer(id)
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
         let (
-            Some(LayerSource::RasterPreparationV1 { recipe }),
+            Some(LayerSource::RasterPreparationV1 { recipe, .. }),
             LayerKind::Raster {
                 source:
                     RasterSource::File {

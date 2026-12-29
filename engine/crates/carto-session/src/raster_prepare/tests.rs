@@ -181,8 +181,10 @@ fn worldcover_reprojection_preserves_checkerboard_legend_and_raw_export() {
         dataset_id: edition.id.clone(),
         classes: edition.classes.clone(),
     };
+    let mut snapshot = crate::art::attribution_tests::snapshot(&edition.id);
+    snapshot.class_legend = Some(legend.clone());
     s.project.layer_mut(id).unwrap().source = Some(LayerSource::Catalog {
-        snapshot: json!({"dataset_id":edition.id,"provider_id":"worldcover","class_legend":legend}),
+        snapshot: json!(snapshot),
     });
     // Input cell edges are 1/12000 degree apart. At the equator this
     // projects to 9.2766 m. Split each into four Web Mercator pixels.
@@ -224,6 +226,14 @@ fn worldcover_reprojection_preserves_checkerboard_legend_and_raw_export() {
     let mut reopened = Session::open_package(&package).unwrap();
     let layer = reopened.project().layer(projected).unwrap();
     assert_eq!(class_legend(layer), Some(legend.clone()));
+    assert_eq!(
+        reopened
+            .layer_source(&projected.to_string())
+            .unwrap()
+            .unwrap()
+            .snapshot,
+        snapshot
+    );
     let LayerKind::Raster { style, .. } = &layer.kind else {
         panic!("raster expected")
     };
