@@ -63,7 +63,8 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 2
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly two passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
-             "export", "extract", "extract-rerun", "catalog-search"):
+             "export", "extract", "extract-rerun", "catalog-search", "projection-skill",
+             "projection-paraphrase", "iceland-advice", "direct-hide-lakes"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

@@ -23,6 +23,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.

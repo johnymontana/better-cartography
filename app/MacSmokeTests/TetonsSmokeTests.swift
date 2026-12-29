@@ -229,6 +229,12 @@ private struct Journey {
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
             .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Checked the current CRS without editing the map.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"projection.crs.query Iceland"}"#)]),
+            .init(steps: [.toolCall(name: "projection_crs_query", argumentsJSON: #"{"query":"Iceland","limit":5}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"projection.crs.get"}"#)]),
+            .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"I inspected Iceland candidates and the current projection. The map is unchanged.","outcome":"done"}"#)]),
             .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
@@ -280,6 +286,29 @@ private struct Journey {
         try await wait("Reopen the paraphrase") { !mounted.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "projection-paraphrase")
+
+        chat.newConversation()
+        // Mirror sk01's headless prompt and trace. The sample's CRS can differ
+        // from the empty eval fixture, so compare against this map's baseline.
+        let originalCRS = document.engine.crs()
+        XCTAssertEqual(skill, SkillCatalog.entries.first { $0.id == "projection-selection" }?.identity)
+        chat.composer = "Which projection for Iceland?"
+        chat.submitComposer()
+        try await wait("Iceland projection advice") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(chat.rows.filter { $0.kind == .skill }.map(\.text), [expected])
+        for operation in ["projection.crs.query", "projection.crs.get"] {
+            XCTAssertTrue(chat.rows.contains { $0.kind == .verified && $0.text.contains(operation) })
+        }
+        XCTAssertEqual(document.engine.revision(), revision)
+        XCTAssertEqual(document.engine.crs(), originalCRS)
+        XCTAssertEqual(document.engine.canUndo(), canUndo)
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen Iceland projection advice") { !mounted.loadingHistory }
+        XCTAssertEqual(mounted.rows.filter { $0.kind == .skill }.map(\.text), [expected])
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "iceland-advice")
+        try log("sk01-iceland-advice · \(expected) · inspected candidates and current CRS without changing CRS or Undo.")
 
         chat.newConversation()
         chat.composer = "Hide Lakes"
