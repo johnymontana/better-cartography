@@ -2518,3 +2518,42 @@ fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
         serde_json::from_value(json!({"text":"x".repeat(4097)})).unwrap();
     assert!(Catalog::bundled().search(&oversized, None).is_err());
 }
+
+#[test]
+fn search_requires_evidence_for_the_subject_of_a_question() {
+    let missing = search("Where can I find historical census income?");
+    assert!(
+        !missing
+            .hits
+            .iter()
+            .any(|h| h.dataset_id == "gnis.montana-lookout-sites")
+    );
+    assert!(
+        search("historical")
+            .hits
+            .iter()
+            .any(|h| h.dataset_id == "gnis.montana-lookout-sites")
+    );
+    let trails = search("Get trails and elevation here");
+    assert!(
+        trails
+            .hits
+            .iter()
+            .take(3)
+            .any(|h| h.dataset_id == "overture.transportation")
+    );
+    assert!(
+        !trails
+            .hits
+            .iter()
+            .any(|h| h.matched.iter().all(|r| r.term == "and"))
+    );
+    let translated = search("¿Qué límites de países hay disponibles?");
+    assert!(
+        translated
+            .hits
+            .iter()
+            .any(|h| h.dataset_id.ends_with("admin_0_countries")
+                && h.matched.iter().any(|reason| reason.term == "países"))
+    );
+}

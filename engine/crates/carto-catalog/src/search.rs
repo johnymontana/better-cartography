@@ -242,7 +242,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool),
+    rank: (bool, u32, bool, bool, u32, bool, bool),
 }
 
 impl Ranked<'_> {
@@ -321,6 +321,12 @@ impl Catalog {
                 }
             }
             match word.as_str() {
+                // Preserve the original search term in the match reason.
+                "image" | "images" => apply("imagery"),
+                "país" | "países" | "paises" => apply("countries"),
+                "límites" | "limites" => apply("boundaries"),
+                "río" | "ríos" | "rios" => apply("rivers"),
+                "gebäude" => apply("buildings"),
                 "s2" => apply("sentinel"),
                 "elevations" | "height" => apply("elevation"),
                 "hydrology" => apply("hydrography"),
@@ -330,6 +336,20 @@ impl Catalog {
         let imagery = words
             .iter()
             .any(|w| matches!(w.as_str(), "imagery" | "satellite"));
+        // A title containing "and" or "the" is not evidence for a
+        // subject. Keep literal one-word and connector-only searches.
+        let mut subjects = 0u64;
+        for (i, term) in words.iter().enumerate() {
+            if !crate::PROPOSAL_STOP_WORDS.contains(&term.as_str())
+                && !matches!(
+                    term.as_str(),
+                    "historical" | "historic" | "latest" | "recent"
+                )
+            {
+                subjects |= 1 << i;
+            }
+        }
+        let question = subjects.count_ones() as usize != words.len() && subjects != 0;
         let mut rows = Vec::new();
         let all = self
             .providers
@@ -340,10 +360,18 @@ impl Catalog {
             if (!words.is_empty() && matched == 0) || !filters.matches(descriptor, area) {
                 continue;
             }
+            if question && matched & subjects == 0 {
+                continue;
+            }
             let rank = (
                 fields[6] != 0,
-                matched.count_ones(),
-                imagery && listing(descriptor) == ListingStatus::Supported,
+                if question {
+                    (matched & subjects).count_ones()
+                } else {
+                    matched.count_ones()
+                },
+                (imagery || question) && listing(descriptor) == ListingStatus::Supported,
+                question && matched & (1u64 << subjects.trailing_zeros()) != 0,
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,
@@ -389,8 +417,9 @@ impl Catalog {
             .collect()
     }
 
-    /// Sort by exact native resolution, distinct matched terms, imagery
-    /// support, field count, title and stable dataset ID. The full filtered
+    /// Prefer exact resolution and distinct subject terms. For questions
+    /// prefer supported matches for the leading subject before field/title
+    /// tie breakers. Preserve stable dataset ID order for equal scores. The full filtered
     /// result determines both counts and interpretation, independent of page.
     pub fn search(
         &self,
