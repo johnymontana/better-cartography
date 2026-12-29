@@ -69,6 +69,29 @@ mod tests {
             json!({"request":{"theme":"secret-example","print_width_mm":350,"ground_width_km":10}}),
         ));
         assert!(!bad.to_json().contains("secret-example"));
+        let Outcome::ValidationError { errors } = bad else {
+            panic!("invalid theme was accepted")
+        };
+        assert_eq!(errors[0].path, "/request/theme");
+        assert_eq!(errors[0].code, "enum");
+        for (id, args) in [
+            (
+                GET,
+                json!({"request":{"theme":"rivers","print_width_mm":350,"ground_width_km":10,"secret-example":"value"}}),
+            ),
+            (
+                GET,
+                json!({"request":{"theme":"rivers","print_width_mm":{"token":"secret-example"},"ground_width_km":10}}),
+            ),
+            (
+                "catalog.proposal.get",
+                json!({"text":"Get rivers","area":"secret-example"}),
+            ),
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(id, args));
+            assert!(matches!(outcome, Outcome::ValidationError { .. }));
+            assert!(!outcome.to_json().contains("secret-example"));
+        }
         assert_eq!(s.revision(), revision);
         assert!(s.job_list().is_empty());
     }
