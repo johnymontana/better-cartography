@@ -61,7 +61,7 @@ struct TerrainVectorRecipeTests {
         let target = try #require(document.state.selectedLayerID)
         let check = try AgentContourReview.verify(engine, layer: target, source: source, plan: plan, count: count)
         #expect(check.contains("contours verified"))
-        let old = try #require(engine.terrainVectorLineage(layerId: target))
+        let old = try #require(try engine.terrainVectorLineage(layerId: target))
         #expect(try engine.applyBuiltinTerrainPreset(layerId: source, name: "classic-generalization-v1-100000"))
         #expect(try engine.terrainVectorLineage(layerId: target)?.fingerprint == old.fingerprint)
         await stage.run(recipe, in: document)?.value
