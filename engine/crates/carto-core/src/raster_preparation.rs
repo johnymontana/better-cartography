@@ -394,6 +394,7 @@ mod tests {
             }],
         };
         layer.source = Some(LayerSource::RasterPreparationV1 {
+            catalog_snapshot: None,
             recipe: Box::new(RasterPreparation {
                 class_legend: None,
                 request: r,

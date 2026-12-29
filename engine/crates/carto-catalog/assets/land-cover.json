@@ -134,97 +134,97 @@
     "title": "Annual NLCD · CONUS 2023",
     "kind": "classes",
     "method": "Annual NLCD Collection 1.0 land cover",
-    "credit": "USGS Annual NLCD Collection 1.0, 2023",
+    "credit": "USGS Annual NLCD Collection 1.0, 2023 (CONUS). https://doi.org/10.5066/P94UXNTS",
     "classes": [
       [
         11,
         "#466b9f",
-        "Open water"
+        "Open Water"
       ],
       [
         12,
         "#d1def8",
-        "Perennial ice/snow"
+        "Perennial Ice/Snow"
       ],
       [
         21,
         "#dec5c5",
-        "Developed, open space"
+        "Developed, Open Space"
       ],
       [
         22,
         "#d99282",
-        "Developed, low intensity"
+        "Developed, Low Intensity"
       ],
       [
         23,
         "#eb0000",
-        "Developed, medium intensity"
+        "Developed, Medium Intensity"
       ],
       [
         24,
         "#ab0000",
-        "Developed, high intensity"
+        "Developed, High Intensity"
       ],
       [
         31,
         "#b3ac9f",
-        "Barren land"
+        "Barren Land (Rock/Sand/Clay)"
       ],
       [
         41,
         "#68ab5f",
-        "Deciduous forest"
+        "Deciduous Forest"
       ],
       [
         42,
         "#1c5f2c",
-        "Evergreen forest"
+        "Evergreen Forest"
       ],
       [
         43,
         "#b5c58f",
-        "Mixed forest"
+        "Mixed Forest"
       ],
       [
         52,
         "#ccb879",
-        "Shrub/scrub"
+        "Shrub/Scrub"
       ],
       [
         71,
         "#dfdfc2",
-        "Grassland/herbaceous"
+        "Grassland/Herbaceous"
       ],
       [
         81,
         "#dcd939",
-        "Pasture/hay"
+        "Pasture/Hay"
       ],
       [
         82,
         "#ab6c28",
-        "Cultivated crops"
+        "Cultivated Crops"
       ],
       [
         90,
         "#b8d9eb",
-        "Woody wetlands"
+        "Woody Wetlands"
       ],
       [
         95,
         "#6c9fb8",
-        "Emergent herbaceous wetlands"
+        "Emergent Herbaceous Wetlands"
       ]
     ],
-    "source": "https://www.mrlc.gov/data/legends/national-land-cover-database-class-legend-and-description"
+    "source": "https://www.usgs.gov/centers/eros/science/annual-nlcd-science-product-user-guide"
   },
   {
     "id": "corine.clc-2018",
     "title": "CORINE 2018 · three-digit CLC codes",
     "kind": "classes",
     "method": "CLC 2018 v20 · 100 m",
-    "credit": "© European Union, Copernicus Land Monitoring Service 2018, European Environment Agency (EEA)",
+    "credit": "CORINE 2018 (EEA). Generated using European Union's Copernicus Land Monitoring Service information. https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac",
     "classes": [
       [
         111,
@@ -329,7 +329,7 @@
       [
         243,
         "#e6cc4d",
-        "Heterogeneous agricultural areas >\nLand principally occupied by agriculture, with significant areas of\nnatural vegetation"
+        "Land principally occupied by agriculture, with significant areas of natural vegetation"
       ],
       [
         244,
@@ -447,7 +447,7 @@
         "Sea and ocean"
       ]
     ],
-    "source": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_CORINE_V20_100m"
+    "source": "https://land.copernicus.eu/en/products/corine-land-cover/clc2018"
   },
   {
     "id": "jrc.history-2021",

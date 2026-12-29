@@ -141,6 +141,9 @@ impl SourceSnapshot {
         if let Some(rights) = crate::regional::rights(self) {
             return rights;
         }
+        if let Some(rights) = crate::land_cover::local_print_rights(self) {
+            return rights;
+        }
         if let Some(d) = catalog.describe(&self.dataset_id)
             && d.provider_id == self.provider_id
             && d.release == self.release

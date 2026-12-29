@@ -2985,6 +2985,9 @@
             "recipe": {
               "$ref": "#/$defs/RasterPreparation"
             },
+            "catalog_snapshot": {
+              "description": "Original catalog evidence retained at adoption, independent of the input layer."
+            },
             "kind": {
               "type": "string",
               "const": "raster_preparation_v1"

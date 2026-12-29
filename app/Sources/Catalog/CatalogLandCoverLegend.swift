@@ -110,10 +110,25 @@ struct CatalogLocalCoverSheet: View {
     @State private var result: CatalogCoverReview?
     @State private var file: URL?
     @State private var chip: CatalogCoverChip?
+    @State private var confirmPrintTerms = false
     @State private var history: DocumentLifecycleControl?
     @State private var busy = false
     @State private var control: ServiceDescribeControl?
     @State private var failure: String?
+
+    // Match the engine’s reviewed local editions. A link opens only when
+    // the user chooses it, independently of checking the selected chip.
+    private var printTerms: URL? {
+        switch edition {
+        case "worldcover.map-2020-v100", "worldcover.map-2021-v200":
+            URL(string: "https://creativecommons.org/licenses/by/4.0/")
+        case "annual-nlcd.conus-2023":
+            URL(string: "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits")
+        case "corine.clc-2018":
+            URL(string: "https://land.copernicus.eu/en/data-policy")
+        default: nil
+        }
+    }
 
     private func choose() {
         let panel = NSOpenPanel()
@@ -129,6 +144,8 @@ struct CatalogLocalCoverSheet: View {
         busy = true
         file = url
         chip = nil
+        // Selecting the same path again can stage different bytes.
+        confirmPrintTerms = false
         failure = nil
         Task {
             defer { busy = false }
@@ -145,17 +162,23 @@ struct CatalogLocalCoverSheet: View {
     }
 
     private func add() {
-        guard let chip, let history else { return }
+        guard let chip, let history, result?.legend.id == edition else { return }
+        let confirmed = printTerms != nil && confirmPrintTerms
         var id = ""
         let changed = document.performScopedEngineEdit("Add Land or Water Grid", changesSchema: true,
             expectedHistory: history, onError: { failure = tableErrorMessage($0) }) { engine, admission in
-                id = try engine.commitCoverChipNative(admission: admission, chip: chip)
+                id = try engine.commitCoverChipNative(
+                    admission: admission, chip: chip, confirmPrintTerms: confirmed
+                )
                 return true
             }
         if changed {
             document.state.selectedLayerIDs = [id]
             dismiss()
-        } else { self.chip = nil }
+        } else {
+            self.chip = nil
+            confirmPrintTerms = false
+        }
     }
 
     var body: some View {
@@ -165,13 +188,15 @@ struct CatalogLocalCoverSheet: View {
                 Text(regionalID == "deafrica.clear-2023" ? "DE Africa · 2023 clear observation count" : "MapBiomas Brasil · Coleção 11 · 2024")
             } else {
                 Picker("Product and band", selection: $edition) {
-                Text("Annual NLCD · CONUS 2023").tag("annual-nlcd.conus-2023")
-                Text("CORINE 2018 · three-digit codes").tag("corine.clc-2018")
-                Text("JRC 2021 · annual water class").tag("jrc.history-2021")
-                Text("JRC 1984–2021 · occurrence %").tag("jrc.occurrence")
-                Text("JRC 1984–2021 · valid observations").tag("jrc.observations")
-            }
-            .disabled(busy)
+                    Text("WorldCover 2020 · v100").tag("worldcover.map-2020-v100")
+                    Text("WorldCover 2021 · v200").tag("worldcover.map-2021-v200")
+                    Text("Annual NLCD · CONUS 2023").tag("annual-nlcd.conus-2023")
+                    Text("CORINE 2018 · three-digit codes").tag("corine.clc-2018")
+                    Text("JRC 2021 · annual water class").tag("jrc.history-2021")
+                    Text("JRC 1984–2021 · occurrence %").tag("jrc.occurrence")
+                    Text("JRC 1984–2021 · valid observations").tag("jrc.observations")
+                }
+                .disabled(busy)
             }
             Text("Choose a local, single-band GeoTIFF up to 96 MiB. Verify the edition and terms yourself. The app checks the grid and raw values.")
                 .fixedSize(horizontal: false, vertical: true)
@@ -191,6 +216,18 @@ struct CatalogLocalCoverSheet: View {
                 Text(review.legend.credit).font(.caption)
                 Text(review.guidance).font(.callout).foregroundStyle(.secondary)
             }
+            if let printTerms {
+                VStack(alignment: .leading, spacing: 6) {
+                    Link("Review source terms", destination: printTerms)
+                    Toggle("I verified this file’s edition and permission to print with attribution.",
+                           isOn: $confirmPrintTerms)
+                        .toggleStyle(.checkbox)
+                        .disabled(chip == nil || busy)
+                    Text("Optional for Add to Map. To print, confirm the terms and include a visible attribution block on the page.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let failure { Text(failure).foregroundStyle(.red) }
             HStack {
                 Button("Choose GeoTIFF…", action: choose).disabled(busy || result?.legend.id != edition)
@@ -199,12 +236,17 @@ struct CatalogLocalCoverSheet: View {
                 Spacer()
                 Button("Cancel") { control?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add to Map", action: add).keyboardShortcut(.defaultAction)
-                    .disabled(chip == nil || busy || document.isLocked)
+                    .disabled(chip == nil || busy || result?.legend.id != edition || document.isLocked)
             }
         }
         .padding(24).frame(width: 560)
         .onDisappear { control?.cancel() }
-        .onChange(of: edition) { _, _ in chip = nil; file = nil; failure = nil }
+        .onChange(of: edition) { _, _ in
+            chip = nil
+            file = nil
+            confirmPrintTerms = false
+            failure = nil
+        }
         .task(id: edition) {
             do {
                 let json = try document.engine.catalogLandCover(datasetId: edition, compareWith: nil)

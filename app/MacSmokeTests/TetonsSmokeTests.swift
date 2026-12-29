@@ -314,8 +314,17 @@ struct Journey {
         XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == c1 })
         catalog.select(c1)
         await catalog.settle()
-        catalog.setSceneDates("2026-07-01T00:00:00Z/2026-07-31T23:59:59Z")
+        // The full sample exceeds the pixel cap. Use the small Tetons area
+        // from CatalogStacTests so only scene selection blocks this plan.
+        catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.70, east: -110.75, north: 43.80)))
+        let c1Dates = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z"
+        catalog.setSceneDates(c1Dates)
         await catalog.settle()
+        let c1Plan = try XCTUnwrap(catalog.plan, catalog.planError ?? "Missing Collection 1 plan")
+        XCTAssertEqual(c1Plan.datasetId, c1)
+        XCTAssertEqual(c1Plan.serviceOptions?.imagery?.datetime, c1Dates)
+        XCTAssertEqual(c1Plan.blockers, [.scenesNotChosen])
+        XCTAssertEqual(CatalogImagerySection.scenesText(catalog.imagery, plan: c1Plan), "Choose in Find Scenes")
         XCTAssertNil(catalog.sceneSearch)
         XCTAssertNil(catalog.sceneRead)
         XCTAssertFalse(catalog.canAdd)

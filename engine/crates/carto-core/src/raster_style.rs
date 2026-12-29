@@ -365,7 +365,7 @@ pub fn class_legend(layer: &crate::Layer) -> Option<ClassLegend> {
             }
             legend
         }
-        crate::LayerSource::RasterPreparationV1 { recipe } => recipe.class_legend.clone()?,
+        crate::LayerSource::RasterPreparationV1 { recipe, .. } => recipe.class_legend.clone()?,
         _ => return None,
     };
     legend.valid().then_some(legend)
