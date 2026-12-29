@@ -321,3 +321,177 @@ fn gebco_refuses_stale_full_truncated_encoded_or_misdirected_ranges() {
         assert!(validate(&wrong).is_err());
     }
 }
+
+/// Run the normal acquisition lifecycle with only the validated descriptor's
+/// transport swapped for a test server. No test URL hook in the public API.
+struct Loopback;
+
+impl TerrainRunner for Loopback {
+    fn stages(&self) -> &'static [Stage] {
+        GebcoRunner.stages()
+    }
+
+    fn run(
+        &self,
+        plan: &AcquisitionPlan,
+        d: &DatasetDescriptor,
+        cx: &mut StageContext<'_>,
+    ) -> Result<TerrainDelivered, SessionError> {
+        cx.enter(Stage::ResolveRelease)?;
+        let w = Window::covering(plan.area.bounds).unwrap();
+        assert!(w.supported() && !w.cached());
+        assert!(cx.checkpoint.is_none());
+        GebcoRunner::acquire_window(cx, d, w, Product::for_id(&d.id).unwrap())
+    }
+}
+
+#[test]
+fn gebco_remote_ranges_enforce_total_without_a_journal() {
+    use crate::acquisition::{AcquisitionLimits, Runner};
+    use carto_testkit::catalog::server::{Fault, FaultServer};
+    let w = Window {
+        col: 33_120,
+        row: 38_880,
+        width: 16,
+        height: 8,
+    };
+    let (calls, cap) = w.transfer(Product::for_id(DATASET).unwrap());
+    for mode in ["success", "redirect", "retry", "ignored"] {
+        let server = FaultServer::start();
+        let mut s = Session::new("Bounded GEBCO");
+        let plan = s
+            .catalog_plan(PlanRequest {
+                dataset_id: DATASET.into(),
+                area: AreaKind::TypedBounds { bounds: w.bounds() },
+                area_rule: Default::default(),
+                clip: true,
+                layer_name: None,
+                credential: CredentialRef::None,
+                zoom: None,
+                service_options: None,
+                ogc_imagery: None,
+            })
+            .unwrap();
+        let options = AcquisitionOptions {
+            limits: AcquisitionLimits {
+                max_download_bytes: cap,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut snapshot = s
+            .begin_acquisition(plan, JobRequest::default(), options)
+            .unwrap()
+            .into_new()
+            .unwrap();
+        assert!(server.requests().is_empty());
+        snapshot.capture.runner = Runner::Terrain(&Loopback);
+        for (i, layout) in [ELEVATION, TID].into_iter().enumerate() {
+            let route = format!("/source{i}");
+            let asset = &mut snapshot.capture.descriptor.pinned_assets[i];
+            asset.location = server.url(&route);
+            let length = asset.bytes.unwrap();
+            let etag = asset.etag.clone().unwrap();
+            let partial = |at: u64, body: Vec<u8>| Fault::Status {
+                code: 206,
+                headers: vec![
+                    ("ETag".into(), etag.clone()),
+                    (
+                        "Content-Range".into(),
+                        format!("bytes {at}-{}/{length}", at + body.len() as u64 - 1),
+                    ),
+                ],
+                body,
+            };
+            let header: &[u8] = if i == 0 {
+                include_bytes!("../../../carto-catalog/assets/gebco/elevation-header.bin")
+            } else {
+                include_bytes!("../../../carto-catalog/assets/gebco/tid-header.bin")
+            };
+            let mut replies = vec![partial(0, header.to_vec())];
+            for (offset, origin, count, first, span) in [
+                (layout.longitude, 180., COLUMNS, w.col, w.width),
+                (layout.latitude, 90., ROWS, w.row, w.height),
+            ] {
+                for (start, n) in [(0, 1), (count - 1, 1), (first, span)] {
+                    let data = (start..start + n)
+                        .flat_map(|j| {
+                            let value = (f64::from(j) + 0.5) / CELLS_PER_DEGREE - origin;
+                            if i == 0 {
+                                value.to_le_bytes()
+                            } else {
+                                value.to_be_bytes()
+                            }
+                        })
+                        .collect();
+                    replies.push(partial(offset + 8 * u64::from(start), data));
+                }
+            }
+            for row in (w.row..w.row + w.height).rev() {
+                let (at, len) = layout.interval(w, row);
+                replies.push(partial(at, vec![if i == 0 { 1 } else { 11 }; len as usize]));
+            }
+            if i == 0 {
+                match mode {
+                    "ignored" => {
+                        replies[0] = Fault::Status {
+                            code: 200,
+                            headers: vec![],
+                            body: vec![0; 64 * 1024],
+                        }
+                    }
+                    "redirect" => {
+                        server.script("/alternate", vec![replies[0].clone()]);
+                        replies[0] = Fault::Status {
+                            code: 302,
+                            headers: vec![("Location".into(), "/alternate".into())],
+                            body: vec![0],
+                        };
+                    }
+                    "retry" => replies.insert(
+                        0,
+                        Fault::Status {
+                            code: 429,
+                            headers: vec![("Retry-After".into(), "0".into())],
+                            body: vec![0],
+                        },
+                    ),
+                    _ => (),
+                }
+            }
+            server.script(&route, replies);
+        }
+        let result = snapshot.prepare();
+        let requests = server.requests();
+        assert!(requests.iter().all(|r| r.headers.contains_key("if-match")
+            && r.headers.contains_key("range")
+            && !r.headers.contains_key("authorization")));
+        match mode {
+            "success" => {
+                let prepared = result.unwrap();
+                assert_eq!(prepared.snapshot.resolved_assets.len(), 2);
+                assert_eq!(requests.len() as u64, calls);
+            }
+            "ignored" => {
+                assert!(
+                    result
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("ignored the GEBCO range")
+                );
+                assert_eq!(requests.len(), 1);
+            }
+            _ => {
+                let error = result.err().unwrap();
+                assert!(
+                    matches!(error, SessionError::Acquisition(AcquisitionFailure::SizeCap { bytes, cap: limit }) if bytes == cap + 1 && limit == cap),
+                    "{error}"
+                );
+                // The extra hop consumes one byte and prevents the final range.
+                assert_eq!(requests.len() as u64, calls);
+            }
+        }
+        assert!(s.list_layers().is_empty());
+    }
+}

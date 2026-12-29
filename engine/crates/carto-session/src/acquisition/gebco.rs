@@ -186,14 +186,14 @@ impl<'a> Source<'a> {
             if_match: Some(self.etag),
             ..client.request(cx, url, len as usize)
         };
-        let response = client.send_same_origin(cx, request)?;
-        if self.cache.is_none()
-            && let Some(cache) = cx.checkpoint
-        {
-            cache
-                .borrow_mut()
-                .metadata_payload(response.bytes.len() as u64)
-                .map_err(failure)?;
+        let response = client.send_partial(cx, request)?;
+        if at < self.layout.data {
+            cx.metadata_payload(response.bytes.len() as u64)?;
+        }
+        if response.status == 200 {
+            return Err(verify(
+                "The server ignored the GEBCO range. Stopped before accepting the full file. No archive fallback.",
+            ));
         }
         check_interval(&response, url, self.etag, self.length, at, len)?;
         if let Some((cache, key)) = saved {
@@ -278,6 +278,17 @@ impl TerrainRunner for GebcoRunner {
                 "Review a fresh GEBCO plan with the published edition and matching grids.",
             ));
         }
+        Self::acquire_window(cx, d, w, p)
+    }
+}
+
+impl GebcoRunner {
+    fn acquire_window(
+        cx: &mut StageContext<'_>,
+        d: &DatasetDescriptor,
+        w: Window,
+        p: Product,
+    ) -> Result<TerrainDelivered, SessionError> {
         let (_, bytes) = w.transfer(p);
         let cap = cx.limits().max_download_bytes;
         if bytes > cap {

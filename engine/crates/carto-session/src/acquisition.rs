@@ -1494,6 +1494,10 @@ pub(crate) fn prepare_role(
     let mut cx = StageContext {
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
+        local_budget: std::cell::Cell::new(
+            (checkpoint.is_none() && plan.provider_id == "gebco")
+                .then(|| runner::LocalBudget::new(&options.limits)),
+        ),
         job,
         cancel: &cancel,
         staging: staging.path(),

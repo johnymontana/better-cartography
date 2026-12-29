@@ -15,7 +15,7 @@ pub(super) fn failure(e: std::io::Error) -> SessionError {
     SessionError::Other(format!("catalog transfer: {e}"))
 }
 
-fn limits(limits: &AcquisitionLimits) -> carto_catalog::TransferBudget {
+pub(super) fn limits(limits: &AcquisitionLimits) -> carto_catalog::TransferBudget {
     carto_catalog::TransferBudget::for_limits(
         limits.max_download_bytes,
         limits.chunk_bytes.max(1) as u64,
