@@ -226,6 +226,22 @@ final class MapCanvasViewController: NSViewController {
         palette.isHidden = true
         v.addSubview(palette, positioned: .below, relativeTo: resourceStatus)
         board.labels.host = palette
+        board.labels.inspectClass = { [weak self] item in
+            guard let self, let owner = studioWindow, owner.canvas === self, owner.allowsCanvasTool,
+                  board.labels.subject == item, owner.inspector?.hasPendingEdits != true,
+                  let frame = registration, frame == inspection.frame,
+                  let rule = item.label.rule.flatMap(Int.init(exactly:)),
+                  let symbol = item.label.symbol.flatMap(Int.init(exactly:)) else { return }
+            owner.showInspector(tab: .style)
+            guard owner.studio.mode == .workbench, owner.inspector?.presentedTabs.contains(.style) == true,
+                  document.state.revision == frame.revision,
+                  document.engine.documentLifecycleControl().incarnationId() == frame.incarnation else { return }
+            let target = SelectedLabel(layerID: item.label.layerId, featureID: item.label.featureId)
+            document.state.selectedLayerIDs = [target.layerID]
+            document.state.selectedLabel = target
+            document.state.labelClassRequest = LabelClassRequest(target: target, rule: rule, symbol: symbol,
+                incarnation: frame.incarnation, revision: frame.revision)
+        }
         v.onLabelKey = { [weak editor] code, step in
             guard let editor, !editor.hasActiveGesture else { return false }
             if code == 30 || code == 33 { return editor.cycle(forward: code == 30) }

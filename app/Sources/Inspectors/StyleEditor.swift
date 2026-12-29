@@ -4,6 +4,23 @@ import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Restoring a class changes one label symbol. The feature override table,
+/// rule bounds and adjacent artwork remain outside this edit.
+struct LabelClassReset {
+    let style: StyleRules
+    let rule, symbol: Int
+    let replacement: SymbolLayerSpec
+
+    func applying(to current: StyleRules) -> StyleRules? {
+        guard current == style, current.rules.indices.contains(rule),
+              current.rules[rule].layers.indices.contains(symbol),
+              case .label = current.rules[rule].layers[symbol], case .label = replacement else { return nil }
+        var result = current
+        result.rules[rule].layers[symbol] = replacement
+        return result
+    }
+}
+
 /// Edits one vector layer's style through the engine's typed records
 /// (`Engine.styleRules`): the style-level options, the rule list, the
 /// selected rule's filter, scale range and symbol-layer stack, and the
@@ -45,6 +62,8 @@ struct StyleEditor: View {
     @State private var selectedSymbolLayer: Int?
     /// A rule to start renaming in place (one just added).
     @State private var renamingRule: Int?
+    @State private var inspectedClass: LabelClassRequest?
+    @State private var classReset: LabelClassReset?
     @State private var widthReview: StrokeWidthReview?
     @State private var pendingSave = PendingDocumentEdit()
     @State private var defaults = SymbolDefaults()
@@ -55,6 +74,16 @@ struct StyleEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             header.disabled(presentation?.hasPendingFields == true)
             if committed != nil {
+                if rules.rules.contains(where: { $0.layers.contains(where: { if case .label = $0 { true } else { false } }) }) {
+                    LabelDiagnosticsView(document: document, layerID: layerID, inspect: { row in
+                        guard row.layerId == layerID, rules.rules.indices.contains(row.rule),
+                              rules.rules[row.rule].layers.indices.contains(row.symbol),
+                              case .label = rules.rules[row.rule].layers[row.symbol],
+                              ownsCurrentDocument, presentation?.hasPendingFields != true, committed == rules else { return }
+                        selectedRule = row.rule
+                        selectedSymbolLayer = row.symbol
+                    }, canChangeClass: rules == committed && ownsCurrentDocument, request: inspectedClass)
+                }
                 DisclosureGroup {
                     styleOptions.padding(.vertical, 5).disabled(locked)
                 } label: {
@@ -96,6 +125,17 @@ struct StyleEditor: View {
                                     .help("Review all features, an exact name or selected rows before changing this stroke.")
                                 }
                             }
+                            if case .label = rules.rules[index].layers[layer] {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    StudioHeading("Label class · Rule \(index + 1) · Symbol \(layer + 1)")
+                                    Text("Type, halo and placement affect every matching name. Filter and scale apply to all symbols in this rule.")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                    Button("Restore Class Defaults…") {
+                                        guard let replacement = newSymbolLayer(.label) else { return }
+                                        classReset = LabelClassReset(style: rules, rule: index, symbol: layer, replacement: replacement)
+                                    }.disabled(presentation?.hasPendingFields == true || rules != committed || !ownsCurrentDocument)
+                                }
+                            }
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
                                 defaults: defaults, swatches: swatches)
@@ -115,10 +155,35 @@ struct StyleEditor: View {
         .environment(\.styleSQLContext,
                      StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas, finishField: flush))
         .environment(\.pendingDocumentEdits, document.pendingEdits)
+        .alert("Restore this label class?", isPresented: Binding(get: { classReset != nil },
+                      set: { if !$0 { classReset = nil } }), presenting: classReset) { reset in
+            Button("Restore Class Defaults") {
+                guard ownsCurrentDocument, !locked, presentation?.hasPendingFields != true,
+                      let next = reset.applying(to: rules), committed == rules else { return }
+                edited.wrappedValue = next
+                flush()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { reset in
+            Text("Replace label settings, including the text source, for Rule \(reset.rule + 1) · Symbol \(reset.symbol + 1). Keep filters, scale, other symbols and feature overrides.")
+        }
         .sheet(item: $widthReview) { review in
             StrokeWidthEditor(review: review) { widthReview = nil }
         }
         .onChange(of: revision, initial: true) { load() }
+        .onChange(of: document.state.labelClassRequest, initial: true) {
+            guard let request = document.state.labelClassRequest, request.target.layerID == layerID else { return }
+            document.state.labelClassRequest = nil
+            guard request.target == document.state.selectedLabel, request.revision == document.state.revision,
+                  request.incarnation == document.engine.documentLifecycleControl().incarnationId(),
+                  ownsCurrentDocument, presentation?.hasPendingFields != true, committed == rules,
+                  rules.rules.indices.contains(request.rule),
+                  rules.rules[request.rule].layers.indices.contains(request.symbol),
+                  case .label = rules.rules[request.rule].layers[request.symbol] else { return }
+            selectedRule = request.rule
+            selectedSymbolLayer = request.symbol
+            inspectedClass = request
+        }
         .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
     }
 
