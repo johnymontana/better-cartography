@@ -1768,6 +1768,54 @@ fn osm_source(session: &mut Session) -> AcquisitionPlan {
 }
 
 #[test]
+fn osm_binds_the_whole_file_size_and_preserves_the_editable_result_kind() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let mut s = Session::new("Regional PBF");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(9.4, 47.12, 9.55, 47.15))
+        .unwrap();
+    let mut reviewed = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "osm.liechtenstein-trails".into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(reviewed.acquirable);
+    assert_eq!(reviewed.result, "clipped_working_copy");
+    assert!(
+        reviewed
+            .estimates
+            .download_bytes
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("missing")
+    );
+    assert_eq!(
+        reviewed.estimates.download_bytes.value,
+        Some(carto_catalog::osm::BYTES)
+    );
+    reviewed.estimates.download_bytes.value = Some(1);
+    let error = s
+        .begin_acquisition(
+            reviewed,
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        )
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("whole PBF size"), "{error}");
+    assert!(s.job_list().is_empty());
+}
+
+#[test]
 fn osm_local_acquisition_replays_once_and_preserves_credit_and_gaps() {
     let mut session = Session::new("Local PBF");
     session.set_crs("EPSG:4326").unwrap();

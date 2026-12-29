@@ -268,6 +268,8 @@ struct CatalogSearchModelTests {
         await model.settle()
         let plan = try #require(model.plan)
         #expect(plan.estimates.downloadBytes.value == 3_255_783)
+        #expect(CatalogPlanForm.areaRuleRow(plan) != nil)
+        #expect(CatalogPlanForm.result(plan, isRaster: false).contains("editable working copy"))
         #expect(!model.canAdd)
         model.confirmedOSMPlan = plan.planId
         #expect(model.canAdd)
