@@ -43,13 +43,24 @@ struct DerivedVectorRecipeForm: View {
                 Text("This result is no longer available. Choose another recipe.")
             }
 
-            if model.repairMode || model.processMode, model.plan == nil {
-                GeometryCheckSettings(model: model)
+            if model.repairMode || model.processMode {
+                if model.plan == nil {
+                    GeometryCheckSettings(model: model)
+                } else {
+                    Button("Discard and Check Geometry") {
+                        model.discard()
+                        model.checkGeometry()
+                    }.disabled(!model.canInspect)
+                }
             }
             if model.processMode, model.resultID.isEmpty {
                 DisclosureGroup("Generalization") {
                     Text("For scale-dependent display, use Simplify when zoomed out in Style. To simplify a new contour layer, choose Generate Contours → Simplify lines. This recipe keeps the source geometry intact.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Button("Scale Representations…") {
+                        document.state.selectedLayerIDs = [model.sourceID]
+                        document.showScaleRepresentations(nil)
+                    }.disabled(model.sourceID.isEmpty || model.request.isLoading)
                     Button("Show Source Style") {
                         let controller = document.windowForSheet?.windowController as? MapWindowController
                         document.state.selectedLayerIDs = [model.sourceID]
@@ -60,9 +71,6 @@ struct DerivedVectorRecipeForm: View {
         }
         .frame(minWidth: 350, maxWidth: 536, alignment: .leading)
         .onChange(of: document.state.refreshGeneration) { model.documentRefreshed() }
-        .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { value in
-            if value { model.discard() }
-        }
     }
 
     private var newRecipe: some View {
@@ -178,7 +186,7 @@ struct DerivedVectorRecipeResults: View {
             if let report = model.preview {
                 StudioHeading(report.request.name)
                 StudioRecipeIdentity(model: model, request: report.request)
-                StudioSourceRow("Source revision", report.revision.formatted())
+                StudioSourceRow("Document revision", report.revision.formatted())
                 StudioSourceRow("Source features", report.sourceRows.formatted())
                 StudioSourceRow("Output features", report.rows.formatted())
                 StudioSourceRow("Estimated size", bytes(report.estimatedBytes))

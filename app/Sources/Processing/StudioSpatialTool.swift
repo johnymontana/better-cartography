@@ -79,7 +79,7 @@ extension DerivedVectorRecipeModel {
         if sourceID.isEmpty || !sources.contains(where: { $0.id == sourceID }) { return "Choose a local vector layer." }
         if keyColumn.isEmpty { return "Choose a unique key for the source." }
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Name the output layer." }
-        if useKeys && !keys.contains(where: { !$0.isNewline }) { return "Enter at least one key." }
+        if useKeys && listedKeys.isEmpty { return "Enter at least one key." }
         if processMode {
             if StudioSpatialTool(rawValue: spatial.kind) == nil { return "Choose a supported operation." }
             if (UInt32(spatial.epsg) ?? 0) == 0 { return "Enter a projected EPSG code." }
@@ -95,6 +95,16 @@ extension DerivedVectorRecipeModel {
         return nil
     }
 
+    var guidance: String? {
+        if listing.isLoading { return nil }
+        if inspection != nil { return notice }
+        if let blocker = studioBlocker {
+            if let notice, sourceID.isEmpty { return notice }
+            return blocker
+        }
+        return notice
+    }
+
     var stageTitle: String {
         if listing.isLoading { return "Checking sources…" }
         if request.isLoading { return plan == nil ? "Checking inputs…" : "Preparing locally…" }
@@ -102,7 +112,7 @@ extension DerivedVectorRecipeModel {
             if !preview.conflicts.isEmpty { return "Review conflicts" }
             return "\(preview.rows.formatted()) \(preview.rows == 1 ? "feature" : "features") · Awaiting \(preview.request.replace == nil ? "Add" : "Replace")"
         }
-        if let inspection { return "Geometry · \(inspection.findings.problemCount) findings" }
+        if let inspection { return "Geometry · \(inspection.findings.problemCount) \(inspection.findings.problemCount == 1 ? "finding" : "findings")" }
         if plan != nil { return "Estimate ready" }
         return "Set up recipe"
     }

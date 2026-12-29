@@ -41,6 +41,8 @@ struct StudioRecipeTests {
         #expect(model.studioBlocker?.contains("key") == true)
         model.keyColumn = "code"
         model.useKeys = true
+        model.keys = "\u{2028}"
+        #expect(model.listedKeys == ["\u{2028}"] && model.studioBlocker?.contains("EPSG") == true)
         model.keys = "Loop"
         #expect(model.studioBlocker?.contains("EPSG") == true)
         let revision = doc.engine.revision()
@@ -56,6 +58,9 @@ struct StudioRecipeTests {
         #expect(StudioSpatialTool.parameters(first.request).contains("10 metres"))
         model.spatial.distance.unit = "feet"
         #expect(model.preview == nil && !model.canApply && !model.apply())
+        model.spatial.distance.radius = ""
+        #expect(model.guidance?.contains("distance") == true)
+        model.spatial.distance.radius = "10"
         #expect(model.sourceID == id && model.keys == "Loop")
         await model.estimate()?.value
         await model.run()?.value
@@ -66,5 +71,14 @@ struct StudioRecipeTests {
         #expect(doc.engine.revision() == revision)
         model.discard()
         #expect(!model.canApply)
+        model.spatial.kind = "extract"
+        model.spatial.filterField = "code"
+        model.spatial.literal = "é"
+        await model.estimate()?.value
+        try #require(model.plan != nil)
+        model.spatial.literal = "e\u{301}"
+        #expect(model.plan == nil)
+        await model.refresh(selecting: "missing")?.value
+        #expect(model.sourceID.isEmpty && !model.canEstimate)
     }
 }

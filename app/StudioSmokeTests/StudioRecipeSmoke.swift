@@ -59,6 +59,14 @@ extension StudioSmokeTests {
         XCTAssertTrue(model.processMode)
         XCTAssertEqual(model.sourceID, trails)
         XCTAssertNil(host.overlay)
+        model.keyColumn = "code"
+        model.spatial.kind = "buffer"
+        model.spatial.epsg = "32631"
+        model.spatial.distance.radius = "500"
+        await model.estimate()?.value
+        await model.run()?.value
+        XCTAssertEqual(model.preview?.rows, 2)
+        model.discard()
         model.sourceID = parcels
         model.keyColumn = "code"
         let revision = doc.engine.revision()
