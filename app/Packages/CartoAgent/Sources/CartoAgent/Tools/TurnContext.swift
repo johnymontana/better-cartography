@@ -89,7 +89,7 @@ public final class TurnContext: Sendable {
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
-                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogOSM = $0.catalogOSM || PhaseRouter.asksForOSM(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
