@@ -110,6 +110,17 @@ mod tests {
             json!({"compare_with":other}),
             result_json(&result).unwrap(),
         );
+        // Reverse the editions to catch a handler that always chooses the default.
+        let current = "worldcover.map-2021-v200";
+        let explicit = json!({"dataset_id": other, "compare_with": current});
+        let reversed = s.catalog_land_cover(other, Some(current)).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.legend.get",
+            explicit.clone(),
+            result_json(&reversed).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.legend.get", explicit);
         assert_eq!(rule_for(find("catalog.legend.get").unwrap()), Rule::Allow);
         assert!(
             s.catalog_land_cover("https://example.invalid/path", None)
