@@ -1142,12 +1142,9 @@ impl Session {
         }
         self.check_plan_matches_catalog(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the
-        // envelope was derived from these inputs in this document.
-        if plan
-            .transfer
-            .as_ref()
-            .is_some_and(|t| t.checkpoint_budget.is_some())
-        {
+        // envelope was derived from these inputs in this document. The
+        // same review applies even when no checkpoint may be stored.
+        if plan.transfer.is_some() {
             // A feature-bound corridor records the generated vertices in
             // the frozen plan. Re-read the binding alone, then compare the
             // entire result, including the vertices, to the reviewed area.
@@ -1411,7 +1408,16 @@ impl Session {
                 "duplicate_ids": o.duplicate_ids,
             })
         });
-        job.finish(outcome, Vec::new(), value)
+        let added = job.finish(outcome, Vec::new(), value)?;
+        // Only a reviewed plan that explicitly excludes checkpoints can
+        // advance without a ledger. A missing or interrupted ledger for a
+        // checkpointed Add is never evidence of completion.
+        self.add_without_checkpoint = plan
+            .transfer
+            .as_ref()
+            .filter(|transfer| transfer.checkpoint_budget.is_none())
+            .map(|_| (plan.plan_id, added.job_id.clone()));
+        Ok(added)
     }
 
     /// Begin, prepare and commit on the caller's thread: the CLI and the

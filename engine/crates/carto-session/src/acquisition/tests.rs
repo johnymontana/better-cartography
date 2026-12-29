@@ -1459,7 +1459,7 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
     drop(s);
 
     let mut reopened = Session::open_package(&package).unwrap();
-    reopened.set_job_journal_directory(Some(journal));
+    reopened.set_job_journal_directory(Some(journal.clone()));
     reopened
         .set_catalog_fixture_base_url(Some(&server.base_url()))
         .unwrap();
@@ -1531,6 +1531,24 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
             .is_err()
     );
     assert_eq!(server.requests().len(), requests.len());
+    // An eligible Add cannot fall back to a job alone if the ledger disappears.
+    let other = tempfile::tempdir().unwrap();
+    reopened.set_job_journal_directory(Some(other.path().to_path_buf()));
+    assert!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .delivery
+            .is_none()
+    );
+    reopened.set_job_journal_directory(Some(journal));
+    assert!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .delivery
+            .is_some()
+    );
     reopened.undo().unwrap();
     assert!(
         reopened
