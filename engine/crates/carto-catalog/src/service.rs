@@ -522,10 +522,11 @@ pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &Servi
         // GetCapabilities read again (#348).
         ServiceKind::Wms | ServiceKind::Wmts => 1,
         ServiceKind::OgcFeatures => {
-            let typed = descriptor
-                .columns
-                .iter()
-                .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
+            let typed = !descriptor.columns.is_empty()
+                && descriptor
+                    .columns
+                    .iter()
+                    .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
             3 + u64::from(typed)
         }
         // The first search page (API) or the collection (static).

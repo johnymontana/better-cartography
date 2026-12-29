@@ -73,6 +73,10 @@ struct CatalogProposalCard: View {
                 Text(CatalogText.inArea(c.estimates)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .help(CatalogText.inArea(c.estimates))
             }
+            if let usage = c.serviceUse {
+                Text(verbatim: c.datasetId).font(.caption.monospaced()).textSelection(.enabled)
+                Text(verbatim: usage).font(.caption).foregroundStyle(.secondary)
+            }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
             if !c.matched.isEmpty {

@@ -815,6 +815,11 @@ enum CatalogCompleteness: Codable, Equatable, Sendable {
 /// What an acquisition delivered (`catalog.schema.json#/$defs/SourceSnapshot`),
 /// stored with the layer it added.
 struct CatalogSourceSnapshot: Codable, Equatable, Sendable {
+    struct Display: Codable, Equatable, Sendable {
+        var plan: CatalogOgcImageryPlan
+        var missingTiles: [String]
+    }
+    var ogcImagery: Display?
     var datasetId: String
     var providerId: String
     var release: CatalogRelease

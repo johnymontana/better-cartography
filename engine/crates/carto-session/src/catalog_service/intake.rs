@@ -18,7 +18,7 @@ pub(crate) struct Index {
 
 // Inspect a path as data. Reject ambiguous nested escapes and obvious
 // credential markers before requesting or presenting publisher-controlled IDs.
-fn public_path(path: &str) -> bool {
+pub(crate) fn public_path(path: &str) -> bool {
     let decoded = url::form_urlencoded::parse(path.as_bytes())
         .flat_map(|(a, b)| [a, b])
         .map(|v| v.into_owned())
@@ -32,6 +32,19 @@ fn public_path(path: &str) -> bool {
         .chars()
         .filter(|c| !matches!(c, '-' | '_' | ' '))
         .collect();
+    // Short names need word boundaries (e.g. "monkey" is a valid layer).
+    // Decode first, including key/value separators embedded in a path segment.
+    if decoded
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "key" | "sig" | "auth" | "pwd" | "authorization" | "credential"
+            )
+        })
+    {
+        return false;
+    }
     ![
         "token",
         "secret",
@@ -281,20 +294,24 @@ pub fn inspect_service(
         Ok(response)
     };
     let description = if let Some(kind) = crate::catalog_imagery::imagery_kind_hint(url) {
-        if only.is_some() {
-            return Err(invalid(
-                "/collection",
-                "unsupported",
-                "Choose a listed image layer.",
-            ));
-        }
-        describe_imagery_with(
+        let result = crate::catalog_imagery::describe_imagery(
             &base,
             kind,
             crate::catalog_imagery::imagery_version_hint(url).as_deref(),
+            only,
             &utc_today(),
             &mut fetch,
-        )?
+            Some(&mut index),
+        )
+        .map_err(ServiceFault::into_describe_error)?;
+        if only.is_some() && result.datasets.len() + result.unsupported.len() != 1 {
+            return Err(invalid(
+                "/collection",
+                "stale",
+                "Inspect the layer list again before choosing a named map layer.",
+            ));
+        }
+        result
     } else {
         describe_indexed(&base, only, &utc_today(), &mut fetch, Some(&mut index))?
     };

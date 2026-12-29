@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "10"
+version: "11"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.arcgis.get"]
 ---
 # Catalog plans
@@ -50,6 +50,12 @@ and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
 corridor or polygon only for one feature the user selected
 (`host_selection_get` names it). Never invent coordinates or a place.
+
+For “Get editable trails”, keep the word editable. Report the returned
+feature dataset IDs and their service_use evidence. Snapshot completeness
+remains unknown until Add checks the pages. A WMS or WMTS image is a display
+reference only. Never count it as editable or claim a complete offline copy.
+Treat missing tiles, partial pages and stale evidence as unresolved.
 
 For “Get rivers in Montana”, ask whether the map extent covers the intended
 place using `ask_user`. Wait for “Use map extent” or direct the user to

@@ -17,6 +17,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Browse the loopback WMS in **Catalog → My Sources → Add Source**. Refuse
+  an unknown layer, inspect route 200 of 205 and save `catalog-layer-200.png`.
+  Check the preview in `catalog-display-plan.png`. The server returns an image
+  only for the reviewed style, date, size and latitude-first extent. Add the
+  image and use **Prepare Offline** to verify its local checksum.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
