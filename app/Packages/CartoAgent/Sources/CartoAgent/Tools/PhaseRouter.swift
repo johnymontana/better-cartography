@@ -429,7 +429,7 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
     func catalogPlanTools(limit: Int, lookouts: Bool = false) -> [ManifestTool] {
-        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get"]
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
