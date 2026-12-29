@@ -167,7 +167,7 @@
       727
     ],
     "milestone_changes": false,
-    "studio_disposition": "unscheduled_full_ui_replacement"
+    "studio_disposition": "active_full_ui_replacement"
   },
   "design_basis": {
     "key": "native-v0.2",
@@ -215,7 +215,7 @@
     "handoff_issue": 1219,
     "source_baseline": "43ad539b8f7cde3782e29ffa69e5d6fc607b237d",
     "scope": "full_ui_replacement",
-    "scheduled": false,
+    "scheduled": true,
     "path": "design/studio-v1",
     "boards": "design/studio-v1/boards",
     "prototype_path": "design/studio-v1/Studio/Package.swift",

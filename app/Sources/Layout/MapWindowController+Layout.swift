@@ -27,6 +27,8 @@ extension MapWindowController {
     }
 
     func showLayout() {
+        if studio.mode == .proof, !switchStudio(to: .workbench) { return }
+        defer { updateStudioTools() }
         guard let layoutWorkspace, isLayoutAvailable, !isLayoutVisible else { return }
         // The layout hides the layer list and the inspector tabs (or the
         // catalog's plan): it never hides an unfinished field.
@@ -49,6 +51,8 @@ extension MapWindowController {
     /// while a page field holds an unfinished value.
     @discardableResult func leaveLayout() -> Bool {
         guard isLayoutVisible else { return true }
+        if studio.mode == .proof, !switchStudio(to: .workbench) { return false }
+        defer { updateStudioTools() }
         guard layoutWorkspace?.model.finishTextEditing() != false else { return false }
         // The inspector's pending edits include the document's (the page
         // fields register there).
@@ -106,6 +110,7 @@ extension MapWindowController {
             return
         }
         catalogWorkspace?.sidebar?.setLayoutAvailable(enabled)
+        updateAddDataItem()
     }
 }
 
