@@ -3617,7 +3617,7 @@
       ]
     },
     "TransferStatus": {
-      "description": "Local inspection. No URL, path, credential, remote text, or reusable grant.\nAn absent attempt means no matching record in this document.",
+      "description": "Local inspection. No URL, path, credential, remote text, or reusable grant.\nAn attempt describes a checkpoint record. For plans without checkpoint storage,\nthe current session can verify delivery from the completed Add and live layer alone.",
       "type": "object",
       "properties": {
         "plan_id": {
