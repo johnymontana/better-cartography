@@ -37,6 +37,7 @@
 pub(crate) mod arcgis;
 pub use arcgis::inspect as inspect_arcgis;
 pub(crate) mod intake;
+pub use intake::inspect_service;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 

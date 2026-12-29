@@ -11840,9 +11840,7 @@ pub use carto_catalog::{
 };
 pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
 pub(crate) use catalog_service::arcgis;
-pub use catalog_service::inspect_arcgis;
-pub use catalog_service::intake::inspect_service;
-pub use catalog_service::{ServiceLicence, describe_service};
+pub use catalog_service::{ServiceLicence, describe_service, inspect_arcgis, inspect_service};
 // STAC discovery and scene search (#347), reusable by #355.
 mod stac;
 pub use carto_catalog::{
