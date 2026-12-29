@@ -4,22 +4,59 @@ import Synchronization
 
 /// Run-local presentation, not authority. Shared by the switch promise and bridge.
 final class SkillReadState: Sendable {
-    private let pending = Mutex<String?>(nil)
-    var pendingID: String? { pending.withLock { $0 } }
-    func request(_ id: String) { pending.withLock { $0 = id } }
-    func completeBoundary() { pending.withLock { $0 = nil } }
+    private struct State {
+        var pending: String?
+        var delivered: String?
+        var clarify = false
+    }
+    private let state = Mutex(State())
+    private let eligible: @Sendable (String) -> Bool
+    init(library: BundledSkillLibrary, manifest: CapabilityManifest,
+         scope: AgentCapabilityScope, limits: AgentRunLimits) {
+        // This is an early rejection bound. The ordinary context builder still
+        // checks the complete transcript, schema and reserved output budget.
+        eligible = { id in
+            guard limits.isValid, limits.toolCalls >= 2,
+                  let entry = SkillCatalog.entries.first(where: { $0.id == id }),
+                  scope.isFull || entry.scope == .interactivePreview,
+                  entry.inspectionTools.allSatisfy({ id in
+                      guard let row = manifest.row(id: id) else { return false }
+                      return scope.allows(id) && row.kind == "inspect" && row.isImplemented
+                  }),
+                  let skill = try? library.read(id: entry.id),
+                  let body = skill.delivery.presentedJSON,
+                  limits.contextTokens - limits.reservedOutputTokens > (body.count + 3) / 4 else { return false }
+            return true
+        }
+    }
+    var pendingID: String? { state.withLock { $0.pending } }
+    var needsClarification: Bool { state.withLock { $0.clarify } }
+    func request(_ id: String) {
+        guard eligible(id) else { return }
+        state.withLock {
+            guard $0.pending == nil else { return }
+            $0.pending = id
+            $0.clarify = false
+        }
+    }
+    func clarify() { state.withLock { $0.clarify = true } }
+    func answered() { state.withLock { $0.clarify = false } }
+    func completeBoundary() {
+        state.withLock { $0.delivered = $0.pending; $0.pending = nil }
+    }
+    func takeInspections() -> [String] {
+        let id = state.withLock { value -> String? in
+            defer { value.delivered = nil }
+            return value.delivered
+        }
+        return SkillCatalog.entries.first { $0.id == id }?.inspectionTools ?? []
+    }
     static func requestedID(reason: String) -> String? {
         let reason = reason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return BundledSkillLibrary.ids.first { reason == "read skill " + $0 }
     }
     static func hint(for goal: String) -> String? {
-        let text = goal.lowercased()
-        if text.contains("projection") || text.contains("crs") { return "projection-selection" }
-        if text.contains("export") { return "export" }
-        if ["thematic", "choropleth", "quantiles", "proportional", "classify"].contains(where: { text.contains($0) }) {
-            return "style-labels"
-        }
-        if text.contains("style") || text.contains("label") || text.contains("colour") || text.contains("color") { return "style-labels" }
+        if case .playbook(let id) = SkillDiscovery.choose(goal) { return id }
         return nil
     }
     static let toolNames = ControlToolName.all + [SkillToolName.read]

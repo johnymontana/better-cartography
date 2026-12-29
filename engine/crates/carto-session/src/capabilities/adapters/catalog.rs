@@ -99,6 +99,18 @@ fn registry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let status = s.catalog_transfer_status(&a.str("plan_id")?)?;
+    let summary = if status.delivery.is_some() {
+        "Matching committed layer verified"
+    } else if status.can_resume {
+        "Paused transfer, review Resume in Catalog"
+    } else {
+        "No matching verified delivery"
+    };
+    Ok(Reply::value(result_json(&status)?, summary.to_owned()))
+}
+
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let layer_id = a.opt_str("layer_id")?;
     let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
@@ -387,6 +399,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
     ("catalog.lookout.describe", lookouts),
+    ("catalog.transfer.get", transfer),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
 ];
@@ -559,6 +572,38 @@ mod tests {
             )),
             Outcome::Success { .. }
         ));
+    }
+
+    #[test]
+    fn catalog_transfer_is_an_inspection_and_retry_is_host_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Transfers");
+        let plan_id = "a".repeat(64);
+        let status = s.catalog_transfer_status(&plan_id).unwrap();
+        let args = json!({"plan_id": plan_id});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.transfer.get",
+            args.clone(),
+            result_json(&status).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.transfer.get", args);
+        assert_eq!(rule_for(find("catalog.transfer.get").unwrap()), Rule::Allow);
+        assert_eq!(
+            problem(s.invoke(InvokeRequest::new(
+                "catalog.transfer.get",
+                json!({"plan_id":"../job"})
+            )))
+            .0,
+            "/plan_id"
+        );
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let refused = s.invoke_agent_controlled(
+            &control,
+            InvokeRequest::new("catalog.transfer.retry", json!({})),
+        );
+        assert!(!matches!(refused, Outcome::Success { .. }));
+        assert!(s.job_list().is_empty());
     }
 
     #[test]
@@ -1496,7 +1541,11 @@ mod tests {
         assert!(!listed.to_json().to_string().contains(secret));
         let row = find("catalog.connection.list").unwrap();
         assert_eq!(rule_for(row), Rule::Allow);
-        for id in ["catalog.connection.set", "catalog.connection.remove"] {
+        for id in [
+            "catalog.connection.set",
+            "catalog.connection.remove",
+            "catalog.connection.check",
+        ] {
             let row = find(id).unwrap();
             assert!(row.arguments.iter().all(|a| !a.name.contains("secret")
                 && !a.name.contains("key")

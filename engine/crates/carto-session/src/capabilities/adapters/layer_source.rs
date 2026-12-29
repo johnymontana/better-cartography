@@ -7,6 +7,20 @@ use crate::{Session, SessionError};
 
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.layer_id("layer_id")?;
+    let selected_rights = a.opt_bool("selected_rights_only")?.unwrap_or(false);
+    if selected_rights
+        && (!s.stale_selection().is_empty()
+            || !s.host_context().is_some_and(|context| {
+                context.revision == s.revision()
+                    && context.selected_layer_ids.as_slice() == std::slice::from_ref(&id)
+            }))
+    {
+        return Err(SessionError::Validation(vec![crate::ValidationProblem {
+            path: "/layer_id".into(),
+            code: "stale".into(),
+            message: "Select one layer and check its source rights again.".into(),
+        }]));
+    }
     match s.layer_source(&id)? {
         Some(report) => {
             let release = &report.snapshot.release.id;
@@ -19,7 +33,20 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
                     .unwrap_or(&report.snapshot.provider_id),
                 report.snapshot.retrieved_on
             );
-            Ok(Reply::value(result_json(&report)?, summary))
+            let result = if selected_rights {
+                // Large tile inventories and GNIS receipts can exceed the
+                // model result limit. Keep the complete use decisions.
+                serde_json::json!({
+                    "layer_id": report.layer_id,
+                    "dataset_id": report.snapshot.dataset_id,
+                    "release_id": release,
+                    "attribution_text": report.attribution_text,
+                    "rights": report.rights,
+                })
+            } else {
+                result_json(&report)?
+            };
+            Ok(Reply::value(result, summary))
         }
         None => {
             let name = s.layer(&id)?.name;
@@ -132,7 +159,7 @@ mod tests {
         assert_reads_every_argument(
             &mut s,
             "catalog.source.describe",
-            json!({"layer_id": added}),
+            json!({"layer_id": added, "selected_rights_only": false}),
         );
         let outcome = s.invoke(InvokeRequest::new(
             "catalog.source.describe",
@@ -149,6 +176,7 @@ mod tests {
             "Catalog fixture pack (synthetic)"
         );
         assert_eq!(result["snapshot"]["dataset_id"], "fixture.places");
+        assert_eq!(result["rights"]["printing"], "allowed");
         assert!(
             summary.starts_with("Fixture Places from Catalog fixture pack v1, retrieved "),
             "{summary}"
@@ -178,6 +206,41 @@ mod tests {
         assert_eq!(
             (errors[0].path.as_str(), errors[0].code.as_str()),
             ("/layer_id", "missing_target")
+        );
+    }
+
+    #[test]
+    fn selected_rights_are_bound_to_one_current_layer() {
+        use super::super::host::tests::context;
+        let server = FaultServer::start();
+        let (mut s, _dir, local, added) = session(&server);
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let args = json!({"layer_id": added, "selected_rights_only": true});
+        for ids in [
+            vec![],
+            vec![local.as_str()],
+            vec![added.as_str(), local.as_str()],
+        ] {
+            s.set_host_context(context(&s, &ids, &[], &[])).unwrap();
+            assert!(matches!(
+                s.invoke(InvokeRequest::new("catalog.source.describe", args.clone())),
+                Outcome::ValidationError { .. }
+            ));
+        }
+        s.set_host_context(context(&s, &[&added], &[], &[]))
+            .unwrap();
+        let source = s.layer_source(&added).unwrap().unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.source.describe",
+            args,
+            json!({
+                "layer_id": added,
+                "dataset_id": "fixture.places",
+                "release_id": "v1",
+                "attribution_text": source.attribution_text,
+                "rights": source.rights,
+            }),
         );
     }
 

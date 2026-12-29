@@ -332,6 +332,14 @@ pub(super) const ROWS: &[Capability] = &[
                 "Where the terms are published.",
             ),
             opt(
+                "publication",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/PublicationReview",
+                },
+                Unit::None,
+                "The user's review of printing, embedding and redistribution for this release. Missing decisions remain unknown and prevent the corresponding export.",
+            ),
+            opt(
                 "permits_storage",
                 ValueType::Boolean,
                 Unit::None,
