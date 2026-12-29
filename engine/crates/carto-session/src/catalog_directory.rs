@@ -607,12 +607,12 @@ mod tests {
             }))
             .unwrap())
         };
-        let one = search_at(&path, &q, 0, &cancel, &fetch).unwrap();
+        let one = search_at(&path, &q, 0, &cancel, fetch).unwrap();
         assert_eq!(log.lock().unwrap().len(), 1);
         let mut record = one.pages[0].records[0].clone();
         record.retrieved_at = native.records[1].retrieved_at;
         assert_eq!(record, native.records[1]);
-        let two = search_at(&path, &q, one.pages[0].next.unwrap(), &cancel, &fetch).unwrap();
+        let two = search_at(&path, &q, one.pages[0].next.unwrap(), &cancel, fetch).unwrap();
         assert_eq!(two.pages[0].records[0].publisher_id, "second");
         assert!(two.pages[0].next.is_none());
         assert!(search_at(&path, &q, 1, &cancel, |_| panic!()).is_err());
