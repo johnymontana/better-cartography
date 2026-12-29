@@ -67,6 +67,7 @@ use crate::{
 };
 
 mod checkpoint;
+mod cog;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
@@ -96,6 +97,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) use stac_imagery::envelope as project_envelope;
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
@@ -107,6 +109,7 @@ mod tests;
 mod usgs_3dep;
 #[cfg(test)]
 mod usgs_3dep_tests;
+mod usgs_project;
 
 pub use offline::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
@@ -495,15 +498,18 @@ pub(crate) fn planned_delivery(
     use carto_catalog::Estimate;
     match descriptor.provider_id.as_str() {
         "copernicus" => {
+            let Some(product) = carto_catalog::CopernicusProduct::from_id(&descriptor.id) else {
+                return Estimate::unknown("unrecognised Copernicus product");
+            };
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
                 Estimate::known_with(
-                    copernicus::GLO30_DELIVERED_DETAIL.to_string(),
+                    copernicus::delivered_detail(product).to_owned(),
                     "above 50° latitude the longitudinal spacing is wider; measured from each \
                      tile during the add",
                 )
             } else {
-                Estimate::known(copernicus::GLO30_DELIVERED_DETAIL.to_string())
+                Estimate::known(copernicus::delivered_detail(product).to_owned())
             }
         }
         "overture" => Estimate::known_with(
@@ -871,6 +877,9 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            options.limits.max_download_bytes = options.limits.max_download_bytes.min(limit);
+        }
         if self.job_journal_root.is_some()
             && let Some(budget) = plan
                 .transfer
@@ -951,7 +960,7 @@ impl Session {
         let tile_index = self
             .catalog()
             .provider(&plan.provider_id)
-            .and_then(|p| p.tile_index());
+            .and_then(|p| p.tile_index(&plan.dataset_id));
         Ok(RoleCapture {
             local_osm: self.osm_paths(&descriptor)?,
             transfer: None,
@@ -1236,7 +1245,10 @@ impl Session {
                     "the installed catalog cannot reproduce this plan. Review it again in Catalog.",
                 )
             })?;
-        let expected = self.refine_imagery_plan(&request, expected)?;
+        let mut expected = self.refine_imagery_plan(&request, expected)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
+        }
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
@@ -1532,6 +1544,12 @@ pub(crate) fn prepare_role(
     let mut cx = StageContext {
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
+        local_budget: std::cell::Cell::new(
+            plan.transfer
+                .as_ref()
+                .and_then(|t| t.max_download_bytes)
+                .map(|n| n.min(options.limits.max_download_bytes)),
+        ),
         job,
         cancel: &cancel,
         staging: staging.path(),

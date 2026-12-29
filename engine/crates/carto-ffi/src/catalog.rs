@@ -106,6 +106,26 @@ impl Engine {
         encoded(serde_json::to_string(&descriptor))
     }
 
+    /// Inspect global terrain choices and split review bounds without downloading.
+    pub fn catalog_terrain_options(&self, request_json: String) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain options", e))?;
+        let options = self.with(|s| s.catalog_terrain_options(request))?;
+        encoded(serde_json::to_string(&options))
+    }
+
+    /// Freeze a reviewed terrain transfer with an explicit body ceiling.
+    pub fn catalog_terrain_plan(
+        &self,
+        request_json: String,
+        max_download_bytes: u64,
+    ) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain plan", e))?;
+        let plan = self.with(|s| s.catalog_plan_with_limit(request, Some(max_download_bytes)))?;
+        encoded(serde_json::to_string(&plan))
+    }
+
     /// An `AcquisitionPlan` for `request_json`, a `PlanRequest`
     /// (`{"dataset_id": …, "area": {"kind": "current_view", "extent": …}}`);
     /// the area is frozen at the document's current revision.
@@ -650,6 +670,30 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_terrain_ffi_matches_session() {
+        let engine = Engine::new();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":7.52,"south":46.10,"east":7.62,"north":46.22}});
+        for bare in [true, false] {
+            let req = json!({"area":area,"max_download_bytes":33554432,"zoom":11,"bare_earth":bare,"require_known_datum":true});
+            let direct = engine
+                .with(|s| s.catalog_terrain_options(serde_json::from_value(req.clone()).unwrap()))
+                .unwrap();
+            assert_eq!(
+                engine.catalog_terrain_options(req.to_string()).unwrap(),
+                serde_json::to_string(&direct).unwrap()
+            );
+            assert_eq!(direct.recommended_dataset_id.is_none(), bare);
+        }
+        let req = json!({"area":area,"dataset_id":"copernicus.glo-90"});
+        let capped = engine
+            .catalog_terrain_plan(req.to_string(), 33554432)
+            .unwrap();
+        let plan: carto_session::AcquisitionPlan = serde_json::from_str(&capped).unwrap();
+        assert_eq!(plan.transfer.unwrap().max_download_bytes, Some(33554432));
+        assert!(engine.catalog_terrain_plan(req.to_string(), 0).is_err());
+    }
 
     #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {

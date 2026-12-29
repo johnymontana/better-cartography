@@ -113,20 +113,21 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 7
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly seven passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
 
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
-             "overture-district", "overture-subset",
+             "catalog-terrain", "overture-district", "overture-subset",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
+             "catalog-3dep-surveys", "catalog-3dep-review",
              "catalog-intake", "catalog-intake-cancel", "catalog-osm", "catalog-osm-add"):
     require_capture(f"{name}.png")
 if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
