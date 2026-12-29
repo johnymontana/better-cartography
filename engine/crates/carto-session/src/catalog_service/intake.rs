@@ -30,7 +30,11 @@ pub(crate) fn public_path(path: &str) -> bool {
         || decoded.chars().any(char::is_control)
         || decoded
             .split(|ch: char| !ch.is_ascii_alphanumeric())
-            .any(|token| token.eq_ignore_ascii_case("key") || token.eq_ignore_ascii_case("sig"))
+            .any(|token| {
+                ["key", "sig", "auth", "pwd", "authorization", "credential"]
+                    .iter()
+                    .any(|name| token.eq_ignore_ascii_case(name))
+            })
     {
         return false;
     }
@@ -39,19 +43,6 @@ pub(crate) fn public_path(path: &str) -> bool {
         .chars()
         .filter(|c| !matches!(c, '-' | '_' | ' '))
         .collect();
-    // Short names need word boundaries (e.g. "monkey" is a valid layer).
-    // Decode first, including key/value separators embedded in a path segment.
-    if decoded
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|part| {
-            matches!(
-                part.to_ascii_lowercase().as_str(),
-                "key" | "sig" | "auth" | "pwd" | "authorization" | "credential"
-            )
-        })
-    {
-        return false;
-    }
     ![
         "token",
         "secret",
