@@ -78,6 +78,40 @@ const TID: Layout = Layout {
 };
 
 impl Layout {
+    fn validate(
+        self,
+        w: Window,
+        mut read: impl FnMut(u64, u64) -> Result<Vec<u8>, SessionError>,
+    ) -> Result<(), SessionError> {
+        let l = self;
+        if digest(read(0, l.header)?) != l.header_digest {
+            return Err(verify(
+                "The GEBCO header changed. Review the edition and storage layout.",
+            ));
+        }
+        for (offset, origin, count, first, span) in [
+            (l.longitude, 180., COLUMNS, w.col, w.width),
+            (l.latitude, 90., ROWS, w.row, w.height),
+        ] {
+            for (start, n) in [(0, 1), (count - 1, 1), (first, span)] {
+                let bytes = read(offset + 8 * u64::from(start), 8 * u64::from(n))?;
+                if bytes.len() != n as usize * 8 {
+                    return Err(verify("GEBCO coordinate sequence was truncated."));
+                }
+                l.check_axis(&bytes, start, origin)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn interval(self, w: Window, row: u32) -> (u64, u64) {
+        let index = u64::from(row) * u64::from(COLUMNS) + u64::from(w.col);
+        (
+            self.data + index * self.stride,
+            u64::from(w.width) * self.stride,
+        )
+    }
+
     fn check_axis(self, bytes: &[u8], start: u32, origin: f64) -> Result<(), SessionError> {
         for (i, value) in bytes.chunks_exact(8).enumerate() {
             let encoded = value.try_into().expect("eight bytes");
@@ -172,21 +206,7 @@ impl<'a> Source<'a> {
     }
 
     fn validate(&mut self, cx: &StageContext<'_>, w: Window) -> Result<(), SessionError> {
-        let l = self.layout;
-        if digest(self.read(cx, 0, l.header)?) != l.header_digest {
-            return Err(verify(
-                "The GEBCO header changed. Review the edition and storage layout.",
-            ));
-        }
-        for (offset, origin, count, first, span) in [
-            (l.longitude, 180., COLUMNS, w.col, w.width),
-            (l.latitude, 90., ROWS, w.row, w.height),
-        ] {
-            for (start, n) in [(0, 1), (count - 1, 1), (first, span)] {
-                let bytes = self.read(cx, offset + 8 * u64::from(start), 8 * u64::from(n))?;
-                l.check_axis(&bytes, start, origin)?;
-            }
-        }
+        self.layout.validate(w, |at, len| self.read(cx, at, len))?;
         if let Some(cache) = cx.checkpoint {
             self.cache = Some(
                 cache
@@ -207,7 +227,7 @@ impl<'a> Source<'a> {
     ) -> Result<Vec<u8>, SessionError> {
         // The validated grid dimensions bound all offsets below 7.5 GB.
         let stride = self.layout.stride;
-        let len = u64::from(w.width) * stride;
+        let (offset, len) = self.layout.interval(w, row);
         if w.cached() {
             let cached = match (stride, product.variant) {
                 (1, _) => gebco::SOLENT_TID,
@@ -218,8 +238,7 @@ impl<'a> Source<'a> {
             let at = u64::from((row - s.row) * s.width + (w.col - s.col)) * stride;
             return Ok(cached[at as usize..(at + len) as usize].to_vec());
         }
-        let index = u64::from(row) * u64::from(COLUMNS) + u64::from(w.col);
-        self.read(cx, self.layout.data + index * stride, len)
+        self.read(cx, offset, len)
     }
 }
 
@@ -293,6 +312,7 @@ impl TerrainRunner for GebcoRunner {
         };
         // Both source arrays ascend from south to north. Reverse rows once,
         // retaining even positive depths and zero elevations without a mask.
+        let row_bytes = u64::from(w.width) * (2 + u64::from(p.include_tid));
         for (i, row) in (w.row..w.row + w.height).rev().enumerate() {
             if cx.cancelled() {
                 return Err(SessionError::Cancelled);
@@ -312,7 +332,10 @@ impl TerrainRunner for GebcoRunner {
                     }
                 }));
             }
-            cx.bytes(i as u64 + 1, Some(u64::from(w.height)))?;
+            cx.bytes(
+                (i as u64 + 1) * row_bytes,
+                Some(u64::from(w.height) * row_bytes),
+            )?;
         }
 
         cx.enter(Stage::Verify)?;
@@ -375,11 +398,22 @@ fn checked_local(
     let w = Window::covering(snap.requested_area.bounds)
         .filter(|w| w.supported())
         .ok_or_else(mismatch)?;
+    let b = w.bounds();
+    let delivered_matches = snap.delivered_area.is_some_and(|a| {
+        [
+            (a.west, b.west),
+            (a.east, b.east),
+            (a.south, b.south),
+            (a.north, b.north),
+        ]
+        .iter()
+        .all(|(got, want)| (got - want).abs() <= 1e-12)
+    });
     if snap.provider_id != "gebco"
         || snap.release != d.release
         || snap.completeness != Completeness::Complete
         || snap.resolved_assets != d.pinned_assets
-        || snap.delivered_area.and_then(Window::covering) != Some(w)
+        || !delivered_matches
         || snap.attribution != d.licence.attribution
         || snap.licence != d.licence
     {
@@ -394,7 +428,12 @@ fn checked_local(
     };
     let grid = native_grid(d, w, product);
     if source.provenance.dataset != d.id
+        || source.horizontal_crs != Some(carto_core::Crs::WGS84)
         || source.band.band != 1
+        || source.band.scale != 1.
+        || source.band.offset != 0.
+        || source.band.vertical_unit != carto_core::terrain::VerticalUnit::Metres
+        || source.band.nodata != carto_core::terrain::TerrainNodata::Value(f64::from(MISSING))
         || source.size != Some([w.width.into(), w.height.into()])
         || !source.geo_transform.is_some_and(|gt| {
             gt.iter()
@@ -419,6 +458,13 @@ fn checked_local(
         return Err(mismatch());
     }
     let samples = grid.read_checked(path).map_err(|_| mismatch())?;
+    if samples.codes.as_ref().is_some_and(|values| {
+        values
+            .iter()
+            .any(|v| *v != MISSING && !(-128..=126).contains(v))
+    }) {
+        return Err(mismatch());
+    }
     Ok((product, samples, lease))
 }
 
@@ -462,11 +508,11 @@ impl crate::Session {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(std::path::Path::new("."));
         require_space(parent, lease.descriptor().bytes).map_err(failure)?;
-        let temp = tempfile::NamedTempFile::new_in(parent).map_err(failure)?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failure)?;
         let mut file = std::fs::File::open(lease.path()).map_err(failure)?;
         let n = std::io::copy(
             &mut std::io::Read::take(&mut file, lease.descriptor().bytes),
-            &mut temp.as_file(),
+            &mut temp,
         )
         .map_err(failure)?;
         if n != lease.descriptor().bytes

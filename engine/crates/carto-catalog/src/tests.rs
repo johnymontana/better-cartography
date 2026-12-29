@@ -2436,3 +2436,32 @@ fn gebco_solent_source_bytes_are_pinned_without_sign_based_masks() {
         50
     );
 }
+
+#[test]
+fn gebco_evidence_never_uses_height_sign_or_fills_to_classify_a_depth() {
+    use crate::gebco::{GebcoEvidence, MISSING, Product};
+    let p = Product::for_id("gebco.2026-sub-ice-tid").unwrap();
+    let heights = [-113, 12, MISSING, 0, -1, -500, 2, -20];
+    let codes = [0, 16, 11, 48, 70, 72, -3, MISSING];
+    let evidence = GebcoEvidence::from_verified(p, &heights, Some(&codes));
+    assert_eq!(evidence.missing_elevations, 1);
+    assert_eq!(
+        evidence
+            .source_types
+            .iter()
+            .map(|entry| (entry.code, entry.category.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (None, "unknown"),
+            (Some(-3), "unknown"),
+            (Some(0), "land"),
+            (Some(16), "direct"),
+            (Some(48), "indirect"),
+            (Some(70), "mixed"),
+            (Some(72), "constraint")
+        ]
+    );
+    assert_eq!(evidence.warning, gebco::WARNING);
+    let unmatched = GebcoEvidence::from_verified(p, &heights, Some(&codes[1..]));
+    assert!(!unmatched.matched && unmatched.source_types.is_empty());
+}

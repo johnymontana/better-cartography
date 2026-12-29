@@ -68,6 +68,7 @@ fn gebco_preserves_native_signed_cells_types_and_credits_after_reopen() {
     let doc = s.terrain_document(&id).unwrap();
     assert_eq!(doc.sources.len(), 1);
     assert_eq!(doc.sources[0].band.band, 1);
+    assert_eq!(doc.sources[0].horizontal_crs, Some(carto_core::Crs::WGS84));
     assert_eq!(doc.sources[0].size, Some([144, 8]));
     let temp = tempfile::tempdir().unwrap();
     s.undo().unwrap();
@@ -191,4 +192,132 @@ fn gebco_registration_rejects_half_cell_shifts_wrong_endian_and_missing_values()
     assert!(TID.check_axis(&centre.to_le_bytes(), 0, 180.).is_err());
     assert!(TID.check_axis(&(-180f64).to_be_bytes(), 0, 180.).is_err());
     assert!(TID.check_axis(&f64::NAN.to_be_bytes(), 0, 180.).is_err());
+}
+
+#[test]
+fn gebco_verified_headers_and_exact_intervals_cover_both_contiguous_layouts() {
+    let d = Catalog::bundled().describe(DATASET).unwrap();
+    let w = Window {
+        col: 33_120,
+        row: 38_880,
+        width: 4,
+        height: 1,
+    };
+    let mut bytes = 0;
+    let mut requests = 0;
+    for (i, layout) in [ELEVATION, TID].into_iter().enumerate() {
+        let asset = &d.pinned_assets[i];
+        let source = Source::new(asset, layout).unwrap();
+        let header: &[u8] = if i == 0 {
+            include_bytes!("../../../carto-catalog/assets/gebco/elevation-header.bin")
+        } else {
+            include_bytes!("../../../carto-catalog/assets/gebco/tid-header.bin")
+        };
+        let mut probes = 0;
+        layout
+            .validate(w, |at, len| {
+                requests += 1;
+                bytes += len;
+                probes += 1;
+                if at == 0 {
+                    assert_eq!(header.len() as u64, len);
+                    return Ok(header.to_vec());
+                }
+                let longitude = (2..=4).contains(&probes);
+                let (offset, origin) = if longitude {
+                    (layout.longitude, 180.)
+                } else {
+                    (layout.latitude, 90.)
+                };
+                let start = (at - offset) / 8;
+                Ok((start..start + len / 8)
+                    .flat_map(|n| {
+                        let value = (n as f64 + 0.5) / CELLS_PER_DEGREE - origin;
+                        if i == 0 {
+                            value.to_le_bytes()
+                        } else {
+                            value.to_be_bytes()
+                        }
+                    })
+                    .collect())
+            })
+            .unwrap();
+        assert_eq!(probes, 7);
+        let (offset, len) = layout.interval(w, w.row);
+        assert_eq!(offset, if i == 0 { 6_719_588_636 } else { 3_360_308_860 });
+        bytes += len;
+        requests += 1;
+        let last = Window {
+            col: COLUMNS - 1,
+            row: ROWS - 1,
+            width: 1,
+            height: 1,
+        };
+        let (offset, len) = source.layout.interval(last, last.row);
+        assert_eq!(offset + len, source.length);
+        let mut corrupt = header.to_vec();
+        corrupt[0] ^= 1;
+        assert!(layout.validate(w, |_, _| Ok(corrupt.clone())).is_err());
+        assert!(
+            layout
+                .validate(w, |at, _| Ok(if at == 0 {
+                    header.to_vec()
+                } else {
+                    vec![]
+                }))
+                .is_err()
+        );
+        let mut weak = asset.clone();
+        weak.etag = Some("W/\"uncertain\"".into());
+        assert!(Source::new(&weak, layout).is_err());
+        let mut resized = asset.clone();
+        resized.bytes = Some(source.length - 1);
+        assert!(Source::new(&resized, layout).is_err());
+    }
+    assert_eq!(
+        w.transfer(Product::for_id(DATASET).unwrap()),
+        (requests, bytes)
+    );
+}
+
+#[test]
+fn gebco_refuses_stale_full_truncated_encoded_or_misdirected_ranges() {
+    use carto_data::http::HttpResponse;
+    let d = Catalog::bundled().describe(DATASET).unwrap();
+    let asset = &d.pinned_assets[0];
+    let source = Source::new(asset, ELEVATION).unwrap();
+    let reply = || HttpResponse {
+        status: 206,
+        request_bytes: 0,
+        header_bytes: 0,
+        bytes: vec![1, 2],
+        headers: [
+            ("etag".into(), vec![source.etag.into()]),
+            (
+                "content-range".into(),
+                vec![format!("bytes 10-11/{}", source.length)],
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let validate =
+        |r: &HttpResponse| check_interval(r, &asset.location, source.etag, source.length, 10, 2);
+    validate(&reply()).unwrap();
+    for status in [200, 302, 412, 416] {
+        assert!(validate(&HttpResponse { status, ..reply() }).is_err());
+    }
+    let mut short = reply();
+    short.bytes.pop();
+    assert!(validate(&short).is_err());
+    for (key, value) in [
+        ("etag", "\"stale\""),
+        ("content-length", "3"),
+        ("content-encoding", "gzip"),
+        ("content-range", "bytes 12-13/7466018396"),
+    ] {
+        let mut wrong = reply();
+        wrong.headers.insert(key.into(), vec![value.into()]);
+        assert!(validate(&wrong).is_err());
+    }
 }

@@ -185,7 +185,9 @@ pub(crate) fn blockers(d: &DatasetDescriptor, bounds: GeographicBounds) -> Vec<B
         || d.release.id != EDITION
         || !Window::covering(bounds).is_some_and(Window::supported)
     {
-        vec![Blocker::AreaUnsupported{reason:"Choose a GEBCO 2026 window up to 8,192 columns, 1,024 rows and 1,048,576 cells. No archive or WMS fallback.".into()}]
+        vec![Blocker::AreaUnsupported {
+            reason: "Choose a GEBCO 2026 window up to 8,192 columns, 1,024 rows and 1,048,576 cells. No archive or WMS fallback.".into(),
+        }]
     } else {
         Vec::new()
     }
@@ -260,7 +262,11 @@ fn category(code: i16, cells: u64) -> SourceTypeCount {
 impl GebcoEvidence {
     pub fn unknown() -> Self {
         Self {
-            edition: None, variant: None, matched: false, cells: 0, missing_elevations: 0,
+            edition: None,
+            variant: None,
+            matched: false,
+            cells: 0,
+            missing_elevations: 0,
             source_types: vec![],
             interpretation: "Unknown. No verified GEBCO elevation window with matching source types is available for this layer.".into(),
             warning: WARNING.into(),
