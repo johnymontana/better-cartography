@@ -181,7 +181,10 @@ pub struct ElevationCandidate {
     pub cell: Option<String>,
     pub horizontal_crs: String,
     pub native_resolution: String,
-    /// The newest publication of its cell: what an add reads.
+    /// The project tile when its path, grid and metadata agree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::SurveyTile>,
+    /// The publication or explicit project choice an add reads.
     pub selected: bool,
     /// The sourceId of the newer publication that replaces it.
     pub superseded_by: Option<String>,
@@ -249,6 +252,10 @@ pub struct ElevationProductSearch {
     /// TNM's `total`.
     pub total: u64,
     pub candidates: Vec<ElevationCandidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surveys: Vec<crate::SurveyChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coarser_alternative: Option<String>,
     pub excluded: Vec<ExcludedProduct>,
     pub conflicts: Vec<SelectionConflict>,
     /// Present only when every blocking conflict is accepted and a file is
@@ -264,11 +271,17 @@ pub fn tnm_release_id(assets: &[ResolvedAsset]) -> String {
     let mut lines: Vec<String> = assets
         .iter()
         .map(|a| {
-            format!(
+            let mut line = format!(
                 "{}@{}",
                 a.item.as_ref().map_or("", |i| i.id.as_str()),
                 a.location
-            )
+            );
+            if let Some(tile) = a.item.as_ref().and_then(|i| i.survey.as_ref()) {
+                // Bind the reviewed XML evidence and length too. Older,
+                // arc-second release ids must stay byte-for-byte stable.
+                line.push_str(&format!("@{}@{}", tile.metadata_sha256, tile.object_bytes));
+            }
+            line
         })
         .collect();
     lines.sort();
@@ -420,6 +433,10 @@ impl UsgsProvider {
                 a.location, product.native_resolution, base.source_location
             ));
         }
+        if base.id == crate::PROJECT_1M {
+            crate::selected_project(&base.source_location, &s.assets)
+                .map_err(|reason| CatalogError::InvalidRequest(reason.into()))?;
+        }
         let mut next = self.clone();
         let mut d = base.clone();
         d.release = s.release.clone();
@@ -489,6 +506,22 @@ impl Provider for UsgsProvider {
             };
         }
         let n = files.len() as u64;
+        if descriptor.id == crate::PROJECT_1M {
+            return Estimates {
+                area_km2: None,
+                features: Estimate::unknown(raster),
+                download_bytes: Estimate::unknown(
+                    "Native COG ranges only, capped at 256 MiB. Listed sizes are whole objects.",
+                ),
+                disk_bytes: Estimate::unknown(
+                    "A native Float32 window with a 6 m halo, at most 64 MiB before compression",
+                ),
+                requests: Estimate::unknown(
+                    "One HEAD per tile, then validated byte ranges for the window",
+                ),
+                tiles: Some(Estimate::known_with(n, crate::PROJECT_PRIORITY)),
+            };
+        }
         let bytes = Self::known_sizes(descriptor);
         let what = if self.selections.contains_key(&descriptor.id) {
             "The National Map's sizeInBytes for the selected files"
@@ -570,6 +603,22 @@ impl Provider for UsgsProvider {
                 "the selection has {n} files; this build adds at most {USGS_MAX_TILES}; choose a \
                  smaller area"
             ));
+        }
+        if descriptor.id == crate::PROJECT_1M {
+            return match crate::selected_project(&descriptor.source_location, files) {
+                Ok(_)
+                    if self
+                        .selections
+                        .get(&descriptor.id)
+                        .is_some_and(|s| s.area == area.bounds) =>
+                {
+                    Vec::new()
+                }
+                Ok(_) => {
+                    blocked("Find surveys for this exact area and choose a project again".into())
+                }
+                Err(reason) => blocked(reason.into()),
+            };
         }
         if let Some(bytes) = Self::known_sizes(descriptor)
             && bytes > USGS_DOWNLOAD_CAP
