@@ -1,13 +1,14 @@
 //! Named scale-dependent polygon representations. A representation is a
 //! geometry-only rendering companion to one layer. Attributes, feature IDs,
 //! ordinary exports and all geographic edits still address the source.
+use crate::feature_override::{GeometryOverride, MAX_FEATURE_OVERRIDES, SourcePath};
 use crate::{
     DocumentId, Layer, LayerId, LayerKind, VectorSource, derived::GENERATION_PREFIX,
     editable::Surface, feature_override::validate_key,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +108,10 @@ pub struct CoverageVariant {
     pub crs: String,
     pub source_snapshot: String,
     pub output_snapshot: String,
+    /// Manual ink over this generation only, keyed by settings.key_column.
+    /// The immutable generalized table remains the reset target.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drawings: BTreeMap<String, GeometryOverride>,
     pub counts: CoverageCounts,
 }
 pub fn validate_layer(layer: &Layer) -> Result<(), String> {
@@ -126,6 +131,24 @@ pub fn validate_layer(layer: &Layer) -> Result<(), String> {
     for (index, v) in layer.coverage.iter().enumerate() {
         let a = &v.settings;
         a.validate()?;
+        if v.drawings.len() > v.counts.rows.min(MAX_FEATURE_OVERRIDES) {
+            return Err("Too many edited features for this scale representation.".into());
+        }
+        for (key, path) in &v.drawings {
+            validate_key(key, false)?;
+            path.validate()?;
+            if path.crs.to_auth_string() != v.crs
+                || !matches!(
+                    path.path,
+                    SourcePath::Polygon(_) | SourcePath::MultiPolygon(_)
+                )
+                || a.protected_keys.contains(key)
+            {
+                return Err(
+                    "A drawing needs an unprotected polygon in the representation CRS.".into(),
+                );
+            }
+        }
         if !v
             .table
             .strip_prefix(GENERATION_PREFIX)
@@ -156,7 +179,18 @@ pub fn validate_layer(layer: &Layer) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    layer
+        .feature_overrides
+        .validate_geometry_capacity(0, drawing_vertices(layer))
+}
+
+pub(crate) fn drawing_vertices(layer: &Layer) -> usize {
+    layer
+        .coverage
+        .iter()
+        .flat_map(|v| v.drawings.values())
+        .map(|g| g.path.vertex_count())
+        .sum()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

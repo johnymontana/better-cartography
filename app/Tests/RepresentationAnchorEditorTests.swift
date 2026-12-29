@@ -32,6 +32,36 @@ struct RepresentationAnchorEditorTests {
     return try #require(editor.inspection)
   }
 
+  @Test func anchorKeyboardNudgeMovesOnlyInkAndRejectsInvalidUnits() async throws {
+    let document = MapDocument()
+    defer { document.close() }
+    _ = try road(document)
+    let editor = RepresentationAnchorEditor(document: document)
+    let initial = try await select(editor)
+    let before = document.engine.revision()
+    #expect(editor.scopeName.contains("All scales"))
+    #expect(editor.space.contains("pt"))
+    #expect(editor.space.contains(initial.geometry.crs.name))
+    #expect(editor.selectVertex(1))
+    #expect(!editor.selectVertex(-1))
+    #expect(!editor.selectVertex(Int.max))
+    editor.nudge(dx: .nan, dy: 0)
+    #expect(document.engine.revision() == before)
+    editor.nudge(dx: 0, dy: -1)
+    await editor.pending?.value
+    let moved = try #require(editor.inspection)
+    #expect(document.engine.revision() == before + 1)
+    #expect(moved.geometry.sourcePath == initial.geometry.sourcePath)
+    let delta = moved.drawnDisplay.vertices[1].position.y - initial.drawnDisplay.vertices[1].position.y
+    #expect(abs(delta + 1) < 0.00001)
+    #expect(moved.drawnDisplay.vertices[0].position == initial.drawnDisplay.vertices[0].position)
+    #expect(editor.selectedIndex == 1)
+    #expect(try document.engine.undo() != nil)
+    let restored = try RepresentationInspection.decode(document.engine.featureGeometryGet(
+      layerId: initial.geometry.layerId, key: initial.geometry.key, frameId: nil))
+    #expect(restored.representation == nil)
+  }
+
   @Test func dragPreviewCancelSnapResetAndUndoUseTheDrawnFeature() async throws {
     let document = MapDocument()
     defer { document.close() }
