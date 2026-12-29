@@ -35,10 +35,7 @@ struct ClassificationReview: View {
                 Divider()
                 destination
                 classRows
-                if let index = active, let members = report.members {
-                    ClassMembers(ids: members[index], color: report.classes[index].color)
-                        .id(index)
-                } else if report.members == nil {
+                if report.members == nil {
                     Text("An imported rowid field hides the feature IDs. Class counts are still available.")
                 }
                 if let legend { legendComparison(legend) }
@@ -94,9 +91,13 @@ struct ClassificationReview: View {
                     .background(selected ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(item.label), \(count) features, \(item.color)")
+                .accessibilityLabel("\(item.label), \(count) \(count == 1 ? "feature" : "features"), \(item.color)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .help("\(item.color) · Highlight class members")
+                if selected, let members = report.members {
+                    ClassMembers(ids: members[index], color: item.color)
+                        .id(index)
+                }
             }
         }
     }
