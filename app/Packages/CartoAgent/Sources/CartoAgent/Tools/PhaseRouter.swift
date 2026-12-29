@@ -350,12 +350,21 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    /// ⌘K keeps ordinary dataset names in Catalog. Only an explicit
+    /// request for scene quality needs the assistant’s cached evidence.
+    public static func asksForSceneQuality(_ request: RoutingRequest) -> Bool {
+        let words = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForScenes(words) && !qualityWords.isDisjoint(with: words)
+    }
+
+    private static let qualityWords: Set<String> = ["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]
+
     static func asksForScenes(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
               terms.isDisjoint(with: ["export", "png", "jpg", "jpeg", "svg", "pdf"]) else { return false }
         return !terms.isDisjoint(with: ["image", "images", "imagery", "scene", "scenes", "sentinel"])
-            && !terms.isDisjoint(with: ["clearest", "clear", "cloud", "clouds", "cloudless", "sentinel", "mask"])
+            && (terms.contains("sentinel") || !qualityWords.isDisjoint(with: terms))
     }
 
     static func asksForTransfer(_ words: [String]) -> Bool {
