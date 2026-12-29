@@ -476,8 +476,31 @@ struct Journey {
         XCTAssertEqual(report.snapshot.requestedDetail, item.delivery)
         controller.showMap()
         try await wait("Québec layer in map") { map.state.layers.contains { $0.id == layer } }
-        try await Task.sleep(for: .milliseconds(600))
-        try capture(window, "catalog-regions-added")
+        // AppKit window caching can produce a white image for a Metal view.
+        // Check for the basin's actual fill on the fitted, current frame.
+        let style = try map.engine.styleRules(layerId: layer)
+        let symbol = try XCTUnwrap(style.rules.first?.layers.first)
+        guard case .fill(.constant(let color), _) = symbol, color.a == 255 else {
+            throw Failure("Expected an opaque basin fill")
+        }
+        let fill = UInt32(color.r) << 16 | UInt32(color.g) << 8 | UInt32(color.b)
+        window.makeKeyAndOrderFront(nil)
+        controller.zoomToFit(nil)
+        let canvas = try XCTUnwrap(controller.canvas?.view as? MapCanvasView)
+        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        let extent = map.engine.viewExtent()
+        var frame: Result<NSBitmapImageRep, Error>?
+        renderer.captureSettledTexture = { queue, texture in
+            guard frame == nil, renderer.extent == extent, !map.engine.lastFrameWasStale() else { return }
+            frame = Result { try SmokeCanvas.image(texture, on: queue, requiredFills: [fill]) }
+        }
+        defer { renderer.captureSettledTexture = nil }
+        try await wait("Settled Québec basin frame", timeout: .seconds(60)) {
+            if frame != nil { return true }
+            canvas.needsDisplay = true
+            return false
+        }
+        try write(XCTUnwrap(frame).get(), "catalog-regions-added")
         try log("Added the reviewed Québec sample with its credit and refused the metadata page.")
     }
 
@@ -552,7 +575,7 @@ struct Journey {
                 $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback
             }
             guard terrainIDs.isSubset(of: Set(ready.map(\.layerId))) else { return }
-            captureResult = Result { try readback(texture, on: queue, name: name + "-metal") }
+            captureResult = Result { try write(SmokeCanvas.image(texture, on: queue), name + "-metal") }
         }
         defer { renderer.captureSettledTexture = nil }
         // A cold reopen rebuilds both the original surface and the derived
@@ -579,9 +602,14 @@ struct Journey {
         try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
     }
 
+}
+
+@MainActor
+enum SmokeCanvas {
     /// Queue the copy behind Skia's writes, before the drawable is presented.
-    /// This runs twice, only on the smoke-test host. No desktop capture API.
-    func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
+    /// Only the smoke host can access the app's own drawable.
+    static func image(_ texture: any MTLTexture, on queue: any MTLCommandQueue,
+                      requiredFills: Set<UInt32> = []) throws -> NSBitmapImageRep {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
             throw Failure("Unexpected canvas dimensions or format")
@@ -598,19 +626,37 @@ struct Journey {
         copy.waitUntilCompleted()
         guard copy.status == .completed else { throw Failure("Metal readback failed") }
         let bytes = Data(bytes: buffer.contents(), count: stride * h)
-        var colors = Set<UInt8>()
-        for y in Swift.stride(from: 0, to: h, by: 8) {
-            for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+        if requiredFills.isEmpty {
+            var colors = Set<UInt8>()
+            for y in Swift.stride(from: 0, to: h, by: 8) {
+                for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+            }
+            guard colors.count >= 17 else { throw Failure("Blank or nearly blank Metal canvas") }
+        } else {
+            // Read opaque BGRA pixels directly, before any display profile conversion.
+            var counts = Dictionary(uniqueKeysWithValues: requiredFills.map { ($0, 0) })
+            for y in Swift.stride(from: 0, to: h, by: 2) {
+                for x in Swift.stride(from: 0, to: w, by: 2) {
+                    let offset = y * stride + x * 4
+                    guard bytes[offset + 3] == 255 else { continue }
+                    let rgb = UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset])
+                    counts[rgb]? += 1
+                }
+            }
+            for (rgb, count) in counts where count < 8 {
+                throw Failure("Expected map fill #\(String(rgb, radix: 16)), found only \(count) samples")
+            }
         }
-        guard colors.count > 16 else { throw Failure("Blank or nearly blank Metal canvas") }
         let source = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
         let info = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
         let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
                                           bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
                                           provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-        try write(NSBitmapImageRep(cgImage: image), name)
+        return NSBitmapImageRep(cgImage: image)
     }
+}
 
+private extension Journey {
     func export(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
         try menu("File", "Export…")
