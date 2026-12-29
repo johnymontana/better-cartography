@@ -1656,3 +1656,24 @@ fn refresh_compares_saved_raster_grids_offline_without_overwriting() {
     assert_eq!(server.requests().len(), sent);
     assert_eq!(f.s.project_json().unwrap(), before);
 }
+
+#[test]
+fn refresh_blocks_permuted_local_identities_even_when_the_key_set_is_unchanged() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    f.s.set_column(
+        &f.layer,
+        "id",
+        "CASE WHEN id='A' THEN 'B' WHEN id='B' THEN 'A' ELSE id END",
+    )
+    .unwrap();
+    let before = rows_by_key(&f.s, &f.layer);
+    let p = preview(&mut f);
+    assert!(!p.applicable);
+    assert!(
+        p.blockers
+            .iter()
+            .any(|b| b.code == "local_identity_changed")
+    );
+    assert_eq!(before, rows_by_key(&f.s, &f.layer));
+}

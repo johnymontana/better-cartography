@@ -224,15 +224,20 @@ pub(super) fn analyze(
         let old = quote_ident(&original);
         let current = quote_ident(&live.table);
         let next = quote_ident(candidate);
-        // Never reinterpret a user key edit as an upstream insertion or
-        // deletion, nor match a duplicate by its position.
+        // Capture preserves working row order. Verify identity at each
+        // position, including NULLs. A set comparison misses CASE edits
+        // that permute IDs and bind an update to a different feature.
+        // Position never matches an incoming row to a provider row.
         let keys_changed = rows(
             db,
             &format!(
-                "SELECT 1 FROM (
-            (SELECT {k} FROM {old} EXCEPT ALL SELECT {k} FROM {current})
-            UNION ALL (SELECT {k} FROM {current} EXCEPT ALL SELECT {k} FROM {old})
-        ) LIMIT 1"
+                "SELECT 1 FROM
+            (SELECT row_number() OVER (ORDER BY rowid) AS pos, {k} AS identity_key FROM {old}) b
+            FULL OUTER JOIN
+            (SELECT row_number() OVER (ORDER BY rowid) AS pos, {k} AS identity_key FROM {current}) l
+            ON b.pos=l.pos
+            WHERE b.pos IS NULL OR l.pos IS NULL OR b.identity_key IS DISTINCT FROM l.identity_key
+            LIMIT 1"
             ),
         )?;
         if !keys_changed.is_empty() {

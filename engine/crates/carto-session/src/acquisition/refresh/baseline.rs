@@ -34,7 +34,7 @@ pub(super) fn capture(
     // preparation failure, not a reason to overwrite retained history.
     db.alter_table(
         table,
-        &format!("CREATE TABLE {dest} AS SELECT * FROM {source}"),
+        &format!("CREATE TABLE {dest} AS SELECT * FROM {source} ORDER BY rowid"),
     )?;
     Ok(())
 }
