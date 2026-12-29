@@ -617,6 +617,13 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
 /// `carto catalog service …`.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServiceAction {
+    /// List collections without registering any. Add --collection to inspect
+    /// one. This explicitly contacts the named service, never a credential.
+    Inspect {
+        url: String,
+        #[arg(long)]
+        collection: Option<String>,
+    },
     /// Describe a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service:
     /// `service <kind> <version> <url>  <title>`, `retrieved <date>`, one
     /// line per dataset (`<dataset_id>  <title>  <geometry>  licence
@@ -1668,6 +1675,17 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&search)?]);
             }
             Ok(scene_lines(&search))
+        }
+        CatalogAction::Service {
+            action: ServiceAction::Inspect { url, collection },
+        } => {
+            let report = carto_session::inspect_service(
+                &url,
+                collection.as_deref(),
+                &carto_session::AcquisitionLimits::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            Ok(vec![serde_json::to_string(&report)?])
         }
         CatalogAction::Service {
             action: ServiceAction::Describe { url, json },

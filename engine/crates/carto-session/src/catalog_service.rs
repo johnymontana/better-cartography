@@ -33,6 +33,7 @@
 //! read, or plain http to this Mac. A service that asks for sign-in is
 //! refused: user-entered services carry no credential in this build.
 
+pub(crate) mod intake;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -1281,12 +1282,27 @@ pub(crate) fn describe_with(
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
+    describe_indexed(canonical, only, today, fetch, None)
+}
+
+fn describe_indexed(
+    canonical: &str,
+    only: Option<&str>,
+    today: &str,
+    fetch: &mut Fetch<'_>,
+    index: Option<&mut intake::Index>,
+) -> Result<ServiceDescription, SessionError> {
     // OGC API Features answers its landing page with JSON links.
     let landing = match fetch_json(fetch, &ogc_url(canonical, ""), CAPABILITIES_LIMIT) {
         // A STAC API landing page or static catalog (#347).
         Ok((object, response, at)) if crate::stac::is_stac_landing(&object) => {
             let description = crate::stac::describe_stac_from(
-                canonical, only, today, fetch, object, &response, &at,
+                canonical,
+                only,
+                today,
+                fetch,
+                (object, &response, &at),
+                index,
             )
             .map_err(ServiceFault::into_describe_error)?;
             if let Some(name) = only
@@ -1310,10 +1326,15 @@ pub(crate) fn describe_with(
         Err(_) => None,
     };
     let result = match landing {
-        Some((object, response, at)) => {
-            describe_ogc(canonical, only, today, fetch, object, &response, &at)
-        }
-        None => describe_wfs(canonical, only, today, fetch),
+        Some((object, response, at)) => describe_ogc(
+            canonical,
+            only,
+            today,
+            fetch,
+            (object, &response, &at),
+            index,
+        ),
+        None => describe_wfs(canonical, only, today, fetch, index),
     };
     let description = result.map_err(ServiceFault::into_describe_error)?;
     if let Some(name) = only
@@ -1334,17 +1355,24 @@ fn describe_ogc(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
-    landing: serde_json::Map<String, serde_json::Value>,
-    landing_response: &HttpResponse,
-    landing_url: &str,
+    (landing, landing_response, landing_url): (
+        serde_json::Map<String, serde_json::Value>,
+        &HttpResponse,
+        &str,
+    ),
+    mut index: Option<&mut intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let capabilities = document_asset(landing_url, landing_response);
     let (conformance, _, _) =
         fetch_json(fetch, &ogc_url(base, "/conformance"), CAPABILITIES_LIMIT)?;
     let classes = ogc_conformance(&conformance);
     ogc_conformance_check(&classes).map_err(ServiceFault::Unsupported)?;
-    let (collections, _, _) =
-        fetch_json(fetch, &ogc_url(base, "/collections"), CAPABILITIES_LIMIT)?;
+    let collections = match index.as_deref_mut() {
+        Some(list) => intake::collections(base, fetch, list)?,
+        None => ogc_collections(
+            &fetch_json(fetch, &ogc_url(base, "/collections"), CAPABILITIES_LIMIT)?.0,
+        ),
+    };
     let title = landing
         .get("title")
         .and_then(|t| t.as_str())
@@ -1361,10 +1389,23 @@ fn describe_ogc(
     };
     let mut datasets = Vec::new();
     let mut unsupported = Vec::new();
-    let listed = ogc_collections(&collections)
+    let listed = collections
         .into_iter()
         .filter(|c| only.is_none_or(|name| c.id == name));
     for (i, c) in listed.enumerate() {
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            if c.item_type.as_deref().is_some_and(|kind| kind != "feature") {
+                unsupported.push(UnsupportedCollection {
+                    name: c.id,
+                    reason: "Not a feature collection.".into(),
+                });
+            } else {
+                list.list(c.id, c.title);
+            }
+            continue;
+        }
         if i >= MAX_COLLECTIONS {
             unsupported.push(UnsupportedCollection {
                 name: c.id,
@@ -1465,6 +1506,7 @@ fn describe_wfs(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
+    mut index: Option<&mut intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let url = wfs_capabilities_url(base);
     let response = fetch(&url, CAPABILITIES_LIMIT)?;
@@ -1505,6 +1547,16 @@ fn describe_wfs(
             name: ft.name.clone(),
             reason,
         };
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            if format.is_none() || !gml_ok {
+                unsupported.push(skip("No supported feature format.".into()));
+            } else {
+                list.list(ft.name.clone(), ft.title.clone());
+            }
+            continue;
+        }
         if i >= MAX_COLLECTIONS {
             unsupported.push(skip(format!(
                 "not described: this build describes the first {MAX_COLLECTIONS} feature \

@@ -1077,7 +1077,7 @@ pub(crate) fn describe_stac(
 ) -> Result<ServiceDescription, ServiceFault> {
     let mut client = StacClient::new(canonical, StacMode::Api, fetch);
     let landing = client.landing()?;
-    describe_landing(&mut client, landing, only, today)
+    describe_landing(&mut client, landing, only, today, None)
 }
 
 /// [`describe_stac`] with the landing already read (describe's dispatch
@@ -1087,9 +1087,8 @@ pub(crate) fn describe_stac_from(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
-    object: Object,
-    response: &HttpResponse,
-    at: &str,
+    (object, response, at): (Object, &HttpResponse, &str),
+    index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let landing = landing_from(at, object, response).ok_or_else(|| ServiceFault::Malformed {
         location: without_query(at),
@@ -1098,7 +1097,7 @@ pub(crate) fn describe_stac_from(
     let mut client = StacClient::new(canonical, landing.mode, fetch);
     client.requests = 1;
     client.seed = Some((landing.object.clone(), response.clone()));
-    describe_landing(&mut client, landing, only, today)
+    describe_landing(&mut client, landing, only, today, index)
 }
 
 fn describe_landing(
@@ -1106,6 +1105,7 @@ fn describe_landing(
     landing: StacLanding,
     only: Option<&str>,
     today: &str,
+    mut index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     client.mode = landing.mode;
     let base = client.base.clone();
@@ -1119,6 +1119,16 @@ fn describe_landing(
             stac_conformance_check(&conformance).map_err(ServiceFault::Unsupported)?;
             let ids: Vec<String> = match only {
                 Some(id) => vec![id.to_string()],
+                None if index.is_some() => {
+                    if let Some(list) = index.as_deref_mut() {
+                        for entry in
+                            crate::catalog_service::intake::collections(&base, client.fetch, list)?
+                        {
+                            list.list(entry.id, entry.title);
+                        }
+                    }
+                    Vec::new()
+                }
                 None => {
                     let url = format!("{}/collections", base.trim_end_matches('/'));
                     let (list, _) = client.get(&url)?;
@@ -1165,7 +1175,11 @@ fn describe_landing(
             } else {
                 let walk = client.walk_collections(only)?;
                 collections = walk.collections;
-                if let Some(why) = walk.truncated {
+                if let Some(ref why) = walk.truncated
+                    && let Some(list) = index.as_deref_mut()
+                {
+                    list.partial(why);
+                } else if let Some(why) = walk.truncated {
                     unsupported.push(UnsupportedCollection {
                         name: "(catalog)".into(),
                         reason: why,
@@ -1178,6 +1192,12 @@ fn describe_landing(
     for (doc, at) in collections.into_iter().take(MAX_COLLECTIONS) {
         let id = text(doc.get("id")).unwrap_or_else(|| "(no id)".into());
         if only.is_some_and(|o| o != id) {
+            continue;
+        }
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            list.list(id, text(doc.get("title")));
             continue;
         }
         match describe_collection(client, &landing, &conformance, doc, &at, today)? {

@@ -11800,11 +11800,13 @@ pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest};
 mod catalog_service;
 // WMS/WMTS capabilities and imagery plans (#348).
 mod catalog_imagery;
+pub use carto_catalog::ServiceInspection;
 pub use carto_catalog::{
     ImageryAxisOrder, OgcImageryDelivery, OgcImageryPlan, OgcImageryRequest, OgcImageryStorageMode,
     RESULT_LIVE_SERVICE_LINK, RESULT_SERVICE_IMAGE,
 };
 pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
+pub use catalog_service::intake::inspect_service;
 pub use catalog_service::{ServiceLicence, describe_service};
 // STAC discovery and scene search (#347), reusable by #355.
 mod stac;
