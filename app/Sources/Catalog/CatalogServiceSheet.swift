@@ -19,8 +19,12 @@ struct CatalogServiceDescription: Decodable, Equatable, Sendable {
         var reason: String
     }
     struct Dataset: Decodable, Equatable, Sendable {
+        struct Endpoint: Decodable, Equatable, Sendable {
+            var collection: String
+        }
         var id: String
         var title: String
+        var service: Endpoint?
     }
     var serviceUrl: String
     var kind: String
@@ -51,17 +55,20 @@ struct CatalogServiceDescription: Decodable, Equatable, Sendable {
 @MainActor
 struct CatalogServiceSheet: View {
     var client: any CatalogEngineClient
+    let document: MapDocument
+    var initialURL = ""
     /// After a describe that listed datasets; the caller browses them.
     let onDescribed: (CatalogServiceDescription) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var url = ""
+    @State private var selected: Set<String> = []
     @State private var describing = false
     @State private var error: String?
     @State private var described: CatalogServiceDescription?
     /// The describe in flight; Cancel (or closing the sheet) cancels it.
     @State private var control: ServiceDescribeControl?
 
-    static let note = "Describing reads the service's capabilities over HTTPS (plain http only on this Mac); a redirect to another host is refused. Its datasets stay in this window until it closes; each is blocked by “licence to check” until you record the licence in the plan inspector."
+    static let note = "Describing reads the service's capabilities over HTTPS (plain http only on this Mac); a redirect to another host is refused. Save only the collections you need. A reference does not import data. Record the licence in the plan inspector before Add."
     static let subset = "WFS 2.0.0 and OGC API Features (Core, GeoJSON). WFS 1.x, filters and services that need sign-in are not supported."
 
     var trimmed: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -91,7 +98,7 @@ struct CatalogServiceSheet: View {
                     .onSubmit { if canDescribe { describe() } }
                     .accessibilityHint("A WFS or OGC API Features base URL; nothing is sent until Describe")
                 LabeledContent("Sends to", value: host.map { "\($0) only" } ?? "—")
-                LabeledContent("Kept", value: "In this window only")
+                LabeledContent("Kept", value: "In this window unless saved")
             }
             .formStyle(.grouped)
             .frame(height: 150)
@@ -99,7 +106,33 @@ struct CatalogServiceSheet: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let described {
-                summary(described)
+                ScrollView {
+                    summary(described)
+                    ForEach(described.datasets, id: \.id) { dataset in
+                        Toggle(dataset.title, isOn: Binding(
+                            get: { selected.contains(dataset.id) },
+                            set: { enabled in
+                                if enabled { _ = selected.insert(dataset.id) }
+                                else { _ = selected.remove(dataset.id) }
+                            }
+                        ))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach(described.unsupported, id: \.name) { entry in
+                        if entry.reason.hasPrefix("not described:"),
+                           ["wfs", "ogc_features"].contains(described.kind),
+                           let target = CatalogServiceTarget.url(kind: described.kind, baseURL: described.serviceUrl,
+                                                                 collection: entry.name) {
+                            Button("Describe \(entry.name)…") { describe(extra: target) }
+                                .disabled(describing)
+                                .help("Describe this collection only, using the same service")
+                        } else {
+                            Text("Not supported: \(entry.name) — \(entry.reason)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxHeight: 180)
+                CatalogSaveSources(document: document, ids: selected.sorted(), service: described)
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -116,12 +149,13 @@ struct CatalogServiceSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(described == nil && !canDescribe)
+                .disabled(describing || (described == nil && !canDescribe))
             }
         }
         .padding(24)
         .frame(width: 500)
-        .onChange(of: url) { described = nil; error = nil }
+        .onAppear { url = initialURL }
+        .onChange(of: url) { described = nil; error = nil; selected.removeAll() }
         .onDisappear { control?.cancel(); control = nil }
     }
 
@@ -133,15 +167,12 @@ struct CatalogServiceSheet: View {
             if let terms = d.licenceText {
                 Text("Terms advertised: \(terms)").font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(d.unsupported, id: \.name) { u in
-                Text("Not supported: \(u.name) — \(u.reason)").font(.caption).foregroundStyle(.secondary)
-            }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func describe() {
-        let url = trimmed, client = client
+    private func describe(extra: String? = nil) {
+        let url = trimmed, target = extra ?? trimmed, client = client
         control?.cancel()
         let control = ServiceDescribeControl()
         self.control = control
@@ -149,7 +180,7 @@ struct CatalogServiceSheet: View {
         Task { @MainActor in
             let reply: Result<CatalogServiceDescription, Error>
             do {
-                let text = try await Task.detached { try client.catalogDescribeService(url: url, control: control) }.value
+                let text = try await Task.detached { try client.catalogDescribeService(url: target, control: control) }.value
                 reply = .success(try CatalogJSON.decode(CatalogServiceDescription.self, from: text))
             } catch { reply = .failure(error) }
             guard !control.isCancelled() else { return }
@@ -158,7 +189,17 @@ struct CatalogServiceSheet: View {
             guard url == trimmed else { return }
             switch reply {
             case .success(let d):
-                described = d
+                if extra != nil, var current = described {
+                    guard current.kind == d.kind, current.serviceUrl == d.serviceUrl, d.datasets.count == 1,
+                          let added = d.datasets.first, let collection = added.service?.collection,
+                          current.unsupported.contains(where: { $0.name == collection }) else {
+                        error = "This collection could not be described. Review the service again."
+                        return
+                    }
+                    current.unsupported.removeAll { $0.name == collection }
+                    current.datasets.append(added)
+                    described = current
+                } else { described = d }
                 if d.datasets.isEmpty { error = "The service lists no dataset this build can add." }
             case .failure(let e): error = CatalogText.message(e)
             }

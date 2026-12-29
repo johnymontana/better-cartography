@@ -14,6 +14,18 @@ enum CatalogAcquisitionAvailability: Equatable, Sendable {
 protocol CatalogAcquisitionLauncher: Sendable {
     var availability: CatalogAcquisitionAvailability { get }
     func run(planJson: String, planId: String) throws -> String
+    func resume(planJson: String, priorJobId: String) throws -> String
+    func restart(planJson: String, priorJobId: String) throws -> String
+}
+
+extension CatalogAcquisitionLauncher {
+    func restart(planJson: String, priorJobId: String) throws -> String {
+        throw EngineError.Failed(message: "This launcher does not support Start Over.")
+    }
+
+    func resume(planJson: String, priorJobId: String) throws -> String {
+        throw EngineError.Failed(message: "This launcher does not support Resume.")
+    }
 }
 
 /// The launcher the app uses: the engine's acquisition job, keyed by the
@@ -28,6 +40,14 @@ struct EngineCatalogAcquisitionLauncher: CatalogAcquisitionLauncher {
     let engine: Engine
 
     var availability: CatalogAcquisitionAvailability { .available }
+
+    func resume(planJson: String, priorJobId: String) throws -> String {
+        try engine.catalogAcquisitionResume(planJson: planJson, priorJobId: priorJobId)
+    }
+
+    func restart(planJson: String, priorJobId: String) throws -> String {
+        try engine.catalogAcquisitionRestart(planJson: planJson, priorJobId: priorJobId)
+    }
 
     func run(planJson: String, planId: String) throws -> String {
         try engine.catalogAcquisitionRun(planJson: planJson, idempotencyKey: planId)
