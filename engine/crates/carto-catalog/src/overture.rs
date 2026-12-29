@@ -291,6 +291,43 @@ pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
     ]
 }
 
+/// The separate, synthetic district pack shares the real projection,
+/// geometry, validator and range paths with all enabled themes. Its data
+/// lives only in testdata. No URL is accepted from the fixture metadata.
+fn district_parts(base: &str, product: &str) -> Vec<ResolvedAsset> {
+    #[derive(Deserialize)]
+    struct Pin {
+        etag: String,
+        bytes: u64,
+        bbox: GeographicBounds,
+    }
+    let pins: BTreeMap<String, Pin> =
+        serde_json::from_str(include_str!("../assets/overture-district-pins.json"))
+            .expect("district fixture metadata");
+    let names: &[&str] = match product {
+        "places" | "addresses" | "connectors" => &["points"],
+        "transportation" => &["lines"],
+        _ => &["west", "east"],
+    };
+    names
+        .iter()
+        .map(|name| {
+            let pin = &pins[*name];
+            ResolvedAsset {
+                location: format!("{base}/{name}.parquet"),
+                bytes: Some(pin.bytes),
+                etag: Some(pin.etag.clone()),
+                bbox: Some(pin.bbox),
+                last_modified: None,
+                sha256: None,
+                pinned: None,
+                published_checksum: None,
+                item: None,
+            }
+        })
+        .collect()
+}
+
 /// The bundled Overture provider read from `base_url`
 /// (`http://127.0.0.1:PORT`) instead of S3: tests and `carto catalog add
 /// --overture-base-url` serve the fixture pack's two parts at their
@@ -311,12 +348,20 @@ pub fn overture_rebased(base_url: &str) -> Result<BundledProvider, CatalogError>
             "the Overture base URL {base_url:?} is not an http(s) URL without a query"
         )));
     }
+    let district = base
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|s| s.strip_suffix("/district-v1"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .is_some_and(|port| port > 0);
     let descriptors: Vec<DatasetDescriptor> = Catalog::bundled()
         .descriptors()
         .filter(|d| d.provider_id == OVERTURE_PROVIDER_ID)
         .cloned()
         .map(|mut d| {
-            let parts = if d.product == "places" {
+            let parts = if district {
+                d.release.note = Some("Synthetic district fixture on loopback.".into());
+                district_parts(base, &d.product)
+            } else if d.product == "places" {
                 let mut parts = overture_fixture_parts();
                 for asset in &mut parts {
                     asset.location = overture_part_url(base, &asset.location);

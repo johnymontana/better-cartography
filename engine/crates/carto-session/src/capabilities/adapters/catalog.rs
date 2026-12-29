@@ -983,6 +983,28 @@ mod tests {
     }
 
     #[test]
+    fn overture_district_preview_matches_the_offline_plan_and_redacts_bad_fields() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../testdata/overture-district.json"
+        ))
+        .unwrap();
+        let mut s = Session::new("District");
+        let request = &fixture["request"];
+        let direct = s
+            .catalog_plan(serde_json::from_value(request.clone()).unwrap())
+            .unwrap();
+        let id = "catalog.acquisition.preview";
+        let mut arguments = json!({"dataset_id":request["dataset_id"],"area":"typed_bounds",
+            "bounds":request["area"]["bounds"],"overture":request["service_options"]["overture"]});
+        assert_inspect_matches(&mut s, id, arguments.clone(), result_json(&direct).unwrap());
+        arguments["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let outcome = s.invoke(InvokeRequest::new(id, arguments));
+        assert!(!matches!(outcome, Outcome::Success { .. }));
+        assert!(!outcome.to_json().contains("not-a-field"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
         let view = Bbox::new(800_000.0, 5_700_000.0, 900_000.0, 5_800_000.0);

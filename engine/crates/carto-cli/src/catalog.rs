@@ -2774,6 +2774,40 @@ mod tests {
     }
 
     #[test]
+    fn overture_district_cli_matches_the_projected_plan_and_refuses_unknown_columns() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/overture-district.json"))
+                .unwrap();
+        let mut s = Session::new("Catalog");
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("district.bcarto");
+        s.save_package(&package).unwrap();
+        let direct = s
+            .catalog_plan(serde_json::from_value(fixture["request"].clone()).unwrap())
+            .unwrap();
+        let plan = |fields| {
+            action(&[
+                "plan",
+                package.to_str().unwrap(),
+                "overture.buildings",
+                "--area",
+                "typed-bounds",
+                "--bounds",
+                "13.39,52.51,13.40,52.52",
+                "--overture-fields",
+                fields,
+                "--split-row-groups",
+                "--json",
+            ])
+        };
+        let actual = lines(plan("height"), |p| crate::open_cli_session_in(p, None)).unwrap();
+        assert_eq!(actual, [serde_json::to_string(&direct).unwrap()]);
+        let bad = fixture["invalid_field"].as_str().unwrap();
+        let err = lines(plan(bad), |p| crate::open_cli_session_in(p, None)).unwrap_err();
+        assert!(!err.to_string().contains(bad));
+    }
+
+    #[test]
     fn catalog_cli_health_matches_the_engine() {
         let id = "overture.buildings";
         assert_eq!(
