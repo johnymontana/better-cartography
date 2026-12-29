@@ -601,8 +601,10 @@ class MapDocument: DraftAwareDocument {
             !receipt.layers.isEmpty && receipt.layers.allSatisfy { $0.facets == [.style] }
         rowPreservingRevision = (viewOnly || styleOnly || terrainTreeOnly) && !receipt.integrityFailure ? receipt.revision : nil
         if let layer = state.selectedFeatureLayerID,
-           receipt.integrityFailure || receipt.document.contains(.data) ||
-            receipt.layers.contains(where: { $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree)) }) {
+           receipt.integrityFailure || (receipt.revision > state.featureSelectionRevision &&
+            (receipt.document.contains(.data) || receipt.layers.contains(where: {
+                $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree))
+            }))) {
             state.selectedFeatureLayerID = nil
             state.selectedFeatureIDs = []
         }
