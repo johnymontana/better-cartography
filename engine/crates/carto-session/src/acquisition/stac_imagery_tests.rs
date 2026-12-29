@@ -830,6 +830,7 @@ fn licence_replaced_after_untracked_prepare_prevents_publication() {
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "Replacement terms".into(),
             attribution: "New credit".into(),
             url: None,
@@ -982,6 +983,7 @@ fn cog_resume_after_reopen_accepts_only_the_same_freshly_recorded_grant() {
     let id = service.datasets[0].id.clone();
     let old = "2001-01-01";
     let licence = ServiceLicence {
+        publication: None,
         name: "CC0-1.0".into(),
         attribution: "Fixture imagery".into(),
         url: None,
