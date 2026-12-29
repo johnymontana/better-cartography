@@ -111,18 +111,25 @@ extension Journey {
             guard case .success(_, let value, _) = result else { throw CocoaError(.fileReadCorruptFile) }
             return value
         }
-        for (extent, expected) in [(1800, "Río del Sol"), (3600, "R. Sol")] {
-            let args = #"{"width":512,"height":282,"extent":{"min_x":-\#(extent),"max_x":\#(extent),"min_y":-800,"max_y":800}}"#
+        // At 72 dpi the diagnostic preview has one pixel per point. Use
+        // exactly the same centred extents as the two metric page frames.
+        for (scale, expected, fallback) in [(20_000.0, "Río del Sol", "North Pass"), (40_000.0, "R. Sol", "N. Pass")] {
+            let metresPerPoint = scale * (0.0254 / 72)
+            let x = 256 * metresPerPoint, y = 141 * metresPerPoint
+            let args = #"{"width":512,"height":282,"extent":{"min_x":-\#(x),"max_x":\#(x),"min_y":-\#(y),"max_y":\#(y)}}"#
             let preview = try read("label.preview.render", args)
+            let resolution = try XCTUnwrap(preview["preview"]?["pixel_to_map"]?.arrayValue?.first?.doubleValue)
+            XCTAssertEqual(resolution, metresPerPoint, accuracy: 0.000001)
             let id = try XCTUnwrap(preview["preview"]?["preview_id"])
             let diagnostics = try read("label.placed.list", JSONValue.object(["preview_id": id]).jsonText)
             let names = try XCTUnwrap(diagnostics["labels"]?.arrayValue?.compactMap { $0["text"]?.stringValue })
             XCTAssertEqual(names.filter { $0 == expected }.count, 1)
+            XCTAssertEqual(names.filter { $0 == fallback }.count, 1)
             XCTAssertTrue(names.contains("Crête · East"))
             XCTAssertFalse(names.contains("Hidden") || names.contains("Do not draw"))
             let decisions = try XCTUnwrap(diagnostics["placement"]?["decisions"]?.arrayValue)
             for row in decisions where row["state"] != .string("placed") {
-                try log("Frame ±\(extent) m · feature \(row["feature_id"]?.jsonText ?? "?") · \(row["reason"]?.jsonText ?? "?") · blocker \(row["other_label"]?.jsonText ?? "none")")
+                try log("Frame 1:\(Int(scale)) · feature \(row["feature_id"]?.jsonText ?? "?") · \(row["reason"]?.jsonText ?? "?") · blocker \(row["other_label"]?.jsonText ?? "none")")
             }
         }
     }
