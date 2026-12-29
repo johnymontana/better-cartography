@@ -74,6 +74,7 @@ pub mod bench;
 pub mod clock;
 pub mod conformance;
 pub mod fixtures;
+pub mod recipe;
 pub mod redact;
 pub mod server;
 pub mod usgs_project;

@@ -38,10 +38,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use carto_catalog::{
-    AreaKind, Blocker, Estimate, MissingRole, RecipePlan, RecipePlanRole, RecipeSummary,
-    SourceSnapshot, Stage,
+    AreaKind, Blocker, Estimate, MissingRole, RecipeChoice, RecipePlan, RecipePlanRole,
+    RecipeSummary, ReusableLayer, SourceSnapshot, Stage,
 };
-use carto_core::command::AddLayer;
+use carto_core::command::{AddLayer, MoveLayer};
 use carto_core::{Layer, LayerSource};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,9 @@ pub const RECIPE_ADD_GROUP_STAGE: &str = "add_group";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecipePlanRequest {
+    /// Per-role choices, keyed by the recipe’s stable role name.
+    #[serde(default)]
+    pub choices: std::collections::BTreeMap<String, RecipeChoice>,
     pub recipe_id: String,
     pub area: AreaKind,
     /// Publish the completed roles when another fails or is missing
@@ -83,6 +86,8 @@ pub enum RoleStatus {
     Missing,
     /// It did not run: an earlier role failed and nothing was kept.
     NotRun,
+    /// Deliberately left off the reviewed plan.
+    Omitted,
 }
 
 /// One role of a recipe run.
@@ -102,6 +107,8 @@ pub struct RecipeRoleOutcome {
 /// A published recipe.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecipeOutcome {
+    pub recipe_id: String,
+    pub recipe_plan_id: String,
     pub job_id: JobId,
     pub group_id: String,
     /// The group's name: the recipe's, with " (partial)" when a role is
@@ -116,6 +123,8 @@ impl RecipeOutcome {
     /// The job's result: the outcome without its job id.
     fn result_value(&self) -> serde_json::Value {
         serde_json::json!({
+            "recipe_id": self.recipe_id,
+            "recipe_plan_id": self.recipe_plan_id,
             "group_id": self.group_id,
             "group_name": self.group_name,
             "partial": self.partial,
@@ -233,6 +242,89 @@ impl Session {
             .collect())
     }
 
+    /// Reuse a top-level layer only when we can move it without disturbing
+    /// another group, a lock or an assistant protection. A matching title
+    /// is never evidence of matching data or permission.
+    fn reusable_role(
+        &self,
+        p: &carto_catalog::AcquisitionPlan,
+        requested: Option<&str>,
+        used: &std::collections::BTreeSet<String>,
+    ) -> Option<ReusableLayer> {
+        self.project.layers.iter().find_map(|layer| {
+            let id = layer.id.to_string();
+            if used.contains(&id)
+                || requested.is_some_and(|wanted| wanted != id)
+                || layer.locked
+                || layer.assistant_protected
+                || layer.derived_result.is_some()
+                || !layer.visible
+                || layer.children().is_some()
+            {
+                return None;
+            }
+            let Some(LayerSource::Catalog { snapshot }) = &layer.source else {
+                return None;
+            };
+            if snapshot["dataset_id"].as_str() != Some(p.dataset_id.as_str()) {
+                return None;
+            }
+            let old = SourceSnapshot::from_stored(snapshot).ok()?;
+            if old.release != p.release
+                || old.licence != p.licence
+                || old.provider_id != p.provider_id
+                || old.attribution != p.attribution
+                || old.plan_id.len() != 64
+                || !old.plan_id.bytes().all(|b| b.is_ascii_hexdigit())
+                || (old.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
+                    && !old
+                        .overture
+                        .as_ref()?
+                        .options
+                        .fields
+                        .iter()
+                        .map(String::as_str)
+                        .eq(self
+                            .catalog()
+                            .describe(&old.dataset_id)?
+                            .columns
+                            .iter()
+                            .map(|c| c.name.as_str())))
+                || (!p.clip
+                    && old
+                        .transformations
+                        .iter()
+                        .any(|t| t == carto_catalog::KEPT_INTERSECTING_AREA))
+                || old.requested_detail != p.requested_detail
+                || old.completeness != carto_catalog::Completeness::Complete
+                || old.requested_area.bounds != p.area.bounds
+                || old.requested_area.footprint != p.area.footprint
+                || old
+                    .transformations
+                    .iter()
+                    .any(|t| t == carto_catalog::CUT_TO_AREA)
+                || old.edition_rights(self.catalog()).viewing != carto_catalog::UseDecision::Allowed
+            {
+                return None;
+            }
+            let report = self.offline_readiness(Some(&id)).ok()?;
+            let [record] = report.layers.as_slice() else {
+                return None;
+            };
+            if !matches!(record.state, crate::offline::OfflineState::Offline)
+                || !record.linked_files.is_empty()
+            {
+                return None;
+            }
+            Some(ReusableLayer {
+                layer_id: id,
+                plan_id: old.plan_id,
+                credit: old.attribution,
+                offline: true,
+            })
+        })
+    }
+
     /// The plan of a recipe for `request.area`: one acquisition plan per
     /// role (as `catalog_plan` makes it, over one frozen area), the roles
     /// that cannot be acquired, the job's stages and the total download.
@@ -242,6 +334,7 @@ impl Session {
         &self,
         request: RecipePlanRequest,
     ) -> Result<RecipePlan, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
         let recipe = self
             .catalog()
             .recipe(&request.recipe_id)
@@ -249,10 +342,7 @@ impl Session {
                 problem(
                     "/recipe_id",
                     "missing_target",
-                    format!(
-                        "no recipe {}; catalog.recipe.list lists them",
-                        request.recipe_id
-                    ),
+                    "Unknown recipe. Use a recipe id from catalog.recipe.list.",
                 )
             })?
             .clone();
@@ -261,13 +351,46 @@ impl Session {
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
         let fits_reason = recipe.fits_reason(&area.bounds, unsupported.as_deref());
+        if request
+            .choices
+            .keys()
+            .any(|key| !recipe.roles.iter().any(|role| &role.role == key))
+        {
+            return Err(problem(
+                "/choices",
+                "missing_target",
+                "Choose only roles listed by this recipe.",
+            ));
+        }
+        let mut used = std::collections::BTreeSet::new();
         let mut roles = Vec::with_capacity(recipe.roles.len());
         for role in &recipe.roles {
-            let plan = match self.catalog().describe(&role.dataset_id) {
+            let choice = request.choices.get(&role.role).cloned();
+            if let Some(RecipeChoice::Existing { layer_id }) = &choice
+                && layer_id.parse::<carto_core::LayerId>().is_err()
+            {
+                return Err(problem("/choices", "type", "Choose a saved layer by UUID."));
+            }
+            let dataset_id = match &choice {
+                Some(RecipeChoice::Download { dataset_id })
+                    if dataset_id == &role.dataset_id || role.alternatives.contains(dataset_id) =>
+                {
+                    dataset_id.clone()
+                }
+                Some(RecipeChoice::Download { .. }) => {
+                    return Err(problem(
+                        "/choices",
+                        "conflict",
+                        "Choose the role’s default source or one of its documented alternatives.",
+                    ));
+                }
+                _ => role.dataset_id.clone(),
+            };
+            let mut plan = match self.catalog().describe(&dataset_id) {
                 None => None,
                 Some(_) => Some(self.catalog_plan(PlanRequest {
                     area_rule: Default::default(),
-                    dataset_id: role.dataset_id.clone(),
+                    dataset_id: dataset_id.clone(),
                     area: request.area.clone(),
                     clip: role.clip,
                     layer_name: Some(role.layer_name.clone()),
@@ -285,11 +408,38 @@ impl Session {
                     role.role
                 )));
             }
-            let missing = missing_reason(&role.dataset_id, plan.as_ref());
+            let local = match (&choice, &plan) {
+                (None, Some(p)) | (Some(RecipeChoice::Existing { .. }), Some(p)) => {
+                    let requested = match &choice {
+                        Some(RecipeChoice::Existing { layer_id }) => Some(layer_id.as_str()),
+                        _ => None,
+                    };
+                    self.reusable_role(p, requested, &used)
+                }
+                _ => None,
+            };
+            let missing = if let Some(existing) = &local {
+                used.insert(existing.layer_id.clone());
+                plan = None;
+                None
+            } else if matches!(choice, Some(RecipeChoice::Existing { .. })) {
+                plan = None;
+                Some("The selected local layer is unavailable or incompatible. Choose a source again.".into())
+            } else if choice == Some(RecipeChoice::Omit) {
+                plan = None;
+                role.required.then(|| {
+                    "This role is required. Restore it or choose a compatible alternative.".into()
+                })
+            } else {
+                missing_reason(&dataset_id, plan.as_ref())
+            };
             roles.push(RecipePlanRole {
+                choice,
+                local,
+                required: role.required,
                 role: role.role.clone(),
                 title: role.title.clone(),
-                dataset_id: role.dataset_id.clone(),
+                dataset_id,
                 plan,
                 missing,
             });
@@ -428,11 +578,11 @@ impl Session {
         let same_roles = recipe.version == plan.recipe_version
             && recipe.group_name == plan.group_name
             && recipe.roles.len() == plan.roles.len()
-            && recipe
-                .roles
-                .iter()
-                .zip(&plan.roles)
-                .all(|(r, p)| r.role == p.role && r.dataset_id == p.dataset_id);
+            && recipe.roles.iter().zip(&plan.roles).all(|(r, p)| {
+                r.role == p.role
+                    && r.required == p.required
+                    && (r.dataset_id == p.dataset_id || r.alternatives.contains(&p.dataset_id))
+            });
         if !same_roles {
             return Err(mismatch(
                 "/plan/roles",
@@ -448,7 +598,10 @@ impl Session {
                     "every role's plan must carry the recipe plan's area",
                 ));
             }
-            if role.missing != missing_reason(&role.dataset_id, role.plan.as_ref()) {
+            if role.choice.is_none()
+                && role.local.is_none()
+                && role.missing != missing_reason(&role.dataset_id, role.plan.as_ref())
+            {
                 return Err(mismatch(
                     "/plan/missing_roles",
                     "the plan's missing roles differ from its role plans; plan again",
@@ -477,6 +630,29 @@ impl Session {
                 actual: self.revision(),
             }
             .into());
+        }
+        let reviewed = self.catalog_recipe_plan(RecipePlanRequest {
+            recipe_id: plan.recipe_id.clone(),
+            area: plan.area.kind.clone(),
+            keep_completed: plan.keep_completed,
+            choices: plan
+                .roles
+                .iter()
+                .filter_map(|r| Some((r.role.clone(), r.choice.clone()?)))
+                .collect(),
+        })?;
+        if &reviewed != plan {
+            return Err(mismatch(
+                "/plan/roles",
+                "The reviewed sources, costs or local layers changed. Review the group again.",
+            ));
+        }
+        if !reviewed.acquirable {
+            return Err(problem(
+                "/plan/missing_roles",
+                "conflict",
+                "Restore required sources and review at least one available role.",
+            ));
         }
         Ok(())
     }
@@ -550,10 +726,17 @@ impl Session {
                     if let Some(failed) = failed.iter().find(|f| f.role == r.role) {
                         return failed.clone();
                     }
-                    role_outcome(&r.role, RoleStatus::Missing, r.missing.clone())
+                    let status = if r.omitted() {
+                        RoleStatus::Omitted
+                    } else {
+                        RoleStatus::Missing
+                    };
+                    role_outcome(&r.role, status, r.missing.clone())
                 })
                 .collect();
             RecipeOutcome {
+                recipe_id: plan.recipe_id.clone(),
+                recipe_plan_id: plan.recipe_plan_id.clone(),
                 job_id: job.id().clone(),
                 group_id,
                 group_name,
@@ -629,6 +812,47 @@ impl Session {
             });
             children.push(layer);
         }
+        // Move compatible originals inside the same history transaction as
+        // AddLayer. This preserves layer IDs, styles and local tables. Undo
+        // restores their exact previous positions before removing the group.
+        let mut moves = Vec::new();
+        let mut index = 0;
+        for role in &plan.roles {
+            if let Some(local) = &role.local {
+                let id = self.existing_layer(&local.layer_id)?;
+                let layer = self
+                    .project
+                    .layer(id)
+                    .ok_or_else(|| SessionError::LayerNotFound(local.layer_id.clone()))?;
+                let Some(LayerSource::Catalog { snapshot }) = &layer.source else {
+                    return Err(mismatch(
+                        "/plan/roles",
+                        "The local layer no longer has a source.",
+                    ));
+                };
+                let snapshot = SourceSnapshot::from_stored(snapshot)
+                    .map_err(|_| mismatch("/plan/roles", "Check the saved source again."))?;
+                if snapshot.plan_id != local.plan_id || snapshot.dataset_id != role.dataset_id {
+                    return Err(mismatch(
+                        "/plan/roles",
+                        "The local source changed during Add.",
+                    ));
+                }
+                moves.push((id, index));
+                added.push(RecipeRoleOutcome {
+                    role: role.role.clone(),
+                    status: RoleStatus::Added,
+                    layer_id: Some(local.layer_id.clone()),
+                    snapshot: Some(snapshot),
+                    duplicate_ids: vec![],
+                    code: None,
+                    reason: None,
+                });
+            }
+            if added.iter().any(|a| a.role == role.role) {
+                index += 1;
+            }
+        }
         let group = Layer::group(group_name, children);
         let group_id = group.id;
         let label = format!("Add “{group_name}”");
@@ -649,6 +873,10 @@ impl Session {
                         index: None,
                     }),
                 )?;
+                for (id, index) in moves {
+                    history
+                        .execute(project, Box::new(MoveLayer::new(id, Some(group_id), index)))?;
+                }
                 Ok::<_, SessionError>(())
             },
             || {
@@ -788,6 +1016,8 @@ impl RecipeSnapshot {
                         outcomes
                             .extend(roles.map(|(r, _)| role_outcome(&r, RoleStatus::NotRun, None)));
                         let value = serde_json::json!({
+                            "recipe_id":plan.recipe_id,
+                            "recipe_plan_id":plan.recipe_plan_id,
                             "group_id": null,
                             "group_name": plan.group_name,
                             "partial": false,
@@ -799,12 +1029,14 @@ impl RecipeSnapshot {
                 }
             }
         }
-        if completed.is_empty() {
+        if completed.is_empty() && !plan.roles.iter().any(|r| r.local.is_some()) {
             let reasons: Vec<String> = failed
                 .iter()
                 .map(|f| format!("{}: {}", f.role, f.reason.as_deref().unwrap_or("failed")))
                 .collect();
             let value = serde_json::json!({
+                "recipe_id":plan.recipe_id,
+                "recipe_plan_id":plan.recipe_plan_id,
                 "group_id": null,
                 "group_name": plan.group_name,
                 "partial": false,
@@ -893,7 +1125,10 @@ fn assemble_plan(
         })
         .collect();
     stages.push(RECIPE_ADD_GROUP_STAGE.into());
-    let total_download_bytes = if runnable.is_empty() {
+    let local = roles.iter().any(|r| r.local.is_some());
+    let total_download_bytes = if runnable.is_empty() && local {
+        Estimate::known(0)
+    } else if runnable.is_empty() {
         Estimate::unknown("no role can be acquired for this area")
     } else {
         let unknown = runnable.iter().find_map(|(role, plan)| {
@@ -912,18 +1147,18 @@ fn assemble_plan(
             ),
         }
     };
-    let acquirable = fits && (missing_roles.is_empty() || keep_completed) && !runnable.is_empty();
-    let ids: Vec<(String, Option<String>)> = roles
-        .iter()
-        .map(|r| (r.role.clone(), r.plan.as_ref().map(|p| p.plan_id.clone())))
-        .collect();
-    RecipePlan {
-        recipe_plan_id: carto_catalog::recipe_plan_id(
-            &recipe.id,
-            recipe.version,
-            keep_completed,
-            &ids,
-        ),
+    let required_gap = roles.iter().any(|r| {
+        r.required
+            && r.missing.is_some()
+            && (r.choice.is_some() || recipe.scale_denominator.is_some())
+    });
+    let acquirable = fits
+        && !required_gap
+        && (missing_roles.is_empty() || keep_completed)
+        && (local || !runnable.is_empty());
+    let mut plan = RecipePlan {
+        recipe_plan_id: String::new(),
+        scale_denominator: recipe.scale_denominator,
         recipe_id: recipe.id.clone(),
         recipe_version: recipe.version,
         title: recipe.title.clone(),
@@ -937,5 +1172,7 @@ fn assemble_plan(
         total_download_bytes,
         acquirable,
         cached_on: cached_on.into(),
-    }
+    };
+    plan.recipe_plan_id = plan.expected_id();
+    plan
 }

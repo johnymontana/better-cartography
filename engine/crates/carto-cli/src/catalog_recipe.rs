@@ -43,6 +43,10 @@ pub(crate) enum RecipeAction {
     Preview {
         package: PathBuf,
         recipe_id: String,
+        /// JSON keyed by role. For example '{"water":{"kind":"omit"}}'.
+        /// Omitted keys prefer compatible saved layers, then default downloads.
+        #[arg(long)]
+        choices: Option<String>,
         /// Publish the roles that complete when another fails or is
         /// missing (into "<group> (partial)").
         #[arg(long)]
@@ -63,6 +67,10 @@ pub(crate) enum RecipeAction {
     Add {
         package: PathBuf,
         recipe_id: String,
+        /// JSON keyed by role. For example '{"water":{"kind":"omit"}}'.
+        /// Omitted keys prefer compatible saved layers, then default downloads.
+        #[arg(long)]
+        choices: Option<String>,
         #[arg(long)]
         keep_completed: bool,
         /// Print `{"job": <JobRecord>, "outcome": <RecipeOutcome>}` instead
@@ -133,13 +141,14 @@ pub(crate) fn run(
         RecipeAction::Preview {
             package,
             recipe_id,
+            choices,
             keep_completed,
             json,
             fixture_base_url,
         } => {
             let mut session = open(&package)?;
             fixture(&mut session, fixture_base_url.as_deref())?;
-            let plan = plan(&session, recipe_id, keep_completed)?;
+            let plan = plan(&session, recipe_id, choices, keep_completed)?;
             if json {
                 sink(serde_json::to_string(&plan)?);
             } else {
@@ -150,6 +159,7 @@ pub(crate) fn run(
         RecipeAction::Add {
             package,
             recipe_id,
+            choices,
             keep_completed,
             json,
             fixture_base_url,
@@ -175,7 +185,7 @@ pub(crate) fn run(
                     .context("rebasing Overture")?;
             }
             crate::catalog::load_credentials(&mut session)?;
-            let plan = plan(&session, recipe_id, keep_completed)?;
+            let plan = plan(&session, recipe_id, choices, keep_completed)?;
             if !plan.acquirable {
                 let lines = preview_lines(&plan);
                 bail!(
@@ -221,6 +231,7 @@ pub(crate) fn run(
                             role.role,
                             role.reason.as_deref().unwrap_or("")
                         ),
+                        RoleStatus::Omitted => format!("omitted {}", role.role),
                         RoleStatus::NotRun => format!("not run {}", role.role),
                     });
                 }
@@ -245,9 +256,24 @@ fn fixture(session: &mut Session, url: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn plan(session: &Session, recipe_id: String, keep_completed: bool) -> Result<RecipePlan> {
+fn plan(
+    session: &Session,
+    recipe_id: String,
+    choices: Option<String>,
+    keep_completed: bool,
+) -> Result<RecipePlan> {
     session
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: choices
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "--choices expects a role map of download, existing or omit choices"
+                    )
+                })?
+                .unwrap_or_default(),
             recipe_id,
             area: AreaKind::MapExtent,
             keep_completed,
@@ -269,12 +295,42 @@ fn list_line(r: &RecipeSummary) -> String {
 
 fn preview_lines(p: &RecipePlan) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(scale) = p.scale_denominator {
+        out.push(format!("scale 1:{scale}"));
+    }
     for role in &p.roles {
         let state = match &role.missing {
-            None => "ok".to_string(),
+            None if role.omitted() => "omitted".to_string(),
+            None => role
+                .local
+                .as_ref()
+                .map(|local| format!("reuse {} offline", local.layer_id))
+                .unwrap_or_else(|| "ok".into()),
             Some(reason) => format!("blocked: {reason}"),
         };
         out.push(format!("role {} {} {state}", role.role, role.dataset_id));
+        if p.scale_denominator.is_none() {
+            continue;
+        }
+        let kind = if role.required {
+            "required"
+        } else {
+            "optional"
+        };
+        if let Some(plan) = &role.plan {
+            out.push(format!(
+                "{kind} {} {} stages · {}",
+                plan.plan_id,
+                plan.stages.len(),
+                plan.attribution.as_deref().unwrap_or("no credit specified")
+            ));
+        } else if let Some(local) = &role.local {
+            out.push(format!(
+                "{kind} {} · {}",
+                local.plan_id,
+                local.credit.as_deref().unwrap_or("no credit specified")
+            ));
+        }
     }
     for m in &p.missing_roles {
         out.push(format!("missing {}: {}", m.role, m.reason));
@@ -358,6 +414,30 @@ mod tests {
             Arc::new(move |line| into.lock().unwrap().push(line)),
         )?;
         Ok(std::mem::take(&mut *collected.lock().unwrap()))
+    }
+
+    #[test]
+    fn catalog_cli_recipe_presets() {
+        use carto_testkit::catalog::recipe::{EXTENT, check_presets};
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("recipes.bcarto");
+        let mut s = Session::new("Recipes");
+        s.set_crs("EPSG:4326").unwrap();
+        let [w, so, e, n] = EXTENT;
+        s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
+        s.save_package(&package).unwrap();
+        check_presets(|request| {
+            let out = lines(&[
+                "preview",
+                package.to_str().unwrap(),
+                request["recipe_id"].as_str().unwrap(),
+                "--choices",
+                &request["choices"].to_string(),
+                "--json",
+            ])
+            .unwrap();
+            serde_json::from_str(&out[0]).unwrap()
+        });
     }
 
     #[test]

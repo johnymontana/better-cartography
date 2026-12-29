@@ -24,6 +24,8 @@ const AREA: [f64; 4] = [10.02, 50.02, 10.06, 50.06];
 
 fn role(role: &str, dataset_id: &str, layer_name: &str) -> RecipeRole {
     RecipeRole {
+        required: true,
+        alternatives: vec![],
         role: role.into(),
         title: layer_name.into(),
         dataset_id: dataset_id.into(),
@@ -36,6 +38,7 @@ fn role(role: &str, dataset_id: &str, layer_name: &str) -> RecipeRole {
 /// Relief at the bottom, then the two vector roles.
 fn test_recipe() -> BasemapRecipe {
     BasemapRecipe {
+        scale_denominator: None,
         id: RECIPE.into(),
         version: 1,
         title: "Test basemap".into(),
@@ -101,6 +104,7 @@ fn session(server: &FaultServer) -> Session {
 
 fn plan(s: &Session, keep_completed: bool) -> RecipePlan {
     s.catalog_recipe_plan(RecipePlanRequest {
+        choices: Default::default(),
         recipe_id: RECIPE.into(),
         area: AreaKind::MapExtent,
         keep_completed,
@@ -640,6 +644,7 @@ fn tetons_recipe_preview_is_offline_with_plans_and_blockers() {
     assert_eq!(tetons.roles.len(), 5);
     let plan = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: TETONS_RECIPE_ID.into(),
             area: AreaKind::MapExtent,
             keep_completed: false,
@@ -699,6 +704,7 @@ fn tetons_recipe_preview_is_offline_with_plans_and_blockers() {
     assert_eq!(plan.recipe_plan_id, plan.expected_id());
     let kept = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: TETONS_RECIPE_ID.into(),
             area: AreaKind::MapExtent,
             keep_completed: true,
@@ -733,6 +739,7 @@ fn tetons_recipe_does_not_fit_outside_its_coverage() {
     );
     let plan = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: TETONS_RECIPE_ID.into(),
             area: AreaKind::MapExtent,
             keep_completed: true,
@@ -754,6 +761,7 @@ fn tetons_recipe_does_not_fit_outside_its_coverage() {
     // An unknown recipe is a missing target.
     let error = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: "nowhere".into(),
             area: AreaKind::MapExtent,
             keep_completed: false,
@@ -767,4 +775,100 @@ fn tetons_recipe_does_not_fit_outside_its_coverage() {
         (problems[0].path.as_str(), problems[0].code.as_str()),
         ("/recipe_id", "missing_target")
     );
+}
+
+#[test]
+fn recipe_presets_plan_offline_and_required_gaps_block_even_partial_add() {
+    use carto_testkit::catalog::recipe::{EXTENT, check_presets};
+    let mut s = Session::new("Recipes");
+    s.set_crs("EPSG:4326").unwrap();
+    let [w, so, e, n] = EXTENT;
+    s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
+    check_presets(|request| {
+        let request: RecipePlanRequest = serde_json::from_value(request).unwrap();
+        let p = s.catalog_recipe_plan(request.clone()).unwrap();
+        assert_eq!(p.recipe_plan_id, p.expected_id());
+        if !p.acquirable {
+            let partial = s
+                .catalog_recipe_plan(RecipePlanRequest {
+                    keep_completed: true,
+                    ..request
+                })
+                .unwrap();
+            assert!(!partial.acquirable);
+            assert!(
+                s.begin_recipe(
+                    partial,
+                    JobRequest::default(),
+                    AcquisitionOptions::default()
+                )
+                .is_err()
+            );
+        }
+        serde_json::to_value(p).unwrap()
+    });
+    let mut request: RecipePlanRequest = serde_json::from_value(serde_json::json!({
+        "recipe_id":"hiking","area":{"kind":"map_extent"},
+        "choices":{"paths":{"kind":"download","dataset_id":"overture.transportation"}}
+    }))
+    .unwrap();
+    let before = s.catalog_recipe_plan(request.clone()).unwrap();
+    request
+        .choices
+        .insert("water".into(), carto_catalog::RecipeChoice::Omit);
+    let after = s.catalog_recipe_plan(request).unwrap();
+    assert!(after.acquirable && after.roles[1].omitted());
+    assert_eq!(before.roles[2], after.roles[2]);
+    assert_ne!(before.recipe_plan_id, after.recipe_plan_id);
+    assert!(s.job_list().is_empty());
+}
+
+#[test]
+fn recipe_reuses_local_layer_and_restores_it_on_undo() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let first = plan(&s, false).roles[1].plan.clone().unwrap();
+    let saved = s
+        .run_acquisition(first, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let reviewed = plan(&s, false);
+    let local = reviewed.roles[1].local.as_ref().unwrap();
+    assert_eq!(local.layer_id, saved.layer.id);
+    assert_eq!(local.plan_id, saved.snapshot.plan_id);
+    assert!(reviewed.roles[1].plan.is_none());
+    assert!(!reviewed.stages.iter().any(|s| s.starts_with("places/")));
+    assert!(
+        reviewed.roles[2].plan.is_some(),
+        "only move the saved layer once"
+    );
+    let before = s.project_json().unwrap();
+    let outcome = s
+        .run_recipe(reviewed, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert!(!outcome.partial);
+    assert_eq!(children(&s, &outcome.group_id)[1].id, saved.layer.id);
+    assert_eq!(table_count(&s), 2);
+    s.undo().unwrap();
+    assert_eq!(
+        crate::revision::content(&serde_json::from_str(&before).unwrap()),
+        crate::revision::content(s.project())
+    );
+    s.redo().unwrap();
+    let package = dir.path().join("saved.bcarto");
+    s.save_package(&package).unwrap();
+    drop(server);
+    let reopened = Session::open_package(&package).unwrap();
+    let kids = children(&reopened, &outcome.group_id);
+    assert_eq!(kids[1].id, saved.layer.id);
+    for (child, role) in kids.iter().zip(&outcome.roles) {
+        let source = reopened.layer_source(&child.id).unwrap().unwrap();
+        assert_eq!(Some(&source.snapshot), role.snapshot.as_ref());
+        assert!(!child.locked);
+        assert!(reopened.offline_readiness(Some(&child.id)).unwrap().ready);
+    }
 }

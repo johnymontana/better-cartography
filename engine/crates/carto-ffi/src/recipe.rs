@@ -102,6 +102,25 @@ mod tests {
 
     use crate::Engine;
 
+    #[test]
+    fn catalog_ffi_recipe_presets() {
+        use carto_testkit::catalog::recipe::{EXTENT, check_presets};
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let [min_x, min_y, max_x, max_y] = EXTENT;
+        engine
+            .set_view_extent(crate::ViewExtent {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            })
+            .unwrap();
+        check_presets(|request| {
+            serde_json::from_str(&engine.catalog_recipe_plan(request.to_string()).unwrap()).unwrap()
+        });
+    }
+
     fn wait_for(engine: &Engine, id: &str) -> crate::jobs::JobRecord {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
