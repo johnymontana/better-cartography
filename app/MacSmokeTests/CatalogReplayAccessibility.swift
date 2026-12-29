@@ -23,24 +23,46 @@ enum CatalogReplayAccessibility {
         return result
     }
 
+    /// Some AppKit getters are imported as [NSAccessibilityElement] even
+    /// when the backing NSArray contains cell proxies. Iterating the Swift
+    /// array traps before a conditional cast can inspect an individual item.
+    /// Use the same three no-argument AX getters and keep their ObjC arrays
+    /// untyped until the per-child protocol check.
+    private static func appendChildren(of node: any NSAccessibilityProtocol,
+                                       to queue: inout [any NSAccessibilityProtocol],
+                                       seen: inout Set<ObjectIdentifier>) {
+        guard let object = node as AnyObject as? any NSObjectProtocol else { return }
+        for getter in [#selector(NSAccessibilityProtocol.accessibilityChildren),
+                       #selector(NSAccessibilityProtocol.accessibilityChildrenInNavigationOrder),
+                       #selector(NSAccessibilityProtocol.accessibilityVisibleChildren)] {
+            guard object.responds(to: getter),
+                  let children = object.perform(getter)?.takeUnretainedValue() as? NSArray else { continue }
+            for index in 0..<children.count {
+                guard queue.count < 4097 else { return }
+                guard let child = children.object(at: index) as? any NSAccessibilityProtocol,
+                      seen.insert(ObjectIdentifier(child as AnyObject)).inserted else { continue }
+                queue.append(child)
+            }
+        }
+    }
+
     /// Start at the actual AX window. Subviews, SwiftUI identifiers and
     /// matching static text are not proof of an accessible control.
     private static func inspect(_ label: String, role: NSAccessibility.Role, host: NSView,
                                 in window: NSWindow) -> Observation {
-        var queue: [Any] = [window]
-        var seen = Set<ObjectIdentifier>()
+        // Retain the actual proxy objects for this walk. AppKit may otherwise
+        // reuse their addresses between siblings. One extra node flags truncation.
+        guard let root = window as AnyObject as? any NSAccessibilityProtocol else {
+            return (nil, "The smoke window has no accessibility root.")
+        }
+        var queue: [any NSAccessibilityProtocol] = [root]
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(window)]
         var index = 0, candidates = 0
         var rejection: String?
         while index < queue.count && index < 4096 {
-            let item = queue[index]
+            let node = queue[index]
             index += 1
-            guard let node = item as? any NSAccessibilityProtocol,
-                  seen.insert(ObjectIdentifier(node as AnyObject)).inserted else { continue }
-            // Keep the nodes alive for the entire walk. AppKit can vend
-            // short-lived proxies and reuse their addresses between siblings.
-            queue.append(contentsOf: node.accessibilityChildren() ?? [])
-            queue.append(contentsOf: node.accessibilityChildrenInNavigationOrder() ?? [])
-            queue.append(contentsOf: node.accessibilityVisibleChildren() ?? [])
+            appendChildren(of: node, to: &queue, seen: &seen)
             guard node.accessibilityRole() == role else { continue }
             candidates += 1
             guard node.accessibilityLabel() == label || node.accessibilityTitle() == label else { continue }
@@ -67,7 +89,7 @@ enum CatalogReplayAccessibility {
             return (node, "Enabled \(role.rawValue) “\(label)” in the window AX tree, visible in its host.")
         }
         let limit = index < queue.count ? " Traversal limit reached." : ""
-        return (nil, (rejection ?? "No \(role.rawValue) named “\(label)” in \(seen.count) AX nodes (\(candidates) of this role).") + limit)
+        return (nil, (rejection ?? "No \(role.rawValue) named “\(label)” in \(index) AX nodes (\(candidates) of this role).") + limit)
     }
 
     /// AppKit reuses the window's field editor. Compare the controls it is
