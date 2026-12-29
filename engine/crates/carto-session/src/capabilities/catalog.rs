@@ -838,6 +838,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.run_acquisition",
                 "Session.set_acquisition_catalog",
                 "Session.set_catalog_fixture_base_url",
+                "Session.set_catalog_census_base_url",
                 "Session.set_catalog_natural_earth_base_url",
                 "Session.set_catalog_copernicus_base_url",
                 "Session.set_catalog_terrain_tiles_base_url",
@@ -846,6 +847,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.catalog_acquisition_run",
                 "Engine.set_catalog_fixture_base_url",
+                "Engine.set_catalog_census_base_url",
             ],
             cli: &["catalog add"],
             native: &["CatalogJobModel", "CatalogJobCard"],
