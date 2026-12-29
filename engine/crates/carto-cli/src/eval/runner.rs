@@ -71,6 +71,7 @@ pub(super) fn run_case(options: Options) -> Result<()> {
     std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))?;
     let output = output.canonicalize()?;
     let mut skill_read_checks = Vec::new();
+    let mut prompt_checks = Vec::new();
     let answer = run_in_directory(
         &task,
         &root,
@@ -78,6 +79,7 @@ pub(super) fn run_case(options: Options) -> Result<()> {
         &executable,
         &options.arguments,
         &mut skill_read_checks,
+        &mut prompt_checks,
     );
     let mut result = match &answer {
         Ok(value) => value.clone(),
@@ -85,6 +87,7 @@ pub(super) fn run_case(options: Options) -> Result<()> {
             "qualification":"unqualified","code":"runner_failure","message":error.to_string()}),
     };
     result["skill_read_checks"] = json!(skill_read_checks);
+    result["prompt_checks"] = json!(prompt_checks);
     private_json(&output.join("result.json"), &result)?;
     // No prompt/transcript/table values appear in public CLI diagnostics.
     println!(
@@ -107,6 +110,7 @@ fn run_in_directory(
     executable: &Path,
     arguments: &[OsString],
     skill_read_checks: &mut Vec<Value>,
+    prompt_checks: &mut Vec<Value>,
 ) -> Result<Value> {
     let recipe = super::load_recipe(root, &task.fixture).context("the validated fixture recipe")?;
     let package = output.join("fixture.bcarto");
@@ -221,6 +225,7 @@ fn run_in_directory(
     verified_tools
         .validate_task_turns(&task)
         .map_err(anyhow::Error::msg)?;
+    *prompt_checks = verified_tools.evaluate_prompt_checks(&task, &done["metadata"]);
     let assertions = evaluate_assertions_with_tools(
         &mut final_session,
         &task.expected.assertions,
@@ -236,6 +241,9 @@ fn run_in_directory(
     // assertions) behind, so a wrong disposition still shows its state effect.
     if !skill_reads_ok {
         bail!("one or more exact required skill-read receipts failed");
+    }
+    if prompt_checks.iter().any(|check| check["passed"] != true) {
+        bail!("one or more prompt skill or operation restrictions failed");
     }
     if !outcome_matches {
         bail!("runner outcome does not match the frozen expected outcome");
