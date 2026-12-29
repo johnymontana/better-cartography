@@ -1,9 +1,17 @@
 ---
 id: catalog-plans
-version: "9"
+version: "10"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query"]
 ---
 # Catalog plans
+
+For half-metre Alpine terrain or swissALTI3D use catalog_proposal_get
+with the original request verbatim and swisstopo.swissalti3d only.
+Keep the requested posting and survey year. State the edition date,
+LV95 grid, LN02 heights in metres, two-cell halo and gaps or unknown
+coverage. A 0.5 m grid can be oversampled. Never promise that accuracy
+or substitute a 2 m grid. A survey edition date does not date each
+measurement. Only the user starts Find Surveys or Add to Map.
 
 For clear Sentinel-2 scenes, use catalog_scene_get offline. Confirm the area,
 month and year. Give returned IDs and dates. Rank only measured local clear

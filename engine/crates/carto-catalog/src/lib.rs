@@ -45,6 +45,7 @@ pub use rights::{EditionRights, PublicationReview, UseDecision};
 mod service;
 mod snapshot;
 mod stac;
+pub mod swiss;
 mod transfer;
 mod usgs;
 mod xyz;

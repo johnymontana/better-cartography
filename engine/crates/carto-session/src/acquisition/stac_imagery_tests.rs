@@ -56,6 +56,7 @@ fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> 
 
 fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
     Some(ServiceOptions {
+        survey: None,
         imagery: Some(request),
     })
 }

@@ -373,6 +373,15 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForSwissSurvey(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename", "png", "pdf", "svg"]) else { return false }
+        if terms.contains("swissalti3d") { return true }
+        return !terms.isDisjoint(with: ["terrain", "dtm", "elevation", "dem", "heights"])
+            && !terms.isDisjoint(with: ["alpine", "alps", "switzerland", "swiss", "swisstopo", "matterhorn"])
+            && !terms.isDisjoint(with: ["half", "metre", "meter", "metres", "meters", "m", "5m", "2m", "50cm", "swisstopo"])
+    }
+
     static func asksForScenes(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
@@ -414,7 +423,7 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForLibrary(words) { return true }
-        if asksForTransfer(words) || asksForScenes(words) { return true }
+        if asksForTransfer(words) || asksForScenes(words) || asksForSwissSurvey(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }

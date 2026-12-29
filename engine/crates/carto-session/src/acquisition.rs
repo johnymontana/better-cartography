@@ -95,6 +95,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) mod swiss;
 pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
 mod stac_imagery_tests;
@@ -130,6 +131,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "natural-earth",
     "gnis",
     "copernicus",
+    "swisstopo",
     "aws",
     "overture",
     "ogc-features",
@@ -462,6 +464,7 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 /// cannot be by stages alone.
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
+        "swisstopo" => Runner::Terrain(&swiss::SwissRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
@@ -490,6 +493,11 @@ pub(crate) fn planned_delivery(
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
     match descriptor.provider_id.as_str() {
+        "swisstopo" => plan
+            .requested_detail
+            .clone()
+            .map(Estimate::known)
+            .unwrap_or_else(|| Estimate::unknown("Review the survey and spacing.")),
         "copernicus" => {
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
@@ -969,8 +977,10 @@ impl Session {
     /// are the tiles, filled in after the download.
     fn terrain_spec(&self, plan: &AcquisitionPlan) -> Result<TerrainImportSpec, SessionError> {
         // 3DEP files are NAD83 lon/lat: a NAD83 UTM zone needs no datum
-        // shift (#354); every other source is WGS 84.
-        let crs = if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
+        // shift (#354). Federal terrain stays entirely on its LV95 lattice.
+        let crs = if plan.dataset_id == carto_catalog::swiss::ID {
+            Some("EPSG:2056".to_string())
+        } else if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
             carto_catalog::nad83_utm_crs_for(&plan.area.bounds)
         } else {
             terrain::processing_crs_for(&plan.area.bounds)
@@ -988,6 +998,13 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
+            .or_else(|| {
+                plan.service_options
+                    .as_ref()?
+                    .survey
+                    .as_ref()
+                    .map(|s| s.choice.spacing.metres())
+            })
             .unwrap_or(30.0);
         let map_scale_denominator = self
             .host_context()
@@ -1679,6 +1696,7 @@ fn write_working_copy(
         .into());
     }
     let snapshot = SourceSnapshot {
+        survey: None,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

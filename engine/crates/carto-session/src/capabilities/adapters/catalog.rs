@@ -254,6 +254,7 @@ fn imagery_options(
         },
     };
     Ok(Some(carto_catalog::ServiceOptions {
+        survey: None,
         imagery: Some(carto_catalog::ImageryRequest {
             scenes: scenes.unwrap_or_default(),
             priority: match priority.as_deref() {
@@ -957,6 +958,7 @@ mod tests {
                 credential: Default::default(),
                 zoom: None,
                 service_options: Some(carto_catalog::ServiceOptions {
+                    survey: None,
                     imagery: Some(carto_catalog::ImageryRequest {
                         scenes: vec!["s2-32632".into(), "partial".into()],
                         priority: carto_catalog::ScenePriority::Newest,

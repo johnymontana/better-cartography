@@ -324,6 +324,23 @@ private struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-sentinel-c1")
         try await inspectDirectory(sample, model: catalog, window: window)
+
+
+        // Board 14. Review the cached production seam without sending a request.
+        catalog.browse(.elevation)
+        await catalog.settle()
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == CatalogSwissSurvey.dataset })
+        catalog.select(CatalogSwissSurvey.dataset)
+        catalog.chooseArea(CatalogSwissSurvey.matterhorn)
+        await catalog.settle()
+        catalog.chooseSurvey(.init(year: 2024, spacing: "2"))
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.serviceOptions?.survey?.tiles.count, 2)
+        XCTAssertEqual(catalog.plan?.serviceOptions?.survey?.choice.spacing, "2")
+        XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "No approved plan")
+        XCTAssertEqual(sample.engine.revision(), beforeSearch)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-swissalti3d")
         controller.showMap()
         window.setFrame(searchFrame, display: true)
         try await inspectConnections(sample, window)

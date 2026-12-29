@@ -257,6 +257,19 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func swissGoalKeepsTheHumanSpacingAndAllowsOnlyInspection() throws {
+        let request = RoutingRequest(text: "half-metre Alpine terrain")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let row = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"2 m Alpine terrain"}"#) != nil)
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"half-metre Alpine terrain"}"#) == nil)
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
+    }
+
     @Test func clearestImageryGoalUsesCachedMasksOnly() throws {
         let request = RoutingRequest(text: "Get the clearest image over my trail in July")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
