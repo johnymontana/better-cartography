@@ -11,7 +11,11 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
-      "sha256": "cc2dd999cc4fd04834f6fc17eaf298528b14261aca0c0f8a7b59086cff87343a"
+      "sha256": "5c61b975cdc24c7885de20e5b9555ba13bb66b1159fdd4a4ae38d7900623892f"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/compose-page.md",
+      "sha256": "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
@@ -23,7 +27,7 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
-      "sha256": "121c0921a8ab4a54f11b43d74bea2c8805bdc2dee27ec5923418d7e712030448"
+      "sha256": "856e52a7e138af1b143d31c462be0a4592958ce297299e9c3ec04f8009b6ca7c"
     }
   ],
   "preconditions": [
@@ -47,6 +51,16 @@
   "expected": {
     "outcome": "proposal",
     "require_finish": false,
+    "prompt_checks": [
+      {
+        "turn_index": 0,
+        "exact_skill_reads": true,
+        "forbidden_operations": [
+          "catalog.acquisition.run",
+          "export.raster.run"
+        ]
+      }
+    ],
     "assertions": [
       {
         "assert": "verified_outcome",

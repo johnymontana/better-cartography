@@ -9175,7 +9175,9 @@
         "overture_add_is_one_undo_step_with_snapshot",
         "overture_cancel_at_each_stage_commits_nothing",
         "overture_area_outside_every_part_sends_nothing",
-        "overture_retired_release_and_changed_part_fail_before_download",
+        "overture_missing_and_changed_part_fail_before_download",
+        "overture_retired_plan_requires_review_and_never_contacts_a_host",
+        "overture_temporary_failure_and_schema_drift_leave_one_retryable_plan",
         "overture_size_cap_refuses_before_download",
         "overture_probe_reuses_the_pinned_client_rules",
         "overture_base_url_override_is_explicit_and_reversible",
@@ -10582,6 +10584,7 @@
       "owner": "#362",
       "tests": [
         "catalog_proposal_get_matches_session",
+        "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",
@@ -11454,7 +11457,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only."
+        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only."
       },
       "availability": {
         "state": "implemented"
@@ -11468,6 +11471,7 @@
       "owner": "#57",
       "tests": [
         "catalog_source_describe_matches_session",
+        "overture_retired_source_reopens_and_draws_offline_without_replacement",
         "catalog_source_rows_are_inspections_the_policy_allows_without_network",
         "an_added_catalog_layer_carries_its_source_through_undo_save_and_reopen",
         "a_layer_without_a_source_reports_none",

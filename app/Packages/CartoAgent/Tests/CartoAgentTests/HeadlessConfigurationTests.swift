@@ -21,6 +21,18 @@ import Testing
             }
         }
     }
+    @Test func guidanceComparisonCannotChangeScopeOrInjectPlaybooks() throws {
+        let baseline = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"local","profile_id":"unused"}"#.utf8))
+        let control = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"local","profile_id":"unused","skill_guidance":false}"#.utf8))
+        #expect(baseline.skillGuidance && !control.skillGuidance)
+        #expect(baseline.capabilityScope == control.capabilityScope)
+        #expect(baseline.configurationSHA256 != control.configurationSHA256)
+        for field in ["null", "0", #""false""#, #"false,"mock_skill_library_directory":null"#] {
+            #expect(throws: HeadlessConfigurationError.invalid) {
+                try HeadlessConfiguration.decode(Data("{\"schema_version\":1,\"provider\":\"mock\",\"script\":[],\"skill_guidance\":\(field)}".utf8))
+            }
+        }
+    }
     @Test func ipcCannotSupplyExecutableOrMixedProviderAuthority() {
         for text in [
             #"{"schema_version":1,"provider":"mock","script":[],"executable":"/bin/sh"}"#,
