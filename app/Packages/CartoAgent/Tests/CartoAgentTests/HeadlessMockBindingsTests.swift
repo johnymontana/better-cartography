@@ -69,6 +69,64 @@ import Testing
         #expect(replay["plan_id"] == .string("actual"))
     }
 
+    @Test func initialManualFrameLockResolvesTheFixtureWithoutGrantingApproval() async throws {
+        let engine = Engine()
+        let bindings = HeadlessMockBindings(engine: engine)
+        for (operation, json) in [
+            ("page.tree.add", #"{"name":"Existing","size":"A4"}"#),
+            ("art.frame.add", #"{"page_id":"$page:Existing","name":"Original"}"#)
+        ] {
+            let args = try HeadlessMockBindings.scriptArguments(JSONValue.parse(json), engine: engine, output: nil)
+            let result = try engine.invoke(operationId: operation, argumentsJson: args.jsonText,
+                                           expectedRevision: engine.revision(), idempotencyKey: nil)
+            #expect(try JSONValue.parse(result)["outcome"] == .string("success"))
+        }
+        let json = #"{"art_id":"$art:Original","locked":true}"#
+        let turn = HeadlessTurn.manual(operationID: "art.lock.set", arguments: try JSONValue.parse(json))
+        let model = try engine.invoke(operationId: "art.lock.set", argumentsJson: await bindings.resolve(json),
+                                      expectedRevision: engine.revision(), idempotencyKey: nil)
+        #expect(try JSONValue.parse(model)["outcome"] == .string("needs_approval"))
+        let missing = HeadlessTurn.manual(operationID: "art.lock.set", arguments: .object([
+            "art_id": .string("$art:Missing"), "locked": .bool(true)]))
+        await #expect(throws: HeadlessMockBindings.BindingError.self) {
+            try await bindings.applyFixtureLock(missing, beforeFirstPrompt: true)
+        }
+        #expect(engine.revision() == 2)
+        #expect(try await bindings.applyFixtureLock(turn, beforeFirstPrompt: true))
+        #expect(engine.revision() == 3)
+        #expect(try JSONValue.parse(engine.artList(pageId: nil)).arrayValue?.first?["node"]?["locked"] == .bool(true))
+    }
+
+    @Test func fixtureLocksRequireAnExactManualLockBeforeAnyPrompt() async throws {
+        let directory = try TemporaryDirectory()
+        let engine = Engine()
+        let layer = try engine.importVector(path: source(directory).path, name: "Countries")
+        let bindings = HeadlessMockBindings(engine: engine)
+        let id = JSONValue.string(layer.id)
+        let args = JSONValue.object(["layer_id": id, "locked": .bool(true)])
+        let turn = HeadlessTurn.manual(operationID: "layer.lock.set", arguments: args)
+        #expect(try await bindings.applyFixtureLock(turn, beforeFirstPrompt: false) == false)
+        #expect(try await bindings.applyFixtureLock(.prompt(args.jsonText), beforeFirstPrompt: true) == false)
+        let other = HeadlessTurn.manual(operationID: "host.terrain_authoring.set", arguments: args)
+        #expect(try await bindings.applyFixtureLock(other, beforeFirstPrompt: true) == false)
+        for fields: [String: JSONValue] in [
+            ["layer_id": id], ["layer_id": id, "locked": .bool(false)],
+            ["layer_id": id, "locked": .integer(1)], ["layer_id": id, "locked": .string("true")],
+            ["art_id": id, "locked": .bool(true)], ["layer_id": .null, "locked": .bool(true)],
+            ["layer_id": id, "locked": .bool(true), "extra": .null]
+        ] {
+            let invalid = HeadlessTurn.manual(operationID: "layer.lock.set", arguments: .object(fields))
+            await #expect(throws: HeadlessProtocolError.invalidTurn) {
+                try await bindings.applyFixtureLock(invalid, beforeFirstPrompt: true)
+            }
+        }
+        #expect(engine.revision() == 1)
+        #expect(engine.listLayers().first?.locked == false)
+        #expect(try await bindings.applyFixtureLock(turn, beforeFirstPrompt: true))
+        #expect(engine.listLayers().first?.locked == true)
+        #expect(engine.revision() == 2)
+    }
+
     @Test func unknownAmbiguousAndDeletedAliasesCannotRetarget() async throws {
         let directory = try TemporaryDirectory()
         let engine = Engine()

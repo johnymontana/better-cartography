@@ -317,6 +317,12 @@ pub struct AcquisitionPlan {
     /// delivered is recorded only on the [`crate::SourceSnapshot`].
     pub requested_detail: Option<String>,
     pub licence: Licence,
+    /// Use decisions for this edition. Recomputed before acquisition.
+    #[serde(default)]
+    pub rights: crate::EditionRights,
+    /// This disclosure never authorizes a request or makes a payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_scope: Option<crate::ConnectionScope>,
     pub attribution: Option<String>,
     pub stages: Vec<Stage>,
     pub acquirable: bool,

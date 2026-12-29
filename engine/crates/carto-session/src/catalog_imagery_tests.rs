@@ -496,6 +496,7 @@ pub(crate) fn planned_session(
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "Fixture terms".into(),
             attribution: "Fixture Survey".into(),
             url: None,

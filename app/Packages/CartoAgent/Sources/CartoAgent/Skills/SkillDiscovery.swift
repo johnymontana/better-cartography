@@ -1,0 +1,122 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+
+/// Only categories from the host selection may break ties. A layer name,
+/// attribute or imported description is never part of the search query.
+public enum SkillFocus: String, Sendable {
+    case vector = "vector-layer", terrain = "elevation-surface", raster = "raster-layer"
+    case label = "placed-label", artwork = "page-artwork"
+}
+
+/// Small, local retrieval over the build-time index. Discovery cannot invoke
+/// operations. A weak match leaves the normal phase router in charge.
+enum SkillDiscovery {
+    enum Choice: Equatable {
+        case direct, clarify, none, playbook(String)
+    }
+
+    private struct Document {
+        let entry: SkillCatalog.Entry
+        let examples: [Set<String>]
+        let contrasts: [Set<String>]
+        let terms: Set<String>
+
+        init(_ entry: SkillCatalog.Entry) {
+            self.entry = entry
+            examples = entry.positiveRequests.map { tokens($0) }
+            contrasts = entry.contrastingRequests.map { tokens($0) }
+            terms = tokens(([entry.purpose] + entry.outputRoles).joined(separator: " "))
+        }
+    }
+
+    private static let index = SkillCatalog.entries.map(Document.init)
+    private static let filler: Set<String> = [
+        "a", "an", "the", "for", "at", "of", "as", "are", "is", "to", "in", "on", "with", "all", "and", "or",
+        "these", "this", "that", "me", "my", "i", "it", "you", "please", "what", "which", "how", "can",
+        "map", "maps", "would", "layer", "layers", "do", "current", "selected", "change", "make", "help"
+    ]
+    private static let aliases = [
+        "projections": "projection", "reproject": "projection", "crs": "projection",
+        "labels": "label", "labelling": "label", "labeling": "label", "styles": "style", "restyle": "style",
+        "colours": "color", "colour": "color", "colors": "color", "classification": "classify",
+        "larger": "increase", "bigger": "increase", "smaller": "decrease",
+        "points": "point", "lines": "line", "polygons": "polygon", "rivers": "river", "lakes": "lake",
+        "countries": "country", "areas": "area", "trails": "trail", "districts": "district",
+        "preserving": "preserve", "keep": "preserve", "saving": "save", "exporting": "export"
+    ]
+
+    private static func tokens(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.compactMap {
+            let word = String($0)
+            return filler.contains(word) ? nil : aliases[word] ?? word
+        })
+    }
+
+    /// Avoid treating a quoted name, path, URL or code span as an action.
+    static func intent(_ goal: String) -> String {
+        String(goal.prefix(8192)).lowercased()
+            .replacingOccurrences(of: #""(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'|“[^”]*”|‘[^’]*’|`[^`]*`|\S*://\S+|\S*/\S+"#,
+                                  with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"^(?:please\s+|(?:can|could|would) you\s+)+"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Outcome words disambiguate requests with the same nouns. Geometry and
+    /// selection alone never trigger a skill. Keep the proposal and catalog
+    /// decisions in the existing host latches.
+    static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
+        if PageComposition.request(goal) != nil { return .playbook(PageComposition.skill) }
+        let text = intent(goal)
+        var words = tokens(text)
+        guard !words.isEmpty else { return .none }
+        func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
+        if text.hasPrefix("reproject "), words.contains("epsg") { return .direct }
+        if words.contains("fill"), contains(["with a ", "with an ", "fill to ", "fill of "]),
+           words.isDisjoint(with: ["label", "style", "color", "classify", "thematic"]) {
+            return .direct
+        }
+        if words.isDisjoint(with: ["label", "style", "color", "classify", "thematic"]),
+           ["zoom", "pan", "hide", "show", "rename", "lock", "unlock", "undo", "redo"].contains(
+                text.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "") {
+            return .direct
+        }
+        if contains(["do not export", "don't export", "without exporting"]) { words.remove("export") }
+        if contains(["coordinate system", "coordinate reference", "true to scale", "relative sizes",
+                     "minimize distortion", "minimise distortion", "equal area", "equal-area",
+                     "preserve area", "keep areas", "preserve the area", "distort area"]) {
+            words.insert("projection")
+        }
+        if contains(["stand out", "more prominent", "more presence", "easier to read"]) ||
+            !words.isDisjoint(with: ["choropleth", "thematic", "quantiles", "proportional", "classify"]) {
+            words.insert("style")
+        }
+        if !words.isDisjoint(with: ["save", "download", "send", "write", "deliver"]),
+           !words.isDisjoint(with: ["png", "svg", "jpeg", "jpg", "tiff", "image", "drawing"]) {
+            words.insert("export")
+        }
+        if words == ["population"] || words == ["rate"] { return .clarify }
+        let roles = Set(focus.map(\.rawValue))
+        var best = 0
+        var result = Choice.none
+        for item in index where item.entry.id != "catalog-plans" && item.entry.id != PageComposition.skill {
+            // Strong anchors cover synonyms absent from a short example.
+            // Examples and their counterexamples distinguish narrower skills.
+            let overlap = item.terms.intersection(words)
+            let anchors = overlap.intersection(["projection", "style", "label", "color", "export"])
+            let positive = item.examples.map { $0.intersection(words).count }.max() ?? 0
+            let negative = item.contrasts.map { $0.intersection(words).count }.max() ?? 0
+            if item.contrasts.contains(words) { continue }
+            guard !anchors.isEmpty || positive >= 3 || (positive >= 2 && !overlap.isEmpty) else { continue }
+            let exact = item.examples.contains(words) ? 12 : 0
+            let contextual = roles.isDisjoint(with: item.entry.inputRoles) ? 0 : 1
+            let score = exact + min(1, anchors.count) * 5 + 2 * (positive - negative) + min(3, overlap.count) + contextual
+            if score > best {
+                best = score
+                result = .playbook(item.entry.id)
+            } else if score > 0, score == best {
+                result = .clarify
+            }
+        }
+        return result
+    }
+}
