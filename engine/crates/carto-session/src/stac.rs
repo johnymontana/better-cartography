@@ -70,6 +70,13 @@ pub const NO_BAND_SEMANTICS: &str =
 
 type Object = Map<String, Value>;
 
+/// Both live description and a user-started Add must identify the same
+/// collection, including its advertised terms and asset conventions.
+pub(crate) fn collection_release(doc: &Object) -> String {
+    let bytes = serde_json::to_vec(doc).expect("serializable STAC object");
+    format!("stac-{}", &sha256_hex(&bytes)[..16])
+}
+
 /// A landing page, as read.
 #[derive(Debug, Clone)]
 pub(crate) struct StacLanding {
@@ -1206,6 +1213,7 @@ fn licence_text(object: &Object) -> Option<String> {
     }
     for link in links(object, "license") {
         if let Some(href) = text(link.get("href")) {
+            let href = without_query(&href);
             parts.push(match text(link.get("title")) {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1577,8 +1585,7 @@ fn describe_collection(
         recipe_verified_on: recipe.map(|r| r.verified_on.to_string()),
         scenes_required: false,
     };
-    let collection_bytes = serde_json::to_vec(&doc).unwrap_or_default();
-    let digest = sha256_hex(&collection_bytes);
+    let release_id = collection_release(&doc);
     let terms = licence_text(&doc);
     let (status, note) = match &terms {
         Some(text) => (LicenceStatus::Varies, Some(text.clone())),
@@ -1638,7 +1645,7 @@ fn describe_collection(
             None => Coverage::Described("the collection does not state its extent".into()),
         },
         release: Release {
-            id: format!("stac-{}", &digest[..16]),
+            id: release_id,
             date: Some(today.into()),
             pinned: false,
             verified_on: Some(today.into()),
@@ -1648,6 +1655,7 @@ fn describe_collection(
             )),
         },
         licence: Licence {
+            publication: None,
             status,
             name: None,
             url: None,
