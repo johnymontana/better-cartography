@@ -65,7 +65,7 @@ const PNG: Capability = Capability {
         ],
         ffi: &["Engine.render_png", "Engine.render_map_png"],
         cli: &["render"],
-        native: &[],
+        native: &["MapWindowController.chooseStudioMode", "StudioReview"],
     },
 };
 const SVG: Capability = Capability {

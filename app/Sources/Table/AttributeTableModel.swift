@@ -55,6 +55,9 @@ final class AttributeTableModel {
     /// What the last Refresh did to the selection.
     private(set) var refreshNote: String?
     var filterText = ""
+    var hasPendingFilter: Bool {
+        filterText.trimmingCharacters(in: .whitespacesAndNewlines) != (appliedFilter ?? "")
+    }
     var selection: Set<Int64> = []
     var sortOrder: [AttributeSort] = []
 

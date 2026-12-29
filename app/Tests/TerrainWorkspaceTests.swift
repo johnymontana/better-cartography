@@ -37,9 +37,15 @@ struct TerrainWorkspaceTests {
         workspace.goal = "Prepare Vector Layer"
         workspace.draftGoal()
         #expect(workspace.recipe == .vectorTools && workspace.derived.processMode)
+        let loading = workspace.derived.listing.isLoading
+        let request = workspace.classRequest
         controller.showCatalog()
-        #expect(controller.isCatalogVisible && !workspace.active)
-        #expect(!workspace.derived.listing.isLoading)
+        #expect(controller.isCatalogVisible && !workspace.active && workspace.mounted)
+        #expect(workspace.derived.listing.isLoading == loading)
+        controller.showProcessing()
+        #expect(workspace.active && workspace.classRequest === request)
+        #expect(workspace.derived.listing.isLoading == loading)
+        #expect(workspace.goal == "Prepare Vector Layer" && workspace.derived.processMode)
         controller.showMap()
         #expect(controller.inspector?.workspaceOverride == nil)
         #expect(document.engine.revision() == revision)
