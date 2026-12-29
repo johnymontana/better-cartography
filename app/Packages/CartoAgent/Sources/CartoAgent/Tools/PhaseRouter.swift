@@ -373,6 +373,20 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForFirms(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard let first = words.first,
+              ["show", "get", "fetch", "download", "check", "is", "are", "was", "were", "what", "where",
+               "when", "which", "how", "can", "should", "could", "would", "please", "add", "firms"].contains(first)
+        else { return false }
+        let safety = !terms.isDisjoint(with: ["safe", "safely", "safety", "evacuate", "evacuation"])
+        guard safety || terms.isDisjoint(with: nonCatalogWords) else { return false }
+        if terms.contains("firms") { return true }
+        guard terms.isDisjoint(with: ["lookout", "lookouts"]),
+              !terms.isDisjoint(with: ["fire", "fires", "wildfire", "wildfires"]) else { return false }
+        return safety || !terms.isDisjoint(with: ["recent", "active", "thermal", "hotspots"])
+    }
+
     static func asksForSourceRefresh(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.contains("refresh") && terms.isDisjoint(with: ["derived", "derivation", "rerun", "render", "canvas"])
@@ -411,7 +425,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForSourceRefresh(words) { return true }
+        if asksForFirms(words) || asksForSourceRefresh(words) { return true }
         if asksForLibrary(words) { return true }
         if asksForTransfer(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
@@ -466,7 +480,10 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, refresh: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, refresh: Bool = false, firms: Bool = false) -> [String] {
+        if firms {
+            return ["catalog.firms.describe", "catalog.proposal.get", "catalog.source.list", "host.selection.get"]
+        }
         if refresh { return ["catalog.refresh_review.get", "catalog.source.list", "host.selection.get"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
@@ -477,8 +494,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, refresh: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, refresh: refresh)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, refresh: Bool = false, firms: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, refresh: refresh, firms: firms)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

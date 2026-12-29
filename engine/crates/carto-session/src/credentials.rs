@@ -174,9 +174,10 @@ impl MemoryCredentialStore {
         destination: Option<String>,
     ) -> Result<(), CredentialError> {
         check_profile(&profile)?;
-        if destination
-            .as_deref()
-            .is_some_and(|host| !eligible(&profile, host))
+        if (profile.provider_profile == "firms" && destination.is_none())
+            || destination
+                .as_deref()
+                .is_some_and(|host| !eligible(&profile, host))
         {
             return Err(CredentialError::InvalidSecret {
                 reason: "this account has no eligible no-charge destination".into(),

@@ -14,7 +14,7 @@
       "release": {
         "id": "unpinned",
         "pinned": false,
-        "note": "Rolling 1 day from VIIRS_NOAA20_NRT. Retrieved only on Add."
+        "note": "Today (UTC) from VIIRS_NOAA20_NRT. Retrieved only on Add."
       },
       "licence": {
         "status": "known",
@@ -87,7 +87,7 @@
       "release": {
         "id": "unpinned",
         "pinned": false,
-        "note": "Rolling 3 days from VIIRS_NOAA20_NRT. Retrieved only on Add."
+        "note": "Today and two preceding dates (UTC) from VIIRS_NOAA20_NRT. Retrieved only on Add."
       },
       "licence": {
         "status": "known",

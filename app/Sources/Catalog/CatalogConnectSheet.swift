@@ -53,7 +53,7 @@ struct CatalogConnectSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Form {
-                SecureField("API key", text: $key)
+                SecureField(providerProfile == "firms" ? "FIRMS MAP_KEY" : "API key", text: $key)
                     .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
                 LabeledContent("Saved as", value: Self.savedAs(replacing?.profileId ?? providerProfile))
                 LabeledContent("Sent to", value: Self.sentTo(destinationHost))
@@ -89,6 +89,10 @@ struct CatalogConnectSheet: View {
     }
 
     private func connect() {
+        if providerProfile == "firms", key.utf8.count != 32 || key.range(of: "^[a-z0-9]{32}$", options: .regularExpression) == nil {
+            error = "Enter your 32-character NASA FIRMS MAP_KEY."
+            return
+        }
         do {
             let destination = replacing == nil ? destinationHost : replacing?.destinationHost
             try connections.connect(providerProfile: providerProfile, profileId: replacing?.profileId,

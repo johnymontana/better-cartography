@@ -71,6 +71,10 @@ struct LayerSourceSection: View {
             Divider()
             Text("Source").font(.headline)
                 .accessibilityAddTraits(.isHeader)
+            if report.snapshot.providerId == "firms" {
+                CatalogFirmsSection(engine: document.engine, dataset: report.snapshot.datasetId, layer: report.layerId)
+                    .id(report.snapshot.planId)
+            }
             ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
                 LabeledContent(row.0) {
                     Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
@@ -80,10 +84,12 @@ struct LayerSourceSection: View {
             HStack {
                 Spacer()
                 // #360, board 16: preview a refresh of this snapshot.
-                Button("Preview Refresh…") { refreshing = report }
-                    .controlSize(.small)
-                    .disabled(document.isLocked)
-                    .help("Inspect saved versions and review what Compare Versions will send")
+                if report.snapshot.providerId != "firms" {
+                    Button("Preview Refresh…") { refreshing = report }
+                        .controlSize(.small)
+                        .disabled(document.isLocked)
+                        .help("Inspect saved versions and review what Compare Versions will send")
+                }
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {
                     guard let text else { return }

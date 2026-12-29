@@ -239,15 +239,15 @@ mod tests {
         };
         assert!(!s.catalog_plan(request.clone()).unwrap().acquirable);
         let store = Arc::new(MemoryCredentialStore::default());
-        store
-            .set(
-                ConnectionProfile {
-                    profile_id: "firms".into(),
-                    provider_profile: "firms".into(),
-                },
-                Secret::new(TEST_KEY.into()).unwrap(),
-            )
-            .unwrap();
+        let profile = ConnectionProfile {
+            profile_id: "firms".into(),
+            provider_profile: "firms".into(),
+        };
+        let connect =
+            |host| store.set_scoped(profile.clone(), Secret::new(TEST_KEY.into()).unwrap(), host);
+        assert!(connect(None).is_err());
+        assert!(connect(Some("not-nasa.example".into())).is_err());
+        connect(Some(firms::HOST.into())).unwrap();
         s.set_credential_store(Some(store));
         request.credential = CredentialRef::Profile {
             profile_id: "firms".into(),

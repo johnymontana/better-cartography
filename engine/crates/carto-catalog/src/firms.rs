@@ -35,7 +35,7 @@ pub fn days(dataset: &str) -> Result<u8, &'static str> {
 }
 pub fn check_area(area: &Area) -> Result<(), &'static str> {
     let b = area.bounds;
-    if area.footprint.is_some() || b.east - b.west > 2. || b.north - b.south > 2. {
+    if !b.is_valid() || area.footprint.is_some() || b.east - b.west > 2. || b.north - b.south > 2. {
         return Err(
             "Choose rectangular bounds at most 2° wide and 2° high. No worldwide FIRMS query is allowed.",
         );
@@ -126,15 +126,24 @@ pub fn report(
         warning: WARNING.into(),
         citation: CITATION.into(),
         request: format!(
-            "VIIRS_NOAA20_NRT · {days} day window · maximum 2° × 2° · expires 3 hours after retrieval. {RATE}"
+            "VIIRS_NOAA20_NRT · {} · maximum 2° × 2° · expires 3 hours after retrieval. {RATE}",
+            if days == 1 {
+                "Today (UTC)"
+            } else {
+                "Today and two previous dates (UTC)"
+            }
         ),
     })
 }
 
 fn verified(d: &Detection, bounds: &GeographicBounds, retrieved: i64, days: u8) -> bool {
+    // The Area API includes the current UTC date and DAY_RANGE - 1
+    // preceding dates, not a rolling window of DAY_RANGE * 24 hours.
+    let midnight = retrieved.saturating_sub(retrieved.rem_euclid(86_400));
+    let start = midnight.saturating_sub(i64::from(days.saturating_sub(1)) * 86_400);
     (bounds.west..=bounds.east).contains(&d.longitude)
         && (bounds.south..=bounds.north).contains(&d.latitude)
-        && (retrieved.saturating_sub(i64::from(days) * 86400)..=retrieved).contains(&d.observed_at)
+        && (start..=retrieved).contains(&d.observed_at)
         && matches!(d.confidence.as_str(), "low" | "nominal" | "high")
         && matches!(d.processing.as_str(), "2.0NRT" | "2.0RT" | "2.0URT")
 }
@@ -316,6 +325,11 @@ mod tests {
         assert_eq!(at(CLOCK + TTL - 1), Freshness::Fresh);
         assert_eq!(at(CLOCK + TTL), Freshness::Expired);
         assert!(parse(TODAY, &BOUNDS, RESPONSE, CLOCK).is_err());
+        let mut previous = delivery.detections[0].clone();
+        previous.observed_at = CLOCK - 60;
+        assert!(!verified(&previous, &BOUNDS, CLOCK, 1));
+        previous.observed_at = CLOCK;
+        assert!(verified(&previous, &BOUNDS, CLOCK, 1));
         assert_eq!(
             report(TODAY, None, CLOCK).unwrap().freshness,
             Freshness::NotRetrieved

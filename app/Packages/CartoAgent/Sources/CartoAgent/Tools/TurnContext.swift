@@ -34,6 +34,7 @@ public final class TurnContext: Sendable {
         var catalogLibrary = false
         var catalogTransfer = false
         var catalogRefresh = false
+        var catalogFirms = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
@@ -59,6 +60,7 @@ public final class TurnContext: Sendable {
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogFirms: Bool { state.withLock { $0.catalogFirms } }
     var catalogRefresh: Bool { state.withLock { $0.catalogRefresh } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
@@ -74,6 +76,7 @@ public final class TurnContext: Sendable {
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
+                $0.catalogFirms = $0.catalogFirms || PhaseRouter.asksForFirms(words)
                 $0.catalogRefresh = $0.catalogRefresh || PhaseRouter.asksForSourceRefresh(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
@@ -126,7 +129,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.selection_required", scope: row.id,
                 diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, refresh: catalogRefresh).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, refresh: catalogRefresh, firms: catalogFirms).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

@@ -50,7 +50,7 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
 }
 
 impl Session {
-    /// Inspect one permitted rolling window or the exact stored layer, offline.
+    /// Inspect one permitted UTC date window or the exact stored layer, offline.
     pub fn catalog_firms(
         &self,
         dataset: &str,

@@ -59,6 +59,27 @@ final class RecordingLauncher: CatalogAcquisitionLauncher {
 
 @MainActor
 struct CatalogSearchModelTests {
+    @Test func firmsWindowIsBoundToItsPlanAndNeedsAKey() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let report = try CatalogFirmsReport.read(engine, dataset: CatalogFirmsReport.day, layer: nil)
+        #expect(report.days == 1 && report.freshness == "not_retrieved")
+        #expect(report.warning.contains("safe route"))
+        #expect(throws: (any Error).self) { try CatalogFirmsReport.read(engine, dataset: "world", layer: nil) }
+        let model = CatalogSearchModel(document: document, client: engine, launcher: NotInThisBuildLauncher())
+        model.chooseArea(.typedBounds(bounds: .init(west: 22.5, south: -28.6, east: 22.6, north: -28.5)))
+        model.select(CatalogFirmsReport.day)
+        await model.settle()
+        let day = try #require(model.plan)
+        #expect(!day.acquirable)
+        model.select(CatalogFirmsReport.threeDays)
+        await model.settle()
+        let other = try #require(model.plan)
+        #expect(other.planId != day.planId && other.estimates.requests.value == 1)
+        #expect(engine.jobList().isEmpty)
+    }
+
     private func model(_ client: RecordingCatalogClient, launcher: any CatalogAcquisitionLauncher = NotInThisBuildLauncher())
         -> (CatalogSearchModel, MapDocument) {
         let document = MapDocument()

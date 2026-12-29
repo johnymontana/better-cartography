@@ -2505,8 +2505,14 @@ fn firms_plans_bind_window_account_and_bounded_area() {
             .unwrap()
             .acquirable
     );
-    assert_eq!(
-        search("Show recent fires here").hits[0].dataset_id,
-        firms::TODAY
+    let prompt = "Show recent fires here";
+    assert_eq!(search(prompt).hits[0].dataset_id, firms::TODAY);
+    let hits = catalog.proposal_hits(
+        &proposal_words(prompt),
+        &SearchFilters::default(),
+        &day.area,
+        &[],
     );
+    let choices = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+    assert_eq!(choices[0].dataset_id, firms::TODAY);
 }

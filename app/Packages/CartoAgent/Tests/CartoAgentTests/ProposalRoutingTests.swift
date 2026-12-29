@@ -257,6 +257,32 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func recentFiresCanOnlyInspectAndProposeBoundedThermalPoints() throws {
+        let engine = Engine()
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Hide the FIRMS layer")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show recent fire lookouts")))
+        #expect(PhaseRouter.isCatalogDataRequest(.init(text: "Is the route safe from wildfires?")))
+        let request = RoutingRequest(text: "Show recent fires here")
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_firms_describe") && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let inspect = try #require(bridge.catalog.tool(named: "catalog_firms_describe"))
+        let result = inspect.invoke(argumentsJSON: #"{"dataset_id":"firms.viirs-noaa20-1d"}"#)
+        guard case .success(_, let response, _) = result.outcome else {
+            Issue.record("No FIRMS inspection"); return
+        }
+        #expect(response["freshness"]?.stringValue == "not_retrieved")
+        #expect(response["warning"]?.stringValue?.contains("safe route") == true)
+        let proposal = try #require(bridge.catalog.tool(named: "catalog_proposal_get"))
+        let args = #"{"text":"Show recent fires here","area":"map_extent"}"#
+        guard case .success(_, let value, _) = proposal.invoke(argumentsJSON: args).outcome else {
+            Issue.record("No FIRMS proposal"); return
+        }
+        #expect(value["candidates"]?.arrayValue?.first?["dataset_id"]?.stringValue == "firms.viirs-noaa20-1d")
+        #expect(engine.jobList().isEmpty)
+    }
+
     @Test func catalogHealthFitsTheOfflineToolBudget() throws {
         let request = RoutingRequest(text: "Get available buildings here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

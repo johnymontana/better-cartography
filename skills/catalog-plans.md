@@ -1,11 +1,19 @@
 ---
 id: catalog-plans
-version: "8"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.refresh_review.get", "catalog.source.list", "catalog.source.describe"]
+version: "9"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.refresh_review.get", "catalog.source.list", "catalog.source.describe", "catalog.firms.describe"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
+
+For “Show recent fires here”, call catalog_firms_describe for
+firms.viirs-noaa20-1d, then catalog_proposal_get with the original words.
+Ask for a rectangle up to 2° by 2° if blocked. These are thermal points.
+Refuse safety or route claims. For saved data, use catalog_source_list
+and inspect the exact layer_id with its dataset_id. Report observation,
+retrieval and expiry times in UTC. Flag expired or uncertain data.
+Only the user starts a new Add.
 
 For rights questions about an existing layer, read `host_selection_get`.
 Ask the user to select exactly one layer if the selection is missing,

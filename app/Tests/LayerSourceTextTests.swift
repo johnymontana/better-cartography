@@ -72,12 +72,15 @@ struct LayerSourceTextTests {
     @Test func theSourcesListNamesProviderAndRelease() {
         let bundled = LayerSourceSummary(
             providerId: "natural-earth", providerName: "Natural Earth", datasetId: "natural-earth.ne_110m_lakes",
-            releaseId: "ca96624", retrievedOn: "2026-10-20", attribution: "Made with Natural Earth",
+            releaseId: "ca96624", retrievedOn: "2026-10-20", feedExpiresAt: nil, attribution: "Made with Natural Earth",
             completeness: "complete")
         #expect(LayerSourcesList.subtitle(bundled) == "Natural Earth · ca96624")
         var fixture = bundled
         fixture.providerName = nil
         fixture.providerId = "fixture"
         #expect(LayerSourcesList.subtitle(fixture) == "fixture · ca96624")
+        fixture.feedExpiresAt = 100
+        #expect(LayerSourcesList.subtitle(fixture, at: 99).contains("Expires"))
+        #expect(LayerSourcesList.subtitle(fixture, at: 100).hasPrefix("Stale"))
     }
 }
