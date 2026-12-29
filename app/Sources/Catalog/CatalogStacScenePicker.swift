@@ -76,7 +76,10 @@ struct CatalogStacScenePicker: View {
                     if shown < search.candidates.count {
                         Button("Show More Scenes") { shown += 12 }
                     }
-                } else {
+                } else if model.plan?.blockers.contains(.scenesNotChosen) == true {
+                    Text("Use Find Scenes to review this area and choose at least one scene before Add to Map.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if model.plan != nil {
                     Text("Without chosen scenes, Add to Map searches with the filters in the plan inspector and keeps the \(model.imagery.priority.title.lowercased()) scene.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -159,7 +162,7 @@ struct CatalogImagerySection: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            LabeledContent("Scenes", value: Self.scenesText(model.imagery))
+            LabeledContent("Scenes", value: Self.scenesText(model.imagery, plan: model.plan))
             Picker("Stretch", selection: Binding(get: { Self.stretchKind(model.imagery.stretch) },
                                                  set: { model.setStretch(Self.stretch($0)) })) {
                 Text("Percentile 2–98").tag("percentile")
@@ -170,8 +173,10 @@ struct CatalogImagerySection: View {
         }
     }
 
-    static func scenesText(_ r: CatalogImageryRequest) -> String {
+    static func scenesText(_ r: CatalogImageryRequest, plan: CatalogAcquisitionPlan?) -> String {
         if r.scenes.isEmpty {
+            guard let plan else { return "None chosen" }
+            if plan.blockers.contains(.scenesNotChosen) { return "Choose in Find Scenes" }
             let n = r.maxScenes ?? 1
             return "Searched when added · \(n) scene\(n == 1 ? "" : "s")"
         }

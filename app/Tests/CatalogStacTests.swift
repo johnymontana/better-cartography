@@ -139,6 +139,7 @@ struct CatalogStacTests {
         #expect(model.descriptor?.unavailable == nil)
         #expect(model.descriptor?.licence.attribution == "Contains modified Copernicus Sentinel data")
         #expect(model.plan?.blockers == [.scenesNotChosen])
+        #expect(CatalogImagerySection.scenesText(model.imagery, plan: model.plan) == "Choose in Find Scenes")
         #expect(model.addDisabledReason == "scenes not chosen: find this area's scenes and choose at least one")
         #expect(!model.canAdd)
         #expect(!model.canRecordServiceLicence, "its licence is the shipped one, not to be entered")
