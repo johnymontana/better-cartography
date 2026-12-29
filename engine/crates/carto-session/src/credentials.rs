@@ -146,9 +146,8 @@ fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
 /// The in-memory store's entries, by profile id.
 type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 
-/// No eligible commercial or requester-pays endpoint has been approved.
-/// Legacy unscoped keys can only be exercised by a local fixture. A future
-/// provider must declare a reviewed origin and its own charging policy.
+/// Landsat has one reviewed commercial endpoint. Its access keys require
+/// a separately approved payer on each Add and never serve fixture requests.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
     if profile.provider_profile == carto_catalog::naip::PROFILE {
         return destination == carto_catalog::naip::HOST;
@@ -188,9 +187,10 @@ impl MemoryCredentialStore {
         destination: Option<String>,
     ) -> Result<(), CredentialError> {
         check_connection(&profile, &secret)?;
-        if destination
-            .as_deref()
-            .is_some_and(|host| !eligible(&profile, host))
+        if (profile.provider_profile == carto_catalog::LANDSAT_PROFILE && destination.is_none())
+            || destination
+                .as_deref()
+                .is_some_and(|host| !eligible(&profile, host))
         {
             return Err(CredentialError::InvalidSecret {
                 reason: "this account has no eligible destination".into(),

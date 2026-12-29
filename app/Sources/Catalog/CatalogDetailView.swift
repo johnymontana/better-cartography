@@ -336,7 +336,8 @@ struct CatalogActionBar: View {
             Button("Cancel", role: .cancel) {}
         } message: { reviewed in
             if let scope = reviewed.connectionScope {
-                Text("Payer account · \(scope.profileId)\n\(scope.destinationHost)\n\(reviewed.title) · \(CatalogText.area(reviewed.area))\nAWS Requester Pays bills S3 requests and transfer at your account rates. Up to 4,096 requests and 256 MiB of payload. Stopping cannot undo charges already incurred.")
+                let scenes = reviewed.serviceOptions?.imagery?.scenes.joined(separator: ", ") ?? ""
+                Text("Payer profile · \(scope.profileId)\n\(scope.destinationHost)\n\(reviewed.title) · \(CatalogText.area(reviewed.area))\n\(scenes)\nAWS Requester Pays bills S3 requests and transfer at your account rates. Up to 4,096 requests and 256 MiB of payload. Stopping cannot undo charges already incurred.")
             }
         }
         .task(id: transferKey) {

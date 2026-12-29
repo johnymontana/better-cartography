@@ -844,8 +844,17 @@ impl RasterRunner for StacImageryRunner {
         let quality = crate::stac::landsat::quality_band();
         let mut bands = rgb.to_vec();
         if paid {
-            if scenes.iter().any(|s| s.record.landsat.is_none()) {
-                return Err(verify("Unverified Landsat distribution."));
+            for scene in &scenes {
+                let lineage = scene
+                    .record
+                    .landsat
+                    .as_ref()
+                    .ok_or_else(|| verify("Unverified Landsat distribution."))?;
+                if !crate::stac::landsat::overlaps(lineage, &plan.area.bounds) {
+                    return Err(verify(
+                        "The Landsat scene footprint misses the requested area. Choose another scene. No paid requests sent.",
+                    ));
+                }
             }
             bands.push(&quality);
         }

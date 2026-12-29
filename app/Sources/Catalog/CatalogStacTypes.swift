@@ -193,7 +193,8 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var summary: String {
         let date = datetime.map { CatalogText.date(String($0.prefix(10))) } ?? "Date unknown"
         let cloud = cloudCover.map { "\(Int($0.rounded()))% cloud" } ?? "cloud unknown"
-        let covers = coversArea ? "covers the area" : "covers part of the area"
+        let covers = landsat == nil ? (coversArea ? "covers the area" : "covers part of the area")
+            : (coversArea ? "scene bounds contain the area" : "check scene footprint")
         let crs = epsg.map { "EPSG:\($0)" } ?? "CRS unknown"
         return "\(date) · \(cloud) · \(covers) · \(crs)"
     }

@@ -1074,7 +1074,9 @@ pub fn scene_candidate(
         collection: text(item.get("collection"))
             .unwrap_or_else(|| collection.collection_id.clone()),
         datetime: props.and_then(|p| text(p.get("datetime"))),
-        cloud_cover: props.and_then(|p| number(p.get(cloud_key))),
+        cloud_cover: props
+            .and_then(|p| number(p.get(cloud_key)))
+            .filter(|v| (0.0..=100.).contains(v)),
         bbox: bbox_of(item.get("bbox")),
         covers_area: false,
         epsg: item_epsg(item),
@@ -1967,6 +1969,12 @@ pub(crate) fn stac_search_with(
             },
         };
         candidate.covers_area = candidate.bbox.is_some_and(|b| b.contains(&area.bounds));
+        if let Some(scene) = &candidate.landsat
+            && !landsat::overlaps(scene, &area.bounds)
+        {
+            candidate.problem =
+                Some("The Landsat scene footprint misses the requested area.".into());
+        }
         // With a cloud limit, a scene above it or without a cloud cover is
         // left out, as the job's own search leaves it out: the picker never
         // offers a scene a filter-only plan would not use.
@@ -2142,7 +2150,7 @@ impl crate::Session {
             "No Landsat AWS credential. Connect an eligible AWS account in Catalog."
         };
         let approval = format!(
-            "Landsat 8/9 · {LANDSAT_HOST} · {guidance} AWS Requester Pays bills requests and transfer. Confirm the footprint, season and year. Only the user can approve the named payer and start Add. No paid previews."
+            "Landsat 8/9 · {LANDSAT_HOST} · {guidance} AWS Requester Pays bills requests and transfer. Footprint gives the scene bounding box. Verify the image outline, season and year. Only the user can approve the named payer and start Add. No paid previews."
         );
         let Some(search) = self.scene_searches.get(dataset) else {
             if landsat {
