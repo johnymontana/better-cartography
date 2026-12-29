@@ -115,5 +115,18 @@ struct CatalogSelectionRaceTests {
         await model.settle()
         #expect(client.calls.count > calls)
         #expect(model.plan?.area.frozenAtRevision == document.engine.revision())
+
+        // Never show the previous geography beneath a newly chosen outline.
+        // Check synchronously, before the second render can return.
+        await preview.settle()
+        _ = try #require(preview.image)
+        let bounds = CatalogBbox(minX: -1, minY: -2, maxX: 3, maxY: 4)
+        preview.update(for: .currentView(extent: bounds))
+        #expect(preview.image == nil && preview.error == nil)
+        #expect(preview.renderCount == 2)
+        await preview.settle()
+        _ = try #require(preview.image)
+        preview.update(for: .currentView(extent: bounds))
+        #expect(preview.image != nil && preview.renderCount == 2)
     }
 }
