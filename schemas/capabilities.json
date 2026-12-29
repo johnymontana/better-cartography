@@ -10402,7 +10402,7 @@
       ],
       "bindings": {
         "session": [
-          "catalog_outdoors"
+          "Session.catalog_outdoors"
         ],
         "ffi": [
           "Engine.catalog_outdoors"
@@ -10453,7 +10453,7 @@
       ],
       "bindings": {
         "session": [
-          "catalog_record_outdoor"
+          "Session.catalog_record_outdoor"
         ],
         "ffi": [
           "Engine.catalog_inspect_outdoor"

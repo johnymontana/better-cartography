@@ -42,7 +42,7 @@ pub(super) const ROWS: &[Capability] = &[
             "outdoor_ffi_and_refusal",
         ],
         bindings: Bindings {
-            session: &["catalog_record_outdoor"],
+            session: &["Session.catalog_record_outdoor"],
             ffi: &["Engine.catalog_inspect_outdoor"],
             cli: &["catalog outdoors"],
             native: &["CatalogOutdoorsSheet"],
@@ -71,7 +71,7 @@ pub(super) const ROWS: &[Capability] = &[
             "outdoor_ffi_and_refusal",
         ],
         bindings: Bindings {
-            session: &["catalog_outdoors"],
+            session: &["Session.catalog_outdoors"],
             ffi: &["Engine.catalog_outdoors"],
             cli: &["catalog outdoors"],
             native: &["CatalogOutdoorsSheet"],
