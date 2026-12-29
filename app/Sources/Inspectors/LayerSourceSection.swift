@@ -75,21 +75,31 @@ struct LayerSourceSection: View {
     private func section(_ report: CatalogLayerSourceReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
-            Text("Source").font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
-                LabeledContent(row.0) {
-                    Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
-                }
-                .font(.callout)
+            StudioHeading("Source receipt")
+            let rows = LayerSourceText.rows(report)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                StudioSourceRow(row.0, row.1)
             }
-            HStack {
-                Spacer()
+            if let key = report.snapshot.featureKey { StudioSourceRow("Feature key", key.column) }
+            if !report.snapshot.transformations.isEmpty {
+                DisclosureGroup("Transformations") {
+                    ForEach(Array(report.snapshot.transformations.enumerated()), id: \.offset) { _, step in
+                        Text(step).font(.callout).textSelection(.enabled)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
                 // #360, board 16: preview a refresh of this snapshot.
+                let vector = document.state.layers.contains { $0.id == report.layerId && $0.kind == "vector" }
+                let supported = vector && report.snapshot.featureKey != nil
                 Button("Preview Refresh…") { refreshing = report }
                     .controlSize(.small)
-                    .disabled(document.isLocked)
-                    .help("Fetch the current snapshot of the same request and compare it before anything is replaced")
+                    .disabled(!supported || document.isLocked || document.state.isLocked(report.layerId))
+                    .help("Review the provider request before comparing source data")
+                if !supported {
+                    Text(vector ? "A stable feature key is required for refresh." : "Catalog refresh is available for keyed vector layers.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {
                     guard let text else { return }
@@ -101,9 +111,10 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
-            LayerOfflineSection(document: document, layerID: report.layerId)
+            LayerOfflineSection(document: document, layerID: report.layerId,
+                                locations: report.snapshot.resolvedAssets.map(\.location))
         }
-        .padding(12)
+        .padding(.vertical, 6)
         .sheet(item: $refreshing) { report in
             LayerRefreshSheet(document: document, report: report)
         }

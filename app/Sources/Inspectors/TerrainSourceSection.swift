@@ -139,8 +139,10 @@ struct TerrainSourceSection: View {
             if let report {
                 ForEach(Array(report.recorded.locations.enumerated()), id: \.offset) { _, location in
                     LabeledContent("Elevation") {
-                        Text(URL(fileURLWithPath: location).lastPathComponent)
-                            .help(location)
+                        let url = URL(string: location)
+                        let name = url?.host != nil ? url?.lastPathComponent : URL(fileURLWithPath: location).lastPathComponent
+                        Text(name ?? "External file")
+                            .help(url?.host ?? location)
                             .multilineTextAlignment(.trailing)
                     }
                 }
@@ -163,7 +165,7 @@ struct TerrainSourceSection: View {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
-            HStack {
+            VStack(alignment: .leading, spacing: 5) {
                 Button("Replace DEM…") { document.replaceTerrainSource(layerID: layerID) }
                 Button(isLinked ? "Copy into Map" : "Relink…") {
                     if isLinked { document.copyTerrainSourceIntoMap(layerID: layerID) }
@@ -172,16 +174,19 @@ struct TerrainSourceSection: View {
                 .disabled(!canRelink)
             }
             .controlSize(.small)
-            .disabled(document.isLocked)
+            .disabled(document.isLocked || document.state.isLocked(layerID))
             if isLinked {
+                Text("Relink a moved file with the same contents. Use Replace DEM for changed elevation data.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Button("Relink…") { document.relinkTerrainSource(layerID: layerID) }
-                    .controlSize(.small).disabled(document.isLocked)
+                    .controlSize(.small).disabled(document.isLocked || document.state.isLocked(layerID))
             }
-            LayerOfflineSection(document: document, layerID: layerID, operation: .terrain)
+            LayerOfflineSection(document: document, layerID: layerID, operation: .terrain,
+                                locations: report?.recorded.locations ?? [])
         }
         .font(.callout)
         .textSelection(.enabled)
-        .onChange(of: document.state.refreshGeneration, initial: true) { load() }
+        .onChange(of: "\(layerID)#\(document.state.refreshGeneration)", initial: true) { load() }
     }
 
     /// The first source is a linked local file: Copy into Map (and Relink…).
@@ -196,6 +201,8 @@ struct TerrainSourceSection: View {
     }
 
     private func load() {
+        summary = nil
+        report = nil
         do {
             summary = try document.engine.terrainSummary(layerId: layerID)
             let json = try document.engine.terrainSourceConflicts(layerId: layerID, sourcesJson: nil)
@@ -212,7 +219,7 @@ struct TerrainSourceSection: View {
 extension MapDocument {
     /// Replace DEM…: the import sheet in its replacing form.
     func replaceTerrainSource(layerID: String) {
-        guard !isLocked, let presenter = windowForSheet?.contentViewController else { return }
+        guard !isLocked, !state.isLocked(layerID), let presenter = windowForSheet?.contentViewController else { return }
         weak var controller: NSViewController?
         let sheet = NSHostingController(rootView: TerrainImportSheet(document: self, replacing: layerID) {
             controller?.dismiss(nil)
@@ -225,7 +232,7 @@ extension MapDocument {
     /// Relink…: choose the moved file; the engine refuses a file whose
     /// bytes differ from the recorded ones (`source_changed`).
     func relinkTerrainSource(layerID: String) {
-        guard !isLocked else { return }
+        guard !isLocked, !state.isLocked(layerID) else { return }
         let panel = NSOpenPanel()
         panel.title = "Relink Elevation Data"
         panel.message = "Choose the same elevation file at its new location. A file with other data is a new DEM: use Replace DEM…"
@@ -244,6 +251,7 @@ extension MapDocument {
 
     @discardableResult
     func runTerrainSourceChange(layerID: String, mode: TerrainLinkModeSpec) -> Task<Void, Never>? {
+        guard !isLocked, !state.isLocked(layerID) else { return nil }
         do {
             let control = try TerrainOperationControl()
             let admission = try beginNativeEngineEdit()
@@ -260,7 +268,7 @@ extension MapDocument {
             return request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: {
                 try operation.prepare()
             }, apply: { [weak self] prepared in
-                guard let self else { return }
+                guard let self, !self.isLocked, !self.state.isLocked(layerID) else { return }
                 let commit = try self.beginNativeEngineEdit()
                 defer { commit.finish() }
                 let layer = try self.engine.commitPreparedTerrainSource(prepared: prepared)
