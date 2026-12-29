@@ -3,6 +3,27 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// A host-only restriction on one ordinary run. This grants no permissions.
+/// Approval still happens via the original keyed request and engine policy.
+public enum WorkflowRunStep: Sendable, Equatable {
+    case design(revision: UInt64)
+    case png(revision: UInt64, path: String)
+
+    func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+        switch self {
+        case .design(let expected):
+            return expected == revision && operation == "agent.proposal.begin"
+        case .png(let expected, let path):
+            guard expected == revision, operation == "export.raster.run",
+                  let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
+                  file.utf8.elementsEqual(path.utf8) else { return false }
+            return args["format"] == .string("png")
+                && args["world_file"]?.boolValue != true && args["terrain_layer"] == nil
+                && args["extent"] == nil && (args["extent_mode"] ?? .string("current_view")) == .string("current_view")
+        }
+    }
+}
+
 /// The per-run state every tool call of the bridge shares (#502, #564): the revision the
 /// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
 /// per agent run and calls `ToolBridge.beginTurn()` before each turn.
@@ -27,10 +48,18 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var adviceOnly = false
+        var constraintOnly = false
+        var textFrameOnly = false
+        var paintOnly = false
+        var pageSetupRequired = false
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
         var labelOverlapRequired = false
         var catalogRightsIDs: [String]?
         var catalogLookouts = false
         var catalogHealth = false
+        var catalogTransfer = false
         var naturalEarthGoal: String?
         var administrativeGoal: String?
         var catalogLibrary = false
@@ -44,7 +73,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.catalogRightsIDs != nil }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageSetupRequired || $0.catalogRightsIDs != nil }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -60,17 +89,17 @@ public final class TurnContext: Sendable {
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = request.text.lowercased().split { !$0.isLetter }
-        let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
-        let lower = request.text.lowercased()
+        let lower = PhaseRouter.catalogRequestText(request)
+        let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
-        let administrative = PhaseRouter.asksForAdministrativeBoundaries(
-            lower.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        let administrative = PhaseRouter.asksForAdministrativeBoundaries(words)
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
+        let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
@@ -79,7 +108,8 @@ public final class TurnContext: Sendable {
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
-                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
+                $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
             }
         }
     }
@@ -90,6 +120,20 @@ public final class TurnContext: Sendable {
         if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
             state.withLock { $0.catalogRightsIDs = ids }
             return
+        }
+        let style = StyleRequest(request.text)
+        if style.constraintOnly { state.withLock { $0.constraintOnly = true } }
+        if style.textFrameOnly { state.withLock { $0.textFrameOnly = true } }
+        state.withLock {
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly
+            $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+        }
+        // Only a complete, bounded human setup can select this route. It
+        // cannot relax an existing proposal or catalog restriction.
+        if PageComposition.request(request.text) != nil {
+            state.withLock {
+                if !$0.proposalRequired && !$0.catalogPlanRequired { $0.pageSetupRequired = true }
+            }
         }
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
@@ -107,6 +151,8 @@ public final class TurnContext: Sendable {
         }
     }
 
+    var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    var requiresPageSetup: Bool { state.withLock { $0.pageSetupRequired } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
@@ -120,7 +166,15 @@ public final class TurnContext: Sendable {
         }
     }
 
-    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
+    func requireWorkflowStep(_ step: WorkflowRunStep) {
+        state.withLock {
+            $0.workflowStep = step
+            if case .design = step { $0.proposalRequired = true }
+        }
+    }
+
+    func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
+                              pageEdit: PageComposition.Edit? = nil) -> Outcome? {
         if let ids = state.withLock({ $0.catalogRightsIDs }), !ids.contains(row.id) || row.kind != "inspect" || !row.isImplemented {
             return .denied(reasonCode: "catalog.rights_only", scope: row.id,
                 diagnostic: "Inspect the selected layer’s saved source. Only the user can change connections or record licence terms in Catalog.")
@@ -130,7 +184,32 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.selection_required", scope: row.id,
                 diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, naturalEarth: catalogNaturalEarth).contains(row.id) {
+        if requiresPageSetup && row.kind != "inspect" {
+            guard let pageEdit, pageEdit.operation == row.id,
+                  ["page.tree.add", "art.frame.add"].contains(row.id),
+                  pageEdit.revision == lastKnownRevision,
+                  pageEdit.arguments == (try? JSONValue.parse(argumentsJSON)) else {
+                return .denied(reasonCode: "page.setup_review_required", scope: row.id)
+            }
+        }
+        if state.withLock({ $0.textFrameOnly }), row.kind != "inspect", row.id != "art.text.set_frame" {
+            return .denied(reasonCode: "style.text_frame_only", scope: row.id,
+                diagnostic: "Only resize the text frame. Preserve the wording and font.")
+        }
+        if state.withLock({ $0.constraintOnly }), row.kind != "inspect", row.id != "agent.constraint.add" {
+            return .denied(reasonCode: "style.constraint_only", scope: row.id,
+                diagnostic: "Only the requested constraint can be submitted for approval. Leave the map unchanged.")
+        }
+        if requiresAdviceOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "style.advice_only", scope: row.id,
+                diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
+        }
+        if state.withLock({ $0.paintOnly }), row.kind != "inspect",
+           row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
+            return .denied(reasonCode: "style.preserve_labels", scope: row.id,
+                diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, naturalEarth: catalogNaturalEarth).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
@@ -154,6 +233,17 @@ public final class TurnContext: Sendable {
             guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
+            }
+        }
+        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
+            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+                  state.withLock({ state in
+                      if state.issuedWorkflowAction { return false }
+                      state.issuedWorkflowAction = true
+                      return true
+                  }) else {
+                return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                    diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
             }
         }
         guard requiresProposal else { return nil }

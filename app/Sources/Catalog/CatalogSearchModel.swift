@@ -109,8 +109,24 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 /// nothing and starts nothing: Add goes to `launcher`, the single call site.
 @MainActor @Observable
 final class CatalogSearchModel {
+    // Ephemeral host-only handoff. Never part of Catalog search, map state,
+    // a model prompt or a request until the user chooses Inspect.
+    var sourceCandidate = ""
+    var addingSource = false {
+        didSet {
+            guard oldValue && !addingSource else { return }
+            // Invalidate the ticket when the presenter closes, even if
+            // AppKit is still animating a change in sheet height.
+            sourceReview.clearReport()
+            sourceReview.url = ""
+            sourceCandidate = ""
+        }
+    }
+    let sourceReview = CatalogSourceReview()
+
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
+    @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
 
     var query = ""
@@ -223,7 +239,12 @@ final class CatalogSearchModel {
     /// A service was described (#349): its datasets are in the engine's
     /// catalog now; browse them. A STAC catalog's collections are imagery
     /// (#835), listed under Open Data → Imagery beside the bundled ones.
-    func servicesDescribed(kind: String? = nil) {
+    func servicesDescribed(kind: String? = nil, selected: String? = nil) {
+        if let selected {
+            if kind != "stac" { hasServices = true }
+            reviewSavedSource(selected)
+            return
+        }
         if kind == "stac" {
             browse(.imagery)
             return
@@ -397,7 +418,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -573,7 +594,15 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
-        track { [weak self] in await self?.performPlan() }
+        // A changed input invalidates Add and retry actions synchronously.
+        // Ignore any older reply even before the replacement task starts.
+        planSequence &+= 1
+        let requested = planSequence
+        isPlanning = true
+        track { [weak self] in
+            guard let self, self.planSequence == requested else { return }
+            await self.performPlan()
+        }
     }
 
     private func performPlan() async {
@@ -610,7 +639,35 @@ final class CatalogSearchModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
+        do {
+            addError = nil
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            if let source = workflowSource {
+                document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
+                    plan: plan, jobID: jobID, document: document)
+            }
+            return jobID
+        }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
+    /// Resume is a new user action bound to the displayed plan and paused
+    /// job. A stale reply must never turn into an ordinary Add.
+    @discardableResult
+    func resume(_ status: CatalogTransferStatus) -> String? {
+        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+              document.catalogJobs.live == nil else { return nil }
+        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
+    /// Only the confirmed paused job can be discarded, even if the plan
+    /// remains selected while another attempt finishes.
+    @discardableResult
+    func restart(_ status: CatalogTransferStatus) -> String? {
+        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
+              document.catalogJobs.live == nil else { return nil }
+        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
         catch { addError = CatalogText.message(error); return nil }
     }
 

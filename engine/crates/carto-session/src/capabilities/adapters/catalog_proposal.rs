@@ -45,6 +45,12 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     if let Some(comparison) = &proposal.natural_earth {
         summary.push_str(&format!(". {}", comparison.explanation()));
     }
+    for candidate in &proposal.candidates {
+        if let Some(review) = &candidate.release_review {
+            summary.push_str(". ");
+            summary.push_str(&review.message);
+        }
+    }
     if !proposal.unmatched.is_empty() {
         summary.push_str(&format!(
             "; no dataset matched: {}",
@@ -234,6 +240,30 @@ mod tests {
                 "{arguments}"
             );
         }
+    }
+
+    #[test]
+    fn catalog_proposal_get_reviews_retired_buildings_without_a_download() {
+        let mut s = Session::new("Review");
+        let before = s.project_json().unwrap();
+        let args = json!({"text": "Get buildings from 2026-09-23.1 here", "area": "map_extent"});
+        let Outcome::Success {
+            summary, result, ..
+        } = s.invoke(InvokeRequest::new(GET, args))
+        else {
+            panic!("offline proposal failed")
+        };
+        let c = &result["candidates"][0];
+        assert_eq!(c["dataset_id"], "overture.buildings");
+        assert_eq!(
+            c["release_review"]["retired"],
+            carto_catalog::RETIRED_OVERTURE_RELEASE
+        );
+        assert_eq!(c["release_review"]["replacement"], c["release_id"]);
+        assert!(summary.contains("retired") && summary.contains("Preview Refresh"));
+        assert!(!summary.contains("https://"));
+        assert!(s.job_list().is_empty());
+        assert_eq!(s.project_json().unwrap(), before);
     }
 
     #[test]

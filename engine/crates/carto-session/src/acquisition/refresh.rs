@@ -582,7 +582,7 @@ impl Session {
         };
         let plan = self
             .catalog()
-            .plan(&plan_request, area)
+            .plan(&plan_request, area.clone())
             .map_err(|e| match e {
                 CatalogError::UnknownDataset(id) => problem(
                     "/layer_id",
@@ -595,7 +595,7 @@ impl Session {
             carto_catalog::boundary::review_refresh(old, next)
                 .map_err(|reason| problem("/layer_id", "conflict", reason))?;
         }
-        let (descriptor, runner) = self.check_plan(&plan)?;
+        let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
         if let Some(edition) = &descriptor.natural_earth
             && (old.release.id != descriptor.release.id
                 || old
@@ -996,6 +996,8 @@ impl RefreshSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            provider_id: &plan.provider_id,
+            checkpoint: None,
             job: &job,
             cancel: &cancel,
             staging: staging.path(),

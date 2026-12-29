@@ -70,6 +70,13 @@ pub const NO_BAND_SEMANTICS: &str =
 
 type Object = Map<String, Value>;
 
+/// Both live description and a user-started Add must identify the same
+/// collection, including its advertised terms and asset conventions.
+pub(crate) fn collection_release(doc: &Object) -> String {
+    let bytes = serde_json::to_vec(doc).expect("serializable STAC object");
+    format!("stac-{}", &sha256_hex(&bytes)[..16])
+}
+
 /// A landing page, as read.
 #[derive(Debug, Clone)]
 pub(crate) struct StacLanding {
@@ -134,6 +141,7 @@ pub(crate) struct StacClient<'a> {
     /// The landing already read (describe's dispatch read it): a static
     /// walk starts from it instead of reading it again.
     seed: Option<(Object, HttpResponse)>,
+    intake: bool,
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -218,6 +226,7 @@ impl<'a> StacClient<'a> {
             requests: 0,
             documents: Vec::new(),
             seed: None,
+            intake: false,
         }
     }
 
@@ -548,6 +557,31 @@ impl<'a> StacClient<'a> {
         Ok(out)
     }
 
+    /// Discovery is limited to plain JSON metadata under the selected
+    /// catalog directory. A provider cannot turn a link into permission to
+    /// visit a page, relay a query or browse an unrelated service.
+    fn static_metadata(&self, href: &str) -> bool {
+        if !self.intake {
+            return true;
+        }
+        let Ok(base) = url::Url::parse(&self.base) else {
+            return false;
+        };
+        let Ok(folder) = base.join(".") else {
+            return false;
+        };
+        url::Url::parse(href).is_ok_and(|u| {
+            u.origin() == base.origin()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.path().starts_with(folder.path())
+                && !u.path().contains('%')
+                && (u.path().ends_with(".json") || u.path().ends_with(".geojson"))
+        })
+    }
+
     /// The collections of a static catalog (`only`: just that one), by
     /// `rel=child` links from `catalog.json`.
     fn walk_collections(&mut self, only: Option<&str>) -> Result<StaticWalk, ServiceFault> {
@@ -558,6 +592,12 @@ impl<'a> StacClient<'a> {
         while let Some((at, depth)) = queue.pop() {
             if !seen.insert(at.clone()) {
                 continue;
+            }
+            if self.intake && walk.documents >= 60 {
+                walk.truncated = Some(
+                    "Stopped after 60 metadata documents. Inspect a smaller static catalog.".into(),
+                );
+                break;
             }
             if walk.documents >= MAX_STATIC_DOCUMENTS {
                 walk.truncated = Some(format!(
@@ -601,7 +641,8 @@ impl<'a> StacClient<'a> {
                     continue;
                 };
                 match usable(&href, &own) {
-                    Ok(href) => queue.push((href, depth + 1)),
+                    Ok(href) if self.static_metadata(&href) => queue.push((href, depth + 1)),
+                    Ok(_) => walk.truncated = Some("A child was outside the reviewed static metadata directory or required a query. Inspect it separately.".into()),
                     Err(why) => {
                         walk.truncated = Some(format!("a child link is not followed: {why}"))
                     }
@@ -1077,7 +1118,7 @@ pub(crate) fn describe_stac(
 ) -> Result<ServiceDescription, ServiceFault> {
     let mut client = StacClient::new(canonical, StacMode::Api, fetch);
     let landing = client.landing()?;
-    describe_landing(&mut client, landing, only, today)
+    describe_landing(&mut client, landing, only, today, None)
 }
 
 /// [`describe_stac`] with the landing already read (describe's dispatch
@@ -1087,9 +1128,8 @@ pub(crate) fn describe_stac_from(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
-    object: Object,
-    response: &HttpResponse,
-    at: &str,
+    (object, response, at): (Object, &HttpResponse, &str),
+    index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let landing = landing_from(at, object, response).ok_or_else(|| ServiceFault::Malformed {
         location: without_query(at),
@@ -1097,8 +1137,9 @@ pub(crate) fn describe_stac_from(
     })?;
     let mut client = StacClient::new(canonical, landing.mode, fetch);
     client.requests = 1;
+    client.intake = index.is_some();
     client.seed = Some((landing.object.clone(), response.clone()));
-    describe_landing(&mut client, landing, only, today)
+    describe_landing(&mut client, landing, only, today, index)
 }
 
 fn describe_landing(
@@ -1106,6 +1147,7 @@ fn describe_landing(
     landing: StacLanding,
     only: Option<&str>,
     today: &str,
+    mut index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     client.mode = landing.mode;
     let base = client.base.clone();
@@ -1119,6 +1161,16 @@ fn describe_landing(
             stac_conformance_check(&conformance).map_err(ServiceFault::Unsupported)?;
             let ids: Vec<String> = match only {
                 Some(id) => vec![id.to_string()],
+                None if index.is_some() => {
+                    if let Some(list) = index.as_deref_mut() {
+                        for entry in
+                            crate::catalog_service::intake::collections(&base, client.fetch, list)?
+                        {
+                            list.list(entry.id, entry.title);
+                        }
+                    }
+                    Vec::new()
+                }
                 None => {
                     let url = format!("{}/collections", base.trim_end_matches('/'));
                     let (list, _) = client.get(&url)?;
@@ -1165,7 +1217,11 @@ fn describe_landing(
             } else {
                 let walk = client.walk_collections(only)?;
                 collections = walk.collections;
-                if let Some(why) = walk.truncated {
+                if let Some(ref why) = walk.truncated
+                    && let Some(list) = index.as_deref_mut()
+                {
+                    list.partial(why);
+                } else if let Some(why) = walk.truncated {
                     unsupported.push(UnsupportedCollection {
                         name: "(catalog)".into(),
                         reason: why,
@@ -1175,9 +1231,20 @@ fn describe_landing(
         }
     }
     let mut datasets = Vec::new();
-    for (doc, at) in collections.into_iter().take(MAX_COLLECTIONS) {
+    let count = if index.is_some() {
+        collections.len()
+    } else {
+        MAX_COLLECTIONS
+    };
+    for (doc, at) in collections.into_iter().take(count) {
         let id = text(doc.get("id")).unwrap_or_else(|| "(no id)".into());
         if only.is_some_and(|o| o != id) {
+            continue;
+        }
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            list.list(id, text(doc.get("title")));
             continue;
         }
         match describe_collection(client, &landing, &conformance, doc, &at, today)? {
@@ -1205,8 +1272,9 @@ fn licence_text(object: &Object) -> Option<String> {
         parts.push(format!("license: {l}"));
     }
     for link in links(object, "license") {
-        if let Some(href) = text(link.get("href")) {
-            let href = without_query(&href);
+        if let Some(href) = text(link.get("href"))
+            .and_then(|url| crate::catalog_service::intake::licence_href(&url))
+        {
             parts.push(match text(link.get("title")) {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1247,6 +1315,7 @@ fn sample_item(
                 .and_then(|l| text(l.get("href")))
                 .and_then(|h| resolve(at, &h))
                 .and_then(|h| usable(&h, &own).ok())
+                .filter(|href| client.static_metadata(href))
             else {
                 return Ok(None);
             };
@@ -1578,8 +1647,7 @@ fn describe_collection(
         recipe_verified_on: recipe.map(|r| r.verified_on.to_string()),
         scenes_required: false,
     };
-    let collection_bytes = serde_json::to_vec(&doc).unwrap_or_default();
-    let digest = sha256_hex(&collection_bytes);
+    let release_id = collection_release(&doc);
     let terms = licence_text(&doc);
     let (status, note) = match &terms {
         Some(text) => (LicenceStatus::Varies, Some(text.clone())),
@@ -1641,7 +1709,7 @@ fn describe_collection(
             None => Coverage::Described("the collection does not state its extent".into()),
         },
         release: Release {
-            id: format!("stac-{}", &digest[..16]),
+            id: release_id,
             date: Some(today.into()),
             pinned: false,
             verified_on: Some(today.into()),

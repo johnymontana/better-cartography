@@ -244,6 +244,14 @@ enum CatalogCoverage: Codable, Equatable, Sendable {
     }
 }
 
+struct CatalogOvertureReleaseReview: Codable, Equatable, Sendable {
+    var retired: String
+    var replacement: String
+    var checkedOn: String
+    var replacementLicence: String
+    var message: String
+}
+
 struct CatalogRelease: Codable, Equatable, Sendable {
     var id: String
     var date: String?
@@ -746,6 +754,7 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
 
 /// What adding a dataset would do, disclosed before anything is sent.
 struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
+    var transfer: CatalogTransferPlan?
     var planId: String
     var datasetId: String
     var title: String
@@ -844,6 +853,83 @@ struct CatalogLayerSourceReport: Codable, Equatable, Sendable {
     var layerName: String
     var providerName: String?
     var attributionText: String?
+    var releaseReview: CatalogOvertureReleaseReview?
     var snapshot: CatalogSourceSnapshot
     var rights: CatalogEditionRights?
+}
+
+/// The engine owns transfer limits, observed counts and resume eligibility.
+struct CatalogTransferPlan: Codable, Equatable, Sendable {
+    struct Budget: Codable, Equatable, Sendable {
+        var requests: UInt64
+        var bodyBytes: UInt64
+        var metadataBytes: UInt64
+        var bufferBytes: UInt64
+        var scratchBytes: UInt64
+        var approvedChargeCents: UInt64
+    }
+    var unit: String
+    var checkpointBudget: Budget?
+}
+
+struct CatalogTransferStatus: Decodable, Sendable {
+    struct Usage: Decodable, Sendable {
+        var requests: UInt64
+        var observedBodyBytes: UInt64
+        var observedWireBytes: UInt64?
+        var processPeakBytes: UInt64?
+        var reservedBodyBytes: UInt64
+        var metadataBytes: UInt64
+        var peakBufferBytes: UInt64
+        var checkpointBytes: UInt64
+        var reusedBytes: UInt64
+        var stagedBytes: UInt64
+        var finalDiskBytes: UInt64?
+        var chargeCents: UInt64?
+    }
+
+    struct Attempt: Decodable, Sendable {
+        var jobId: String
+        var state: String
+        var usage: Usage
+        var retryAfterUnix: UInt64?
+    }
+
+    struct Delivery: Decodable, Sendable {
+        var jobId: String
+        var planId: String
+        var datasetId: String
+        var providerId: String
+        var roleId: String
+        var snapshotId: String
+        var layerId: String
+        var revision: UInt64
+    }
+
+    var planId: String
+    var canResume: Bool
+    var attempt: Attempt?
+    var delivery: Delivery?
+
+    /// Offline receipt check for a host waiting on a reviewed single-source
+    /// Add. The caller owns the set of job IDs it has already accepted.
+    func verifiedDelivery(plan: String, job: String, role: String, revision: UInt64,
+                          acceptedJobs: Set<String>) -> Delivery? {
+        guard planId == plan, attempt?.jobId == job, attempt?.state == "committed",
+              !acceptedJobs.contains(job), let delivery,
+              delivery.planId == plan, delivery.jobId == job, delivery.roleId == role,
+              delivery.datasetId == role, delivery.revision == revision,
+              !delivery.layerId.isEmpty, !delivery.snapshotId.isEmpty else { return nil }
+        return delivery
+    }
+
+    func restartJob(for plan: String?, at date: Date = .now) -> String? {
+        guard planId == plan, let attempt, attempt.state == "paused" else { return nil }
+        if let until = attempt.retryAfterUnix, Double(until) > date.timeIntervalSince1970 { return nil }
+        return attempt.jobId
+    }
+
+    func pausedJob(for plan: String?) -> String? {
+        canResume ? restartJob(for: plan) : nil
+    }
 }

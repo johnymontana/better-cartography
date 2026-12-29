@@ -65,6 +65,26 @@ struct CatalogSearchModelTests {
         return (CatalogSearchModel(document: document, client: client, launcher: launcher), document)
     }
 
+    @Test func closingAddSourceCancelsTheTicketAndForgetsTheDraftWithoutWaitingForTheView() {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let ticket = ServiceDescribeControl()
+        catalog.sourceCandidate = "https://example.org/ogc"
+        catalog.addingSource = true
+        let draft = catalog.sourceReview
+        draft.url = catalog.sourceCandidate
+        draft.query = "stations"
+        draft.selected = ["stations-31"]
+        draft.control = ticket
+        catalog.addingSource = false
+        #expect(ticket.isCancelled())
+        #expect(draft.control == nil)
+        #expect(draft.url.isEmpty && draft.query.isEmpty && draft.selected.isEmpty)
+        #expect(catalog.sourceCandidate.isEmpty)
+        #expect(document.engine.revision() == revision)
+    }
+
     @Test func searchSelectDescribesAndPlansOnceWithoutAnythingElse() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
@@ -156,6 +176,29 @@ struct CatalogSearchModelTests {
         #expect(model.planError == "/view_extent: the view is not one lon/lat rectangle")
         #expect(model.addDisabledReason == model.planError)
         #expect(!model.canAdd)
+    }
+
+    @Test func changingAreaInvalidatesAddBeforeTheNextMainActorTurn() async throws {
+        let client = RecordingCatalogClient(), launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        model.select("natural-earth.ne_110m_admin_0_countries")
+        await model.settle()
+        let original = try #require(model.plan?.planId)
+        #expect(model.canAdd)
+
+        let bounds = CatalogGeographicBounds(west: -105.5, south: 39.5, east: -105, north: 40)
+        model.chooseTypedBounds(bounds)
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        #expect(launcher.planIds.isEmpty)
+
+        await model.settle()
+        let updated = try #require(model.plan)
+        #expect(updated.area.bounds == bounds)
+        #expect(updated.planId != original)
+        #expect(model.add() == "job-1")
+        #expect(launcher.planIds == [updated.planId])
     }
 
     /// The single Add call site hands on the plan exactly as the engine sent it.

@@ -599,6 +599,19 @@ fn plans_are_checked_before_anything_is_sent() {
         problem(begin(edited)),
         ("/plan_id".into(), "mismatch".into())
     );
+    // Omitting transfer limits must not silently select the older runner.
+    let mut edited = plan(&s);
+    edited.transfer = None;
+    assert_eq!(problem(begin(edited)), ("/plan".into(), "mismatch".into()));
+    // A consistent ID alone is not evidence that the requested area was
+    // frozen from the reviewed view in this document.
+    let mut edited = plan(&s);
+    edited.area.bounds.east += 0.01;
+    edited.plan_id = edited.expected_id();
+    assert_eq!(
+        problem(begin(edited)),
+        ("/plan/area".into(), "stale".into())
+    );
     let mut edited = plan(&s);
     edited.acquirable = false;
     assert_eq!(problem(begin(edited)), ("/plan".into(), "range".into()));
@@ -1274,6 +1287,72 @@ fn fixture_acquisition_conforms_to_the_harness() {
     conformance::assert_conforms(&reports);
 }
 
+#[test]
+fn revalidate_a_feature_bound_corridor_from_the_layer_at_add_and_commit() {
+    let server = FaultServer::start();
+    serve(&server, places(), "\"v1\"");
+    let (mut s, dir) = session(&server);
+    let route = dir.path().join("route.geojson");
+    std::fs::write(
+        &route,
+        r#"{"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"n":1},"geometry":{"type":"LineString",
+        "coordinates":[[10,50],[10.1,50.08]]}}]}"#,
+    )
+    .unwrap();
+    let layer = s.import_vector(&route, None).unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let reviewed = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "fixture.places".into(),
+            area: AreaKind::RouteCorridor {
+                line: vec![],
+                distance_m: 500.0,
+                feature: Some(carto_catalog::FeatureBinding {
+                    feature_id: 0,
+                    layer_id: layer.id.to_string(),
+                    layer_revision: None,
+                }),
+            },
+            clip: true,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(
+        reviewed
+            .transfer
+            .as_ref()
+            .unwrap()
+            .checkpoint_budget
+            .is_some()
+    );
+    let mut changed = reviewed.clone();
+    let AreaKind::RouteCorridor {
+        line,
+        feature: Some(_),
+        ..
+    } = &mut changed.area.kind
+    else {
+        panic!("frozen route missing its layer binding")
+    };
+    assert_eq!(line.len(), 2);
+    line[0][0] += 0.01;
+    changed.plan_id = changed.expected_id();
+    assert!(s.check_plan(&changed).is_err());
+    assert!(server.requests().is_empty());
+    let added = s
+        .run_acquisition(reviewed.clone(), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(added.snapshot.requested_area, reviewed.area);
+}
+
 /// #778 on the loopback fixture: a route corridor of a typed line keeps only
 /// the places within 500 m of it (two of the eight), records the corridor
 /// as the requested area and the delivered envelope apart; area_rule clip
@@ -1343,4 +1422,318 @@ fn clip_rule_cuts_features_to_the_area() {
     let layers = s.list_layers().len();
     assert!(s.undo().unwrap().is_some());
     assert_eq!(s.list_layers().len(), layers - 1);
+}
+
+#[test]
+fn resume_rechecks_the_exact_plan_and_commits_once() {
+    let server = FaultServer::start();
+    let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
+    server.script(
+        FIXTURE_ASSET_PATH,
+        vec![Fault::Ok(resource.clone()), Fault::Reset],
+    );
+    let (mut s, dir) = session(&server);
+    let journal = dir.path().join("jobs");
+    let package = dir.path().join("map.bcarto");
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let reviewed = plan(&s);
+    let before = s.project_json().unwrap();
+    let options = AcquisitionOptions {
+        limits: AcquisitionLimits {
+            chunk_bytes: 500,
+            max_download_bytes: 2000,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(
+        s.run_acquisition(reviewed.clone(), JobRequest::default(), options.clone())
+            .is_err()
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    let first = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(first.can_resume && first.delivery.is_none());
+    let attempt = first.attempt.unwrap();
+    assert_eq!(attempt.usage.checkpoint_bytes, 500);
+    let prior = attempt.job_id;
+    drop(s);
+
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    reopened
+        .set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let requests = server.requests().len();
+    assert!(
+        reopened
+            .resume_acquisition(reviewed.clone(), "wrong", options.clone())
+            .is_err()
+    );
+    assert!(
+        reopened
+            .begin_acquisition_restart(reviewed.clone(), "wrong", options.clone())
+            .is_err()
+    );
+    let mut edited = reviewed.clone();
+    edited
+        .transfer
+        .as_mut()
+        .unwrap()
+        .checkpoint_budget
+        .as_mut()
+        .unwrap()
+        .body_bytes = u64::MAX;
+    assert!(
+        reopened
+            .resume_acquisition(edited, &prior, options.clone())
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), requests);
+
+    server.set_resource(FIXTURE_ASSET_PATH, resource);
+    let outcome = reopened
+        .resume_acquisition(reviewed.clone(), &prior, options.clone())
+        .unwrap();
+    let requests = server.requests();
+    let ranges: Vec<_> = requests
+        .iter()
+        .filter_map(|r| r.headers.get("range").map(String::as_str))
+        .collect();
+    assert_eq!(
+        ranges,
+        [
+            "bytes=0-499",
+            "bytes=500-999",
+            "bytes=500-999",
+            "bytes=1000-1229"
+        ]
+    );
+    let status = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(!status.can_resume);
+    let usage = status.attempt.unwrap().usage;
+    assert_eq!(usage.reused_bytes, 500);
+    assert_eq!(usage.requests, 6);
+    assert_eq!(usage.observed_body_bytes, 1230);
+    assert_eq!(usage.reserved_body_bytes, 1730);
+    assert_eq!(usage.peak_buffer_bytes, 500);
+    assert_eq!(usage.staged_bytes, 1230);
+    let receipt = status.delivery.unwrap();
+    assert_eq!(receipt.layer_id, outcome.layer.id);
+    assert_eq!(receipt.job_id, outcome.job_id.as_str());
+    assert_eq!(receipt.role_id, reviewed.dataset_id);
+    assert_eq!(receipt.provider_id, reviewed.provider_id);
+    assert_eq!(receipt.snapshot_id.len(), 64);
+    assert!(usage.observed_wire_bytes > usage.observed_body_bytes);
+    assert!(usage.process_peak_bytes.is_some_and(|bytes| bytes > 0));
+    assert!(
+        reopened
+            .resume_acquisition(reviewed.clone(), &prior, options)
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), requests.len());
+    reopened.undo().unwrap();
+    assert!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .delivery
+            .is_none()
+    );
+}
+
+#[test]
+fn resume_rejects_changed_sources_ignored_ranges_and_short_intervals() {
+    let server = FaultServer::start();
+    let (mut s, dir) = session(&server);
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let reviewed = plan(&s);
+    let before = s.project_json().unwrap();
+    let options = AcquisitionOptions {
+        limits: AcquisitionLimits {
+            chunk_bytes: 500,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
+    let mut previous: Option<String> = None;
+    for fault in [
+        Fault::Status {
+            code: 206,
+            body: vec![0; 100],
+            headers: vec![
+                ("Content-Range".into(), "bytes 500-599/1230".into()),
+                ("ETag".into(), "\"v1\"".into()),
+            ],
+        },
+        Fault::Status {
+            code: 200,
+            body: places(),
+            headers: vec![],
+        },
+        Fault::Reset,
+    ] {
+        server.script(FIXTURE_ASSET_PATH, vec![Fault::Ok(resource.clone()), fault]);
+        let result = match &previous {
+            Some(job_id) => s
+                .restart_acquisition(reviewed.clone(), job_id, options.clone())
+                .map(|_| ()),
+            None => s
+                .run_acquisition(reviewed.clone(), JobRequest::default(), options.clone())
+                .map(|_| ()),
+        };
+        assert!(result.is_err());
+        let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+        let attempt = status.attempt.unwrap();
+        assert_ne!(Some(&attempt.job_id), previous.as_ref());
+        assert_eq!(attempt.usage.checkpoint_bytes, 500);
+        previous = Some(attempt.job_id);
+        assert!(status.can_resume);
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+    let prior = previous.unwrap();
+    serve(&server, places(), "\"v2\"");
+    let count = server.requests().len();
+    assert!(s.resume_acquisition(reviewed, &prior, options).is_err());
+    assert_eq!(
+        server.requests().len(),
+        count + 1,
+        "only revalidate the HEAD"
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+/// The parent owns the loopback server and all temporary paths. Exit in
+/// the worker without running Drop, leaving a real abandoned Running record
+/// and releasing the owner lock only through process teardown.
+#[test]
+fn abandoned_transfer_worker() {
+    let Some(root) = std::env::var_os("CARTO_TRANSFER_TEST_ROOT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    let base = std::env::var("CARTO_TRANSFER_TEST_SERVER").unwrap();
+    assert!(base.starts_with("http://127.0.0.1:"));
+    let mut session = Session::open_package(&root.join("map.bcarto")).unwrap();
+    session.set_job_journal_directory(Some(root.join("jobs")));
+    session.set_catalog_fixture_base_url(Some(&base)).unwrap();
+    let options = AcquisitionOptions {
+        staging_dir: Some(root),
+        stage_hook: Some(Arc::new(|stage| {
+            if stage == Stage::Verify {
+                std::process::exit(42);
+            }
+        })),
+        ..Default::default()
+    };
+    let reviewed = plan(&session);
+    let _ = session.run_acquisition(reviewed, JobRequest::default(), options);
+    panic!("worker did not reach verification");
+}
+
+#[test]
+fn process_death_never_replays_an_add_without_review() {
+    let server = FaultServer::start();
+    serve(&server, places(), "\"v1\"");
+    let (mut original, dir) = session(&server);
+    let root = dir.path();
+    let package = root.join("map.bcarto");
+    original.save_package(&package).unwrap();
+    let before = original.list_layers().len();
+    drop(original);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "acquisition::tests::abandoned_transfer_worker",
+            "--nocapture",
+        ])
+        .env("CARTO_TRANSFER_TEST_ROOT", root)
+        .env("CARTO_TRANSFER_TEST_SERVER", server.base_url())
+        .output()
+        .unwrap();
+    assert_eq!(
+        child.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let requests = server.requests().len();
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(root.join("jobs")));
+    reopened
+        .set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let reviewed = plan(&reopened);
+    let scratch = root
+        .join("jobs")
+        .join(reopened.document_id().to_string())
+        .join("transfers-v1")
+        .join(&reviewed.plan_id)
+        .join("staging");
+    let abandoned = || std::fs::read_dir(&scratch).map_or(0, |entries| entries.count());
+    assert_eq!(abandoned(), 1, "the killed worker left private staging");
+    let unrelated = root.join("carto-acquisition-unrelated");
+    std::fs::create_dir(&unrelated).unwrap();
+    let paused = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(paused.can_resume && paused.delivery.is_none());
+    let prior = paused.attempt.unwrap();
+    assert_eq!(prior.usage.checkpoint_bytes, places().len() as u64);
+    assert!(
+        reopened
+            .run_acquisition(reviewed.clone(), JobRequest::default(), Default::default())
+            .is_err()
+    );
+    assert_eq!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .attempt
+            .unwrap()
+            .job_id,
+        prior.job_id
+    );
+    assert_eq!(reopened.list_layers().len(), before);
+    assert_eq!(server.requests().len(), requests);
+    assert_eq!(
+        abandoned(),
+        1,
+        "status and refused Add cannot discard staging"
+    );
+    let added = reopened
+        .resume_acquisition(reviewed.clone(), &prior.job_id, Default::default())
+        .unwrap();
+    assert_eq!(
+        server.requests().len(),
+        requests + 1,
+        "only the validator HEAD"
+    );
+    assert_eq!(abandoned(), 0, "Resume reclaims only this plan's staging");
+    assert!(unrelated.is_dir());
+    let status = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    let usage = status.attempt.unwrap().usage;
+    assert_eq!(usage.reused_bytes, prior.usage.checkpoint_bytes);
+    assert!(usage.final_disk_bytes.is_some_and(|bytes| bytes > 0));
+    assert_eq!(usage.charge_cents, None, "no provider billing receipt");
+    assert_eq!(status.delivery.unwrap().layer_id, added.layer.id);
+    assert_eq!(reopened.list_layers().len(), before + 1);
+    let copy = root.join("copy.bcarto");
+    reopened.save_package(&copy).unwrap();
+    reopened.undo().unwrap();
+    assert_eq!(reopened.list_layers().len(), before);
+    drop(reopened);
+    drop(server);
+    std::fs::remove_dir_all(root.join("jobs")).unwrap();
+    let _denied = carto_data::http::NetworkDenied::enter();
+    let saved = Session::open_package(&copy).unwrap();
+    assert_eq!(saved.list_layers().len(), before + 1);
+    assert_eq!(
+        saved
+            .layer_source(&added.layer.id)
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .plan_id,
+        reviewed.plan_id
+    );
 }

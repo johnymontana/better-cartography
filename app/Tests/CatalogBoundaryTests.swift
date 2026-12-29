@@ -5,6 +5,13 @@ import Testing
 
 @MainActor
 struct CatalogBoundaryTests {
+    @Test func namedRestrictionsAndCommercialUseReachBoundaryReview() {
+        #expect(CatalogComposerRoute.query(from: "Find US state boundaries for a commercial map") == nil)
+        #expect(CatalogComposerRoute.query(from: "Add data: GADM") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find gbOpen") == "gbOpen")
+        #expect(CatalogComposerRoute.query(from: "Find “GADM”") == "“GADM”")
+    }
+
     @Test func gbOpenComparisonAndRestrictedGADMMatchTheEngine() async throws {
         let document = MapDocument()
         defer { document.close() }

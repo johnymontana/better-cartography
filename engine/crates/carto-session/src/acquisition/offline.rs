@@ -471,6 +471,8 @@ impl OfflineSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            provider_id: &snapshot.provider_id,
+            checkpoint: None,
             job: &job,
             cancel: &cancel,
             staging: staging.path(),

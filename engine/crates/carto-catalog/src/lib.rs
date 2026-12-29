@@ -40,11 +40,12 @@ mod provider;
 mod recipe;
 pub mod registry;
 mod rights;
-mod search;
 pub use rights::{EditionRights, PublicationReview, UseDecision};
+mod search;
 mod service;
 mod snapshot;
 mod stac;
+mod transfer;
 mod usgs;
 mod xyz;
 
@@ -82,8 +83,8 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
-    overture_rebased,
+    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
+    overture_fixture_parts, overture_part_url, overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
@@ -107,6 +108,7 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
 pub use usgs::*;
@@ -166,6 +168,7 @@ struct CatalogSchemas {
     area_kind: AreaKind,
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
+    transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,
@@ -182,6 +185,7 @@ struct CatalogSchemas {
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
     service_description: ServiceDescription,
+    service_inspection: ServiceInspection,
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,

@@ -49,6 +49,10 @@ pub struct HttpRequest<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
+    /// libcurl's HTTP request and response header sizes. These contain
+    /// only byte counts, never raw credentials or request addresses.
+    pub request_bytes: u64,
+    pub header_bytes: u64,
     /// Lower-case names; a repeated field keeps every value in order.
     pub headers: BTreeMap<String, Vec<String>>,
     pub bytes: Vec<u8>,
@@ -156,6 +160,8 @@ unsafe extern "C" {
         http_status: *mut std::ffi::c_long,
         head: c_int,
         follow: c_int,
+        sent: *mut std::ffi::c_long,
+        received: *mut std::ffi::c_long,
     ) -> *mut HttpResult;
     fn CPLHTTPDestroyResult(result: *mut HttpResult);
 }
@@ -274,6 +280,15 @@ pub fn fetch_cacheable(
     perform(request, cancel, false, true, false)
 }
 
+/// One GET, including a redirect as its own response. Callers reviewing
+/// an untrusted address must decide whether any next hop is allowed.
+pub fn fetch_one(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false, false, true)
+}
+
 /// Most redirects [`fetch_same_origin`] follows, as the shim's own cap.
 const MAX_REDIRECTS: usize = 5;
 
@@ -286,20 +301,53 @@ pub fn fetch_same_origin(
     request: &HttpRequest<'_>,
     cancel: &AtomicBool,
 ) -> Result<HttpResponse, HttpError> {
-    let origin = url::Url::parse(request.url)
-        .map_err(|e| HttpError::InvalidUrl(format!("not a URL: {e}")))?
-        .origin();
-    let mut at = request.url.to_string();
+    fetch_same_origin_with(*request, false, |req, send| send(&req, cancel), |e| e)
+}
+
+/// A single request with automatic redirects disabled.
+pub type HttpHop = fn(&HttpRequest<'_>, &AtomicBool) -> Result<HttpResponse, HttpError>;
+
+/// Follow same-origin GET or HEAD redirects one response at a time. The
+/// caller wraps each no-follow request in its own reservation, cancellation
+/// check and accounting. This keeps the redirect checks identical for
+/// tracked jobs and ordinary service reads. All hops share the original
+/// request deadline, even when each has its own body reservation.
+pub fn fetch_same_origin_with<E>(
+    mut request: HttpRequest<'_>,
+    head_only: bool,
+    mut hop: impl FnMut(HttpRequest<'_>, HttpHop) -> Result<HttpResponse, E>,
+    fail: impl Fn(HttpError) -> E,
+) -> Result<HttpResponse, E> {
+    let send: HttpHop = if head_only {
+        request.range = None;
+        request.limit = 0;
+        |req, cancel| perform(req, cancel, true, false, true)
+    } else {
+        |req, cancel| perform(req, cancel, false, false, true)
+    };
+    let started = Instant::now();
+    check_url(request.url).map_err(&fail)?;
+    let mut at = url::Url::parse(request.url)
+        .map_err(|e| fail(HttpError::InvalidUrl(format!("not a URL: {e}"))))?;
+    let origin = at.origin();
+    let mut visited = std::collections::BTreeSet::new();
     for _ in 0..=MAX_REDIRECTS {
-        let response = perform(
-            &HttpRequest {
-                url: &at,
-                ..*request
+        // Fragments are not sent to the server and cannot distinguish hops.
+        at.set_fragment(None);
+        if !visited.insert(at.to_string()) {
+            return Err(fail(HttpError::Transport("redirect cycle".into())));
+        }
+        let timeout = request.timeout.saturating_sub(started.elapsed());
+        if timeout.is_zero() {
+            return Err(fail(HttpError::Timeout));
+        }
+        let response = hop(
+            HttpRequest {
+                url: at.as_str(),
+                timeout,
+                ..request
             },
-            cancel,
-            false,
-            false,
-            true,
+            send,
         )?;
         if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
             return Ok(response);
@@ -307,22 +355,23 @@ pub fn fetch_same_origin(
         let Some(location) = response.header("location") else {
             return Ok(response);
         };
-        let base =
-            url::Url::parse(&at).map_err(|e| HttpError::InvalidUrl(format!("not a URL: {e}")))?;
-        let next = base.join(location).map_err(|e| {
-            HttpError::Transport(format!("the server redirected to an invalid URL ({e})"))
+        let next = at.join(location).map_err(|e| {
+            fail(HttpError::Transport(format!(
+                "the server redirected to an invalid URL ({e})"
+            )))
         })?;
         if next.origin() != origin {
-            return Err(HttpError::Transport(format!(
+            return Err(fail(HttpError::Transport(format!(
                 "the server redirected to {}://{}, another host; requests stay on {}",
                 next.scheme(),
                 next.host_str().unwrap_or_default(),
                 origin.ascii_serialization()
-            )));
+            ))));
         }
-        at = next.to_string();
+        check_url(next.as_str()).map_err(&fail)?;
+        at = next;
     }
-    Err(HttpError::Transport("too many redirects".into()))
+    Err(fail(HttpError::Transport("too many redirects".into())))
 }
 
 /// HEAD `request.url`: the status and headers, no body (`bytes` is empty).
@@ -397,6 +446,7 @@ fn perform(
         .cast_mut()
         .cast::<c_void>();
     let mut http_status = 0;
+    let (mut sent, mut received) = (0, 0);
     let raw = unsafe {
         carto_http_fetch(
             url.as_ptr(),
@@ -408,6 +458,8 @@ fn perform(
             &mut http_status,
             c_int::from(head),
             c_int::from(follow),
+            &mut sent,
+            &mut received,
         )
     };
     if raw.is_null() {
@@ -474,6 +526,8 @@ fn perform(
     }
     Ok(HttpResponse {
         status,
+        request_bytes: sent.max(0) as u64,
+        header_bytes: received.max(0) as u64,
         headers: parsed,
         bytes: transfer.bytes.into_inner(),
     })
@@ -837,6 +891,111 @@ mod tests {
         );
         assert_eq!(other.requests().len(), 1);
         let _ = url;
+    }
+
+    #[test]
+    fn same_origin_hops_obey_method_limits_and_stop_before_replaying_a_cycle() {
+        let (server, _) = served();
+        let cancel = AtomicBool::new(false);
+        server.script(
+            "/first",
+            vec![Fault::Redirect {
+                code: 307,
+                location: "/second".into(),
+            }],
+        );
+        server.script(
+            "/second",
+            vec![Fault::Redirect {
+                code: 302,
+                location: "/first#again".into(),
+            }],
+        );
+        let url = server.url("/first");
+        let mut hops = 0;
+        let error = fetch_same_origin_with(
+            get(&url),
+            false,
+            |req, send| {
+                hops += 1;
+                send(&req, &cancel)
+            },
+            |e| e,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("redirect cycle"));
+        assert_eq!(hops, 2);
+        assert_eq!(server.requests().len(), 2);
+
+        server.script(
+            "/second",
+            vec![Fault::Redirect {
+                code: 308,
+                location: "a.bin".into(),
+            }],
+        );
+        let mut charges = vec![];
+        let mut timeouts = vec![];
+        let reply = fetch_same_origin_with(
+            HttpRequest {
+                range: Some((0, 1)),
+                ..get(&url)
+            },
+            true,
+            |req, send| {
+                charges.push(req.limit);
+                timeouts.push(req.timeout);
+                assert!(req.range.is_none());
+                send(&req, &cancel)
+            },
+            |e| e,
+        )
+        .unwrap();
+        assert_eq!(charges, [0, 0, 0]);
+        assert!(timeouts.windows(2).all(|hops| hops[1] < hops[0]));
+        assert_eq!(reply.status, 200);
+        assert!(reply.bytes.is_empty());
+        assert!(server.requests()[2..].iter().all(|r| r.method == "HEAD"));
+    }
+
+    #[test]
+    fn same_origin_cannot_bypass_budget_or_expose_a_secret_on_redirect() {
+        let (server, _) = served();
+        let cancel = AtomicBool::new(false);
+        let denied = server.url("/declined");
+        server.script(
+            "/declined",
+            vec![Fault::Redirect {
+                code: 302,
+                location: "/a.bin".into(),
+            }],
+        );
+        let mut remaining = 1u64;
+        let error = fetch_same_origin_with(
+            get(&denied),
+            false,
+            |req, send| {
+                remaining = remaining.checked_sub(1).ok_or(HttpError::Cancelled)?;
+                send(&req, &cancel)
+            },
+            |e| e,
+        )
+        .unwrap_err();
+        assert_eq!(error, HttpError::Cancelled);
+        assert!(server.requests_for("/a.bin").is_empty());
+
+        let with_userinfo = server.url("/a.bin").replacen("://", "://name:secret@", 1);
+        server.script(
+            "/declined",
+            vec![Fault::Redirect {
+                code: 302,
+                location: with_userinfo,
+            }],
+        );
+        let error = fetch_same_origin(&get(&denied), &cancel).unwrap_err();
+        assert!(matches!(&error, HttpError::InvalidUrl(_)));
+        assert!(!error.to_string().contains("secret"));
+        assert!(server.requests_for("/a.bin").is_empty());
     }
 
     #[test]

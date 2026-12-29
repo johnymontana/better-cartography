@@ -141,6 +141,8 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
 }
 
 public struct AgentRunSummary: Sendable {
+    /// The original local history entry, never a model turn or resumed text.
+    public let userEventID: Int64?
     public let skillReads: [SkillReadReceipt]
     public let goal: String
     public let stage: AgentRunStage
@@ -152,7 +154,8 @@ public struct AgentRunSummary: Sendable {
     /// Only representations actually prepared by the shared structured bridge;
     /// a raw completion alone never creates a delivery witness.
     public let resultDeliveries: [OperationKey: ResultDelivery]
-    /// Distinct SDK tool-call attempts admitted against the run's tool budget.
+    /// Distinct SDK tool-call attempts and reviewed host page operations
+    /// admitted against the run's tool budget.
     /// Approval/native replays can yield multiple completions for one attempt.
     public let toolCalls: Int
     /// The SDK finish tool's declared disposition, not proof that map work
@@ -176,7 +179,8 @@ public struct AgentRunSummary: Sendable {
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
                 presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
                 skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil,
-                catalogPlan: ProposedCatalogPlan? = nil) {
+                catalogPlan: ProposedCatalogPlan? = nil, userEventID: Int64? = nil) {
+        self.userEventID = userEventID
         self.skillReads = skillReads
         self.stagedProposal = stagedProposal
         self.catalogPlan = catalogPlan

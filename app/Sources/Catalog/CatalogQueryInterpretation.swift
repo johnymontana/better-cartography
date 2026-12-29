@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import struct CartoAgent.PhaseRouter
 import Foundation
 import FoundationModels
 import Observation
@@ -271,6 +272,7 @@ enum CatalogComposerRoute {
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
+            if PhaseRouter.prefersCatalogAssistant(text) { return nil }
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil

@@ -11,7 +11,7 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate else { return XCTFail("Expected isolated smoke host") }
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
-        guard ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"] == path + "/config" else {
+        guard ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"] == path + "/source-test" else {
             return XCTFail("Expected the isolated Natural Earth cache")
         }
         let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("evidence")
@@ -73,7 +73,7 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         model.select(riverID)
         await model.settle()
         let digest = try XCTUnwrap(model.descriptor?.pinnedAssets.first?.sha256)
-        guard FileManager.default.fileExists(atPath: path + "/config/natural-earth-cache-v1/" + digest) else {
+        guard FileManager.default.fileExists(atPath: path + "/source-test/natural-earth-cache-v1/" + digest) else {
             return XCTFail("Seeded source is missing")
         }
         let job = try XCTUnwrap(model.add(), model.addError ?? model.addDisabledReason ?? "Add to Map did not start")

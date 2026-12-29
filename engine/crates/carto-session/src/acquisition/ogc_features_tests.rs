@@ -52,16 +52,23 @@ fn session() -> (Session, tempfile::TempDir) {
 /// for the map extent.
 fn describe_and_plan(s: &mut Session, base: &str) -> AcquisitionPlan {
     let d = s.catalog_describe_service(base).unwrap();
-    let id = d.datasets[0].id.clone();
+    licence_and_plan(s, &d.datasets[0].id)
+}
+
+fn licence_and_plan(s: &mut Session, id: &str) -> AcquisitionPlan {
     // Blocked until the user enters the licence they checked.
-    let blocked = plan(s, &id);
+    let blocked = plan(s, id);
     assert!(!blocked.acquirable);
     assert!(matches!(
         blocked.blockers[..],
         [Blocker::LicenceToCheck { .. }]
     ));
+    review_and_plan(s, id)
+}
+
+fn review_and_plan(s: &mut Session, id: &str) -> AcquisitionPlan {
     s.set_service_licence(
-        &id,
+        id,
         ServiceLicence {
             publication: None,
             name: "CC0-1.0".into(),
@@ -72,7 +79,7 @@ fn describe_and_plan(s: &mut Session, base: &str) -> AcquisitionPlan {
         },
     )
     .unwrap();
-    let plan = plan(s, &id);
+    let plan = plan(s, id);
     assert!(plan.acquirable, "{:?}", plan.blockers);
     plan
 }
@@ -285,6 +292,24 @@ fn ogc_malformed_or_other_host_next_link_is_partial_and_adds_nothing() {
     assert!(usable_next("http://localhost:9/ogc/next/2", "localhost:9").is_ok());
 }
 
+#[test]
+fn ogc_an_invalid_page_cannot_end_an_uncounted_traversal_as_complete() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+    page.as_object_mut().unwrap().remove("numberMatched");
+    page["links"] = serde_json::json!([{"rel": "next"}]);
+    server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(&mut s, plan.clone(), "the next link lacks a URL");
+    page["links"] = serde_json::json!([]);
+    page["features"][1] = "not a feature".into();
+    server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(&mut s, plan, "a GeoJSON feature is not an object");
+}
+
 /// numberMatched 10 with 7 delivered: never complete; the reason is the
 /// job's diagnostic.
 #[test]
@@ -302,6 +327,8 @@ fn ogc_capped_number_matched_is_partial_and_adds_nothing() {
         json(serde_json::to_vec(&page).unwrap())
     };
     server.set_resource(&first, capped(1, Some(server.url("/ogc/next/2"))));
+    server.set_resource("/ogc/next/2", capped(2, Some(server.url("/ogc/next/3"))));
+    server.set_resource("/ogc/next/3", capped(3, None));
     let diagnostic =
         refused_and_nothing_added(&mut s, plan, "incomplete: received 7 of the 10 features");
     assert!(
@@ -400,20 +427,41 @@ fn ogc_redirect_to_another_host_is_refused() {
     let server = FaultServer::start();
     let elsewhere = FaultServer::start();
     let base = serve_ogc(&server);
-    let (mut s, _dir) = session();
+    let (mut s, dir) = session();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
     let plan = describe_and_plan(&mut s, &base);
     let first = ogc_first_route(&plan, &s);
     serve_items(&server, &first);
     elsewhere.set_resource("/items", json(page_with_next(3, None)));
     server.script(
         &first,
+        vec![Fault::Status {
+            code: 307,
+            body: b"redirect body".to_vec(),
+            headers: vec![("Location".into(), "/ogc/moved".into())],
+        }],
+    );
+    server.script(
+        "/ogc/moved",
         vec![Fault::Redirect {
             code: 302,
             location: elsewhere.url("/items?bbox=10,50,10.1,50.08"),
         }],
     );
-    refused_and_nothing_added(&mut s, plan, "another host");
+    let before = server.requests().len();
+    refused_and_nothing_added(&mut s, plan.clone(), "another host");
     assert!(elsewhere.requests().is_empty());
+    let status = s.catalog_transfer_status(&plan.plan_id).unwrap();
+    let usage = status.attempt.unwrap().usage;
+    let sent = &server.requests()[before..];
+    assert_eq!(sent.len(), 6, "four service documents and two hops");
+    assert_eq!(usage.requests, sent.len() as u64);
+    assert_eq!(
+        usage.observed_body_bytes,
+        sent.iter().map(|r| r.sent_body_bytes as u64).sum::<u64>()
+    );
+    assert_eq!(usage.checkpoint_bytes, 0);
+    assert_eq!(usage.staged_bytes, 0);
 }
 
 #[test]
@@ -559,6 +607,318 @@ fn wfs_page_route(base: &str, page_size: u32, start: u64, json: bool) -> String 
             ("OUTPUTFORMAT", query_value(format)),
         ],
     ))
+}
+
+/// An unchanged capabilities digest and page ETag do not pin a live
+/// collection. After a lost connection, only a reviewed restart may send
+/// anything. Both paging protocols must read a new first page.
+#[test]
+fn service_pages_restart_from_the_first_request_after_reopen() {
+    for wfs in [false, true] {
+        let server = FaultServer::start();
+        let base = if wfs {
+            serve_wfs(&server, "ogc/wfs-capabilities.xml")
+        } else {
+            serve_ogc(&server)
+        };
+        let (mut s, dir) = session();
+        let package = dir.path().join("map.bcarto");
+        let journal = dir.path().join("jobs");
+        s.save_package(&package).unwrap();
+        s.set_job_journal_directory(Some(journal.clone()));
+        let plan = describe_and_plan(&mut s, &base);
+        let first = ogc_first_route(&plan, &s);
+        let (second, old_page) = if wfs {
+            (
+                wfs_page_route(&base, 2, 2, true),
+                read("ogc/wfs-page-1.json"),
+            )
+        } else {
+            let old = "/ogc/next/old?cursor=private";
+            (old.to_owned(), page_with_next(1, Some(&server.url(old))))
+        };
+        server.set_resource(&first, json(old_page.clone()));
+        server.script(&second, vec![Fault::Reset]);
+        let requests = server.requests().len();
+        let before = s.project_json().unwrap();
+        assert!(run(&mut s, plan.clone()).is_err());
+        assert_eq!(s.project_json().unwrap(), before);
+        let paused = s.catalog_transfer_status(&plan.plan_id).unwrap();
+        assert!(!paused.can_resume && paused.delivery.is_none());
+        let status = serde_json::to_string(&paused).unwrap();
+        assert!(!status.contains("private") && !status.contains(&base));
+        let prior = paused.attempt.unwrap();
+        assert_eq!(prior.state, carto_catalog::TransferState::Paused);
+        assert_eq!(
+            prior.usage.requests,
+            (server.requests().len() - requests) as u64
+        );
+        assert_eq!(prior.usage.staged_bytes, old_page.len() as u64);
+        assert_eq!(prior.usage.checkpoint_bytes, 0);
+        assert_eq!(prior.usage.reused_bytes, 0);
+        assert!(prior.usage.reserved_body_bytes > prior.usage.observed_body_bytes);
+        drop(s);
+
+        let requests = server.requests().len();
+        let mut reopened = Session::open_package(&package).unwrap();
+        reopened.set_job_journal_directory(Some(journal));
+        assert_eq!(
+            reopened
+                .catalog_transfer_status(&plan.plan_id)
+                .unwrap()
+                .attempt
+                .unwrap(),
+            prior
+        );
+        assert_eq!(server.requests().len(), requests, "reopening is offline");
+        // Descriptors and licence review are session-local. Reconnect explicitly.
+        let reviewed = describe_and_plan(&mut reopened, &base);
+        assert_eq!(reviewed.plan_id, plan.plan_id);
+        let requests = server.requests().len();
+        assert!(run(&mut reopened, reviewed.clone()).is_err());
+        assert!(
+            reopened
+                .resume_acquisition(reviewed.clone(), &prior.job_id, Default::default())
+                .is_err()
+        );
+        assert!(
+            reopened
+                .restart_acquisition(reviewed.clone(), "another-job", Default::default())
+                .is_err()
+        );
+        assert_eq!(server.requests().len(), requests);
+
+        // Change the first page (same ETag) and rotate the OGC cursor.
+        let mut fresh: serde_json::Value = serde_json::from_slice(&old_page).unwrap();
+        fresh["features"][0]["properties"]["name"] = "Changed before restart".into();
+        if wfs {
+            // GetCapabilities may include a new generation timestamp on
+            // every read, even though the terms and feature type agree.
+            let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+                .unwrap()
+                .replace(
+                    "<wfs:WFS_Capabilities ",
+                    "<wfs:WFS_Capabilities timeStamp=\"2026-10-20T00:00:00Z\" ",
+                );
+            server.set_resource(
+                &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+                Resource::new(caps.into_bytes(), "\"new\"", "application/xml"),
+            );
+            server.set_resource(&second, json(read("ogc/wfs-page-2.json")));
+        } else {
+            fresh["links"][0]["href"] = server.url("/ogc/next/2").into();
+            serve_items(&server, &first);
+        }
+        let bytes = serde_json::to_vec(&fresh).unwrap();
+        let digest = crate::catalog_service::sha256_hex(&bytes);
+        server.set_resource(&first, json(bytes));
+        let added = reopened
+            .restart_acquisition(reviewed, &prior.job_id, Default::default())
+            .unwrap();
+        assert_eq!(server.requests_for(&first).len(), 2);
+        if !wfs {
+            assert_eq!(server.requests_for(&second).len(), 1, "old cursor replayed");
+        }
+        assert_eq!(
+            added.snapshot.resolved_assets[1].sha256.as_ref(),
+            Some(&digest)
+        );
+        assert_eq!(
+            added.snapshot.delivered_count,
+            Some(if wfs { 4 } else { 7 })
+        );
+        let done = reopened.catalog_transfer_status(&plan.plan_id).unwrap();
+        assert_eq!(done.delivery.unwrap().layer_id, added.layer.id);
+        let attempt = done.attempt.unwrap();
+        assert_ne!(attempt.job_id, prior.job_id);
+        let usage = attempt.usage;
+        assert_eq!(usage.requests, (server.requests().len() - requests) as u64);
+        assert_eq!(usage.checkpoint_bytes, 0);
+        assert_eq!(usage.reused_bytes, 0);
+        let page_bytes: u64 = added
+            .snapshot
+            .resolved_assets
+            .iter()
+            .skip(1)
+            .map(|asset| asset.bytes.unwrap())
+            .sum();
+        assert!(
+            usage.observed_body_bytes > page_bytes,
+            "include service documents"
+        );
+        assert!(usage.metadata_bytes > usage.observed_body_bytes - page_bytes);
+        assert!(usage.observed_wire_bytes > usage.observed_body_bytes);
+        assert!(usage.staged_bytes > page_bytes, "include merged output");
+        assert!(usage.staged_bytes <= done.budget.scratch_bytes);
+        assert!(usage.peak_buffer_bytes <= done.budget.buffer_bytes);
+    }
+}
+
+#[test]
+fn service_restart_rechecks_the_terms_before_requesting_any_page() {
+    for wfs in [false, true] {
+        let server = FaultServer::start();
+        let base = if wfs {
+            serve_wfs(&server, "ogc/wfs-capabilities.xml")
+        } else {
+            serve_ogc(&server)
+        };
+        let (mut s, dir) = session();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let reviewed = describe_and_plan(&mut s, &base);
+        let first = ogc_first_route(&reviewed, &s);
+        server.script(&first, vec![Fault::Reset]);
+        let before = s.project_json().unwrap();
+        assert!(run(&mut s, reviewed.clone()).is_err());
+        let prior = s
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .attempt
+            .unwrap();
+        if wfs {
+            let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+                .unwrap()
+                .replace("<ows:Fees>none", "<ows:Fees>New terms per download");
+            server.set_resource(
+                &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+                Resource::new(caps.into_bytes(), "\"fixture\"", "application/xml"),
+            );
+        } else {
+            server.set_resource(
+                "/ogc/collections/places",
+                json(br#"{"id":"places","links":[{"rel":"license","href":"https://example.org/terms?private=abc"}]}"#.to_vec()),
+            );
+        }
+        let count = server.requests().len();
+        let error = s
+            .restart_acquisition(reviewed, &prior.job_id, Default::default())
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("the advertised terms changed"),
+            "{error}"
+        );
+        assert!(!error.to_string().contains("private"));
+        assert_eq!(server.requests_for(&first).len(), 1);
+        assert_eq!(server.requests().len() - count, if wfs { 1 } else { 3 });
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn collection_terms_bind_the_edition_even_when_the_landing_page_is_unchanged() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let original = s
+        .catalog_describe_service(&base)
+        .unwrap()
+        .datasets
+        .remove(0);
+    let mut list: serde_json::Value =
+        serde_json::from_slice(&read("ogc/collections.json")).unwrap();
+    list["collections"][0]["links"] = serde_json::json!([
+        {"rel":"license", "href":"https://example.org/use"},
+        {"rel":"license", "href":"https://example.org/credit"}
+    ]);
+    server.set_resource("/ogc/collections", json(serde_json::to_vec(&list).unwrap()));
+    let updated = s
+        .catalog_describe_service(&base)
+        .unwrap()
+        .datasets
+        .remove(0);
+    assert_eq!(updated.id, original.id);
+    assert_ne!(updated.release.id, original.release.id);
+    let plan = review_and_plan(&mut s, &updated.id);
+    let first = ogc_first_route(&plan, &s);
+    // The collection detail route still advertises no terms.
+    refused_and_nothing_added(&mut s, plan.clone(), "the advertised terms changed");
+    assert!(server.requests_for(&first).is_empty());
+    let collection = &mut list["collections"][0];
+    collection["links"].as_array_mut().unwrap().reverse();
+    server.set_resource(
+        "/ogc/collections/places",
+        json(serde_json::to_vec(collection).unwrap()),
+    );
+    serve_items(&server, &first);
+    let outcome = run(&mut s, plan).unwrap();
+    assert_eq!(outcome.snapshot.release.id, updated.release.id);
+}
+
+#[test]
+fn a_live_service_cannot_publish_a_partial_page_or_mix_match_counts() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, dir) = session();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let reviewed = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&reviewed, &s);
+    let page = page_with_next(1, Some(&server.url("/ogc/next/2")));
+    server.script(
+        &first,
+        vec![Fault::Status {
+            code: 206,
+            body: page.clone(),
+            headers: vec![],
+        }],
+    );
+    refused_and_nothing_added(&mut s, reviewed.clone(), "partial response");
+    assert!(server.requests_for("/ogc/next/2").is_empty());
+    let prior = s
+        .catalog_transfer_status(&reviewed.plan_id)
+        .unwrap()
+        .attempt
+        .unwrap();
+    assert_eq!(prior.usage.staged_bytes, 0);
+    server.set_resource(&first, json(page));
+    let mut changed: serde_json::Value =
+        serde_json::from_slice(&page_with_next(2, Some(&server.url("/ogc/next/3")))).unwrap();
+    changed["numberMatched"] = 6.into();
+    server.set_resource("/ogc/next/2", json(serde_json::to_vec(&changed).unwrap()));
+    let before = s.project_json().unwrap();
+    let error = s
+        .restart_acquisition(reviewed, &prior.job_id, Default::default())
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("numberMatched changed"),
+        "{error}"
+    );
+    assert!(server.requests_for("/ogc/next/3").is_empty());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
+fn service_page_limit_is_charged_before_an_oversized_response() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, dir) = session();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let reviewed = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&reviewed, &s);
+    let allowance = reviewed
+        .transfer
+        .as_ref()
+        .unwrap()
+        .checkpoint_budget
+        .as_ref()
+        .unwrap()
+        .buffer_bytes;
+    assert_eq!(allowance, 4 * 1024 * 1024);
+    let mut oversized = page_with_next(1, Some(&server.url("/ogc/next/2")));
+    oversized.resize(allowance as usize + 1, b' ');
+    server.set_resource(&first, json(oversized));
+    let before = s.project_json().unwrap();
+    assert!(run(&mut s, reviewed.clone()).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert!(server.requests_for("/ogc/next/2").is_empty());
+    let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(!status.can_resume && status.delivery.is_none());
+    let usage = status.attempt.unwrap().usage;
+    assert_eq!(
+        usage.reserved_body_bytes - usage.observed_body_bytes,
+        allowance
+    );
+    assert_eq!(usage.staged_bytes, 0);
+    assert_eq!(usage.checkpoint_bytes, 0);
 }
 
 /// A WFS page with `numberMatched` rewritten (`None` drops it).
@@ -746,21 +1106,7 @@ fn describe_plan_without_describe(s: &mut Session) -> AcquisitionPlan {
         .unwrap()
         .id
         .clone();
-    s.set_service_licence(
-        &id,
-        ServiceLicence {
-            publication: None,
-            name: "CC0-1.0".into(),
-            attribution: "Fixture service".into(),
-            url: None,
-            note: None,
-            permits_storage: false,
-        },
-    )
-    .unwrap();
-    let plan = plan(s, &id);
-    assert!(plan.acquirable, "{:?}", plan.blockers);
-    plan
+    licence_and_plan(s, &id)
 }
 
 /// The axis rule: a lat/lon urn sends `south,west,north,east,<urn>`, CRS84
@@ -989,6 +1335,38 @@ fn wfs_licence_cannot_authorize_new_fees_after_preview() {
     );
     refused_and_nothing_added(&mut s, plan, "cannot authorize charges");
     assert_eq!(server.requests().len() - before, 1, "capabilities only");
+}
+
+#[test]
+fn a_stale_service_asset_cannot_choose_a_new_destination() {
+    let server = FaultServer::start();
+    let other = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let mut description = s.catalog_describe_service(&base).unwrap();
+    let endpoint = description.datasets[0].service.as_mut().unwrap();
+    endpoint.capabilities.location = other.url("/new");
+    let datasets = s.catalog_add_service(description).unwrap();
+    let plan = licence_and_plan(&mut s, &datasets[0].id);
+    let before = server.requests().len();
+    refused_and_nothing_added(&mut s, plan, "the service identity changed");
+    assert_eq!(server.requests().len(), before);
+    assert!(other.requests().is_empty());
+}
+
+#[test]
+fn a_replaced_ogc_collection_with_the_same_schema_is_changed_before_download() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    server.set_resource(
+        "/ogc/collections/places",
+        json(br#"{"id":"other"}"#.to_vec()),
+    );
+    refused_and_nothing_added(&mut s, plan, "the collection ID changed");
+    assert!(server.requests_for(&first).is_empty());
 }
 
 /// The service's feature type disappeared after describe: Changed, before
@@ -1227,6 +1605,17 @@ fn ogc_traversal_caps_are_partial_never_complete() {
         "{}",
         missing(&t)
     );
+    // A terminal page must also respect the feature cap.
+    let t = traverse(chain(2), first(), paging(10, 5, 10_000));
+    assert!(missing(&t).starts_with("stopped at 6 features"));
+    let long = format!("http://127.0.0.1:9/p/2?cursor={}", "x".repeat(10_000));
+    let t = traverse(
+        |url| Ok(page(url, 1, None, Some(&long))),
+        first(),
+        paging(10, 100, 10_000),
+    );
+    assert!(missing(&t).contains("page URL limit"));
+    assert_eq!(t.pages.len(), 1);
     // The byte cap is SizeCap.
     let t = traverse(chain(4), first(), paging(10, 100, 250));
     assert!(matches!(
@@ -1608,6 +1997,8 @@ fn describe_from_fixtures(base: &str) -> ServiceDescription {
             let mut headers = std::collections::BTreeMap::new();
             headers.insert("etag".into(), vec!["\"fixture\"".into()]);
             Ok(carto_data::http::HttpResponse {
+                request_bytes: 0,
+                header_bytes: 0,
                 status: 200,
                 headers,
                 bytes,
