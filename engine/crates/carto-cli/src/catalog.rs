@@ -1226,7 +1226,11 @@ pub(crate) fn add(
             let plan: AcquisitionPlan =
                 serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
             if service.is_some()
-                && carto_catalog::ServiceKind::of_provider(&plan.provider_id).is_none()
+                && (carto_catalog::ServiceKind::of_provider(&plan.provider_id).is_none()
+                    || !carto_catalog::is_dataset_id(&plan.dataset_id)
+                    || !plan
+                        .dataset_id
+                        .starts_with(&format!("{}.", plan.provider_id)))
             {
                 bail!("--service requires a saved plan for a service dataset");
             }
@@ -3936,6 +3940,19 @@ mod tests {
             "--json",
         ]);
         std::fs::write(&plan_path, &countries[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--service requires a saved plan"),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), requests);
+
+        // A provider label alone cannot turn a file plan into a service plan.
+        let mut edited: serde_json::Value = serde_json::from_str(&countries[0]).unwrap();
+        edited["provider_id"] = json!("wfs");
+        std::fs::write(&plan_path, edited.to_string()).unwrap();
         let error = lines(action(&reviewed), open).unwrap_err();
         assert!(
             error
