@@ -39,6 +39,12 @@ fi
 xcrun xcresulttool get test-results summary --path "$result" > "$evidence/summary.json"
 if [[ ${status:-0} -ne 0 ]]; then
   echo "xcodebuild failed ($status)." | tee -a "$evidence/smoke.log"
+  # An independent app test can fail after the entire replay finished.
+  # Score only complete samples and keep the original test failure.
+  if [[ -s "$evidence/catalog-replay-50000.json" ]]; then
+    python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report" --failed-smoke ||
+      echo "Could not validate the replay measurements." | tee -a "$evidence/smoke.log"
+  fi
   exit "$status"
 fi
 python3 - "$evidence" <<'PY'

@@ -101,3 +101,12 @@ class ReplayTests(unittest.TestCase):
         page = replay.html(dict(hardware=replay.hardware(), revision="test", unverified=[], runs=[self.run_data]), self.questions)
         self.assertNotIn("<script>", page)
         self.assertIn("&lt;script&gt;", page)
+
+    def test_failed_smoke_keeps_diagnostic_measurements_separate(self):
+        self.run_data["summary"] = replay.evaluate(self.run_data, self.questions, self.digest)
+        report = dict(hardware=replay.hardware(), revision="test", unverified=[], runs=[self.run_data])
+        self.assertNotIn("diagnostic only", replay.html(report, self.questions))
+        report["failed_smoke"] = True
+        page = replay.html(report, self.questions)
+        self.assertIn("The Mac test suite failed", page)
+        self.assertLess(page.index("diagnostic only"), page.index("Warm p95"))

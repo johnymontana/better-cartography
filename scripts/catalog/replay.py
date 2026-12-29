@@ -177,6 +177,8 @@ pre{overflow:auto}code{overflow-wrap:anywhere}h2{color:#166059}strong{color:#993
               f'<p>{len(questions)} questions. Top three goal 90%. Native warm p95 goal 200 ms. '
               'Only available and restricted listings count for relevance. A supported result for absent '
               'data or a restricted source marked supported is flagged for review. Clarification is unscored.</p>']
+    if report.get("failed_smoke"):
+        chunks.append("<p><strong>The Mac test suite failed. These replay measurements are diagnostic only.</strong></p>")
     by_id = {q["id"]: q for q in questions}
     for run in report["runs"]:
         summary = run["summary"]
@@ -218,11 +220,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, help="compiled catalog-replay example")
     parser.add_argument("--native", type=Path, help="Mac smoke evidence directory on this host")
+    parser.add_argument("--failed-smoke", action="store_true", help="mark measurements from a failed Mac test suite")
     parser.add_argument("--repetitions", type=int, choices=range(1, 21), default=3)
     parser.add_argument("--faults", action="store_true", help="also run the Rust loopback qualification")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     require(args.engine or args.native, "choose --engine or --native")
+    require(not args.failed_smoke or args.native, "--failed-smoke requires --native")
     corpus = CORPUS.read_bytes()
     questions = json.loads(corpus)
     report = dict(hardware=hardware(), unverified=["live providers", "installed model", "VoiceOver",
@@ -235,6 +239,9 @@ def main():
             report["runs"].append(engine_run(str(args.engine.resolve()), size, args.repetitions))
     if args.native:
         require(sys.platform == "darwin", "report on the Mac used for the run")
+        if args.failed_smoke:
+            report["failed_smoke"] = True
+            report["unverified"].append("full Mac smoke suite (failed)")
         for size in SIZES:
             run = json.loads((args.native / f"catalog-replay-{size}.json").read_bytes())
             require(run["path"] == "native_model" and run["rows"] == size, "unexpected native sample")
