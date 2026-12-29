@@ -67,6 +67,7 @@ pub const PROPOSAL_STOP_WORDS: &[&str] = &[
     "dataset",
     "datasets",
     "download",
+    "editable",
     "every",
     "extent",
     "fetch",
@@ -259,6 +260,11 @@ impl ProposalCandidate {
     }
 }
 
+/// “Editable” is a delivery constraint, even after the content word cap.
+pub fn wants_editable_features(text: &str) -> bool {
+    search_words(text).iter().any(|word| word == "editable")
+}
+
 /// Every content word of `text`: lowercase, split as the catalog search
 /// splits them, without [`PROPOSAL_STOP_WORDS`] and words without a letter,
 /// each once, in order.
@@ -414,10 +420,77 @@ mod tests {
 
     #[test]
     fn editable_trails_prioritize_the_reviewable_pbf() {
-        let hits = search(&proposal_words("editable trails here"));
-        assert_eq!(
-            choose_candidates(&hits, 1)[0].dataset_id,
-            "osm.liechtenstein-trails"
+        let catalog = Catalog::bundled();
+        let query = "editable trails here";
+        let words = proposal_words(query);
+        assert_eq!(words, ["trails"]);
+        for (area, expected) in [
+            (
+                crate::tests::area(9.50, 47.1, 9.55, 47.15),
+                "osm.liechtenstein-trails",
+            ),
+            (
+                crate::tests::area(-111.0, 43.5, -110.6, 43.9),
+                "overture.transportation",
+            ),
+            (
+                crate::tests::area(9.3, 47.1, 9.55, 47.15),
+                "overture.transportation",
+            ),
+        ] {
+            let hits = catalog.proposal_hits_for(
+                &words,
+                &Default::default(),
+                &area,
+                &[],
+                wants_editable_features(query),
+            );
+            let chosen = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+            assert_eq!(chosen.len(), 1);
+            assert_eq!(chosen[0].dataset_id, expected, "{:?}", area.bounds);
+        }
+    }
+
+    #[test]
+    fn editable_proposals_keep_explicit_osm_terms_and_named_local_ids() {
+        let catalog = Catalog::bundled();
+        let area = crate::tests::area(-111.0, 43.5, -110.6, 43.9);
+        let regional = "osm.liechtenstein-trails";
+        for text in ["editable OSM trails", "PBF trails", "OpenStreetMap trails"] {
+            let words = proposal_words(text);
+            assert_eq!(search(&words)[0].dataset_id, regional);
+            let hits = catalog.proposal_hits_for(
+                &words,
+                &Default::default(),
+                &area,
+                &[],
+                wants_editable_features(text),
+            );
+            assert_eq!(hits[0].dataset_id, regional);
+        }
+
+        // A host-supplied local ID must keep its matching evidence even if
+        // a regional PBF already matched the same word.
+        let mut local = catalog.describe(regional).unwrap().clone();
+        local.provider_id = crate::osm::LOCAL.into();
+        local.product = "trails".into();
+        local.id = "osm-local.trails".into();
+        let catalog = Catalog::from_bundle(crate::DescriptorBundle {
+            schema_version: crate::BUNDLE_SCHEMA_VERSION,
+            cached_on: catalog.cached_on().into(),
+            descriptors: vec![catalog.describe(regional).unwrap().clone(), local],
+        })
+        .unwrap();
+        let hits = catalog.proposal_hits_for(
+            &proposal_words("editable trails"),
+            &Default::default(),
+            &crate::tests::area(9.50, 47.1, 9.55, 47.15),
+            &["osm-local.trails".into()],
+            true,
+        );
+        assert!(
+            hits.iter().any(|h| h.dataset_id == "osm-local.trails"
+                && h.matched.iter().any(|m| m.term == "trails"))
         );
     }
 

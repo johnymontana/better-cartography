@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
-fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
+pub(super) fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
     let extent = Bbox::new(west, south, east, north);
     Area::freeze(
         AreaKind::MapExtent,

@@ -387,12 +387,33 @@ impl Catalog {
         area: &Area,
         named: &[String],
     ) -> Vec<SearchHit> {
+        self.proposal_hits_for(words, filters, area, named, false)
+    }
+
+    /// Apply the delivery constraint before picking a representative for
+    /// each term. Only prefer a regional PBF covering the full frozen area.
+    pub fn proposal_hits_for(
+        &self,
+        words: &[String],
+        filters: &SearchFilters,
+        area: &Area,
+        named: &[String],
+        editable: bool,
+    ) -> Vec<SearchHit> {
         if words.is_empty() || words.len() > crate::PROPOSAL_MAX_WORDS {
             return Vec::new();
         }
         let mut matched = 0;
-        self.ranked(words, filters, Some(area))
-            .into_iter()
+        let mut rows = self.ranked(words, filters, Some(area));
+        if editable {
+            rows.retain(|row| !matches!(row.descriptor.geometry, Geometry::Raster { .. }));
+            rows.sort_by_key(|row| {
+                let d = row.descriptor;
+                !(d.provider_id == "osm"
+                    && matches!(coverage(d, Some(area)), CoverageMatch::Contains))
+            });
+        }
+        rows.into_iter()
             .filter(|row| {
                 let new = row.matched & !matched;
                 matched |= row.matched;
