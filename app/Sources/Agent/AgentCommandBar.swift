@@ -27,6 +27,7 @@ final class AgentComposerPresentation {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let prefix = ["get public ", "search public catalogs for ", "find public "]
                 .first(where: { text.lowercased().hasPrefix($0) }) else { return nil }
+        if PhaseRouter.prefersCatalogAssistant(text) { return nil }
         var topic = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
         if topic.lowercased().hasSuffix(" here") { topic.removeLast(5) }
         guard !topic.isEmpty, topic.utf8.count <= 160,

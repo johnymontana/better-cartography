@@ -682,30 +682,6 @@ mod tests {
     use crate::Engine;
 
     #[test]
-    fn catalog_transfer_ffi_checks_identity_before_any_request() {
-        let engine = Engine::new();
-        let plan_id = "a".repeat(64);
-        let status: serde_json::Value =
-            serde_json::from_str(&engine.catalog_transfer_status(plan_id.clone()).unwrap())
-                .unwrap();
-        assert_eq!(status["plan_id"], plan_id);
-        assert_eq!(status["can_resume"], false);
-        assert!(status["delivery"].is_null());
-        assert!(engine.catalog_transfer_status("../jobs".into()).is_err());
-        assert!(
-            engine
-                .clone()
-                .catalog_acquisition_resume("{}".into(), "other".into())
-                .is_err()
-        );
-        assert!(
-            engine
-                .catalog_acquisition_restart("{}".into(), "other".into())
-                .is_err()
-        );
-    }
-
-    #[test]
     fn catalog_ffi_directory_offline_and_refusal() {
         let query = json!({"terms":"trails","portals":["arcgis"]});
         let invalid = json!({"terms":"https://secret.invalid/","portals":["arcgis"]});
@@ -731,6 +707,30 @@ mod tests {
             serde_json::to_value(expected).unwrap()
         );
         assert!(!invoke(invalid).unwrap_err().to_string().contains("secret"));
+    }
+
+    #[test]
+    fn catalog_transfer_ffi_checks_identity_before_any_request() {
+        let engine = Engine::new();
+        let plan_id = "a".repeat(64);
+        let status: serde_json::Value =
+            serde_json::from_str(&engine.catalog_transfer_status(plan_id.clone()).unwrap())
+                .unwrap();
+        assert_eq!(status["plan_id"], plan_id);
+        assert_eq!(status["can_resume"], false);
+        assert!(status["delivery"].is_null());
+        assert!(engine.catalog_transfer_status("../jobs".into()).is_err());
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_resume("{}".into(), "other".into())
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_acquisition_restart("{}".into(), "other".into())
+                .is_err()
+        );
     }
 
     #[test]

@@ -84,7 +84,7 @@ struct CatalogServiceLicenceSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
-            .frame(height: (offersStorage || offersRangeStorage) ? 390 : 350)
+            .frame(height: offersStorage || offersRangeStorage ? 390 : 350)
             Label(Self.note, systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
