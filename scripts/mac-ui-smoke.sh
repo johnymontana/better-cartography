@@ -22,6 +22,14 @@ if [[ -n "${CARTO_SMOKE_OSM_PBF:-}" ]]; then
 fi
 
 cp ../testdata/overture-district.json "$root/overture-district.json"
+# Seed one public, immutable source without accessing any user cache.
+name=ne_110m_rivers_lake_centerlines.geojson
+fixture="../testdata/natural-earth-examples/$name"
+digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
+grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
+mkdir -p "$root/source-test/natural-earth-cache-v1"
+cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
+
 xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" >"$root/ogc.log" 2>&1 &
 source_server_pid=$!
@@ -113,9 +121,9 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 7
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 8
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly seven passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly eight passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
@@ -127,6 +135,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
+             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
              "catalog-3dep-surveys", "catalog-3dep-review",
              "catalog-intake", "catalog-intake-cancel", "catalog-osm", "catalog-osm-add"):
     require_capture(f"{name}.png")

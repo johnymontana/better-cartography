@@ -309,7 +309,10 @@ impl Catalog {
 
     /// The recipe `id`.
     pub fn recipe(&self, id: &str) -> Option<&crate::recipe::BasemapRecipe> {
-        self.recipes.iter().find(|r| r.id == id)
+        self.recipes
+            .iter()
+            .chain(crate::natural_earth::world_packs())
+            .find(|r| r.id == id)
     }
 
     /// The catalog with `extra` recipes added (one of the same id replaces

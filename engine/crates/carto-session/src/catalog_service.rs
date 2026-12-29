@@ -1292,6 +1292,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
         }
     };
     DatasetDescriptor {
+        natural_earth: None,
         id: format!("{provider_id}.{product}"),
         provider_id: provider_id.into(),
         provider_name: match service.title {

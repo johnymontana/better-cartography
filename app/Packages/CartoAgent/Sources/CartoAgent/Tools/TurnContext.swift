@@ -63,6 +63,7 @@ public final class TurnContext: Sendable {
         var catalogTransfer = false
         var editableGoal: String?
         var districtOutlinesGoal: String?
+        var naturalEarthGoal: String?
         var catalogLibrary = false
         var catalogSurvey = false
         var catalogTerrain = false
@@ -89,6 +90,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
@@ -99,7 +101,10 @@ public final class TurnContext: Sendable {
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let lower = PhaseRouter.catalogRequestText(request)
+        let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
+            || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
         let district = words.contains("district") && zip(words, words.dropFirst()).contains {
             $0.0 == "building" && $0.1 == "outlines"
         }
@@ -110,6 +115,7 @@ public final class TurnContext: Sendable {
                 $0.catalogPlanRequired = true
                 if words.contains("editable"), $0.editableGoal == nil { $0.editableGoal = request.text }
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
+                if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
@@ -218,11 +224,18 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, survey: catalogSurvey, terrain: catalogTerrain).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, survey: catalogSurvey, terrain: catalogTerrain, naturalEarth: catalogNaturalEarth).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "This request can only inspect the catalog. The user adds data in Catalog.")
+        }
+        // An inspection cannot silently reword a requested scale or
+        // boundary viewpoint before opening a proposal for review.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.naturalEarthGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                           diagnostic: "Propose the original Natural Earth request verbatim. Keep its scale and viewpoint.")
         }
         if row.id == "catalog.terrain.get", state.withLock({ $0.catalogBareEarth }) {
             struct Request: Decodable { let bare_earth: Bool }
