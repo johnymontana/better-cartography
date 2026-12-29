@@ -105,6 +105,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
+        } else if d.id == crate::swiss::ID {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-29"));
         } else if d.provider_id == COPERNICUS_PROVIDER_ID {
             // #353's live add on 2026-10-21 read a tile whose SHA-256 matched
             // the one pinned for testdata/terrain; the licence review is
@@ -242,6 +245,7 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         [
             "aws.terrain-tiles",
             "copernicus.glo-30",
+            "swisstopo.swissalti3d",
             "usgs.3dep-13as",
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
@@ -661,6 +665,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        survey: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -770,7 +775,7 @@ fn every_family_declares_its_stage_table() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
             "natural-earth" | "gnis" | "ffla" => &pinned,
-            "copernicus" | "aws" | "usgs" => &tiles,
+            "copernicus" | "swisstopo" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
             other => panic!("no stage table for provider {other}"),
@@ -1235,6 +1240,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        survey: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -2340,6 +2346,7 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
     // Scenes chosen: acquirable, with the composite's estimates.
     let mut chosen = request(SENTINEL_2);
     chosen.service_options = Some(ServiceOptions {
+        survey: None,
         imagery: Some(ImageryRequest {
             scenes: vec!["S2B_12TWP_20260605_0_L2A".into()],
             ..ImageryRequest::default()

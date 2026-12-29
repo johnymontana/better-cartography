@@ -285,6 +285,7 @@ pub(crate) fn prepare_terrain_working_copy(
     }
     let snapshot = SourceSnapshot {
         lookout: None,
+        survey: plan.service_options.as_ref().and_then(|o| o.survey.clone()),
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
         release: plan.release.clone(),

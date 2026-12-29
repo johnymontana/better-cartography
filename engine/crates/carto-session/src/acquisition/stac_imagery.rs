@@ -127,17 +127,17 @@ struct Window {
 
 /// The composite's grid.
 #[derive(Debug, Clone)]
-struct Grid {
-    crs: String,
-    resolution: f64,
-    origin: [f64; 2],
-    width: usize,
-    height: usize,
-    lonlat: GeographicBounds,
+pub(super) struct Grid {
+    pub(super) crs: String,
+    pub(super) resolution: f64,
+    pub(super) origin: [f64; 2],
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) lonlat: GeographicBounds,
 }
 
 impl Grid {
-    fn extent(&self) -> Bbox {
+    pub(super) fn extent(&self) -> Bbox {
         Bbox::new(
             self.origin[0],
             self.origin[1] - self.height as f64 * self.resolution,
@@ -146,7 +146,7 @@ impl Grid {
         )
     }
 
-    fn geo_transform(&self) -> [f64; 6] {
+    pub(super) fn geo_transform(&self) -> [f64; 6] {
         [
             self.origin[0],
             self.resolution,
@@ -201,7 +201,7 @@ fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, Sess
 
 /// The exact envelope of `rect` (in `from`) mapped into `to`: 33 points on
 /// each edge, unpadded. `None` when a point does not map.
-fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
+pub(super) fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
     const N: usize = 32;
     let mut points = Vec::with_capacity(4 * (N + 1));
     for i in 0..=N {
@@ -623,21 +623,21 @@ fn fetch_range(
     Ok((response.bytes, length))
 }
 
-struct BandWindow {
-    values: Vec<f32>,
-    facts: carto_data::raster_crop::GridFacts,
-    asset: ResolvedAsset,
-    length: u64,
+pub(super) struct BandWindow {
+    pub(super) values: Vec<f32>,
+    pub(super) facts: carto_data::raster_crop::GridFacts,
+    pub(super) asset: ResolvedAsset,
+    pub(super) length: u64,
 }
 
 /// All GDAL range requests pass the same ledger as the STAC search and HEAD.
 /// Read the source facts while the same pinned, bounded VSI lease is alive.
-fn band_window(
+pub(super) fn band_window(
     cx: &mut StageContext<'_>,
     client: &Client<'_>,
     url: &str,
     grid: &Grid,
-    band: &BandRef,
+    band_index: u32,
     control: &TerrainReadControl,
     read_bytes: &mut u64,
 ) -> Result<BandWindow, SessionError> {
@@ -724,7 +724,7 @@ fn band_window(
                     grid.extent(),
                     grid.width,
                     grid.height,
-                    &[band.band_index],
+                    &[band_index],
                     Resampling::Nearest,
                     true,
                 )
@@ -845,7 +845,15 @@ impl RasterRunner for StacImageryRunner {
                     facts,
                     mut asset,
                     length,
-                } = band_window(cx, &client, &href, &grid, band, &control, &mut read_bytes)?;
+                } = band_window(
+                    cx,
+                    &client,
+                    &href,
+                    &grid,
+                    band.band_index,
+                    &control,
+                    &mut read_bytes,
+                )?;
                 full_bytes = full_bytes.and_then(|t| t.checked_add(length));
                 // Different channels can refer to different bands of one asset.
                 let path = dir.join(format!("{c}-{}.tif", safe(&band.asset_key)));

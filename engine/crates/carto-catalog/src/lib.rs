@@ -42,6 +42,7 @@ mod search;
 mod service;
 mod snapshot;
 mod stac;
+pub mod swiss;
 mod transfer;
 mod usgs;
 mod xyz;

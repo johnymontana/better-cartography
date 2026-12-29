@@ -484,13 +484,15 @@ pub struct ImagerySelection {
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::swiss::Survey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imagery: Option<ImageryRequest>,
 }
 
 impl ServiceOptions {
     /// No option is set.
     pub fn is_empty(&self) -> bool {
-        self.imagery.is_none()
+        self.imagery.is_none() && self.survey.is_none()
     }
 }
 
@@ -1188,6 +1190,7 @@ mod tests {
 
     fn scenes(ids: &[&str]) -> ServiceOptions {
         ServiceOptions {
+            survey: None,
             imagery: Some(ImageryRequest {
                 scenes: ids.iter().map(|s| s.to_string()).collect(),
                 ..ImageryRequest::default()
@@ -1224,6 +1227,7 @@ mod tests {
             selection: None,
         };
         let json = serde_json::to_value(ServiceOptions {
+            survey: None,
             imagery: Some(request.clone()),
         })
         .unwrap();
@@ -1357,6 +1361,7 @@ mod tests {
             },
         ] {
             let r = request(Some(ServiceOptions {
+                survey: None,
                 imagery: Some(bad.clone()),
             }));
             assert!(c.plan(&r, a.clone()).is_err(), "{bad:?}");
