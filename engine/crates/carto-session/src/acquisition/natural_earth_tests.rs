@@ -550,14 +550,14 @@ fn natural_earth_prepare_offline_reuses_verified_file_and_names_corruption() {
     let mut broken = data.to_vec();
     broken[10] ^= 1;
     std::fs::write(cache.path().join(hash), broken).unwrap();
-    let err = s
-        .run_acquisition(
-            world_layer(&s, &id),
-            JobRequest::default(),
-            cached(cache.path()),
-        )
-        .unwrap_err()
-        .to_string();
+    let Err(err) = s.run_acquisition(
+        world_layer(&s, &id),
+        JobRequest::default(),
+        cached(cache.path()),
+    ) else {
+        panic!("a corrupt cache must not import offline")
+    };
+    let err = err.to_string();
     assert!(
         err.contains(hash) && err.contains(NAME) && err.contains("retry online"),
         "{err}"
