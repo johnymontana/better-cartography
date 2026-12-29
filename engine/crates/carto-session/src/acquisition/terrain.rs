@@ -150,6 +150,9 @@ pub(crate) fn prepare_terrain_working_copy(
     if delivered.mosaic.is_some() && delivered.tiles.len() != 1 {
         return Err(verify("a mosaic is delivered as one staged file"));
     }
+    // GEBCO has already selected complete native cells. A second,
+    // single-band crop would discard its aligned Type Identifier band.
+    let crop_tiles = plan.clip && descriptor.provider_id != "gebco";
     let crop_dir = cx.staging().join("cropped");
     std::fs::create_dir_all(&crop_dir).map_err(|error| SessionError::Write {
         path: crop_dir.clone(),
@@ -177,7 +180,7 @@ pub(crate) fn prepare_terrain_working_copy(
                 tile.path.clone(),
                 carto_core::Bbox::new(l.west, l.south, l.east, l.north),
             )
-        } else if plan.clip {
+        } else if crop_tiles {
             let a = &plan.area.bounds;
             let c = &tile.cell_bounds;
             let bounds = carto_core::Bbox::new(
@@ -266,7 +269,7 @@ pub(crate) fn prepare_terrain_working_copy(
     }
     let mut transformations = Vec::new();
     // A mosaic's runner records its own crop.
-    if plan.clip && delivered.mosaic.is_none() {
+    if crop_tiles && delivered.mosaic.is_none() {
         transformations.push(CROPPED_TO_AREA.to_string());
     }
     if !delivered.no_tile.is_empty() {

@@ -156,6 +156,7 @@ struct CatalogSchemas {
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
     transfer_status: TransferStatus,
+    gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,

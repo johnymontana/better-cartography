@@ -72,6 +72,7 @@ mod copernicus;
 mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
+mod gebco;
 #[cfg(test)]
 mod natural_earth_tests;
 mod offline;
@@ -129,6 +130,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "natural-earth",
     "gnis",
     "copernicus",
+    "gebco",
     "aws",
     "overture",
     "ogc-features",
@@ -418,6 +420,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "gnis" | "ffla" => "#991",
         "overture" => "#340",
         "copernicus" => "#353",
+        "gebco" => "#357",
         "aws" => "#352",
         "stac" => "#347",
         "usgs" => "#354",
@@ -461,6 +464,7 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 /// cannot be by stages alone.
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
+        "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
@@ -489,6 +493,7 @@ pub(crate) fn planned_delivery(
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
     match descriptor.provider_id.as_str() {
+        "gebco" => Estimate::known(gebco::detail(descriptor)),
         "copernicus" => {
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
@@ -979,7 +984,14 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
-            .unwrap_or(30.0);
+            // GEBCO cells span 15 arc-seconds, about 464 m north-south.
+            // Keep the projected display close to this spacing. The native
+            // geographic grid remains untouched in the managed source.
+            .unwrap_or(if plan.provider_id == "gebco" {
+                464.0
+            } else {
+                30.0
+            });
         let map_scale_denominator = self
             .host_context()
             .map(|h| h.canvas_size)

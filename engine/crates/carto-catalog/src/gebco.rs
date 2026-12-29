@@ -190,3 +190,110 @@ pub(crate) fn blockers(d: &DatasetDescriptor, bounds: GeographicBounds) -> Vec<B
         Vec::new()
     }
 }
+
+/// Report only the complete native window. No file path, source URL,
+/// project-authored text, selected coordinates or inference from height sign.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GebcoEvidence {
+    pub edition: Option<String>,
+    pub variant: Option<Variant>,
+    pub matched: bool,
+    pub cells: u64,
+    pub missing_elevations: u64,
+    pub source_types: Vec<SourceTypeCount>,
+    pub interpretation: String,
+    pub warning: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceTypeCount {
+    pub code: Option<i8>,
+    pub label: String,
+    pub category: String,
+    pub cells: u64,
+}
+
+fn category(code: i16, cells: u64) -> SourceTypeCount {
+    let label = match code {
+        0 => "Land",
+        10 => "Singlebeam",
+        11 => "Multibeam",
+        12 => "Seismic",
+        13 => "Isolated sounding",
+        14 => "ENC sounding",
+        15 => "Bathymetric lidar",
+        16 => "Optical light sensor",
+        17 => "Combination of direct methods",
+        40 => "Satellite gravity prediction",
+        41 => "Algorithmic interpolation",
+        42 => "Chart contours",
+        43 => "ENC contours",
+        44 => "Multiple sources with gravity-guided interpolation",
+        45 => "Airborne gravity prediction",
+        46 => "Grounded iceberg draft estimate",
+        47 => "Grounded Argo float",
+        48 => "Animal-borne logger",
+        70 => "Mixed pre-generated grid",
+        71 => "Unknown source",
+        72 => "Steering point",
+        MISSING => "No source type",
+        _ => "Unrecognised source type",
+    };
+    let category = match code {
+        0 => "land",
+        10..=17 => "direct",
+        40..=48 => "indirect",
+        70 => "mixed",
+        72 => "constraint",
+        _ => "unknown",
+    };
+    SourceTypeCount {
+        code: i8::try_from(code).ok(),
+        label: label.into(),
+        category: category.into(),
+        cells,
+    }
+}
+
+impl GebcoEvidence {
+    pub fn unknown() -> Self {
+        Self {
+            edition: None, variant: None, matched: false, cells: 0, missing_elevations: 0,
+            source_types: vec![],
+            interpretation: "Unknown. No verified GEBCO elevation window with matching source types is available for this layer.".into(),
+            warning: WARNING.into(),
+        }
+    }
+
+    /// Summarise a window only after verifying the managed file and source
+    /// identity. Missing elevations cannot support measured-depth claims.
+    pub fn from_verified(product: Product, heights: &[i16], codes: Option<&[i16]>) -> Self {
+        let mut report = Self {
+            edition: Some(EDITION.into()),
+            variant: Some(product.variant),
+            cells: heights.len() as u64,
+            missing_elevations: heights.iter().filter(|v| **v == MISSING).count() as u64,
+            ..Self::unknown()
+        };
+        let Some(tid) =
+            codes.filter(|v| product.include_tid && v.len() == heights.len() && !v.is_empty())
+        else {
+            return report;
+        };
+        let mut histogram = std::collections::BTreeMap::new();
+        for (&metres, &code) in heights.iter().zip(tid) {
+            if metres != MISSING {
+                *histogram.entry(code).or_default() += 1u64;
+            }
+        }
+        report.source_types = histogram
+            .into_iter()
+            .map(|(code, n)| category(code, n))
+            .collect();
+        report.matched = true;
+        report.interpretation = "Counts cover the imported window, excluding missing elevations. Only TID 10–17 identify direct source methods. This compilation cannot certify an individual depth or measured sub-ice bed. Land, missing and unrecognised codes give no depth evidence.".into();
+        report
+    }
+}
