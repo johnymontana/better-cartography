@@ -18,7 +18,16 @@ struct CatalogDetailView: View {
                     if let edition = d.naturalEarth {
                         CatalogNaturalEarthView(model: model, edition: edition)
                     }
+                    if let choice = CatalogGebco(id: d.id) {
+                        CatalogGebcoOptions(model: model, choice: choice, descriptor: d)
+                    }
+                    if CatalogTerrainOptions.includes(d.id) {
+                        CatalogTerrainReview(model: model)
+                    }
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    if d.id == CatalogSurveyChoice.dataset {
+                        CatalogSurveySection(model: model, descriptor: d)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
@@ -34,7 +43,7 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty, d.id != CatalogSurveyChoice.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }
@@ -45,7 +54,7 @@ struct CatalogDetailView: View {
                     // Board 05: the running (or last) acquisition's stages
                     // above the Area/Clip/Add bar; empty until a job exists.
                     if d.unavailable == nil, let plan = model.plan {
-                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue))
+                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue), datasetId: d.id)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                             .padding(.horizontal, 20).padding(.bottom, 8)
                     }
@@ -198,8 +207,8 @@ struct CatalogDescriptorFacts: View {
         }
         if let e = d.elevation {
             facts += [
-                ("Surface", CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
-                ("Native resolution", e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
+                ("Surface", CatalogGebco(id: d.id).map { $0.subIce ? "Sub-ice" : "Ice surface" } ?? CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
+                ("Native resolution", d.providerId == "gebco" ? "15 arc-seconds" : e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
                 ("Nodata", e.nodata ?? "None declared"),
             ]
         }

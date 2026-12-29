@@ -67,11 +67,13 @@ use crate::{
 };
 
 mod checkpoint;
+mod cog;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
+mod gebco;
 mod natural_earth;
 mod natural_earth_cache;
 #[cfg(test)]
@@ -97,6 +99,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) use stac_imagery::envelope as project_envelope;
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
@@ -108,6 +111,7 @@ mod tests;
 mod usgs_3dep;
 #[cfg(test)]
 mod usgs_3dep_tests;
+mod usgs_project;
 
 pub use offline::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,
@@ -131,6 +135,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "natural-earth",
     "gnis",
     "copernicus",
+    "gebco",
     "aws",
     "overture",
     "ogc-features",
@@ -422,6 +427,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "gnis" | "ffla" => "#991",
         "overture" => "#340",
         "copernicus" => "#353",
+        "gebco" => "#357",
         "aws" => "#352",
         "stac" => "#347",
         "usgs" => "#354",
@@ -468,6 +474,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "natural-earth" if descriptor.id == carto_catalog::natural_earth::RELIEF_ID => {
             Runner::Raster(&natural_earth::ReliefRunner)
         }
+        "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
@@ -499,16 +506,20 @@ pub(crate) fn planned_delivery(
         return Estimate::known(edition.detail());
     }
     match descriptor.provider_id.as_str() {
+        "gebco" => Estimate::known(gebco::detail(descriptor)),
         "copernicus" => {
+            let Some(product) = carto_catalog::CopernicusProduct::from_id(&descriptor.id) else {
+                return Estimate::unknown("unrecognised Copernicus product");
+            };
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
                 Estimate::known_with(
-                    copernicus::GLO30_DELIVERED_DETAIL.to_string(),
+                    copernicus::delivered_detail(product).to_owned(),
                     "above 50° latitude the longitudinal spacing is wider; measured from each \
                      tile during the add",
                 )
             } else {
-                Estimate::known(copernicus::GLO30_DELIVERED_DETAIL.to_string())
+                Estimate::known(copernicus::delivered_detail(product).to_owned())
             }
         }
         "overture" => Estimate::known_with(
@@ -876,6 +887,9 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            options.limits.max_download_bytes = options.limits.max_download_bytes.min(limit);
+        }
         if self.job_journal_root.is_some()
             && let Some(budget) = plan
                 .transfer
@@ -954,7 +968,7 @@ impl Session {
         let tile_index = self
             .catalog()
             .provider(&plan.provider_id)
-            .and_then(|p| p.tile_index());
+            .and_then(|p| p.tile_index(&plan.dataset_id));
         Ok(RoleCapture {
             transfer: None,
             cancel,
@@ -997,7 +1011,14 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
-            .unwrap_or(30.0);
+            // GEBCO cells span 15 arc-seconds, about 464 m north-south.
+            // Keep the projected display close to this spacing. The native
+            // geographic grid remains untouched in the managed source.
+            .unwrap_or(if plan.provider_id == "gebco" {
+                464.0
+            } else {
+                30.0
+            });
         let map_scale_denominator = self
             .host_context()
             .map(|h| h.canvas_size)
@@ -1143,12 +1164,9 @@ impl Session {
         }
         self.check_plan_matches_catalog(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the
-        // envelope was derived from these inputs in this document.
-        if plan
-            .transfer
-            .as_ref()
-            .is_some_and(|t| t.checkpoint_budget.is_some())
-        {
+        // envelope was derived from these inputs in this document. The
+        // same review applies even when no checkpoint may be stored.
+        if plan.transfer.is_some() {
             // A feature-bound corridor records the generated vertices in
             // the frozen plan. Re-read the binding alone, then compare the
             // entire result, including the vertices, to the reviewed area.
@@ -1235,7 +1253,10 @@ impl Session {
                     "the installed catalog cannot reproduce this plan. Review it again in Catalog.",
                 )
             })?;
-        let expected = self.refine_imagery_plan(&request, expected)?;
+        let mut expected = self.refine_imagery_plan(&request, expected)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
+        }
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
@@ -1409,7 +1430,16 @@ impl Session {
                 "duplicate_ids": o.duplicate_ids,
             })
         });
-        job.finish(outcome, Vec::new(), value)
+        let added = job.finish(outcome, Vec::new(), value)?;
+        // Only a reviewed plan that explicitly excludes checkpoints can
+        // advance without a ledger. A missing or interrupted ledger for a
+        // checkpointed Add is never evidence of completion.
+        self.add_without_checkpoint = plan
+            .transfer
+            .as_ref()
+            .filter(|transfer| transfer.checkpoint_budget.is_none())
+            .map(|_| (plan.plan_id, added.job_id.clone()));
+        Ok(added)
     }
 
     /// Begin, prepare and commit on the caller's thread: the CLI and the
@@ -1521,9 +1551,14 @@ pub(crate) fn prepare_role(
             .tempdir(),
     }
     .map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
+    let download_cap = plan.transfer.as_ref().and_then(|t| t.max_download_bytes);
     let mut cx = StageContext {
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
+        local_budget: std::cell::Cell::new(
+            (checkpoint.is_none() && (plan.provider_id == "gebco" || download_cap.is_some()))
+                .then(|| runner::LocalBudget::new(&options.limits, download_cap)),
+        ),
         job,
         cancel: &cancel,
         staging: staging.path(),

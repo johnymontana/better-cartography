@@ -402,12 +402,14 @@ private struct Journey {
             await catalog.settleInterpretation()
             let first = try XCTUnwrap(catalog.visibleHits.first)
             XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
-            XCTAssertEqual(first.listing, "blocked")
+            XCTAssertEqual(first.listing, "supported")
             catalog.select(first.datasetId)
             await catalog.settle()
             XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
             XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
             XCTAssertEqual(catalog.plan?.acquirable, false)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertTrue(catalog.addDisabledReason?.contains("Find surveys") == true)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
             try await wait("Catalog coverage map") { coverage.image != nil || coverage.error != nil }
@@ -890,7 +892,7 @@ private struct Journey {
         XCTAssertTrue(controller.openCatalogPlan(document.catalogPlanProposal))
         await catalog.settleInterpretation()
         await catalog.settle()
-        guard catalog.plan?.datasetId == "fixture.places", catalog.canAdd else {
+        guard let reviewedPlan = catalog.plan, reviewedPlan.datasetId == "fixture.places", catalog.canAdd else {
             throw Failure("Expected the reviewed loopback plan: \(catalog.addDisabledReason ?? "no plan")")
         }
         try capture(window, "workflow-catalog")
@@ -912,8 +914,7 @@ private struct Journey {
         duplicate.acquired(terminal, engine: engine)
         XCTAssertEqual(duplicate, added)
         var delayed = review
-        delayed.added(proposalID: try XCTUnwrap(review.catalogProposalID), planID: planID,
-                      datasetID: "fixture.places", jobID: job)
+        delayed.added(proposalID: try XCTUnwrap(review.catalogProposalID), plan: reviewedPlan, jobID: job)
         XCTAssertEqual(delayed.phase, .adding)
         var unproven = delayed
         var missingSnapshot = terminal

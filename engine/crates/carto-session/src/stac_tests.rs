@@ -943,6 +943,38 @@ fn bundled_sentinel_2_searches_scenes_without_a_describe() {
 }
 
 #[test]
+fn intake_stac_discloses_relative_licence_without_following_it() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut collection: Value =
+        serde_json::from_slice(&doc(&server, "stac/api/collection-s2.json")).unwrap();
+    collection["links"] = serde_json::json!([
+        {"rel": "license", "href": "../terms/v1?signature=never-echo#private"},
+        {"rel": "license", "href": "//other.example/never-echo"}
+    ]);
+    server.set_resource(
+        "/stac/api/collections/s2-fixture",
+        json(serde_json::to_vec(&collection).unwrap()),
+    );
+    let report = crate::inspect_service(
+        &base,
+        Some("s2-fixture"),
+        &crate::AcquisitionLimits::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let note = report.description.datasets[0]
+        .licence
+        .note
+        .as_deref()
+        .unwrap();
+    assert!(note.contains("licence link: ../terms/v1"), "{note}");
+    let evidence = serde_json::to_string(&report).unwrap();
+    assert!(!evidence.contains("never-echo") && !evidence.contains("#private"));
+    assert!(server.requests().iter().all(|r| !r.route.contains("terms")));
+}
+
+#[test]
 fn intake_static_stac_lists_late_collections_without_following_web_or_token_links() {
     let server = FaultServer::start();
     let base = serve_static(&server);
