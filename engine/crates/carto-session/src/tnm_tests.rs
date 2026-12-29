@@ -428,7 +428,10 @@ fn tnm_query_1m_mixed_projects_listed_not_addable() {
         &server,
         "3dep-1m",
         area,
-        &[tnm_body(&server, "products-mixed.json")],
+        &[String::from_utf8(tnm_body(&server, "products-mixed.json"))
+            .unwrap()
+            .replace("fx1m", "fa10")
+            .into_bytes()],
     );
     let mut s = session_at(&server, area);
     let found = search(&mut s, "usgs.3dep-1m", &[]);
@@ -657,7 +660,7 @@ fn tnm_same_survey_adjacent_utm_zones_need_an_explicit_grid() {
                 .replace(">13<", &format!(">{zone}<"))
         };
         let mut row = fx::products(&server)["items"][0].clone();
-        row["sourceId"] = format!("source-{zone}").into();
+        row["sourceId"] = format!("{zone:024x}").into();
         row["boundingBox"] =
             serde_json::json!({"minX":-102.04,"minY":39.94,"maxX":-101.92,"maxY":40.04});
         for field in ["title", "downloadURL"] {
@@ -731,4 +734,40 @@ fn tnm_refuses_one_source_id_shared_by_two_projects_before_fetching_metadata() {
         .unwrap_err();
     assert_eq!(problem_of(error).0, "conflict");
     assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn tnm_project_untrusted_records_and_server_errors_never_reach_history() {
+    use carto_testkit::catalog::usgs_project as fx;
+    let server = FaultServer::start();
+    let path = route(&server, "3dep-1m", fx::NEAR, 0);
+    let mut s = session_at(&server, fx::NEAR);
+    let mut page = fx::products(&server);
+    page["items"][0]["downloadURL"] = format!(
+        "{}/StagedProducts/Elevation/1m/Projects/never-share-this/plain.tif",
+        server.base_url()
+    )
+    .into();
+    page["items"][1]["sourceId"] = "token=never-share-this".into();
+    page["items"][2]["title"] = "never-share-this".into();
+    server.set_resource(&path, json(serde_json::to_vec(&page).unwrap()));
+    let result = search(&mut s, fx::DATASET, &[]);
+    assert!(result.candidates.is_empty() && !result.stored && result.selection.is_none());
+    assert!(
+        !serde_json::to_string(&result)
+            .unwrap()
+            .contains("never-share-this")
+    );
+    assert_eq!(server.requests().len(), 1);
+    for body in [
+        r#"{"errors":[{"message":"token=never-share-this"}]}"#,
+        r#"<ServiceExceptionReport><ServiceException code="never-share-this">token=never-share-this</ServiceException></ServiceExceptionReport>"#,
+    ] {
+        server.set_resource(&path, json(body.as_bytes().to_vec()));
+        let error = s
+            .catalog_query_elevation_products(query(fx::DATASET, &[]))
+            .unwrap_err();
+        assert!(!format!("{error:?}").contains("never-share-this"));
+    }
+    assert_eq!(server.requests().len(), 3);
 }

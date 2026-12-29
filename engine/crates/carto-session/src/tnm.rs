@@ -398,10 +398,10 @@ fn fault(error: ServiceFault) -> SessionError {
             "The National Map asked for sign-in; its products search is public, so nothing was \
              sent with a credential",
         ),
-        ServiceFault::Exception { code, text, .. } => invalid(
+        ServiceFault::Exception { .. } => invalid(
             "/tnm",
             "service_exception",
-            format!("The National Map: {code}: {text}"),
+            "The National Map returned a service exception. Review the search area or try again later.",
         ),
         ServiceFault::Status { status, location } => {
             SessionError::Other(format!("could not read {location}: HTTP {status}"))
@@ -487,15 +487,18 @@ pub(crate) fn query_with(
             _ => return Err(malformed(&url, "no `errors` array")),
         };
         if !errors.is_empty() {
-            let text: Vec<String> = errors
-                .iter()
-                .map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_owned))
-                .collect();
-            return Err(invalid(
-                "/tnm",
-                "service_exception",
-                format!("The National Map reported errors: {}", text.join("; ")),
-            ));
+            // The server can echo signed URLs, tokens and user input. Keep
+            // a known, actionable diagnostic without relaying any payload.
+            let reason = if errors.iter().any(|v| {
+                v.as_str().is_some_and(|s| {
+                    s.ends_with("property bbox must be numeric and have at least four numbers")
+                })
+            }) {
+                "The National Map rejected the area. The bbox must be numeric and have at least four numbers."
+            } else {
+                "The National Map reported a search error. Review the area or try again later."
+            };
+            return Err(invalid("/tnm", "service_exception", reason));
         }
         let Some(page_total) = page.get("total").and_then(Value::as_u64) else {
             return Err(malformed(&url, "no `total` count"));
@@ -504,7 +507,13 @@ pub(crate) fn query_with(
             Some(Value::Array(items)) => items,
             _ => return Err(malformed(&url, "no `items` array")),
         };
-        pages.push(document_asset(&url, &response));
+        let mut page_record = document_asset(&url, &response);
+        if p.dataset_id == carto_catalog::PROJECT_1M {
+            // This page is identified by its digest, not by free-form response headers.
+            page_record.etag = None;
+            page_record.last_modified = None;
+        }
+        pages.push(page_record);
         let total = *total.get_or_insert(page_total);
         if total.div_ceil(TNM_PAGE_SIZE) > MAX_TNM_PAGES {
             return Err(invalid(
@@ -628,11 +637,37 @@ fn bounds_of(item: &Map<String, Value>) -> Option<GeographicBounds> {
     g.is_valid().then_some(g)
 }
 
+/// Verify all externally displayed 1 m identities before even forming an
+/// exclusion. A ScienceBase item has a 24-hex ObjectId. A project title
+/// must reconstruct from its canonical Projects/ path.
+fn verified_metre_record(p: &PreparedElevationQuery, item: &Map<String, Value>) -> Option<()> {
+    let field = |k: &str| item.get(k)?.as_str();
+    let id = field("sourceId")?;
+    if id.len() != 24
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        || field("format")? != "GeoTIFF"
+        || !carto_catalog::valid_survey_date(field("publicationDate")?)
+    {
+        return None;
+    }
+    let url = without_query(field("downloadURL")?);
+    let path = url.strip_prefix(&p.prefix)?;
+    let expected = carto_catalog::ProjectFootprint::parse(path)?.title();
+    (field("title")? == expected).then_some(())
+}
+
 /// One listed item, or why it is excluded.
 fn candidate(
     p: &PreparedElevationQuery,
     item: &Map<String, Value>,
 ) -> Result<ElevationCandidate, ExcludedProduct> {
+    if p.dataset_id == carto_catalog::PROJECT_1M && verified_metre_record(p, item).is_none() {
+        return Err(ExcludedProduct {
+            source_id: None,
+            title: "Unverified 1 m record".into(),
+            reason: "Unexpected tile path, source ID, date, title or format".into(),
+        });
+    }
     let source_id = text(item, "sourceId");
     let title = text(item, "title").unwrap_or_else(|| "untitled".into());
     let exclude = |reason: String| ExcludedProduct {
@@ -709,7 +744,14 @@ fn candidate(
         source_id: id.clone(),
         title,
         publication_date: text(item, "publicationDate"),
-        last_updated: text(item, "lastUpdated"),
+        last_updated: text(item, "lastUpdated").filter(|s| {
+            p.dataset_id != carto_catalog::PROJECT_1M
+                || (s.len() <= 35
+                    && s.get(..10).is_some_and(carto_catalog::valid_survey_date)
+                    && s.bytes().all(|b| {
+                        b.is_ascii_digit() || matches!(b, b'T' | b'Z' | b'-' | b':' | b'+' | b'.')
+                    }))
+        }),
         download_url: url,
         size_bytes: item.get("sizeInBytes").and_then(Value::as_u64),
         bounds,
