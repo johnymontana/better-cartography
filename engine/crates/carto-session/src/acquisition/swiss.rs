@@ -449,6 +449,8 @@ impl TerrainRunner for SwissRunner {
             let item = tile.cell.item(tile.year);
             win.asset.published_checksum = Some(tile.checksum.clone());
             win.asset.item = Some(AssetItem {
+                survey: None,
+                seamless: None,
                 title: Some(tile.file(now.choice.spacing)),
                 // STAC datetime identifies the edition. No publication date is supplied.
                 published: None,
