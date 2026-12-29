@@ -107,20 +107,23 @@ fn arcgis_feature_server_splits_and_map_layer_retries_without_publishing_a_parti
                 .all(|a| !a.location.contains('?'))
         );
         let layer_id: carto_core::LayerId = outcome.layer.id.parse().unwrap();
-        let table = match &s.project().layer(layer_id).unwrap().kind {
-            carto_core::LayerKind::Vector {
-                source: carto_core::VectorSource::Table { table, .. },
-                ..
-            } => table,
-            _ => panic!("expected a local vector layer"),
+        let read_rows = |session: &Session| {
+            let table = match &session.project().layer(layer_id).unwrap().kind {
+                carto_core::LayerKind::Vector {
+                    source: carto_core::VectorSource::Table { table, .. },
+                    ..
+                } => table,
+                _ => panic!("expected a local vector layer"),
+            };
+            session
+                .database()
+                .unwrap()
+                .query_json(&format!(
+                    "SELECT OBJECTID, CLASS, UPDATED FROM \"{table}\" ORDER BY OBJECTID"
+                ))
+                .unwrap()
         };
-        let rows = s
-            .database()
-            .unwrap()
-            .query_json(&format!(
-                "SELECT OBJECTID, CLASS, UPDATED FROM \"{table}\" ORDER BY OBJECTID"
-            ))
-            .unwrap();
+        let rows = read_rows(&s);
         assert_eq!(rows.len(), 3);
         for (row, oid) in rows.iter().zip([1, 4, 9]) {
             let row: serde_json::Value = serde_json::from_str(row).unwrap();
@@ -143,6 +146,20 @@ fn arcgis_feature_server_splits_and_map_layer_retries_without_publishing_a_parti
             .unwrap();
         assert_eq!(s.project_json().unwrap(), added);
         assert!(s.discard_staged_refresh(None));
+        // A saved Add must still be complete without the service or its job journal.
+        let path = dir.path().join("arcgis.bcarto");
+        s.save_package(&path).unwrap();
+        let requests = server.requests().len();
+        {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let reopened = Session::open_package(&path).unwrap();
+            assert_eq!(read_rows(&reopened), rows);
+            let source = reopened.layer_source(&outcome.layer.id).unwrap().unwrap();
+            assert_eq!(source.snapshot.plan_id, outcome.snapshot.plan_id);
+            let report = reopened.offline_readiness(Some(&outcome.layer.id)).unwrap();
+            assert_eq!(report.layers[0].state, crate::OfflineState::Offline);
+        }
+        assert_eq!(server.requests().len(), requests);
         s.undo().unwrap();
         assert_eq!(s.list_layers().len(), 1);
         server.set_resource(
