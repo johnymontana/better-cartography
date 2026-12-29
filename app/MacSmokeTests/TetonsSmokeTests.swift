@@ -160,6 +160,22 @@ struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
+    /// Keep an asynchronous native edit and its history receipt together.
+    /// A scripted test can perform several unrelated edits in one AppKit event.
+    func nativeAsyncEdit<T>(_ document: MapDocument, _ edit: @MainActor () async throws -> T) async throws -> T {
+        let undo = try XCTUnwrap(document.undoManager)
+        XCTAssertEqual(undo.groupingLevel, 0, "A previous edit still owns Undo")
+        let previous = undo.groupsByEvent
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        defer {
+            document.consumeNativeHistory()
+            undo.endUndoGrouping()
+            undo.groupsByEvent = previous
+        }
+        return try await edit()
+    }
+
     func log(_ message: String) throws {
         print("Tetons smoke: \(message)")
         let output = try FileHandle(forWritingTo: evidence.appending(path: "smoke.log"))
@@ -737,12 +753,15 @@ struct Journey {
         let args = JSONValue.object([
             "art_id": .string(title), "frame": try JSONValue.parse(#"{"type":"area","w":230,"h":6,"inset":1,"valign":"top"}"#)
         ])
-        guard document.performEngineEdit("Shorten title box", onError: { XCTFail(String(describing: $0)) }, { engine in
-            let raw = try engine.invoke(operationId: "art.text.set_frame", argumentsJson: args.jsonText,
-                                        expectedRevision: engine.revision(), idempotencyKey: nil)
-            guard case .success = Outcome.decode(raw) else { throw Failure(raw) }
-            return true
-        }) else { throw Failure("Could not seed an overset title") }
+        let shortened = try nativeEdit(document) {
+            document.performEngineEdit("Shorten title box", onError: { XCTFail(String(describing: $0)) }) { engine in
+                let raw = try engine.invoke(operationId: "art.text.set_frame", argumentsJson: args.jsonText,
+                                            expectedRevision: engine.revision(), idempotencyKey: nil)
+                guard case .success = Outcome.decode(raw) else { throw Failure(raw) }
+                return true
+            }
+        }
+        guard shortened else { throw Failure("Could not seed an overset title") }
         let revision = engine.revision()
         try await wait("Inspect current title") { UInt64(document.state.revision) == revision }
         let prompt = "Can I send this to print?"
@@ -773,7 +792,9 @@ struct Journey {
         let choice = try XCTUnwrap(shown.report.findings[row].remedies.firstIndex { $0.operationID == "art.text.set_frame" })
         try await Task.sleep(for: .milliseconds(400))
         try capture(window, "preflight-layout")
-        await review.apply(row: row, choice: choice, from: shown, in: document)
+        try await nativeAsyncEdit(document) {
+            await review.apply(row: row, choice: choice, from: shown, in: document)
+        }
         try await wait("Retire old report") { engine.revision() == revision + 1 && !result.isCurrent(document) }
         controller.showAssistant(nil)
         chat.newConversation()
