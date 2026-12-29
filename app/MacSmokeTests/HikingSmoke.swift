@@ -174,8 +174,13 @@ extension Journey {
         await dem.add()?.value
         try await wait("Verify prepared DEM") { !intake.layers.isEmpty && window.attachedSheet == nil }
         let elevation = try XCTUnwrap(intake.layers.first?.id)
-        try engine.setViewExtent(extent: XCTUnwrap(engine.dataExtent()))
-        document.state.refresh(from: engine)
+        let bounds = try XCTUnwrap(engine.dataExtent())
+        if bounds != engine.viewExtent() {
+            XCTAssertTrue(document.performEngineEdit("Fit hiking inputs", onError: { XCTFail(String(describing: $0)) }) {
+                try $0.setViewExtent(extent: bounds)
+                return true
+            })
+        }
         try await confirm(.elevation, elevation)
         guide.interval = "20"
         try await run(.contours)
@@ -219,13 +224,29 @@ extension Journey {
         XCTAssertEqual(guide.inputs[.contours], independent)
         XCTAssertFalse(guide.complete)
         try await confirm(.trails, trail)
+        // The last input check selected just the trail. Finish its applied
+        // style review and request a layout of the whole map.
+        try await wait("Finish hiking design review") { !proposal.isBusy && chat.canChangeIncludesSelection }
+        proposal.hideCard()
+        let includeSelection = chat.includesSelection
+        chat.includesSelection = false
+        try document.flushPendingDocumentEdits()
+        try await document.synchronizeAgentContext(attachSelection: false)
         try await rendered(document, "hiking-map", terrainIDs: [elevation])
 
+        let layoutRevision = engine.revision()
         try await run(.layout)
         let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing page review")
+        XCTAssertEqual(question.options, ["Set up page", "Cancel"])
+        XCTAssertTrue(question.question.contains("210 × 297 mm"))
+        XCTAssertEqual(engine.revision(), layoutRevision)
         AgentQuestionOptions(model: chat, question: question).choose("Set up page")
         try await wait("Approve hiking page") { !chat.busy }
-        let frame = try XCTUnwrap(chat.pageResult)
+        let status = chat.unavailable ?? chat.rows.last?.text ?? chat.activity
+        try log("Hiking page setup \(chat.stage), revision \(layoutRevision) → \(engine.revision()). \(status)")
+        let frame = try XCTUnwrap(chat.pageResult, status)
+        XCTAssertEqual(frame.revision, layoutRevision + 2, "Expected a new page and a new frame")
+        chat.includesSelection = includeSelection
         try await wait("Open hiking layout") { frame.isCurrent(document) }
         frame.open(document)
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
@@ -330,8 +351,8 @@ extension Journey {
             XCTAssertEqual(approval.arguments["page_id"], .string(frame.pageID))
             XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
             chat.allow()
-            try await wait("Write approved hiking page") { !chat.busy }
-            XCTAssertEqual(chat.stage, .completed)
+            try await wait("Write approved hiking page", timeout: .seconds(300)) { !chat.busy }
+            XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? chat.activity)
             XCTAssertEqual(engine.jobList().filter { $0.idempotencyKey == approval.key.description }.count, 1)
         }
         let pdf = try XCTUnwrap(PDFDocument(url: destination))
