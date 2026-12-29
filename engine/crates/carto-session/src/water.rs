@@ -76,8 +76,16 @@ impl Session {
                 let Ok((table, _, _)) = self.layer_table(&row.id) else {
                     continue;
                 };
+                // A partial history or a gage-height layer does not answer
+                // "last month". A station with no readings has no observed
+                // timestamp, but its requested window is still explicit.
                 let sql = format!(
-                    "SELECT count(*) AS readings, count(*) FILTER (WHERE value IS NULL) AS gaps, count(*) FILTER (WHERE approval_status='Provisional') AS provisional FROM {} WHERE parameter_code='00060' AND utc_day BETWEEN '{}' AND '{}'",
+                    "SELECT count(*) AS readings,
+                      count(*) FILTER (WHERE value IS NULL) AS gaps,
+                      count(*) FILTER (WHERE approval_status='Provisional') AS provisional
+                     FROM {}
+                     WHERE parameter_code='00060'
+                       AND window_start='{}' AND window_end='{}'",
                     carto_data::quote_ident(table),
                     review.previous_month_start,
                     review.previous_month_end
@@ -100,7 +108,9 @@ impl Session {
                     .iter()
                     .any(|id| !review.station_ids.contains(id))
             {
-                plan.blockers.push(Blocker::ProviderUnavailable{owner:"Confirm each station in a matching monitoring layer for this exact study area and select dates through today. Narrow the area if it has over 2,000 stations.".into()});
+                plan.blockers.push(Blocker::ProviderUnavailable {
+                    owner: "Confirm each station in a matching monitoring layer for this exact study area and select dates through today. Narrow the area if it has over 2,000 stations.".into(),
+                });
                 plan.acquirable = false;
             }
         }

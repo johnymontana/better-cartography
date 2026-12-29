@@ -11,6 +11,11 @@ fn setup(server: &FaultServer) -> Session {
         .unwrap();
     s
 }
+fn add(s: &mut Session, plan: AcquisitionPlan) -> Result<AcquisitionOutcome, SessionError> {
+    s.run_acquisition(plan, Default::default(), Default::default())?
+        .into_new()
+}
+
 fn request(id: &str) -> PlanRequest {
     PlanRequest {
         dataset_id: id.into(),
@@ -75,9 +80,7 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
         "coordinate-accuracy-codes"
     );
     assert!(server.requests().is_empty());
-    let sites = s
-        .run_acquisition(p, Default::default(), Default::default())
-        .unwrap();
+    let sites = add(&mut s, p).unwrap();
     assert_eq!(sites.snapshot.delivered_count, Some(2));
     let calls = server.requests().len();
     let proposal = s.catalog_propose(goal).unwrap();
@@ -103,9 +106,7 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
     let plan = s.catalog_plan(request(READINGS)).unwrap();
     assert_eq!(plan.water.as_ref().unwrap().station_ids.len(), 2);
     assert!(plan.acquirable, "{:?}", plan.blockers);
-    let read = s
-        .run_acquisition(plan, Default::default(), Default::default())
-        .unwrap();
+    let read = add(&mut s, plan).unwrap();
     assert_eq!(read.snapshot.delivered_count, Some(3));
     assert!(
         read.snapshot
@@ -123,9 +124,7 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
     for id in [WBD, FLOWLINES, WETLANDS, IMAGERY] {
         let p = s.catalog_plan(request(id)).unwrap();
         assert_eq!(p.area_rule, carto_catalog::AreaRule::Clip);
-        let result = s
-            .run_acquisition(p, Default::default(), Default::default())
-            .unwrap();
+        let result = add(&mut s, p).unwrap();
         assert_eq!(result.snapshot.delivered_count, Some(1));
         let b = result.snapshot.delivered_area.unwrap();
         assert!(b.west >= -105.180001 && b.east <= -105.169999);
@@ -140,11 +139,23 @@ fn water_stations_measurements_and_context_survive_an_offline_reopen() {
     drop(s);
     let s = Session::open_package(&package).unwrap();
     let (table, _, _) = s.layer_table(&read.layer.id).unwrap();
-    let rows=s.db.as_ref().unwrap().query_json(&format!("SELECT observation_id, station_id, value, unit_of_measure, utc_offset, time_zone, approval_status FROM {} ORDER BY observation_id",carto_data::quote_ident(table))).unwrap();
+    let sql = format!(
+        "SELECT observation_id, station_id, value, unit_of_measure, utc_offset,
+            time_zone, approval_status, instant_us, parameter_code, huc12
+         FROM {} ORDER BY observation_id",
+        carto_data::quote_ident(table)
+    );
+    let rows = s.db.as_ref().unwrap().query_json(&sql).unwrap();
     let parsed: Vec<serde_json::Value> = rows
         .iter()
         .map(|row| serde_json::from_str(row).unwrap())
         .collect();
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0]["huc12"], "010203040506");
+    assert_eq!(parsed[0]["parameter_code"], "00060");
+    assert_eq!(parsed[0]["observation_id"], "observation-0");
+    assert_eq!(parsed[0]["instant_us"], parsed[1]["instant_us"]);
+    assert_ne!(parsed[0]["instant_us"], parsed[2]["instant_us"]);
     assert_eq!(parsed[0]["unit_of_measure"], "ft^3/s");
     assert_eq!(parsed[1]["unit_of_measure"], "m^3/s");
     assert_eq!(parsed[0]["approval_status"], "Provisional");
@@ -178,10 +189,88 @@ fn water_foreign_next_refuses_without_contact_or_disclosure() {
         ),
     );
     let plan = s.catalog_plan(request(STATIONS)).unwrap();
-    let error = s
-        .run_acquisition(plan, Default::default(), Default::default())
-        .unwrap_err();
+    let error = add(&mut s, plan).unwrap_err();
     assert!(!error.to_string().contains("private-value"));
     assert_eq!(server.requests().len(), 1);
+    assert!(s.list_layers().is_empty());
+}
+
+fn change_page(server: &FaultServer, pattern: &str, change: impl FnOnce(&mut serde_json::Value)) {
+    let doc = carto_testkit::catalog::fixtures::water_pages();
+    let (path, first) = doc
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(k, _)| k.contains(pattern) && !k.contains("cursor"))
+        .unwrap();
+    let mut page = first.clone();
+    change(&mut page);
+    server.set_resource(
+        path,
+        Resource::new(
+            serde_json::to_vec(&page).unwrap(),
+            "\"changed\"",
+            "application/geo+json",
+        ),
+    );
+}
+
+#[test]
+fn water_absent_station_reading_preserves_source_identity_and_window() {
+    let server = FaultServer::start();
+    let mut s = setup(&server);
+    let first = s.catalog_plan(request(STATIONS)).unwrap();
+    add(&mut s, first).unwrap();
+    change_page(&server, "/continuous/", |page| {
+        // A source observation ID can look like an old synthetic gap marker.
+        page["features"][0]["id"] = serde_json::json!("gap-USGS-00000002");
+        page["features"].as_array_mut().unwrap().truncate(1);
+        page["numberReturned"] = serde_json::json!(1);
+        page["links"] = serde_json::json!([]);
+    });
+    let plan = s.catalog_plan(request(READINGS)).unwrap();
+    let read = add(&mut s, plan).unwrap();
+    assert_eq!(read.snapshot.delivered_count, Some(2));
+    assert!(read.duplicate_ids.is_empty());
+    let (table, _, _) = s.layer_table(&read.layer.id).unwrap();
+    let sql = format!(
+        "SELECT water_id, observation_id, value, station_id, instant_us, window_start, window_end FROM {} ORDER BY station_id",
+        carto_data::quote_ident(table)
+    );
+    let rows: Vec<serde_json::Value> =
+        s.db.as_ref()
+            .unwrap()
+            .query_json(&sql)
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect();
+    assert_eq!(rows[0]["observation_id"], "gap-USGS-00000002");
+    assert_eq!(rows[0]["value"], 15.5);
+    assert_eq!(rows[1]["water_id"], "gap:USGS-00000002");
+    assert!(rows[1]["value"].is_null());
+    assert!(rows[1]["observation_id"].is_null());
+    assert!(rows[1]["instant_us"].is_null());
+    assert_eq!(rows[1]["window_start"], "2024-05-01");
+    assert_eq!(rows[1]["window_end"], "2024-05-03");
+}
+
+#[test]
+fn water_conflicting_station_and_retired_project_cannot_silently_replace_data() {
+    let server = FaultServer::start();
+    let mut s = setup(&server);
+    change_page(&server, "monitoring-locations", |page| {
+        page["features"][0]["properties"]["monitoring_location_name"] =
+            serde_json::json!("Inconsistent station");
+    });
+    let plan = s.catalog_plan(request(STATIONS)).unwrap();
+    assert!(add(&mut s, plan).is_err());
+    assert_eq!(server.requests().len(), 2);
+    change_page(&server, "3DHP_all", |page| {
+        page["features"][0]["properties"]["workunitid"] = serde_json::json!("NHD");
+    });
+    let plan = s.catalog_plan(request(FLOWLINES)).unwrap();
+    assert!(add(&mut s, plan).is_err());
+    assert_eq!(server.requests().len(), 3);
     assert!(s.list_layers().is_empty());
 }

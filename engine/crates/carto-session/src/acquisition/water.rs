@@ -19,7 +19,10 @@ type Result<T> = std::result::Result<T, SessionError>;
 type Records = BTreeMap<String, Value>;
 
 fn invalid() -> SessionError {
-    AcquisitionFailure::Verify{reason:"The water service returned an incomplete page, conflicting identity, invalid units or an unexpected schema. No layer was added.".into()}.into()
+    AcquisitionFailure::Verify {
+        reason: "The water service returned an incomplete page, conflicting identity, invalid units or an unexpected schema. No layer was added.".into(),
+    }
+    .into()
 }
 
 fn field<'a>(row: &'a Value, name: &str) -> Result<&'a str> {
@@ -60,7 +63,7 @@ fn coordinates(v: &Value) -> bool {
         && a.iter().all(Value::is_number)
 }
 
-fn geometry<'a>(f: &'a Value, types: &[&str]) -> Result<&'a Value> {
+fn geometry(f: &Value, types: &[&str]) -> Result<Value> {
     let g = &f["geometry"];
     if f["type"] != "Feature"
         || !types.contains(&field(g, "type")?)
@@ -68,7 +71,9 @@ fn geometry<'a>(f: &'a Value, types: &[&str]) -> Result<&'a Value> {
     {
         return Err(invalid());
     }
-    Ok(g)
+    // Keep only reviewed members. A GeoJSON foreign member can contain
+    // arbitrary text, credentials or another unbounded object.
+    Ok(json!({"type":g["type"],"coordinates":g["coordinates"]}))
 }
 
 fn insert(rows: &mut Records, key: String, row: Value) -> Result<()> {
@@ -122,7 +127,9 @@ fn observation(
     let key = id(f, "id")?;
     let location = id(p, "monitoring_location_id")?;
     let site = sites.get(&location).ok_or_else(invalid)?;
-    if !selection.station_ids.contains(&location) || p["parameter_code"] != selection.parameter_code
+    if f["type"] != "Feature"
+        || !selection.station_ids.contains(&location)
+        || p["parameter_code"] != selection.parameter_code
     {
         return Err(invalid());
     }
@@ -164,10 +171,10 @@ fn observation(
         ),
         None => return Err(invalid()),
     };
-    let status = if p["approval_status"].is_null() {
-        "Unspecified"
-    } else {
-        field(p, "approval_status")?
+    let status = match p.get("approval_status") {
+        None | Some(Value::Null) => "Unspecified",
+        Some(Value::String(v)) if matches!(v.as_str(), "Approved" | "Provisional") => v,
+        _ => return Err(invalid()),
     };
     let qualifier = match &p["qualifier"] {
         Value::Null => None,
@@ -186,11 +193,13 @@ fn observation(
         }
         _ => return Err(invalid()),
     };
+    // Preserve the original offset despite GDAL's automatic date parsing.
     let mut row = site.clone();
     let mut data = json!({"water_id":key,"observation_id":key,"parameter_code":selection.parameter_code,
        "time_series_id":id(p,"time_series_id")?,"observed_time":format!("ISO {time}"),"utc_offset":zone,
        "utc_day":crate::acquisition::civil_date(instant.div_euclid(86_400_000_000)),
-       "instant_us":instant,"value":value,"unit_of_measure":units,"approval_status":status,"qualifier":qualifier});
+       "instant_us":instant,"value":value,"unit_of_measure":units,"approval_status":status,"qualifier":qualifier,
+       "window_start":selection.start,"window_end":selection.end});
     row["properties"]
         .as_object_mut()
         .unwrap()
@@ -311,8 +320,13 @@ impl Budget {
         if self.assets.len() >= MAX_PAGES || self.bytes >= cap {
             return Err(invalid());
         }
-        let response=ogc_features::get(cx,client,url.as_str(),(cap-self.bytes).min(4<<20) as usize)
-           .map_err(|e|if matches!(e,SessionError::Cancelled){e}else{AcquisitionFailure::Verify{reason:"The public water service could not deliver a complete page within the reviewed limits. Narrow the area or dates and retry.".into()}.into()})?;
+        let response = ogc_features::get(cx, client, url.as_str(), (cap-self.bytes).min(4<<20) as usize)
+            .map_err(|e| match e {
+                SessionError::Cancelled => e,
+                _ => AcquisitionFailure::Verify {
+                    reason: "The public water service could not deliver a complete page within the reviewed limits. Narrow the area or dates and retry.".into(),
+                }.into(),
+            })?;
         let bytes = response.bytes.len() as u64;
         self.bytes += bytes;
         cx.bytes(self.bytes, None)?;
@@ -341,6 +355,7 @@ impl Budget {
         let mut seen = BTreeSet::new();
         let mut received = 0;
         let mut matched = None;
+        let mut last_object = None;
         while let Some(url) = next.take() {
             if !seen.insert(url.to_string()) {
                 return Err(invalid());
@@ -385,6 +400,22 @@ impl Budget {
                 return Err(invalid());
             }
             for item in items {
+                // Ordered ArcGIS offsets must advance. A provider ignoring
+                // resultOffset must never appear to return a complete layer.
+                if arcgis {
+                    let fields = &item["properties"];
+                    let object = fields
+                        .get("OBJECTID")
+                        .or_else(|| fields.get("objectid"))
+                        .and_then(Value::as_u64)
+                        .ok_or_else(invalid)?;
+                    if last_object
+                        .replace(object)
+                        .is_some_and(|last| last >= object)
+                    {
+                        return Err(invalid());
+                    }
+                }
                 if cx.cancelled() {
                     return Err(SessionError::Cancelled);
                 }
@@ -475,12 +506,21 @@ impl AcquisitionRunner for WaterRunner {
                         .any(|row| row["properties"]["station_id"] == *site)
                     {
                         let mut row = sites[site].clone();
-                        row["properties"]["water_id"] = json!(format!("gap-{site}"));
-                        row["properties"]["observation_id"] = Value::Null;
-                        row["properties"]["parameter_code"] = json!(selected.parameter_code);
-                        row["properties"]["value"] = Value::Null;
-                        row["properties"]["approval_status"] = json!("No observations");
-                        rows.insert(format!("gap-{site}"), row);
+                        // Source IDs cannot contain a colon. A local gap
+                        // marker must never overwrite a real observation.
+                        let gap = format!("gap:{site}");
+                        let mut data = json!({
+                            "water_id":gap,"observation_id":null,"parameter_code":selected.parameter_code,
+                            "window_start":selected.start,"window_end":selected.end,
+                            "time_series_id":null,"observed_time":null,"utc_offset":null,"utc_day":null,
+                            "instant_us":null,"value":null,"unit_of_measure":null,"qualifier":null,
+                            "approval_status":"No observations"
+                        });
+                        row["properties"]
+                            .as_object_mut()
+                            .unwrap()
+                            .append(data.as_object_mut().unwrap());
+                        insert(&mut rows, gap, row)?;
                     }
                 }
                 let missing = rows
@@ -570,6 +610,15 @@ impl AcquisitionRunner for WaterRunner {
             return Err(invalid());
         }
         detail.push(format!("{} verified pages", budget.assets.len()));
-        Ok(Delivered{file,lookout:None,assets:budget.assets,delivered_detail:Some(detail.join(" · ")),delivered_count:Some(count),duplicate_ids:vec![],transformations:vec!["Deduplicated only identical records sharing the source feature ID. Coordinates do not define identity.".into()],completeness:Completeness::Complete})
+        Ok(Delivered {
+            file,
+            lookout: None,
+            assets: budget.assets,
+            delivered_detail: Some(detail.join(" · ")),
+            delivered_count: Some(count),
+            duplicate_ids: vec![],
+            transformations: vec!["Deduplicated only identical records sharing the source feature ID. Coordinates do not define identity.".into()],
+            completeness: Completeness::Complete,
+        })
     }
 }
