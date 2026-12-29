@@ -72,6 +72,9 @@ Run this separately from other Xcode builds in the same worktree.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through Welcome’s Recent maps and NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+- In the reopened map's Assistant, request an A4 visitor map, change its orientation
+  and pin a placed label in the brief. Capture `map-brief.png` and verify that the
+  document stays clean with the same revision and Undo availability.
 - Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector
