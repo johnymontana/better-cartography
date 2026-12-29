@@ -23,6 +23,48 @@ struct PageExportTests {
         #expect(!automatic.stillTargets("front", selection: "back"))
     }
 
+    @Test func relayDrainsQueuedTerminalEventsBeforeRetirement() async throws {
+        let fixture = try await AgentRunnerTests.harness([])
+        let ids = try ConversationFixtures.seed(fixture.store)
+        let document = fixture.host.documentID()
+        let monitor = AgentRunMonitor(host: try fixture.host.beginRun(documentID: document), scope: .full,
+            documentID: document, runID: ids.run, limits: .init(), store: fixture.store,
+            conversationID: ids.conversation, initialRevision: 3, emit: { _, _ in })
+        let relay = AgentJobRelay(bridge: nil)
+        let (entered, started) = AsyncStream.makeStream(of: Void.self)
+        let (gate, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish(); relay.close() }
+        relay.register(monitor)
+        relay.setUpdated { _ in
+            started.finish()
+            for await _ in gate {}
+        }
+        let key = OperationKey(runID: ids.run, index: 1)
+        relay.jobChanged(event: AgentRunnerTests.job("inline", key: key, state: .running, sequence: 1))
+        for await _ in entered {}
+        relay.jobChanged(event: AgentRunnerTests.job("inline", key: key, state: .completed, sequence: 2, published: true))
+        #expect(monitor.snapshot.jobs.first?.state == .running)
+        release.finish()
+        await relay.drainEnqueued()
+        #expect(monitor.snapshot.jobs.first?.state == .completed)
+        relay.close()
+        await relay.drainEnqueued()
+        try fixture.store.endRun(ids.run, state: .completed, finalRevision: 3, transcript: nil)
+    }
+
+    private func checkExportJob(_ summary: AgentRunSummary, destination: URL) throws {
+        let call = try #require(summary.toolCompletions.last { $0.operationID == "export.page.run" })
+        guard case .success(_, let result, _) = call.outcome else {
+            Issue.record("Missing page export receipt")
+            return
+        }
+        let job = try #require(summary.jobs.first)
+        #expect(summary.jobs.count == 1 && !summary.hasInFlightEffect)
+        #expect(job.id == result["job_id"]?.stringValue && job.idempotencyKey == call.key.description)
+        #expect(job.operationId == call.operationID && job.state == .completed)
+        #expect(job.outputs == [JobOutput(path: destination.path, published: true)])
+    }
+
     @Test func pageIsApprovedOnceAndTerminalOutputMatchesActualPDFAndPNG() async throws {
         let f = try PageSkillFixture()
         let page = try f.page()
@@ -41,6 +83,7 @@ struct PageExportTests {
         #expect(calls.first?.outcome.tag == "needs_approval" && calls.last?.outcome.tag == "success")
         #expect(summary.toolCompletions.last?.operationID == "job.registry.list")
         #expect(!summary.toolCompletions.contains { $0.operationID == "export.raster.run" })
+        try checkExportJob(summary, destination: pdf)
         let document = try #require(PDFDocument(url: pdf))
         #expect(document.pageCount == 1)
         let sheet = try #require(document.page(at: 0))
@@ -50,6 +93,7 @@ struct PageExportTests {
         let png = f.directory.url.appending(path: "Guide.png")
         let raster = try await f.run("Save the selected page as PNG at 144 dpi", skill: skill, export: (png, true))
         #expect(raster.stage == .completed && raster.message.contains("144 dpi"), "\(raster.message)")
+        try checkExportJob(raster, destination: png)
         let image = try #require(CGImageSourceCreateWithURL(png as CFURL, nil))
         let picture = try #require(CGImageSourceCreateImageAtIndex(image, 0, nil))
         #expect(picture.width == 1191 && picture.height == 1684)
