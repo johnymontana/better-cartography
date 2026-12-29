@@ -100,6 +100,42 @@ struct CatalogJobPresentationTests {
                                        stages: stages) == nil)
     }
 
+    @Test func localPBFProgressFollowsTheLaunchedJobAcrossSelectionChanges() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("testdata/osm/border-v1.osm.pbf").path
+        _ = try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: true)
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: engine),
+                                       launcher: RecordingLauncher())
+        model.select("osm-local.trails")
+        model.chooseArea(.typedBounds(bounds: .init(west: 9.5, south: 47.1, east: 9.55, north: 47.15)))
+        await model.settle()
+        let plan = try #require(model.plan)
+        #expect(CatalogPlanForm.networkNote(plan).contains("no network requests"))
+        let jobs = document.catalogJobs
+        let running = record(.running, stage: "download", total: 0)
+        jobs.rememberLaunch("another-job", plan: plan)
+        #expect(jobs.presentation(for: running, stages: stages)?.sourceLabel == "Network")
+        #expect(model.add() == running.id)
+        model.select("osm.liechtenstein-trails")
+        await model.settle()
+        let local = try #require(jobs.presentation(for: running, stages: ["list_tiles", "download"]))
+        #expect(local.sourceLabel == "Local files" && local.canCancel)
+        #expect(local.detail == "Opening local files" && local.progress == nil)
+        #expect(local.liveStages == stages && local.displayedStage("download") == local.detail)
+        #expect(local.displayedStage("verify") == "Verifying files and extracting features")
+        let recipe = record(.running, stage: "download", operation: NetworkJobPresentation.recipeOperationID)
+        #expect(jobs.presentation(for: recipe, stages: stages)?.sourceLabel == "Network")
+        let regional = try #require(model.plan)
+        #expect(regional.providerId == "osm")
+        model.confirmedOSMPlan = regional.planId
+        #expect(model.add() == running.id)
+        let remote = try #require(jobs.presentation(for: running, stages: stages))
+        #expect(remote.sourceLabel == "Network" && remote.displayedStage("download") == "Downloading")
+    }
+
     @Test func downloadShowsBytesAndAFractionOnlyWhenTheTotalIsKnown() throws {
         let known = try #require(NetworkJobPresentation(
             record: record(.running, stage: "download", done: 23_552, total: 38_912), stages: stages))
@@ -126,7 +162,8 @@ struct CatalogJobPresentationTests {
         #expect(!cancelling.canCancel && cancelling.detail == "Cancelling · nothing is added")
         let done = try #require(NetworkJobPresentation(record: record(.completed, stage: "add_layer"), stages: stages))
         #expect(done.currentStageIndex == stages.count && !done.canCancel && !done.isLive)
-        #expect(done.detail == "Added to the map")
+        #expect(done.title == "Places" && done.detail == "Added to the map")
+        #expect(done.liveStages.isEmpty && done.systemImage == "checkmark.circle")
         let cancelled = try #require(NetworkJobPresentation(record: record(.cancelled, stage: "download"), stages: stages))
         #expect(cancelled.detail == "Cancelled · nothing was added" && !cancelled.canCancel)
         let failed = try #require(NetworkJobPresentation(
@@ -135,6 +172,7 @@ struct CatalogJobPresentationTests {
             stages: stages))
         #expect(failed.detail == "stale plan: document changed: plan frozen at 3, now 4; plan again")
         #expect(failed.systemImage == "exclamationmark.triangle")
+        #expect(failed.liveStages.isEmpty && !failed.canCancel && cancelled.liveStages.isEmpty)
     }
 
     @Test func listTilesShowsTilesThenDownloadShowsBytes() throws {

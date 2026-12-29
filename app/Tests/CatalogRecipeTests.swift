@@ -205,6 +205,37 @@ struct CatalogRecipeTests {
         #expect(document.engine.jobList().isEmpty)
     }
 
+    @Test func regionalDownloadNeedsConfirmationForTheReviewedGroup() async throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        try document.engine.setViewExtent(extent: ViewExtent(minX: 9.50, minY: 47.12, maxX: 9.53, maxY: 47.15))
+        let launcher = RecordingRecipeLauncher()
+        let model = CatalogRecipeModel(document: document, client: document.engine, launcher: launcher)
+        model.refresh(area: .mapExtent)
+        await model.settle()
+        model.select("hiking")
+        model.choose(.init(kind: "download", datasetId: "osm.liechtenstein-trails"), for: "paths")
+        await model.settle()
+        model.review()
+        let first = try #require(model.reviewedID)
+        #expect(model.downloadsRegionalOSM && !model.canAdd)
+        #expect(model.add() == nil && launcher.ids.isEmpty)
+        model.confirmedOSMPlan = first
+        #expect(model.canAdd)
+        model.choose(.init(kind: "omit"), for: "water")
+        #expect(model.confirmedOSMPlan == nil && model.reviewedID == nil)
+        await model.settle()
+        model.review()
+        let second = try #require(model.reviewedID)
+        #expect(first != second)
+        model.confirmedOSMPlan = first
+        #expect(model.add() == nil && launcher.ids.isEmpty)
+        model.confirmedOSMPlan = second
+        #expect(model.add() == "job-1")
+        #expect(launcher.ids == [second] && model.confirmedOSMPlan == nil)
+        #expect(document.engine.jobList().isEmpty)
+    }
+
     @Test func deliveryRequiresTheRecordedChildrenInDrawingOrder() throws {
         let group = try CatalogJSON.decode(CatalogRecipeOutcome.self, from: #"""
             {"group_id":"g","group_name":"Hiking","partial":false,

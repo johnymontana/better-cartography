@@ -30,35 +30,35 @@ struct CatalogJobCard: View {
         // shows in its own sheet and the toolbar pill, not under a plan.
         let record = model.live ?? model.last
         if let record, let operation = record.operationId, operations.contains(operation),
-           let job = NetworkJobPresentation(record: record, stages: stages) {
+           let job = model.presentation(for: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+                    Image(systemName: job.systemImage).foregroundStyle(.tint)
                     Text(job.title).font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("Network").font(.caption2.weight(.semibold))
+                    Text(job.sourceLabel).font(.caption2.weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.orange.opacity(0.18), in: .capsule)
-                        .accessibilityLabel("Network job")
+                        .accessibilityLabel(job.sourceLabel + " job")
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
+                    ForEach(Array(job.liveStages.enumerated()), id: \.offset) { index, stage in
                         HStack(spacing: 8) {
                             Group {
                                 if index < job.currentStageIndex {
                                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                } else if index == job.currentStageIndex && job.isLive {
+                                } else if index == job.currentStageIndex {
                                     ProgressView().controlSize(.mini)
                                 } else {
                                     Image(systemName: "circle").foregroundStyle(.tertiary)
                                 }
                             }
                             .frame(width: 14)
-                            Text(NetworkJobPresentation.stageTitle(stage)).font(.callout)
+                            Text(job.displayedStage(stage)).font(.callout)
                                 .foregroundStyle(index <= job.currentStageIndex ? .primary : .tertiary)
                         }
                         if ["download", "list_tiles"].contains(NetworkJobPresentation.baseStage(stage))
-                            && index == job.currentStageIndex && job.isLive {
+                            && index == job.currentStageIndex && !job.localFiles && job.canCancel {
                             Group {
                                 if let fraction = job.progress {
                                     ProgressView(value: fraction) { Text(job.detail).font(.caption).monospacedDigit() }
@@ -70,27 +70,27 @@ struct CatalogJobCard: View {
                         }
                     }
                 }
-                if !job.isLive {
+                if job.canCancel {
+                    HStack {
+                        Text("Nothing is added to the map until every check passes.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Stop") { model.cancel() }
+                            .accessibilityLabel(job.localFiles ? "Stop Import" : "Stop Download")
+                    }
+                } else {
                     Text(job.detail).font(.caption)
-                        .foregroundStyle(job.state == .completed ? Color.secondary : Color.red)
+                        .foregroundStyle(job.isLive || job.state == .completed ? Color.secondary : Color.red)
                 }
                 if let attempt = completed?.attempt, attempt.jobId == record.id {
                     CatalogTransferMeasurements(usage: attempt.usage, providerId: completed?.delivery?.providerId)
-                }
-                HStack {
-                    Text("Nothing is added to the map until every check passes.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Stop") { model.cancel() }
-                        .disabled(!job.canCancel)
-                        .accessibilityLabel("Stop Download")
                 }
             }
             .padding(16)
             .frame(maxWidth: 340)
             .task(id: job.state == .completed ? record.id : nil) {
                 completed = nil
-                guard job.state == .completed, record.operationId == NetworkJobPresentation.operationID else { return }
+                guard job.state == .completed, !job.localFiles, record.operationId == NetworkJobPresentation.operationID else { return }
                 let status = await model.completedTransfer(record)
                 if !Task.isCancelled { completed = status }
             }

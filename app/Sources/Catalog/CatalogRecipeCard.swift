@@ -92,6 +92,12 @@ private struct CatalogRecipeReview: View {
             } else if model.keepCompleted {
                 Text("A failed download can leave a partial group.").foregroundStyle(.orange)
             }
+            if reviewing, let plan = model.plan, plan.acquirable, model.downloadsRegionalOSM {
+                Toggle("Download the whole Liechtenstein file when I choose Add to Map", isOn: Binding(
+                    get: { model.confirmedOSMPlan == plan.recipePlanId },
+                    set: { model.confirmedOSMPlan = $0 ? plan.recipePlanId : nil }
+                ))
+            }
             if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.callout).foregroundStyle(.orange)
             }

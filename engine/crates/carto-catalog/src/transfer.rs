@@ -20,8 +20,8 @@ pub enum TransferUnit {
 impl TransferUnit {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
-            "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" | "osm" => Self::FileRange,
-            "stac" => Self::CogWindow,
+            "usgs" | "fixture" | "natural-earth" | "gnis" | "osm" => Self::FileRange,
+            "stac" | "copernicus" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
             "wfs" | "ogc-features" => Self::ServicePage,
             "wmts" | "aws" => Self::Tile,
@@ -68,6 +68,9 @@ impl TransferBudget {
 #[serde(deny_unknown_fields)]
 pub struct TransferPlan {
     pub unit: TransferUnit,
+    /// A lower terrain download cap applies with or without a job journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_download_bytes: Option<u64>,
     pub checkpoint_budget: Option<TransferBudget>,
 }
 
@@ -89,6 +92,7 @@ impl TransferPlan {
                 unit,
                 TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
             )
+            || provider == "copernicus"
             || (unit == TransferUnit::CogWindow
                 && descriptor
                     .licence
@@ -100,7 +104,7 @@ impl TransferPlan {
         // can exercise a real range boundary with no external provider.
         let buffer = if provider == crate::FIXTURE_PROVIDER_ID {
             512
-        } else if matches!(unit, TransferUnit::ServicePage | TransferUnit::CogWindow) {
+        } else if unit == TransferUnit::ServicePage || provider == "stac" {
             // A page or search result must fit in one bounded response.
             // The range readers still cap each data interval separately.
             4 * 1024 * 1024
@@ -111,6 +115,7 @@ impl TransferPlan {
             .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
         Self {
             unit,
+            max_download_bytes: None,
             checkpoint_budget,
         }
     }

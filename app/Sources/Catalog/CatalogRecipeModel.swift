@@ -61,6 +61,13 @@ final class CatalogRecipeModel {
     private var choices: [String: [String: CatalogRecipeChoice]] = [:]
     var customizing = false
     private(set) var reviewedID: String?
+    var confirmedOSMPlan: String?
+
+    /// An explicit regional PBF choice downloads the whole file even when
+    /// the map covers only a small part of the region.
+    var downloadsRegionalOSM: Bool {
+        plan?.roles.contains { $0.missing == nil && $0.plan?.providerId == "osm" } == true
+    }
     private(set) var started: (job: String, plan: CatalogRecipePlan)?
 
     var suggested: CatalogRecipeSummary? {
@@ -89,7 +96,10 @@ final class CatalogRecipeModel {
         reviewedID = plan.recipePlanId
     }
 
-    func edit() { reviewedID = nil }
+    func edit() {
+        reviewedID = nil
+        confirmedOSMPlan = nil
+    }
 
     /// A refreshed preview can differ from the job the user actually
     /// approved. Keep progress and errors tied to its frozen stage list.
@@ -126,6 +136,7 @@ final class CatalogRecipeModel {
     /// The engine decides whether all included roles can run.
     var canAdd: Bool {
         guard let plan, planJSON != nil, !isPlanning, error == nil else { return false }
+        if downloadsRegionalOSM, confirmedOSMPlan != plan.recipePlanId { return false }
         return plan.acquirable && document.catalogJobs.live == nil
     }
 
@@ -136,7 +147,7 @@ final class CatalogRecipeModel {
     }
 
     private func replan() {
-        reviewedID = nil
+        edit()
         plan = nil
         planJSON = nil
         addError = nil
@@ -186,7 +197,7 @@ final class CatalogRecipeModel {
             addError = nil
             let job = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
             started = (job, plan)
-            reviewedID = nil
+            edit()
             return job
         }
         catch { addError = CatalogText.message(error); return nil }

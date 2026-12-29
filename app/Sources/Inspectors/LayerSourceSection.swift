@@ -123,6 +123,14 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        if (s.providerId == "osm" || s.providerId == "osm-local"), let detail = s.deliveredDetail {
+            rows.append(("Before area filtering", detail))
+        }
+        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
+            let footprint = tile.footprint
+            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
+            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
+        }
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))
@@ -131,14 +139,6 @@ enum LayerSourceText {
             rows.append(("Fields", subset.options.fields.joined(separator: ", ")))
             rows.append(("Local SHA-256", subset.localSha256))
             rows.append(("Publisher digest", "Unavailable for the selected ranges"))
-        }
-        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
-            let footprint = tile.footprint
-            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
-            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
-        }
-        if (s.providerId == "osm" || s.providerId == "osm-local"), let detail = s.deliveredDetail {
-            rows.append(("Before area filtering", detail))
         }
         if let bounds = s.deliveredArea {
             rows.append(("Delivered area", CatalogText.bounds(bounds)))

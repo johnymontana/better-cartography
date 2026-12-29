@@ -81,6 +81,13 @@ After review, `carto catalog recipe add` accepts the same preset and
 as the role value. For a new acquisition use
 `{"kind":"download","dataset_id":"overture.transportation"}`.
 
+A regional OpenStreetMap choice downloads the entire Liechtenstein file
+before clipping. Confirm that download in **Review group**. In the CLI, save
+the output of `catalog recipe preview --json` with the desired choices. Check
+the PBF size, coverage and credits, then pass that file to
+`carto catalog recipe add Trails.bcarto hiking --plan review.json`. Add uses
+the saved choices and requires a new preview if the group changed.
+
 ## Natural Earth
 
 Open **Catalog → Natural Earth → Compare scales**. Choose a theme and

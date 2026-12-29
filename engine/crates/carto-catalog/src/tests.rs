@@ -111,6 +111,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
                 Some("2026-10-20" | "2026-12-29")
             ));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
+        } else if d.id == "copernicus.glo-90" {
+            assert_eq!(d.release.verified_on, None);
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-28"));
         } else if d.provider_id == COPERNICUS_PROVIDER_ID {
             // #353's live add on 2026-10-21 read a tile whose SHA-256 matched
             // the one pinned for testdata/terrain; the licence review is
@@ -271,6 +274,7 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         [
             "aws.terrain-tiles",
             "copernicus.glo-30",
+            "copernicus.glo-90",
             "usgs.3dep-13as",
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
@@ -1398,6 +1402,29 @@ fn copernicus_index_lists_the_release() {
     );
 }
 
+#[test]
+fn copernicus_requires_a_known_vertical_reference_for_both_grids() {
+    let mut bundle: Value = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    for descriptor in bundle["descriptors"].as_array_mut().unwrap() {
+        if descriptor["provider_id"] == "copernicus" {
+            descriptor["elevation"]["vertical_reference"] = json!("unknown");
+        }
+    }
+    let catalog = Catalog::from_json(&bundle.to_string()).unwrap();
+    for id in ["copernicus.glo-30", "copernicus.glo-90"] {
+        let refused = catalog
+            .plan(&request(id), area(7.52, 46.10, 7.62, 46.22))
+            .unwrap();
+        assert!(!refused.acquirable);
+        assert!(
+            refused
+                .blockers
+                .iter()
+                .any(|b| b.reason().contains("EGM2008"))
+        );
+    }
+}
+
 /// An area over open ocean has no tile: blocked before anything is sent.
 #[test]
 fn copernicus_all_ocean_area_is_blocked() {
@@ -1411,14 +1438,16 @@ fn copernicus_all_ocean_area_is_blocked() {
     assert_eq!(
         plan.blockers,
         [Blocker::AreaUnsupported {
-            reason: "no GLO-30 tile covers the area (open ocean)".into()
+            reason: "no GLO-30 tile covers the area (open ocean or unpublished)".into()
         }]
     );
     let tiles = plan.estimates.tiles.unwrap();
     assert_eq!(tiles.value, Some(0));
     assert_eq!(
         tiles.reason.as_deref(),
-        Some("1° tiles the 2021 release has in the area; no tile for N40_00_W031_00 (open ocean)")
+        Some(
+            "1° tiles the 2021 release has in the area; no tile for N40_00_W031_00 (open ocean or unpublished)"
+        )
     );
 }
 
@@ -1451,7 +1480,10 @@ fn copernicus_tile_cap_is_a_blocker() {
         reason.contains("; no tile for N38_00_W020_00, "),
         "{reason}"
     );
-    assert!(reason.ends_with("more (open ocean)"), "{reason}");
+    assert!(
+        reason.ends_with("more (open ocean or unpublished)"),
+        "{reason}"
+    );
 }
 
 /// Rebased onto a loopback server: locations and the destination host
@@ -1485,7 +1517,9 @@ fn copernicus_rebased_keeps_the_facts() {
     assert_eq!(tiles.value, Some(1));
     let reason = tiles.reason.unwrap();
     assert!(
-        reason.ends_with("no tile for N45_00_E007_00, N45_00_E008_00, N46_00_E008_00 (open ocean)"),
+        reason.ends_with(
+            "no tile for N45_00_E007_00, N45_00_E008_00, N46_00_E008_00 (open ocean or unpublished)"
+        ),
         "{reason}"
     );
 }
@@ -2498,6 +2532,143 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
 }
 
 #[test]
+fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
+    let catalog = Catalog::bundled();
+    let plan = |dataset: &str, fields: &[&str], split| {
+        let mut r = request(dataset);
+        r.service_options = Some(ServiceOptions {
+            imagery: None,
+            overture: Some(OvertureOptions {
+                fields: fields.iter().map(|s| (*s).to_owned()).collect(),
+                split,
+            }),
+        });
+        catalog.plan(&r, area(13.39, 52.51, 13.40, 52.52))
+    };
+    let id = "overture.buildings";
+    let narrow = plan(id, &["num_floors", "height"], false).unwrap();
+    assert!(narrow.acquirable);
+    assert_eq!(narrow.estimates.download_bytes.value, None);
+    assert!(
+        narrow
+            .estimates
+            .download_bytes
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("Measured mean")
+    );
+    assert_ne!(
+        narrow.estimates.download_bytes,
+        plan(id, &[], false).unwrap().estimates.download_bytes
+    );
+    let mut world = request(id);
+    world.service_options = narrow.service_options.clone();
+    let outside = catalog
+        .plan(&world, area(-180.0, -89.0, 180.0, 89.0))
+        .unwrap();
+    assert!(!outside.acquirable && outside.blockers[0].reason().contains("smaller district"));
+    assert_eq!(
+        narrow.overture_options().unwrap().fields,
+        ["id", "height", "num_floors", "geometry"]
+    );
+    assert_eq!(
+        narrow.plan_id,
+        plan(id, &["height", "num_floors", "id"], false)
+            .unwrap()
+            .plan_id
+    );
+    assert_ne!(narrow.plan_id, plan(id, &[], false).unwrap().plan_id);
+    assert_ne!(
+        narrow.plan_id,
+        plan(id, &["height", "num_floors"], true).unwrap().plan_id
+    );
+    for fields in [
+        vec!["height", "height"],
+        vec!["names"],
+        vec!["id FROM secrets"],
+    ] {
+        let error = plan(id, &fields, false).unwrap_err().to_string();
+        assert!(!error.contains("secrets") && error.contains("reviewed columns"));
+    }
+    assert!(plan("aws.terrain-tiles", &[], true).is_err());
+    let p = plan("overture.addresses", &[], true).unwrap();
+    assert_eq!(p.overture_options().unwrap().fields, ["id", "geometry"]);
+    assert_eq!(p.rights.printing, UseDecision::Blocked);
+    assert!(p.is_consistent());
+}
+
+#[test]
+fn copernicus_products_keep_their_native_post_grid_and_coverage() {
+    use CopernicusProduct::*;
+    for (north, width) in [
+        (49, 3600),
+        (50, 2400),
+        (60, 1800),
+        (70, 1200),
+        (80, 720),
+        (85, 360),
+    ] {
+        for lat in [north, -north - 1] {
+            let cell = TileCell { lat, lon: 0 };
+            assert_eq!(Glo30.size(cell), [width, 3600]);
+            assert_eq!(Glo90.size(cell), [width / 3, 1200]);
+        }
+    }
+    assert_eq!(Glo90.index().len(), 26475);
+    let inland = TileCell { lat: 40, lon: 47 };
+    assert!(!Glo30.index().contains(inland));
+    assert!(Glo90.index().contains(inland));
+    let catalog = Catalog::bundled();
+    let a = area(47.1, 40.1, 47.2, 40.2);
+    let missing = catalog
+        .plan(&request("copernicus.glo-30"), a.clone())
+        .unwrap();
+    assert!(!missing.acquirable);
+    assert!(
+        missing
+            .estimates
+            .tiles
+            .unwrap()
+            .reason
+            .unwrap()
+            .contains("unpublished")
+    );
+    let available = catalog.plan(&request("copernicus.glo-90"), a).unwrap();
+    assert!(available.acquirable);
+    assert!(!available.release.pinned);
+    assert_eq!(
+        available.destination.destination_host,
+        "copernicus-dem-90m.s3.amazonaws.com"
+    );
+    assert!(available.attribution.unwrap().contains("WorldDEM™-90"));
+    assert_eq!(
+        Glo90.tile_name(inland),
+        "Copernicus_DSM_COG_30_N40_00_E047_00_DEM"
+    );
+    for id in ["copernicus.glo-30", "copernicus.glo-90"] {
+        let blocked = catalog
+            .plan(&request(id), area(-30.9, 40.1, -30.8, 40.2))
+            .unwrap();
+        assert!(!blocked.acquirable);
+        let seam = catalog
+            .plan(&request(id), area(0.98, 49.98, 1.02, 50.02))
+            .unwrap();
+        let tiles = seam.estimates.tiles.unwrap();
+        assert_eq!(tiles.value, Some(4));
+        let spacing = tiles.reason.unwrap();
+        assert!(
+            spacing.contains(if id.ends_with("30") {
+                "1″, 1.5″"
+            } else {
+                "3″, 4.5″"
+            }),
+            "{spacing}"
+        );
+    }
+}
+
+#[test]
 fn catalog_pages_filter_before_ranking_and_reject_stale_cursors() {
     let base = std::sync::Arc::new(Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap());
     let mut template = test_descriptor("map", LicenceStatus::Check, CredentialNeed::None);
@@ -2572,7 +2743,7 @@ fn catalog_pages_filter_before_ranking_and_reject_stale_cursors() {
 }
 
 #[test]
-fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
+fn catalog_ranking_keeps_exact_resolution_and_supported_imagery() {
     for phrase in ["1m DEM", "1 m DEM", "1 metre DEM", "1 meter DEM"] {
         let page = search(phrase);
         assert_eq!(page.hits[0].dataset_id, "usgs.3dep-1m");
@@ -2598,71 +2769,4 @@ fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
     let oversized: SearchRequest =
         serde_json::from_value(json!({"text":"x".repeat(4097)})).unwrap();
     assert!(Catalog::bundled().search(&oversized, None).is_err());
-}
-
-#[test]
-fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
-    let catalog = Catalog::bundled();
-    let plan = |dataset: &str, fields: &[&str], split| {
-        let mut r = request(dataset);
-        r.service_options = Some(ServiceOptions {
-            imagery: None,
-            overture: Some(OvertureOptions {
-                fields: fields.iter().map(|s| (*s).to_owned()).collect(),
-                split,
-            }),
-        });
-        catalog.plan(&r, area(13.39, 52.51, 13.40, 52.52))
-    };
-    let id = "overture.buildings";
-    let narrow = plan(id, &["num_floors", "height"], false).unwrap();
-    assert!(narrow.acquirable);
-    assert_eq!(narrow.estimates.download_bytes.value, None);
-    assert!(
-        narrow
-            .estimates
-            .download_bytes
-            .reason
-            .as_ref()
-            .unwrap()
-            .contains("Measured mean")
-    );
-    assert_ne!(
-        narrow.estimates.download_bytes,
-        plan(id, &[], false).unwrap().estimates.download_bytes
-    );
-    let mut world = request(id);
-    world.service_options = narrow.service_options.clone();
-    let outside = catalog
-        .plan(&world, area(-180.0, -89.0, 180.0, 89.0))
-        .unwrap();
-    assert!(!outside.acquirable && outside.blockers[0].reason().contains("smaller district"));
-    assert_eq!(
-        narrow.overture_options().unwrap().fields,
-        ["id", "height", "num_floors", "geometry"]
-    );
-    assert_eq!(
-        narrow.plan_id,
-        plan(id, &["height", "num_floors", "id"], false)
-            .unwrap()
-            .plan_id
-    );
-    assert_ne!(narrow.plan_id, plan(id, &[], false).unwrap().plan_id);
-    assert_ne!(
-        narrow.plan_id,
-        plan(id, &["height", "num_floors"], true).unwrap().plan_id
-    );
-    for fields in [
-        vec!["height", "height"],
-        vec!["names"],
-        vec!["id FROM secrets"],
-    ] {
-        let error = plan(id, &fields, false).unwrap_err().to_string();
-        assert!(!error.contains("secrets") && error.contains("reviewed columns"));
-    }
-    assert!(plan("aws.terrain-tiles", &[], true).is_err());
-    let p = plan("overture.addresses", &[], true).unwrap();
-    assert_eq!(p.overture_options().unwrap().fields, ["id", "geometry"]);
-    assert_eq!(p.rights.printing, UseDecision::Blocked);
-    assert!(p.is_consistent());
 }

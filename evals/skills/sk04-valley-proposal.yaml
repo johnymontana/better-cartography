@@ -10,7 +10,7 @@
     "read_only": true,
     "require_finish": false,
     "required_skill_reads": [
-      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "11", "sha256": "ff4cd3a149c0ef547328ac48a36c75b0354e2813c78f10a68b633c6ca7f38864"}, "require_delivery": true}
+      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "13", "sha256": "f91402d5f964156bd8e8485b2bc6a1b03ae1f96294c089d228a5fb4d58a0092c"}, "require_delivery": true}
     ],
     "prompt_checks": [
       {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["catalog.acquisition.run", "catalog.recipe.run"]}

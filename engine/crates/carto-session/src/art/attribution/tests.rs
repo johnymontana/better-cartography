@@ -796,6 +796,42 @@ fn conflicting_gnis_receipts_refuse_reopen_and_cannot_supply_page_or_source_cred
     }
 }
 
+#[test]
+fn storage_permission_is_not_a_print_restriction_and_never_masks_one() {
+    use carto_catalog::STORAGE_PERMITTED_BY_USER as STORAGE;
+    let (mut s, dir, page, _) = session();
+    let id = catalog_layer(&mut s, dir.path(), "Places", "overture.places");
+    let art = s
+        .add_attribution(&page, spec())
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    for restrictions in [
+        vec![STORAGE],
+        vec!["share alike", STORAGE, "non-commercial"],
+    ] {
+        let layer = s.project.layer_mut(id.parse().unwrap()).unwrap();
+        let Some(LayerSource::Catalog { snapshot }) = &mut layer.source else {
+            unreachable!()
+        };
+        snapshot["licence"]["restrictions"] = serde_json::json!(restrictions);
+        let record = s.attribution_get(&art).unwrap();
+        assert_eq!(record.current, ["© Overture Maps Foundation"]);
+        if restrictions.len() == 1 {
+            assert!(record.diagnostics.is_empty(), "{:?}", record.diagnostics);
+        } else {
+            assert_eq!(codes(&record.diagnostics), [AttributionCode::Restricted]);
+            let message = &record.diagnostics[0].message;
+            assert!(
+                message.ends_with("share alike; non-commercial"),
+                "{message}"
+            );
+            assert!(!message.contains(STORAGE));
+        }
+    }
+}
+
 /// Licences not reviewed or varying, a record this build cannot read and a
 /// required credit without text are each reported, never dropped.
 #[test]

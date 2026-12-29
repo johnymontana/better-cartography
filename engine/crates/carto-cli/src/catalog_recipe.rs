@@ -73,6 +73,10 @@ pub(crate) enum RecipeAction {
         choices: Option<String>,
         #[arg(long)]
         keep_completed: bool,
+        /// Reviewed recipe preview JSON file. Required to download a whole
+        /// regional OSM file. Reuses its source choices and failure policy.
+        #[arg(long, conflicts_with_all = ["choices", "keep_completed"])]
+        plan: Option<PathBuf>,
         /// Print `{"job": <JobRecord>, "outcome": <RecipeOutcome>}` instead
         /// of the lines.
         #[arg(long)]
@@ -159,6 +163,7 @@ pub(crate) fn run(
         RecipeAction::Add {
             package,
             recipe_id,
+            plan: reviewed,
             choices,
             keep_completed,
             json,
@@ -184,8 +189,14 @@ pub(crate) fn run(
                     .set_catalog_overture_base_url(Some(url))
                     .context("rebasing Overture")?;
             }
+            let plan = add_plan(
+                &session,
+                recipe_id,
+                choices,
+                keep_completed,
+                reviewed.as_deref(),
+            )?;
             crate::catalog::load_credentials(&mut session)?;
-            let plan = plan(&session, recipe_id, choices, keep_completed)?;
             if !plan.acquirable {
                 let lines = preview_lines(&plan);
                 bail!(
@@ -281,6 +292,45 @@ fn plan(
         .context("planning the recipe")
 }
 
+fn add_plan(
+    session: &Session,
+    recipe_id: String,
+    choices: Option<String>,
+    keep_completed: bool,
+    reviewed: Option<&Path>,
+) -> Result<RecipePlan> {
+    if let Some(file) = reviewed {
+        let saved: RecipePlan = serde_json::from_reader(std::fs::File::open(file)?)
+            .context("expected a catalog recipe preview --json file")?;
+        // The file supplies choices, never the source or cost to trust.
+        let current = session.catalog_recipe_plan(RecipePlanRequest {
+            recipe_id,
+            area: AreaKind::MapExtent,
+            keep_completed: saved.keep_completed,
+            choices: saved
+                .roles
+                .iter()
+                .filter_map(|r| Some((r.role.clone(), r.choice.clone()?)))
+                .collect(),
+        })?;
+        if saved != current {
+            bail!("The reviewed group changed. Preview the recipe again before Add.");
+        }
+        return Ok(current);
+    }
+    let current = plan(session, recipe_id, choices, keep_completed)?;
+    if current
+        .roles
+        .iter()
+        .any(|r| r.missing.is_none() && r.plan.as_ref().is_some_and(|p| p.provider_id == "osm"))
+    {
+        bail!(
+            "Review the whole regional PBF with catalog recipe preview --json and pass the saved recipe with --plan."
+        );
+    }
+    Ok(current)
+}
+
 fn list_line(r: &RecipeSummary) -> String {
     let fits = if r.fits {
         "fits".to_string()
@@ -318,6 +368,18 @@ fn preview_lines(p: &RecipePlan) -> Vec<String> {
             "optional"
         };
         if let Some(plan) = &role.plan {
+            if plan.provider_id == "osm"
+                && let Some(bytes) = plan.estimates.download_bytes.value
+            {
+                out.push(format!(
+                    "whole regional PBF {bytes} bytes · {}",
+                    plan.estimates
+                        .download_bytes
+                        .reason
+                        .as_deref()
+                        .unwrap_or("review regional coverage")
+                ));
+            }
             out.push(format!(
                 "{kind} {} {} stages · {}",
                 plan.plan_id,
@@ -438,6 +500,43 @@ mod tests {
             .unwrap();
             serde_json::from_str(&out[0]).unwrap()
         });
+    }
+
+    #[test]
+    fn regional_pbf_recipe_requires_the_unchanged_offline_preview() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("regional.bcarto");
+        let mut session = Session::new("Regional");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(9.50, 47.12, 9.53, 47.15))
+            .unwrap();
+        session.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let choices = r#"{"paths":{"kind":"download","dataset_id":"osm.liechtenstein-trails"}}"#;
+        let err = lines(&["add", p, "hiking", "--choices", choices]).unwrap_err();
+        assert!(err.to_string().contains("--plan"));
+        let output = lines(&["preview", p, "hiking", "--choices", choices, "--json"]).unwrap();
+        let file = dir.path().join("review.json");
+        std::fs::write(&file, &output[0]).unwrap();
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        let mut verified = add_plan(&reopened, "hiking".into(), None, false, Some(&file)).unwrap();
+        assert!(verified.acquirable);
+        assert!(
+            preview_lines(&verified)
+                .iter()
+                .any(|l| l.starts_with("whole regional PBF "))
+        );
+        let paths = verified
+            .roles
+            .iter_mut()
+            .find(|r| r.role == "paths")
+            .unwrap();
+        paths.plan.as_mut().unwrap().estimates.download_bytes.value = Some(1);
+        std::fs::write(&file, serde_json::to_vec(&verified).unwrap()).unwrap();
+        let err = lines(&["add", p, "hiking", "--plan", file.to_str().unwrap()]).unwrap_err();
+        assert!(err.to_string().contains("reviewed group changed"));
     }
 
     #[test]

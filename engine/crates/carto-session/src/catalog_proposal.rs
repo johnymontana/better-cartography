@@ -68,7 +68,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -89,7 +89,30 @@ impl Session {
                 ),
             ));
         }
-        let mut request = request;
+        let district_outlines = district_outlines(&request.text);
+        if district_outlines {
+            if !matches!(
+                &request.area,
+                carto_catalog::AreaKind::SelectedPolygon { .. }
+            ) {
+                return Err(invalid(
+                    "/area",
+                    "required",
+                    "Select one district polygon before planning building outlines. The map extent may be much larger.",
+                ));
+            }
+            // Route the implicit district target through the same filter and
+            // descriptor validation as a user-specified dataset.
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids.push("overture.buildings".into());
+            } else if request.dataset_ids != ["overture.buildings"] {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Choose Overture Buildings for district outlines.",
+                ));
+            }
+        }
         let natural_earth = self.natural_earth_intent(&request.text)?;
         if let Some(comparison) = &natural_earth {
             let choice = comparison.selected();
@@ -113,27 +136,6 @@ impl Session {
                 ));
             }
             request.dataset_ids = vec![id];
-        }
-        let district_outlines = district_outlines(&request.text);
-        if district_outlines {
-            if !matches!(
-                &request.area,
-                carto_catalog::AreaKind::SelectedPolygon { .. }
-            ) {
-                return Err(invalid(
-                    "/area",
-                    "required",
-                    "Select one district polygon before planning building outlines. The map extent may be much larger.",
-                ));
-            }
-            if !request.dataset_ids.is_empty() && request.dataset_ids != ["overture.buildings"] {
-                return Err(invalid(
-                    "/dataset_ids",
-                    "conflict",
-                    "Choose Overture Buildings for district outlines.",
-                ));
-            }
-            request.dataset_ids = vec!["overture.buildings".into()];
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
