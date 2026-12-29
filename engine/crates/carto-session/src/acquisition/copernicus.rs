@@ -1,4 +1,4 @@
-//! Copernicus DEM GLO-30 (#353): `resolve_release → list_tiles → download
+//! Copernicus DEM GLO-30/GLO-90 (#353, #1155): `resolve_release → list_tiles → download
 //! → verify`, then the shared terrain `clip_write` and `add_layer`
 //! ([`super::terrain`]).
 //!
@@ -16,9 +16,8 @@
 //!   EPSG:4326 whose extent lies within its 1° cell (±1 pixel).
 
 use carto_catalog::{
-    AcquisitionPlan, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, Completeness,
-    DatasetDescriptor, Stage, TileCell, copernicus_tile_base, copernicus_tile_name,
-    copernicus_tile_url,
+    AcquisitionPlan, COPERNICUS_MAX_TILES, Completeness, CopernicusProduct, DatasetDescriptor,
+    Stage, TileCell, copernicus_tile_base,
 };
 
 use super::pinned_files::{Client, Fetch, Probe, file_name};
@@ -30,9 +29,16 @@ use crate::SessionError;
 /// One arc-second, the native GLO-30 cell in latitude.
 const ARC_SECOND: f64 = 1.0 / 3600.0;
 
-/// What GLO-30 delivers: native cells, kept.
-pub(crate) const GLO30_DELIVERED_DETAIL: &str =
-    "1 arc-second source cells (≈30 m); native cells kept, not resampled";
+pub(crate) fn delivered_detail(product: CopernicusProduct) -> &'static str {
+    match product {
+        CopernicusProduct::Glo30 => {
+            "1 arc-second source cells (≈30 m); native cells kept, not resampled"
+        }
+        CopernicusProduct::Glo90 => {
+            "3 arc-second source cells (≈90 m); native cells kept, not resampled"
+        }
+    }
+}
 
 pub(crate) struct CopernicusRunner;
 
@@ -66,19 +72,22 @@ impl TerrainRunner for CopernicusRunner {
         };
 
         cx.enter(Stage::ResolveRelease)?;
-        if plan.release.id != COPERNICUS_INDEX_RELEASE {
+        let product = CopernicusProduct::from_id(&descriptor.id)
+            .ok_or_else(|| verify("unknown Copernicus product"))?;
+        let expected = product.release();
+        if plan.release.id != expected {
             return Err(verify(format!(
-                "the bundled tile index lists release {COPERNICUS_INDEX_RELEASE}; the plan is \
+                "the bundled tile index lists release {expected}; the plan is \
                  for release {}; plan again",
                 plan.release.id
             )));
         }
         let index = cx
             .tile_index()
-            .ok_or_else(|| verify("this catalog has no GLO-30 tile index"))?;
+            .ok_or_else(|| verify("this catalog has no matching tile index"))?;
         let (cells, no_tile) = index.tiles_for(&plan.area.bounds);
         if cells.is_empty() {
-            return Err(verify("no GLO-30 tile covers the area (open ocean)"));
+            return Err(verify("no listed tile covers this area"));
         }
         if cells.len() as u64 > COPERNICUS_MAX_TILES {
             return Err(verify(format!(
@@ -89,7 +98,7 @@ impl TerrainRunner for CopernicusRunner {
         let base = copernicus_tile_base(descriptor);
         let locations: Vec<String> = cells
             .iter()
-            .map(|&cell| copernicus_tile_url(&base, cell))
+            .map(|&cell| product.tile_url(&base, cell))
             .collect();
         let n = cells.len() as u64;
 
@@ -150,7 +159,7 @@ impl TerrainRunner for CopernicusRunner {
         let mut tiles = Vec::with_capacity(cells.len());
         let mut wide_cells: Vec<(TileCell, f64)> = Vec::new();
         for (i, ((cell, file), asset)) in cells.iter().zip(&files).zip(&mut assets).enumerate() {
-            let name = copernicus_tile_name(*cell);
+            let name = product.tile_name(*cell);
             let sha256 = sha256_file(file)
                 .map_err(|e| verify(format!("reading the downloaded tile {name}: {e}")))?;
             if let Some(expected) = descriptor
@@ -193,7 +202,7 @@ impl TerrainRunner for CopernicusRunner {
                     extent.min_x, extent.min_y, extent.max_x, extent.max_y
                 )));
             }
-            if (tx - ARC_SECOND).abs() > ARC_SECOND * 1e-3 {
+            if (tx - ty).abs() > ARC_SECOND * 1e-3 {
                 wide_cells.push((*cell, tx / ARC_SECOND));
             }
             tiles.push(StagedTerrainTile {
@@ -203,7 +212,7 @@ impl TerrainRunner for CopernicusRunner {
             });
             cx.bytes(i as u64 + 1, Some(n))?;
         }
-        let mut delivered_detail = GLO30_DELIVERED_DETAIL.to_string();
+        let mut delivered_detail = delivered_detail(product).to_owned();
         if !wide_cells.is_empty() {
             let spacing = wide_cells
                 .iter()
@@ -218,11 +227,19 @@ impl TerrainRunner for CopernicusRunner {
             tiles,
             assets,
             delivered_detail: Some(delivered_detail),
-            no_tile: no_tile.iter().map(|&c| copernicus_tile_name(c)).collect(),
-            no_tile_why: "open ocean",
+            no_tile: no_tile.iter().map(|&c| product.tile_name(c)).collect(),
+            no_tile_why: "open ocean or unpublished",
             transformations: Vec::new(),
-            // Ocean cells are not missing data: the release has none there.
-            completeness: Completeness::Complete,
+            completeness: if no_tile.is_empty() {
+                Completeness::Complete
+            } else {
+                Completeness::Partial {
+                    missing: format!(
+                        "{} degree cells absent from the product index",
+                        no_tile.len()
+                    ),
+                }
+            },
             encoding: None,
             mosaic: None,
         })

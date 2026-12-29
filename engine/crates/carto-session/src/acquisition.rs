@@ -490,15 +490,18 @@ pub(crate) fn planned_delivery(
     use carto_catalog::Estimate;
     match descriptor.provider_id.as_str() {
         "copernicus" => {
+            let Some(product) = carto_catalog::CopernicusProduct::from_id(&descriptor.id) else {
+                return Estimate::unknown("unrecognised Copernicus product");
+            };
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
                 Estimate::known_with(
-                    copernicus::GLO30_DELIVERED_DETAIL.to_string(),
+                    copernicus::delivered_detail(product).to_owned(),
                     "above 50° latitude the longitudinal spacing is wider; measured from each \
                      tile during the add",
                 )
             } else {
-                Estimate::known(copernicus::GLO30_DELIVERED_DETAIL.to_string())
+                Estimate::known(copernicus::delivered_detail(product).to_owned())
             }
         }
         "overture" => Estimate::known_with(
@@ -936,7 +939,7 @@ impl Session {
         let tile_index = self
             .catalog()
             .provider(&plan.provider_id)
-            .and_then(|p| p.tile_index());
+            .and_then(|p| p.tile_index(&plan.dataset_id));
         Ok(RoleCapture {
             transfer: None,
             cancel,

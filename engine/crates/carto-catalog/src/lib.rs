@@ -61,9 +61,10 @@ pub use compare::{
 };
 pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
 pub use copernicus::{
-    COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
-    COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,
-    copernicus_rebased_with_index, copernicus_tile_base, copernicus_tile_name, copernicus_tile_url,
+    COPERNICUS_GLO30_BASE, COPERNICUS_GLO90_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES,
+    COPERNICUS_PROVIDER_ID, COPERNICUS_TILE_INDEX, CopernicusProduct, CopernicusTileIndex,
+    TileCell, copernicus_rebased, copernicus_rebased_with_index, copernicus_tile_base,
+    copernicus_tile_name, copernicus_tile_url,
 };
 pub use descriptor::{
     Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,

@@ -399,7 +399,7 @@ fn copernicus_ocean_cell_is_named_and_never_requested() {
             .reason
             .as_deref()
             .unwrap()
-            .ends_with("no tile for N45_00_E007_00 (open ocean)")
+            .ends_with("no tile for N45_00_E007_00 (open ocean or unpublished)")
     );
     let outcome = s
         .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
@@ -410,11 +410,14 @@ fn copernicus_ocean_cell_is_named_and_never_requested() {
         outcome.snapshot.transformations,
         [
             "cropped each 1° tile to the area plus 2 source cells",
-            "no tile in release 2021 for Copernicus_DSM_COG_10_N45_00_E007_00_DEM (open ocean; \
+            "no tile in release 2021 for Copernicus_DSM_COG_10_N45_00_E007_00_DEM (open ocean or unpublished; \
              left empty)"
         ]
     );
-    assert_eq!(outcome.snapshot.completeness, Completeness::Complete);
+    assert!(matches!(
+        outcome.snapshot.completeness,
+        Completeness::Partial { .. }
+    ));
     assert!(server.requests().iter().all(|r| {
         r.route
             .starts_with("/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/")
