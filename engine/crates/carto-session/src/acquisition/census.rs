@@ -58,21 +58,42 @@ pub(super) fn prepare(
         directory_bytes: a.directory_bytes,
         directory_sha256: &a.directory_sha256,
     };
-    let file=zip.unpack(file,&cx.staging().join("census"),||cx.cancelled(),|total|{
-        super::checkpoint::require_space(cx.staging(),total)?;
-        if let Some(cache)=cx.checkpoint {cache.borrow_mut().staged(total)?;}
-        Ok(())
-    }).map_err(|e|match e.kind(){
-        std::io::ErrorKind::Interrupted=>SessionError::Cancelled,
-        std::io::ErrorKind::InvalidData=>invalid("Census ZIP directory, member CRC, size or UTF-8 encoding differs from the reviewed edition."),
-        _=>invalid("Cannot stage the Census Shapefile. Check the scratch budget and available disk space."),
-    })?;
+    let file = zip
+        .unpack(
+            file,
+            &cx.staging().join("census"),
+            || cx.cancelled(),
+            |total| {
+                super::checkpoint::require_space(cx.staging(), total)?;
+                if let Some(cache) = cx.checkpoint {
+                    cache.borrow_mut().staged(total)?;
+                }
+                Ok(())
+            },
+        )
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::Interrupted => SessionError::Cancelled,
+            std::io::ErrorKind::InvalidData => invalid(
+                "Census ZIP directory, member CRC, size or UTF-8 encoding differs from the reviewed edition.",
+            ),
+            _ => invalid(
+                "Cannot stage the Census Shapefile. Check the scratch budget and available disk space.",
+            ),
+        })?;
     cx.bytes(a.bytes, Some(a.bytes))?;
-    Ok(Delivered{
-        file,assets:vec![asset],delivered_count:Some(a.features),delivered_detail:d.detail.clone(),
-        completeness:Completeness::Complete,duplicate_ids:Vec::new(),lookout:None,
-        transformations:vec![
-            format!("Read {} national features in NAD83 (EPSG:4269) from {stem}.zip after checking the directory and component checksums.",a.features),
+    Ok(Delivered {
+        file,
+        assets: vec![asset],
+        delivered_count: Some(a.features),
+        delivered_detail: d.detail.clone(),
+        completeness: Completeness::Complete,
+        duplicate_ids: Vec::new(),
+        lookout: None,
+        transformations: vec![
+            format!(
+                "Read {} national features in NAD83 (EPSG:4269) from {stem}.zip after checking the directory and component checksums.",
+                a.features
+            ),
             "Retain text GEOID, original attributes and whole-geography ALAND and AWATER in m² even when geometry is clipped.".into(),
         ],
     })

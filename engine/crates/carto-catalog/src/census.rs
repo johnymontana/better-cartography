@@ -126,6 +126,24 @@ impl Archive {
         }
     }
 
+    /// Full original DBF rows from the two measured national ZIPs.
+    /// Never substitute records from a different year or scale.
+    fn sample_rows(&self) -> Vec<serde_json::Map<String, serde_json::Value>> {
+        let sample = match (self.vintage, self.product.as_str(), self.level.as_str()) {
+            (2025, "20m", "county") => serde_json::json!({
+                "STATEFP":"01","COUNTYFP":"001","COUNTYNS":"00161526","GEOIDFQ":"0500000US01001",
+                "GEOID":"01001","NAME":"Autauga","NAMELSAD":"Autauga County","STUSPS":"AL",
+                "STATE_NAME":"Alabama","LSAD":"06","ALAND":1539631460,"AWATER":25677536
+            }),
+            (2025, "20m", "state") => serde_json::json!({
+                "STATEFP":"01","STATENS":"01779775","GEOIDFQ":"0400000US01","GEOID":"01",
+                "STUSPS":"AL","NAME":"Alabama","LSAD":"00","ALAND":131186429591_i64,"AWATER":4580729056_i64
+            }),
+            _ => return Vec::new(),
+        };
+        vec![sample.as_object().expect("Census example record").clone()]
+    }
+
     pub(crate) fn descriptor(&self) -> DatasetDescriptor {
         let level = if self.level == "county" {
             "Counties"
@@ -209,7 +227,7 @@ impl Archive {
             },
             attribution_required: true,
             columns,
-            sample_rows: vec![],
+            sample_rows: self.sample_rows(),
             elevation: None,
             detail: Some(format!("{title} · NAD83 (EPSG:4269)")),
             title,

@@ -87,7 +87,7 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         // Natural Earth's release was checked live (#339, 2026-10-20: every
         // pinned file's SHA-256 matched), GLO-30's (#353, below) and
         // Overture's (#1139, 2026-12-28: every part listed and its footer
-        // read); nothing else is claimed.
+        // read), and the indexed Census ZIP directories, fields and bounds.
         if d.id == crate::lookout::DATASET {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-11-01"));
             assert_eq!(d.licence.status, LicenceStatus::Known);
@@ -2394,6 +2394,9 @@ fn census_editions_preserve_national_counts_precision_and_area_rules() {
     let catalog = Catalog::bundled();
     let d = catalog.describe("census.county-2025-20m").unwrap();
     assert_eq!(d.feature_count, Some(3222));
+    assert_eq!(d.sample_rows[0]["GEOID"], "01001");
+    assert_eq!(d.sample_rows[0]["ALAND"], 1539631460);
+    assert_eq!(d.sample_rows[0]["AWATER"], 25677536);
     assert_eq!(d.pinned_assets[0].bytes, Some(907162));
     assert_eq!(
         d.source_location,

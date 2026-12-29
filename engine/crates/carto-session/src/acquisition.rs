@@ -66,12 +66,16 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod census;
+#[cfg(test)]
+mod census_tests;
 mod checkpoint;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
+mod lookout;
 #[cfg(test)]
 mod natural_earth_tests;
 mod offline;
@@ -82,10 +86,6 @@ mod ogc_features;
 mod ogc_features_tests;
 mod transfer;
 // WMS/WMTS imagery (#348).
-mod census;
-#[cfg(test)]
-mod census_tests;
-mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
 mod ogc_imagery_tests;

@@ -36,12 +36,18 @@ KEYED = "/keyed/"
 OVERTURE = re.compile(r"/release/[0-9.-]+/theme=places/type=place/(part-\d+\.parquet)")
 
 
-def handler(rate: int, key):
+CENSUS_ROUTE = "/cb_2025_us_county_20m.zip"
+
+
+def handler(rate: int, key, census=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
+            self.census = census is not None and route == CENSUS_ROUTE
+            if self.census:
+                return census
             if route.startswith(KEYED):
                 sent = self.headers.get("Authorization", "")
                 if key is None or not hmac.compare_digest(sent.encode(), f"Bearer {key}".encode()):
@@ -67,7 +73,7 @@ def handler(rate: int, key):
                 self.send_error(412)
                 return False
             self.send_response(status)
-            self.send_header("Content-Type", "application/geo+json")
+            self.send_header("Content-Type", "application/zip" if self.census else "application/geo+json")
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(end - start))
@@ -96,7 +102,9 @@ def handler(rate: int, key):
             status, start, end = self.span(body)
             if not self.headers_for(body, status, start, end):
                 return
-            step = max(1, rate // 10)
+            # The Stop/Resume smoke needs a slow fixture. The 907 KB
+            # Census ZIP can be returned at normal loopback speed.
+            step = len(body) if self.census else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])
@@ -115,9 +123,18 @@ def main():
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
+    parser.add_argument("--census", action="store_true", help="also serve the pinned 2025 county ZIP")
     args = parser.parse_args()
+    census = None
+    if args.census:
+        path = PACK.parent / "downloads" / "census" / CENSUS_ROUTE[1:]
+        if path.is_symlink() or path.stat().st_size != 907162:
+            parser.error("run testdata/fetch.sh --census to verify the ZIP")
+        census = path.read_bytes()
+        if hashlib.sha256(census).hexdigest() != "745a193ddcb63337befa83a55c031c0fdd0c16a66fd12b56e2f274829624bb65":
+            parser.error("unexpected Census ZIP contents")
     server = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census))
     if args.port_file:
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)

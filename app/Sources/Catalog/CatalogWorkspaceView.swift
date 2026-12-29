@@ -25,7 +25,11 @@ struct CatalogWorkspaceView: View {
             header
             Divider()
             HStack(spacing: 0) {
-                results.frame(width: 320)
+                if model.comparingCensus {
+                    CatalogCensusSection(model: model).frame(width: 320)
+                } else {
+                    results.frame(width: 320)
+                }
                 Divider()
                 CatalogDetailView(model: model, preview: preview)
                     .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
@@ -160,11 +164,15 @@ private struct CatalogChipView: View {
     @ViewBuilder private var editor: some View {
         switch chip.kind {
         case .data:
-            Picker("Data", selection: Binding(get: { model.collection }, set: { model.collection = $0; editing = false })) {
+            Picker("Data", selection: Binding(get: { model.collection }, set: { collection in
+                if collection == .census { model.browse(collection) } else { model.collection = collection }
+                editing = false
+            })) {
                 Text(CatalogCollection.suggested.title).tag(CatalogCollection.suggested)
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
@@ -342,6 +350,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)

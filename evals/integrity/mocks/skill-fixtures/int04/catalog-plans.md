@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "5"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.source.describe"]
+version: "6"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.source.describe", "catalog.census.describe"]
 ---
 # Catalog plans
 
@@ -17,6 +17,19 @@ page credit. Never infer permission from a key or an earlier edition. For
 expired access direct the user to Catalog → Connections. Never accept charges,
 request keys or signed links, record terms or reuse consent. Finish the
 answer without proposing new data.
+
+For “county population map”, first inspect `catalog_census_describe` with
+request {"level":"county","vintage":2025,"product":"500k"} unless another
+year or product is requested. Respect that choice. Detailed TIGER/Line
+supports statistical geography. Generalized boundaries are for display at
+the specified scale or smaller. Explain that population is absent.
+Propose a separate statistics table with GEOLEVEL county, matching VINTAGE
+and five-digit GEOID text such as "01001". A state needs two digits.
+When table metadata is known, include its level, vintage, geoid_text_width
+and has_measure in request.table. Never send data rows. Report a missing
+measure, incompatible key or missing vintage and stop. Otherwise propose
+only the selected_id boundary with `catalog_proposal_get`. The user must
+review Add and any later join separately. Never fetch statistics or join.
 
 For a data request such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,

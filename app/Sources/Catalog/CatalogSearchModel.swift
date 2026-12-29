@@ -8,6 +8,7 @@ import Observation
 enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
+    case census
     case naturalEarth
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
@@ -21,6 +22,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
+        case .census: "US Census"
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
@@ -35,6 +37,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .census: hit.datasetId.hasPrefix("census.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
@@ -100,6 +103,11 @@ final class CatalogSearchModel {
     var categoryWords = ""
     var collection: CatalogCollection = .suggested
     var selectedDatasetId: String?
+    private(set) var censusRequest = CatalogCensusRequest(level: "county", vintage: 2025, product: "tiger")
+    private(set) var censusReview: CatalogCensusReview?
+    private(set) var censusError: String?
+    @ObservationIgnored private var censusSequence: UInt64 = 0
+    var comparingCensus: Bool { collection == .census && query.isEmpty && categoryWords.isEmpty }
     private(set) var areaKind: CatalogAreaKind = .mapExtent
     var clip = true { didSet { if clip != oldValue { replan() } } }
     /// With clip: intersect or cut (#778); each change plans again.
@@ -253,10 +261,12 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .census, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
-            if value.isEmpty { collection = .suggested } else if let match { collection = match }
+            if value.isEmpty { collection = .suggested }
+            else if match == .census { browse(.census) }
+            else if let match { collection = match }
         case .category:
             guard value != categoryWords else { return }
             categoryWords = value; search()
@@ -271,6 +281,9 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
+        if comparingCensus, censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
+            return false
+        }
         guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
     }
@@ -295,6 +308,10 @@ final class CatalogSearchModel {
         self.collection = collection
         query = ""; categoryWords = ""
         resetInterpretation()
+        if collection == .census {
+            reviewCensus(level: censusRequest.level, year: censusRequest.vintage)
+            return
+        }
         track { [weak self] in
             guard let self, await self.performSearch(), self.collection == collection,
                   let first = self.visibleHits.first else { return }
@@ -302,7 +319,40 @@ final class CatalogSearchModel {
         }
     }
 
+    /// A stale response must never enable Add for an earlier geography.
+    func reviewCensus(level: String, year: Int) {
+        guard comparingCensus else { return }
+        select(nil)
+        censusSequence &+= 1
+        let sequence = censusSequence
+        let selection = selectSequence
+        let request = CatalogCensusRequest(level: level, vintage: year, product: "tiger")
+        censusRequest = request
+        censusError = nil
+        censusReview = nil
+        let engine = document.engine
+        track { [weak self] in
+            do {
+                let json = try CatalogJSON.encodeText(request)
+                let response = try await Task.detached { try engine.catalogCensusReview(requestJson: json) }.value
+                let review = try CatalogJSON.decode(CatalogCensusReview.self, from: response)
+                guard let self, self.comparingCensus, sequence == self.censusSequence,
+                      selection == self.selectSequence else { return }
+                self.censusReview = review
+                self.select(review.selectedId)
+            } catch {
+                guard let self, self.comparingCensus, sequence == self.censusSequence,
+                      selection == self.selectSequence else { return }
+                self.censusError = CatalogText.message(error)
+            }
+        }
+    }
+
     func search() {
+        if comparingCensus, censusError == nil,
+           censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
+            reviewCensus(level: censusRequest.level, year: censusRequest.vintage)
+        }
         track { [weak self] in _ = await self?.performSearch() }
     }
 

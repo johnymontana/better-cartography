@@ -257,6 +257,23 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func countyPopulationMapOnlyProposesCompatibleGeography() throws {
+        for text in ["county population map", "Get US Census boundaries for states", "Compare 2025 county GEOID vintage"] {
+            let request = RoutingRequest(text: text)
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogCensus)
+            #expect(names.count <= PhaseRouter.maximumTools)
+            #expect(names.contains("catalog_census_describe") && names.contains("catalog_proposal_get"))
+            #expect(!names.contains("data_join_apply") && !names.contains("catalog_acquisition_run"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            let join = try #require(manifest.row(id: "data.join.apply"))
+            #expect(bridge.turn.collaborationRefusal(row: join, argumentsJSON: "{}") != nil)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export county population map to PNG")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Rename ‘county population map’")))
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)

@@ -77,6 +77,7 @@ impl CensusZip<'_> {
                 || entry.enclosed_name().is_none()
                 || entry.name() != name
                 || entry.size() == 0
+                || (ext == "cpg" && entry.size() != 5)
             {
                 return Err(invalid());
             }
@@ -146,5 +147,84 @@ impl Database {
             quote_ident(table)
         );
         self.run(|conn| conn.query_row(&sql, [], |row| row.get(0)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    // Exercise extraction independently of fetched data, GDAL, the job
+    // machinery and any optional whole-file SHA-256.
+    fn pack(unsafe_name: bool, encoding: &[u8]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for ext in MEMBERS {
+            let name = if unsafe_name && ext == "shx" {
+                "../boundary.shx".into()
+            } else {
+                format!("boundary.{ext}")
+            };
+            writer
+                .start_file(
+                    name,
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
+            writer
+                .write_all(if ext == "cpg" { encoding } else { b"member" })
+                .unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn unpack(bytes: &[u8], cancel: bool) -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("source.zip");
+        let out = dir.path().join("out");
+        fs::write(&path, bytes)?;
+        let start = bytes.windows(4).position(|p| p == b"PK\x01\x02").unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes[start..]));
+        let zip = CensusZip {
+            stem: "boundary",
+            bytes: bytes.len() as u64,
+            directory_bytes: (bytes.len() - start) as u64,
+            directory_sha256: &digest,
+        };
+        let shape = zip.unpack(
+            &path,
+            &out,
+            || cancel,
+            |n| {
+                assert_eq!(n, 4 * 6 + 5);
+                Ok(())
+            },
+        )?;
+        assert_eq!(fs::read(shape)?, b"member");
+        assert_eq!(
+            out.read_dir()?.count(),
+            5,
+            "XML must remain outside the GDAL path"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn census_zip_checks_the_last_member_and_keeps_metadata_out_of_gdal() {
+        let mut bytes = pack(false, b"UTF-8");
+        unpack(&bytes, false).unwrap();
+        assert_eq!(
+            unpack(&bytes, true).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        let pos = bytes.windows(6).rposition(|p| p == b"member").unwrap();
+        bytes[pos] ^= 1;
+        for bad in [bytes, pack(true, b"UTF-8"), pack(false, b"ascii")] {
+            assert_eq!(
+                unpack(&bad, false).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
     }
 }
