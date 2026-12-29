@@ -546,6 +546,7 @@ impl Command for JoinColumns {
             // replaced after preflight but before the private import.
             let result = (|| {
                 if let Some(rule) = self.census {
+                    db.census_geoids(&self.table, rule.county)?;
                     rule.check_snapshot(db, &self.other_table, &self.other_key)?;
                 }
                 db.join_columns(

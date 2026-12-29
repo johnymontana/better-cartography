@@ -23,6 +23,11 @@ impl Session {
                 "Unknown Census geography. Review the GEOID vintage before joining.".into(),
             )
         })?;
+        let (table, _, _) = self.layer_table(id)?;
+        self.db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .census_geoids(table, a.level == "county")?;
         Ok(Some(CensusJoin {
             county: a.level == "county",
             vintage: a.vintage,

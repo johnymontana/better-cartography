@@ -267,6 +267,9 @@ struct ProposalRoutingTests {
             #expect(names.contains("catalog_census_describe") && names.contains("catalog_proposal_get"))
             #expect(!names.contains("data_join_apply") && !names.contains("catalog_acquisition_run"))
             let manifest = bridge.router.ranking.catalog.manifest
+            let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"state boundaries"}"#) != nil)
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"\#(text)"}"#) == nil)
             let join = try #require(manifest.row(id: "data.join.apply"))
             #expect(bridge.turn.collaborationRefusal(row: join, argumentsJSON: "{}") != nil)
         }

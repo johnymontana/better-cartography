@@ -123,6 +123,43 @@ impl CensusZip<'_> {
 }
 
 impl Database {
+    /// Check each edited key against the original FIPS components and
+    /// qualified identifier. Sorting or counting alone misses swapped keys.
+    pub fn census_geoids(&self, table: &str, county: bool) -> Result<Vec<String>, DataError> {
+        let fail = || {
+            DataError::Other("Census GEOID must match text STATEFP, COUNTYFP where applicable, and GEOIDFQ on every boundary.".into())
+        };
+        let (width, parts, level) = if county {
+            (5, "STATEFP || COUNTYFP", "050")
+        } else {
+            (2, "STATEFP", "040")
+        };
+        let columns = self.describe(table)?;
+        for name in ["GEOID", "GEOIDFQ", "STATEFP", "COUNTYFP"] {
+            if (county || name != "COUNTYFP")
+                && !columns
+                    .iter()
+                    .any(|c| c.name == name && c.data_type == "VARCHAR")
+            {
+                return Err(fail());
+            }
+        }
+        let sql = format!(
+            "SELECT CASE WHEN regexp_full_match(GEOID,'[0-9]{{{width}}}') AND GEOID=({parts})
+              AND length(STATEFP)=2 AND GEOIDFQ=('{level}0000US' || GEOID) THEN GEOID END
+             FROM {} ORDER BY GEOID LIMIT 4097",
+            quote_ident(table)
+        );
+        let rows: Vec<Option<String>> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            stmt.query_map([], |r| r.get(0))?.collect()
+        })?;
+        if rows.len() > 4096 || rows.is_empty() {
+            return Err(fail());
+        }
+        rows.into_iter().map(|v| v.ok_or_else(fail)).collect()
+    }
+
     /// The table has already passed the usual geometry diagnostics. Check
     /// every key on that same private copy before area filtering or clipping.
     pub fn census_keys_valid(
@@ -208,6 +245,35 @@ mod tests {
             "XML must remain outside the GDAL path"
         );
         Ok(())
+    }
+
+    #[test]
+    fn census_join_rejects_swapped_geoids_with_unchanged_key_set() {
+        let Ok(db) = Database::open_in_memory() else {
+            return;
+        };
+        db.run(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE counties AS SELECT * FROM
+          (VALUES ('01','001','01001','0500000US01001'), ('01','003','01003','0500000US01003'))
+            t(STATEFP,COUNTYFP,GEOID,GEOIDFQ)",
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            db.census_geoids("counties", true).unwrap(),
+            ["01001", "01003"]
+        );
+        db.run(|conn| {
+            conn.execute_batch(
+                "UPDATE counties SET GEOID=CASE WHEN GEOID='01001' THEN '01003' ELSE '01001' END",
+            )
+        })
+        .unwrap();
+        assert!(db.census_geoids("counties", true).is_err());
+        db.run(|conn| conn.execute_batch("UPDATE counties SET COUNTYFP=right(GEOID,3)"))
+            .unwrap();
+        assert!(db.census_geoids("counties", true).is_err());
     }
 
     #[test]
