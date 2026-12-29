@@ -18,6 +18,14 @@ struct NamePlacementTests {
         let check = bridge.generationTools(phase: .styleLabels, request: .init(text: "style.sql.check")).map(\.name)
         #expect(check.contains("style_sql_check"))
         #expect(!check.contains("label_override_set"))
+        // The wide Countries schema must not be carried through another
+        // phase switch. Both SQL checks can use this same tool list.
+        let together = bridge.generationTools(phase: .documentData,
+            request: .init(text: "data.layer.describe style.sql.check")).map(\.name)
+        #expect(together.contains("data_layer_describe"))
+        #expect(together.contains("style_sql_check"))
+        #expect(together.contains("agent_proposal_begin"))
+        #expect(!together.contains("layer_style_set_patch"))
     }
 
     @Test func noOverlapGapInventedNamesOrExistingLabelReplacement() throws {

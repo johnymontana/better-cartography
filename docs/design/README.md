@@ -8,13 +8,17 @@ The owner approved this workstream and its format. The detailed recommendations 
 
 Read [experience principles](experience-principles.md), [shell](application-shell.md), [design system](design-system.md), [collaboration](collaboration.md), and the [workflow template](workflows/TEMPLATE.md). Assets and prototype policy are in [design/README](../../design/README.md).
 
-## Current design basis: native concept v0.2
+## Studio v1 · milestone 20
 
-On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts. As of 2026-10-23 the concept also covers the M5 layout and production surfaces (pages and map frames, frame-linked furniture, dynamic legend, preflight, soft proof and export, boards 18–23) as **exploratory direction for M5**, not an owner-adopted contract.
+The [combined native design](../../design/studio-v1/README.md) is the target for a full UI replacement. [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is unscheduled. Follow its [production requirements](studio.md), [execution map](studio-roadmap.md), [route inventory](studio-routes.md) and [owner acceptance](https://github.com/johnymontana/better-cartography/issues/1218). The combined native study governs mode switching. The numbered boards clarify visual states. The original behavioral contracts and current engineering obligations continue.
+
+## Existing implementation reference · native concept v0.2
+
+On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts. M5 decision D-6 on [#68](https://github.com/johnymontana/better-cartography/issues/68) uses boards 18–23 as the M5 reference.
 
 - **Boards:** annotated boards in [design/native-v0.2/boards](../../design/native-v0.2/boards/), each callout citing requirement IDs or issue numbers.
-- **Adoption:** [native adoption plan](reviews/698-native-adoption-plan.md). In milestone order: M3.1 shell and assistant → M4 catalog → M5 vector and page → M3.5 geoprocessing (terrain) → M5.5 analysis (sequence revised 2026-10-16).
-- **Baseline:** [v0.3 consolidated baseline](baseline.md), decisions DB-13 to DB-19.
+- [October adoption plan](reviews/698-native-adoption-plan.md) for earlier work. [AGENTS.md](../../AGENTS.md) governs execution order.
+- [Consolidated baseline v0.4](baseline.md) records the scope of each reference.
 
 The concept is a design artifact with fictional data, not production code or evidence of shipped capability.
 
@@ -36,7 +40,7 @@ Design status: Draft → Reviewed → Approved for implementation → Superseded
 
 Each package records revision, author, reviewer, approval date/comment, open decisions, affected engineering issues and verification scenarios. Use stable document-local IDs. Cite the exact path, commit and local ID; foundation seed IDs and expanded review IDs are not automatic aliases (see the cross-workflow review). Implementation PRs cite the exact approved revision and IDs; disagreements become explicit decision updates, not unilateral rewrites. Engineering remains in the engine command/display-list/undo contracts; prototypes do not create alternate business logic.
 
-## First review sequence
+## Historical #698 review sequence
 
 1. Audit current native UI and map reuse/gaps. Preserve accepted behavior; no automatic wholesale redesign.
 2. Review shell, density and shared collaboration states together using annotated layouts and scenario prototypes.
@@ -44,11 +48,11 @@ Each package records revision, author, reviewer, approval date/comment, open dec
 4. Add bounded implementation amendments only where approved designs reveal gaps; retain existing owners and milestone sequence.
 5. Verify actual app behavior on named builds with human/native evidence.
 
-Current sequence includes M3 Interactive Agent Preview → M3.1 Full Agent → M3.5 Terrain v2 → M4, then M5 → M5.5 → M6 → M7. Consult [current preview scope](../m3/671-interactive-preview-scope.md) and [full-agent status](../m3.1-status.md). Proposals and future tools in these designs must not escape preview dispatch restrictions.
+The current [execution sequence](../../AGENTS.md) takes precedence over these historical notes. Consult [current preview scope](../m3/671-interactive-preview-scope.md) and [full-agent status](../m3.1-status.md). Proposals and future tools in these designs must not escape preview dispatch restrictions.
 
 ## Acceptance of the foundation
 
-This PR establishes documents, package issues and review rules. Separate package PRs now contain annotated design drawings and interactive fixtures. They are linked below with pinned review versions. Detailed approval, native validation and production acceptance remain distinct and outstanding. No new app behavior, milestone edits or release approval.
+The original #698 work established documents, package issues and review rules. Separate package PRs now contain annotated design drawings and interactive fixtures. They are linked below with pinned review versions. Detailed approval, native validation and production acceptance remain distinct and outstanding.
 
 
 ## Consolidated review and current packages
@@ -63,7 +67,7 @@ Start with the [cross-workflow consistency and gap review](reviews/698-cross-wor
 | geoprocessing | [Review](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/docs/design/reviews/702-geoprocessing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/design/geoprocessing-v0.1/prototype.html) | [#710](https://github.com/johnymontana/better-cartography/pull/710) |
 | vector | [Review](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/docs/design/reviews/703-vector-editing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/design/vector-v0.1/prototype.html) | [#711](https://github.com/johnymontana/better-cartography/pull/711) |
 
-The v0.1 packages merged on 2026-10-15 and their files are in `design/*-v0.1/`. They are superseded visually by native concept v0.2 and kept for history; the registry keeps their commit-pinned links. The integrated journey is now available below. The next implementation handoff is the bounded native shell review and its two issues; native focus/Undo/accessibility validation remains required. Existing engineering sequence and approval gates remain unchanged.
+The v0.1 packages merged on 2026-10-15 and their files are in `design/*-v0.1/`. They are superseded visually by native concept v0.2 and kept for history; the registry keeps their commit-pinned links. The integrated journey is now available below. Native focus, Undo and accessibility validation remain required. Existing engineering sequence and approval gates remain unchanged.
 
 
 
@@ -80,6 +84,6 @@ The [source-based native readiness review](reviews/698-native-readiness.md) comp
 
 ## Consolidated baseline and complete journey audit
 
-Start with the [v0.2 consolidated baseline](baseline.md), which records accepted direction, bounded implementation decisions, deferred work and open conflicts without replacing the pinned package histories. The [complete journey audit](reviews/698-complete-journey-audit.md) maps 20 user outcomes to existing engineering owners and separates detailed design coverage from implementation evidence.
+Start with the [v0.4 consolidated baseline](baseline.md), which records accepted direction, bounded implementation decisions, deferred work and open conflicts without replacing the pinned package histories. The [complete journey audit](reviews/698-complete-journey-audit.md) maps 20 user outcomes to existing engineering owners and separates detailed design coverage from implementation evidence.
 
-Next design queue: first-use/beta experience → cartographic finishing → document/source recovery. These are bounded design packets under #698, not new milestones or duplicate engineering issues. A [formative usability study plan](research/698-usability-study.md) provides participant criteria, task prompts, evidence fields and decision rules; no sessions have been conducted by this work. Resolve the #507/#726 Escape discrepancy before command-bar implementation. Existing native and release qualification remains separate.
+The historical #698 queue included first-use/beta experience, cartographic finishing and document/source recovery. These are bounded design packets under #698, not new milestones or duplicate engineering issues. A [formative usability study plan](research/698-usability-study.md) provides participant criteria, task prompts, evidence fields and decision rules; no sessions have been conducted by this work. Resolve the #507/#726 Escape discrepancy before command-bar implementation. Existing native and release qualification remains separate.
