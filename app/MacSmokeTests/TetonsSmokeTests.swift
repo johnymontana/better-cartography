@@ -138,16 +138,23 @@ private struct Journey {
             let record = try XCTUnwrap(review.report?.description.datasets.first, review.error ?? "No dataset")
             review.selected = [record.id]
             XCTAssertThrowsError(try engine.catalogDescribe(datasetId: record.id))
+            // The loopback service can finish before the opening animation.
+            // Exercise Cancel and Save from the same visible review state.
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            try await wait("Visible Add Source review") { sheet.isVisible && sheet.sheetParent === window }
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(sheet, shouldSave ? "catalog-intake" : "catalog-intake-cancel")
             if shouldSave {
-                let sheet = try XCTUnwrap(window.attachedSheet)
-                try await Task.sleep(for: .milliseconds(500))
-                try capture(sheet, "catalog-intake")
                 let inspection = try XCTUnwrap(review.receipt)
                 XCTAssertTrue(try engine.catalogAcceptInspection(inspection: inspection, datasetIds: [record.id],
                                                                 scope: empty.scope, version: empty.version))
             }
             model.addingSource = false
-            try await wait("Close Add Source") { window.attachedSheet == nil && review.receipt == nil }
+            XCTAssertNil(review.receipt)
+            XCTAssertNil(review.report)
+            XCTAssertTrue(review.url.isEmpty && review.selected.isEmpty)
+            try await wait("Detach Add Source sheet") { window.attachedSheet == nil }
+            try log(shouldSave ? "Saved selected source and cleared the inspection." : "Cancelled Add Source and cleared the inspection.")
             let after = try await CatalogLibraryPage.read(engine: engine, scope: "user")
             XCTAssertEqual(after.items.compactMap(\.datasetId), shouldSave ? [record.id] : [])
             XCTAssertEqual(engine.revision(), before)
