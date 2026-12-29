@@ -345,9 +345,17 @@ fn resolve(
         .as_ref()
         .and_then(|service| service.capabilities.sha256.as_ref());
     if prior.is_none() || prior != asset.sha256.as_ref() {
+        // A fee change needs a specific refusal. Read only the service
+        // metadata here and never echo billing text or follow its links.
+        // Even malformed or fee-free replacements still fail the digest check.
+        let review = std::str::from_utf8(&response.bytes)
+            .ok()
+            .and_then(|text| service::parse_xml(text).ok())
+            .and_then(|doc| service::fee_notice(doc.root_element()))
+            .unwrap_or("Check the layer and terms again");
         return Err(changed(
             base,
-            "the reviewed capabilities changed. Check the layer and terms again",
+            &format!("the reviewed capabilities changed. {review}"),
         ));
     }
     let offered = |ok: bool, what: String| {
