@@ -182,12 +182,12 @@ pub trait Sleeper: Send + Sync {
 }
 
 /// How one acquisition runs. The default: [`AcquisitionLimits::default`],
-/// staging under the system temporary directory, a sleep that Cancel
-/// interrupts, no stage hook.
+/// a sleep that Cancel interrupts, no stage hook. Resumable transfers
+/// stage under their locked checkpoint, all others in temporary storage.
 #[derive(Clone, Default)]
 pub struct AcquisitionOptions {
     pub limits: AcquisitionLimits,
-    /// Where the private staging directory is made.
+    /// Temporary root for acquisitions without a durable checkpoint.
     pub staging_dir: Option<PathBuf>,
     pub sleeper: Option<Arc<dyn Sleeper>>,
     /// Called as each stage is entered, before its work (tests mark and
@@ -1124,6 +1124,12 @@ impl Session {
             )
         })?;
         if descriptor.release.id != plan.release.id || descriptor.provider_id != plan.provider_id {
+            if descriptor.provider_id == plan.provider_id
+                && let Some(review) =
+                    carto_catalog::OvertureReleaseReview::for_release(descriptor, &plan.release.id)
+            {
+                return Err(problem("/plan/release", "stale", review.message));
+            }
             return Err(problem(
                 "/plan/release",
                 "stale",
@@ -1501,22 +1507,22 @@ pub(crate) fn prepare_role(
         credential,
         tile_index,
     } = capture;
-    let staging = match options.staging_dir.as_deref() {
-        Some(dir) => tempfile::Builder::new()
-            .prefix("carto-acquisition-")
-            .tempdir_in(dir),
-        None => tempfile::Builder::new()
-            .prefix("carto-acquisition-")
-            .tempdir(),
-    };
-    let staging =
-        staging.map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
     let default_sleeper = CancellableSleep(cancel.clone());
     let checkpoint = transfer
         .map(|request| request.start(job.id().to_string()))
         .transpose()
         .map_err(transfer::failure)?
         .map(std::cell::RefCell::new);
+    let staging = match (&checkpoint, options.staging_dir.as_deref()) {
+        (Some(owner), _) => owner.borrow().staging(),
+        (None, Some(dir)) => tempfile::Builder::new()
+            .prefix("carto-acquisition-")
+            .tempdir_in(dir),
+        (None, None) => tempfile::Builder::new()
+            .prefix("carto-acquisition-")
+            .tempdir(),
+    }
+    .map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
     let mut cx = StageContext {
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),

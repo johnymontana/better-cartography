@@ -55,7 +55,7 @@ class AppChecks(unittest.TestCase):
         for path in ["xcodebuild", "engine/target/debug/carto", "engine/target/release/carto",
                      "app/build/Build/Products/Debug/carto-agent-runner", "scripts/test-headless-runner.py",
                      "scripts/test-headless-assertions.py", "scripts/test-fast-feedback.py",
-                     "scripts/test-m5-evals.py", "scripts/skill_catalog.py",
+                     "scripts/test-m5-evals.py", "scripts/skill_catalog.py", "scripts/test-skill-evals.py",
                      "scripts/test-integrity.py", "scripts/agent-offline/launch.py"]:
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -79,7 +79,7 @@ class AppChecks(unittest.TestCase):
         commands = [json.loads(line) for line in (self.root / "eval.log").read_text().splitlines()]
         self.assertEqual([name for name, _ in commands], [
             "skill_catalog.py", "carto", "test-headless-runner.py", "test-headless-assertions.py", "carto", "carto",
-            "test-fast-feedback.py", "test-m5-evals.py", "carto", "test-integrity.py", "launch.py"])
+            "test-fast-feedback.py", "test-m5-evals.py", "test-skill-evals.py", "carto", "test-integrity.py", "launch.py"])
         # The driver resolves its own directory. macOS aliases /var to /private/var.
         self.assertEqual(commands[0][1], ["--products", str(self.root.resolve() / "app/build/Build/Products/Debug")])
         self.assertIn("--execute", commands[-1][1])
@@ -90,7 +90,7 @@ class AppChecks(unittest.TestCase):
         self.assertEqual(len(list(self.root.glob("app-evals-*"))), 2)
 
     def test_either_lane_or_both_can_fail(self):
-        for failed in ("xcodebuild", "skill_catalog.py", "test-headless-runner.py", "test-m5-evals.py", "xcodebuild,launch.py"):
+        for failed in ("xcodebuild", "skill_catalog.py", "test-headless-runner.py", "test-m5-evals.py", "test-skill-evals.py", "xcodebuild,launch.py"):
             with self.subTest(failed=failed):
                 result = self.run_checks(FAIL=failed)
                 self.assertEqual(result.returncode, 1, result.stderr + result.stdout)

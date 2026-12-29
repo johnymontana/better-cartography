@@ -596,7 +596,15 @@ impl Session {
                 named("its licence differs per item or area; check each item's terms"),
             ),
         }
-        if !licence.restrictions.is_empty() {
+        // Service licences store the user's range/cache permission alongside
+        // restrictions. That positive grant alone never restricts printing.
+        let restrictions: Vec<_> = licence
+            .restrictions
+            .iter()
+            .map(String::as_str)
+            .filter(|term| *term != carto_catalog::STORAGE_PERMITTED_BY_USER)
+            .collect();
+        if !restrictions.is_empty() {
             let name = licence.name.as_deref().unwrap_or("its licence");
             out.about_layer(
                 layer,
@@ -604,7 +612,7 @@ impl Session {
                 AttributionCode::Restricted,
                 named(&format!(
                     "{name} restricts use: {}",
-                    licence.restrictions.join("; ")
+                    restrictions.join("; ")
                 )),
             );
         }
