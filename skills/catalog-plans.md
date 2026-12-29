@@ -1,9 +1,17 @@
 ---
 id: catalog-plans
-version: "11"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.arcgis.get"]
+version: "12"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.arcgis.get", "catalog.outdoors.get"]
 ---
 # Catalog plans
+
+For “Get public hiking trails here”, use `catalog_outdoors_get` offline.
+Name the USFS item and layer IDs, service status and date. Separate trail
+and motor restrictions from BLM management and PAD-US designations. Cite
+the access evidence and say access is unknown. A portal hit, an image or
+an agency polygon cannot establish that a trail is open. Do not add areas
+that overlap. Direct the user to Catalog → Trails and Public Lands to
+inspect each layer, confirm their area, review the licence and start Add.
 
 For “editable USFS trails”, call `catalog_arcgis_get` with terms “USFS trails”.
 Report the verified server type, layer ID, query capabilities and date, or

@@ -1691,7 +1691,9 @@ fn write_working_copy(
         requested_area: plan.area.clone(),
         delivered_area,
         requested_detail: plan.requested_detail.clone(),
-        delivered_detail: delivered.delivered_detail,
+        delivered_detail: delivered
+            .delivered_detail
+            .or_else(|| crate::outdoors::coverage(descriptor, &prepared, count)),
         delivered_count: count,
         completeness: delivered.completeness,
         resolved_assets: delivered.assets,

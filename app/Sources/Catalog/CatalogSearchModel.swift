@@ -108,6 +108,8 @@ final class CatalogSearchModel {
     // Ephemeral host-only handoff. Never part of Catalog search, map state,
     // a model prompt or a request until the user chooses Inspect.
     var sourceCandidate = ""
+    var showingOutdoors = false
+    var outdoors = CatalogOutdoorReview()
     var showingDirectory = false
     var directory = CatalogDirectoryReview()
 

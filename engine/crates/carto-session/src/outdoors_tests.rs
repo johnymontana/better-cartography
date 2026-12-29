@@ -30,19 +30,32 @@ fn review(source: &Source, status: u16, display: bool) -> OutdoorInspection {
         owner_digest: "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
         ..*source
     };
-    inspect_with(&synthetic,&mut |url,_|{
-        let portal=url.starts_with("https://www.arcgis.com/");
-        let data=if portal{
-            json!({"id":source.item,"url":source.endpoint,"modified":fixture["modified"],"owner":"synthetic","access":"public","type":"Feature Service"})
-        } else if url.ends_with("/0?f=json"){layer.clone()}
-        else if url.ends_with("returnCountOnly=true"){json!({"count":n})}
-        else if url.ends_with("returnIdsOnly=true"){json!({"objectIdFieldName":object,"objectIds":[]})}
-        else{
+    inspect_with(&synthetic, &mut |url, _| {
+        let portal = url.starts_with("https://www.arcgis.com/");
+        let data = if portal {
+            json!({
+                "id":source.item, "url":source.endpoint, "modified":fixture["modified"],
+                "owner":"synthetic","access":"public","type":"Feature Service"
+            })
+        } else if url.ends_with("/0?f=json") {
+            layer.clone()
+        } else if url.ends_with("returnCountOnly=true") {
+            json!({"count":n})
+        } else if url.ends_with("returnIdsOnly=true") {
+            json!({"objectIdFieldName":object,"objectIds":[]})
+        } else {
             assert!(url.contains("where=1%3D0"));
             json!({"type":"FeatureCollection","features":[]})
         };
-        Ok(HttpResponse{status:if portal{200}else{status},bytes:serde_json::to_vec(&data).unwrap(),headers:Default::default(),header_bytes:0,request_bytes:0})
-    }).unwrap()
+        Ok(HttpResponse {
+            status: if portal { 200 } else { status },
+            bytes: serde_json::to_vec(&data).unwrap(),
+            headers: Default::default(),
+            header_bytes: 0,
+            request_bytes: 0,
+        })
+    })
+    .unwrap()
 }
 
 fn install(s: &mut Session, source: &Source, server: &FaultServer) -> String {
@@ -196,6 +209,17 @@ fn outdoor_retrieval_preserves_access_and_overlap() {
         s.save_package(&package).unwrap();
         let mut opened = Session::open_package(&package).unwrap();
         let source_record = opened.layer_source(&result.layer.id).unwrap().unwrap();
+        if source.source == PadUs {
+            assert!(
+                source_record
+                    .snapshot
+                    .delivered_detail
+                    .as_deref()
+                    .is_some_and(
+                        |s| s.contains("19127350 m²") && s.contains("overlaps counted once")
+                    )
+            );
+        }
         let text = source_record.attribution_text.unwrap();
         assert!(text.contains(source.item) && text.contains(source.disclaimer));
         let layer = opened

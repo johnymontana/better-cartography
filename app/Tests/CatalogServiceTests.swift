@@ -8,6 +8,22 @@ import Testing
 /// any request (the engine refuses a query string before sending).
 @MainActor
 struct CatalogServiceTests {
+    @Test func outdoorComparisonRequiresVerifiedAccess() throws {
+        #expect(AgentComposerPresentation.directoryTerms("Get public hiking trails here") == nil)
+        let engine = Engine()
+        let revision = engine.revision()
+        let rows = try CatalogJSON.decode(CatalogOutdoorComparison.self, from: engine.catalogOutdoors())
+        #expect(rows.listings.map(\.source) == ["usfs", "blm", "pad_us"])
+        #expect(rows.listings.allSatisfy { $0.reviewID == nil && $0.status == .unchecked })
+        #expect(rows.listings.first?.server == "MapServer")
+        #expect(rows.access.contains("unknown"))
+        #expect(rows.overlap.contains("union"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogInspectOutdoor(source: "https://secret.invalid", control: ServiceDescribeControl())
+        }
+        #expect(engine.revision() == revision)
+    }
+
     @Test func arcGISLayerChoiceInvalidatesStaleAccess() throws {
         let record = CatalogDirectoryPage.Record(id: "fixture", publisherId: String(repeating: "a", count: 32),
             publisher: "USFS", title: "Synthetic trails", edition: "42", terms: "Public", stale: false, distributions: [])

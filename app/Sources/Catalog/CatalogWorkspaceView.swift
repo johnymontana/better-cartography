@@ -441,6 +441,12 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
+                    Button { model.showingOutdoors = true } label: {
+                        Label("Trails and Public Lands…", systemImage: "figure.hiking")
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                    .accessibilityHint("Compare USFS, BLM and PAD-US offline")
                     Button { model.openDirectory(terms: model.query) } label: {
                         Label("Search Public Catalogs…", systemImage: "globe")
                     }
@@ -466,6 +472,12 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
+        .sheet(isPresented: $model.showingOutdoors) {
+            CatalogOutdoorsSheet(engine: model.document.engine, review: model.outdoors) { id in
+                model.showingOutdoors = false
+                model.servicesDescribed(kind: "arcgis", selected: id)
+            }
+        }
         .sheet(isPresented: $model.showingDirectory) {
             CatalogDirectorySheet(engine: model.document.engine, review: model.directory) { id in
                 model.showingDirectory = false

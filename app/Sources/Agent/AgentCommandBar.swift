@@ -29,6 +29,9 @@ final class AgentComposerPresentation {
                 .first(where: { text.lowercased().hasPrefix($0) }) else { return nil }
         var topic = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
         if topic.lowercased().hasSuffix(" here") { topic.removeLast(5) }
+        // The hiking comparison needs the Assistant's restricted
+        // outdoor evidence, not a generic portal search shortcut.
+        if ["hiking trails", "hiking trail"].contains(topic.lowercased()) { return nil }
         guard !topic.isEmpty, topic.utf8.count <= 160,
               topic.allSatisfy({ $0.isLetter || $0.isNumber || " -_().,'’".contains($0) })
         else { return nil }

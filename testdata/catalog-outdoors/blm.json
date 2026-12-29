@@ -17,11 +17,11 @@
       },
       {
         "name": "SMA_ID",
-        "type": "esriFieldTypeInteger"
+        "type": "esriFieldTypeSmallInteger"
       },
       {
         "name": "HOLD_ID",
-        "type": "esriFieldTypeInteger"
+        "type": "esriFieldTypeSmallInteger"
       },
       {
         "name": "ADMIN_ST",

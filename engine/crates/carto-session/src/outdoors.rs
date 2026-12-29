@@ -260,23 +260,25 @@ impl Session {
                 checked.clone()
             })
             .collect();
-        OutdoorComparison{listings,
-            access:"Access unknown. Confirm the route and current restrictions with the manager before travel.".into(),
-            overlap:"Keep overlapping designations separate. Counts describe records. For total area, measure their union once.".into()}
+        OutdoorComparison {
+            listings,
+            access: "Access unknown. Confirm the route and current restrictions with the manager before travel.".into(),
+            overlap: "Keep overlapping designations separate. Counts describe records. A small PAD-US snapshot reports the area of the union once.".into(),
+        }
     }
+}
+
+fn source_of(d: &DatasetDescriptor) -> Option<&'static Source> {
+    let layer = d.service.as_ref()?.arcgis.as_ref()?;
+    SOURCES.iter().find(|s| {
+        Some(s.item) == layer.item_id.as_deref() && Some(s.publisher) == layer.owner.as_deref()
+    })
 }
 
 /// Preserve the source identity and caveat alongside the user's own credit
 /// in the working copy, reopened project and existing publication checks.
 pub(crate) fn retain_credit(d: &mut DatasetDescriptor) {
-    let Some(layer) = d.service.as_ref().and_then(|s| s.arcgis.as_ref()) else {
-        return;
-    };
-    let Some(source) = SOURCES.iter().find(|s| {
-        Some(s.item) == layer.item_id.as_deref() && Some(s.publisher) == layer.owner.as_deref()
-    }) else {
-        return;
-    };
+    let Some(source) = source_of(d) else { return };
     let Some(credit) = d.licence.attribution.as_mut() else {
         return;
     };
@@ -288,6 +290,50 @@ pub(crate) fn retain_credit(d: &mut DatasetDescriptor) {
         credit.push_str(" — ");
         credit.push_str(&suffix);
     }
+}
+
+/// The working copy keeps both records. This optional coverage estimate
+/// never sums source acreages or changes geometry. Bound topology work and
+/// skip wide/ambiguous extents instead of reporting a misleading total.
+pub(crate) fn coverage(
+    d: &DatasetDescriptor,
+    prepared: &crate::PreparedVectorImport,
+    count: Option<u64>,
+) -> Option<String> {
+    if source_of(d)?.source != PadUs {
+        return None;
+    }
+    let area = || -> Option<f64> {
+        if count? > 256 {
+            return None;
+        }
+        let (table, column) = prepared.table()?;
+        let table = carto_data::quote_ident(table);
+        let g = carto_data::quote_ident(column);
+        let row = |sql: &str| {
+            let rows = prepared.candidate().query_json(sql).ok()?;
+            serde_json::from_str::<serde_json::Value>(rows.first()?).ok()
+        };
+        let bounds = row(&format!(
+            "SELECT sum(ST_NPoints({g})) AS vertices, max(ST_XMax({g})) - min(ST_XMin({g})) AS span FROM {table}"
+        ))?;
+        if bounds["vertices"].as_f64()? > 50000. || bounds["span"].as_f64()? >= 180. {
+            return None;
+        }
+        // ArcGIS delivers lon/lat. DuckDB's ellipsoid function takes lat/lon.
+        let total = row(&format!(
+            "SELECT ST_Area_Spheroid(ST_FlipCoordinates(ST_Union_Agg({g}))) AS square_metres FROM {table} HAVING bool_and(ST_IsValid({g}))"
+        ))?;
+        total["square_metres"]
+            .as_f64()
+            .filter(|m| m.is_finite() && *m > 0.)
+    };
+    Some(match area() {
+        Some(m) => format!(
+            "Retained PAD-US polygons cover approximately {m:.0} m² with overlaps counted once."
+        ),
+        None => "PAD-US coverage unavailable. Keep the designation records separate and do not sum their areas.".into(),
+    })
 }
 
 #[cfg(test)]

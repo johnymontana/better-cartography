@@ -323,6 +323,22 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func hikingOnlyReadsOutdoorEvidence() throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let goal = RoutingRequest(text: "Get public hiking trails here")
+        let names = bridge.nextTurnTools(phase: .documentData, request: goal).map(\.name)
+        #expect(names.filter { $0.hasPrefix("catalog_") } == ["catalog_outdoors_get"])
+        let manifest = bridge.router.ranking.catalog.manifest
+        for name in ["catalog.outdoors.list", "catalog.directory.query", "catalog.proposal.get", "catalog.acquisition.run"] {
+            let row = try #require(manifest.row(id: name))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        let result = try engine.catalogOutdoors()
+        #expect(result.contains("Access unknown") && result.contains("hiker_pedestrian_restricted"))
+        #expect(engine.jobList().isEmpty)
+    }
+
     @Test func editableTrailGoalOnlyOffersVerifiedArcGISAccess() throws {
         let request = RoutingRequest(text: "editable USFS trails")
         let engine = Engine()
