@@ -1152,8 +1152,7 @@ extension AgentChatModel {
     func workflowAdded(_ id: UUID, proposalID: String, plan: CatalogAcquisitionPlan, jobID: String,
                        document: MapDocument) {
         guard ownsWorkflow(id) else { return }
-        guard plan.acquirable else { return }
-        workflow?.added(proposalID: proposalID, planID: plan.planId, datasetID: plan.datasetId, jobID: jobID, area: plan.area)
+        workflow?.added(proposalID: proposalID, plan: plan, jobID: jobID)
         guard workflow?.acquisitionJobID == jobID else { return }
         document.catalogJobs.attach()
         // The job may have finished before Add returned, including a registry

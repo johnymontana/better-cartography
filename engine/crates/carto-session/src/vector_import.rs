@@ -227,6 +227,23 @@ impl VectorImportSnapshot {
 }
 
 impl PreparedVectorImport {
+    /// Logical size of the whole candidate database being published, not
+    /// the growth attributable to one table. Include uncheckpointed data.
+    pub(crate) fn database_bytes(&self) -> Option<u64> {
+        let db = self
+            .staging_path
+            .join("candidate.duckdb")
+            .metadata()
+            .ok()?
+            .len();
+        let wal = match self.staging_path.join("candidate.duckdb.wal").metadata() {
+            Ok(m) => m.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return None,
+        };
+        db.checked_add(wal)
+    }
+
     pub fn import_diagnostics(&self) -> &carto_data::ImportDiagnostics {
         &self.imported.diagnostics
     }
