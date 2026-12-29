@@ -217,11 +217,12 @@ pub(super) fn run(
     let (completeness, no_tile) = if missing == 0 {
         (Completeness::Complete, Vec::new())
     } else {
+        let unit = if missing == 1 { "cell" } else { "cells" };
         (
             Completeness::Partial {
-                missing: format!("{missing} NoData cells in {project}"),
+                missing: format!("{missing} NoData {unit} in {project}"),
             },
-            vec![format!("{missing} source NoData cells")],
+            vec![format!("{missing} source NoData {unit}")],
         )
     };
     Ok(TerrainDelivered {
