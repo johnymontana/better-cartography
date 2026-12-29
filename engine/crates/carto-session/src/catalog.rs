@@ -50,6 +50,24 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
 }
 
 impl Session {
+    /// Compare boundary editions and a proposed statistics key without any I/O.
+    pub fn catalog_census_review(
+        &self,
+        request: carto_catalog::census::CensusRequest,
+    ) -> Result<carto_catalog::census::CensusReview, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let review = carto_catalog::census::review(&request)
+            .map_err(|error| invalid("/request", "incompatible", error.to_string()))?;
+        if self.catalog().describe(&review.selected_id).is_none() {
+            return Err(invalid(
+                "/request",
+                "missing_target",
+                "Census edition unavailable in this catalog.",
+            ));
+        }
+        Ok(review)
+    }
+
     /// Inspect the frozen statewide source, or reparse the exact extract retained by an acquired layer.
     pub fn catalog_lookout_inventory(
         &self,
@@ -176,7 +194,7 @@ impl Session {
             && !imagery.scenes.is_empty()
             && imagery.selection.is_none()
         {
-            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes);
+            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes, &area);
         }
         let plan = self.catalog().plan(&request, area).map_err(|e| match e {
             CatalogError::UnknownDataset(id) => {
@@ -186,6 +204,7 @@ impl Session {
         })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
+        self.check_scene_previews(&plan)?;
         if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
             plan.acquirable = false;
             plan.blockers

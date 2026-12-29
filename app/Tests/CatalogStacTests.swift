@@ -9,6 +9,33 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func onlyExplicitSceneQualityRequestsSkipDatasetSearch() {
+        #expect(CatalogComposerRoute.query(from: "Find the clearest image over my trail in July") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find Sentinel-2") == "Sentinel-2")
+        #expect(CatalogComposerRoute.query(from: "Find “clearest image”") == "“clearest image”")
+        #expect(CatalogComposerRoute.query(from: "Find cloud cover") == "cloud cover")
+    }
+
+    @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let report = try engine.catalogSceneEvidence(offset: 0)
+        #expect(report.contains(#""scenes":[]"#))
+        let choice = CatalogSceneRead(searchId: "old", itemId: "not-returned", purpose: .mask, area: .mapExtent)
+        let request = try CatalogJSON.encodeText(choice)
+        #expect(request.contains(#""purpose":"clear_coverage""#))
+        #expect(!request.contains("href"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogSceneRead(requestJson: request, control: ServiceDescribeControl())
+        }
+        let wire = #"{"search_id":"July","dataset_id":"stac.sentinel-2-c1-l2a-a7f9cdcd","requests":2,"candidates":[{"item_id":"later","cloud_cover":78,"coverage":{"observed":4,"inside":4,"clear":3,"clear_percent":75}},{"item_id":"missing","cloud_cover":0}]}"#
+        let search = try CatalogJSON.decode(CatalogSceneSearch.self, from: wire)
+        #expect(search.searchId == "July")
+        #expect(search.candidates.first?.coverage?.clearPercent == 75)
+        #expect(search.candidates.last?.coverage == nil)
+        #expect(engine.revision() == before)
+    }
+
     static let search = #"""
     {"dataset_id":"stac.s2-fixture-01234567","searched_on":"2026-10-22",
      "request":{"collections":["s2-fixture"],"bbox":{"west":10,"south":50,"east":10.1,"north":50.08},"datetime":null,"limit":100},
@@ -106,7 +133,8 @@ struct CatalogStacTests {
         #expect(model.page?.text == "sentinel")
         #expect(client.calls.count == 1)
         let hit = try #require(model.visibleHits.first)
-        #expect(hit.datasetId == "stac.sentinel-2-l2a-01fccd95")
+        #expect(hit.datasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd")
+        #expect(model.visibleHits.contains { $0.datasetId == "stac.sentinel-2-l2a-01fccd95" })
         #expect(hit.providerName.hasPrefix("Earth Search by Element 84"))
         #expect(hit.licenceStatus == .known && hit.licenceName == "Copernicus Sentinel data terms")
         #expect(hit.unavailable == nil)
@@ -118,6 +146,7 @@ struct CatalogStacTests {
         #expect(model.descriptor?.unavailable == nil)
         #expect(model.descriptor?.licence.attribution == "Contains modified Copernicus Sentinel data")
         #expect(model.plan?.blockers == [.scenesNotChosen])
+        #expect(CatalogImagerySection.scenesText(model.imagery, plan: model.plan) == "Choose in Find Scenes")
         #expect(model.addDisabledReason == "scenes not chosen: find this area's scenes and choose at least one")
         #expect(!model.canAdd)
         #expect(!model.canRecordServiceLicence, "its licence is the shipped one, not to be entered")
@@ -141,6 +170,48 @@ struct CatalogStacTests {
         #expect(!model.canAdd)
         #expect(!model.canRecordServiceLicence, "a licence would not make it addable")
         #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
+    }
+
+    @Test func sceneReviewRejectsLateSearchesAndStalePixelApprovals() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let reply = #"""
+        {"search_id":"summer","dataset_id":"stac.sentinel-2-c1-l2a-a7f9cdcd","requests":1,
+         "candidates":[{"item_id":"S2B_12TWP_20260605_0_L2A","thumbnail":"https://example.invalid/thumb.jpg"}]}
+        """#
+        let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply)
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select("stac.sentinel-2-c1-l2a-a7f9cdcd")
+        model.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.7, east: -110.75, north: 43.8)))
+        await model.settle()
+        #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
+        model.findScenes()
+        await model.settle()
+        let scene = try #require(model.sceneSearch?.candidates.first)
+        #expect(model.sceneSearch?.searchId == "summer")
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        model.readScene(.init(searchId: "retired", itemId: scene.itemId, purpose: .preview, area: model.areaKind))
+        #expect(model.sceneRead == nil)
+        model.toggleScene(scene.itemId)
+        await model.settle()
+        #expect(model.canAdd)
+
+        // Invalidate the search before its main-actor callback can run.
+        model.findScenes()
+        #expect(model.isSearchingScenes && !model.canAdd && model.add() == nil)
+        model.setSceneDates("2026-07-01T00:00:00Z/2026-07-31T23:59:59Z")
+        #expect(!model.isSearchingScenes && model.imagery.scenes.isEmpty)
+        await model.settle()
+        #expect(model.sceneSearch == nil && !model.canAdd)
+        model.findScenes()
+        model.chooseCurrentView()
+        await model.settle()
+        #expect(model.sceneSearch == nil && model.sceneSearchError == nil)
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        let searches = client.calls.filter { if case .stac = $0 { true } else { false } }
+        #expect(searches.count == 3)
+        #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
     }
 
     /// Selecting a STAC dataset searches nothing; a cancelled search keeps

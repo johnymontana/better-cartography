@@ -125,6 +125,17 @@ struct CatalogRefreshPreview: Codable, Equatable, Sendable {
     var blockers: [CatalogRefreshBlocker]
     var applicable: Bool
     var analysis: CatalogRefreshAnalysis? = nil
+
+    /// Only the preview staged by the cancelled job may be discarded.
+    /// A different job can replace it even on the same layer.
+    static func cancellationTarget(in json: String, jobID: String, layerID: String) -> String? {
+        struct Identity: Decodable {
+            let refreshId, jobId, layerId: String
+        }
+        guard let staged = try? CatalogJSON.decode(Identity.self, from: json),
+              staged.jobId == jobID, staged.layerId == layerID, !staged.refreshId.isEmpty else { return nil }
+        return staged.refreshId
+    }
 }
 
 /// `Engine.catalogRefreshApply`'s request.

@@ -66,7 +66,7 @@ use carto_catalog::{
     AcquisitionPlan, Area, CatalogError, DatasetDescriptor, FeatureKey, KEPT_INTERSECTING_AREA,
     NetworkDisclosure, PlanRequest, Release, SourceSnapshot, Stage,
 };
-use carto_core::command::SetLayerSource;
+use carto_core::command::{CommitControl, SetLayerSource};
 use carto_core::feature_override::{
     FeatureOverrideConflict, FeatureOverrideConflictReason, FeatureScope,
 };
@@ -384,6 +384,7 @@ struct Live {
 pub struct RefreshSnapshot {
     job: JobHandle,
     cancel: Arc<AtomicBool>,
+    publication: Arc<CommitControl>,
     live: Live,
     plan: AcquisitionPlan,
     descriptor: DatasetDescriptor,
@@ -412,6 +413,7 @@ pub struct PreparedRefresh {
     /// Ended when the preview is staged.
     job: Option<JobHandle>,
     cancel: Arc<AtomicBool>,
+    publication: Arc<CommitControl>,
     prepared: PreparedVectorImport,
     preview: RefreshPreview,
     live: Live,
@@ -558,13 +560,38 @@ impl Session {
 
     /// A reused column name does not imply the same identity domain.
     /// Connected feature services bind the endpoint and collection in scope.
-    fn refresh_identity_matches(old: &SourceSnapshot, current: &DatasetDescriptor) -> bool {
-        old.provider_id == current.provider_id
-            && old
+    fn refresh_identity_issue(
+        old: &SourceSnapshot,
+        current: &DatasetDescriptor,
+    ) -> Option<(&'static str, &'static str)> {
+        if old.provider_id != current.provider_id
+            || old
                 .feature_key
                 .as_ref()
                 .zip(current.feature_key.as_ref())
-                .is_some_and(|(a, b)| a.column == b.column && a.scope == b.scope)
+                .is_none_or(|(a, b)| a.column != b.column || a.scope != b.scope)
+        {
+            return Some((
+                "key_changed",
+                "The provider or feature key scope changed. Review the new source separately.",
+            ));
+        }
+        if let Some(edition) = &current.natural_earth
+            && (old.release.id != current.release.id
+                || old
+                    .delivered_detail
+                    .as_ref()
+                    .is_some_and(|detail| detail != &edition.detail())
+                || old.resolved_assets.len() != 1
+                || current.pinned_assets.len() != 1
+                || old.resolved_assets[0].sha256 != current.pinned_assets[0].sha256)
+        {
+            return Some((
+                "conflict",
+                "The pinned Natural Earth edition, scale or viewpoint has changed. Compare scales and review a new layer before replacing it.",
+            ));
+        }
+        None
     }
 
     /// Check layer `layer_id` can be refreshed, plan its request again and
@@ -593,6 +620,23 @@ impl Session {
         let old = &live.snapshot;
         let mut area = old.requested_area.clone();
         area.frozen_at_revision = self.revision();
+        // On a different Overture edition retain only the selected columns
+        // still offered. The preview reports dropped columns and held edits
+        // before Apply. Never substitute a broader projection or new fields.
+        let service_options = old.overture.as_ref().map(|subset| {
+            let mut options = subset.options.clone();
+            if let Some(next) = self.catalog().describe(&old.dataset_id)
+                && next.release.id != old.release.id
+            {
+                options
+                    .fields
+                    .retain(|field| next.columns.iter().any(|c| &c.name == field));
+            }
+            carto_catalog::ServiceOptions {
+                imagery: None,
+                overture: Some(options),
+            }
+        });
         let plan_request = PlanRequest {
             dataset_id: old.dataset_id.clone(),
             area: area.kind.clone(),
@@ -613,7 +657,7 @@ impl Session {
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),
             zoom: None,
-            service_options: None,
+            service_options,
             ogc_imagery: None,
         };
         let plan = self
@@ -628,12 +672,8 @@ impl Session {
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
-        if !Self::refresh_identity_matches(old, &descriptor) {
-            return Err(problem(
-                "/layer_id",
-                "key_changed",
-                "The provider or feature key scope changed. Review the new source separately.",
-            ));
+        if let Some((code, reason)) = Self::refresh_identity_issue(old, &descriptor) {
+            return Err(problem("/layer_id", code, reason));
         }
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
@@ -642,9 +682,16 @@ impl Session {
         let vector = self.snapshot_vector_import(Path::new("refresh"), Some(&live.name))?;
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
+        // The one-step command can still be cancelled during comparison
+        // and merge, until the final database and history publication.
+        let publication = self.agent_document_control().native_commit_control()?;
+        let stop = publication.clone();
         let mut spec = JobSpec::import(REFRESH_PREVIEW_OPERATION, request)
             .labelled(format!("Refreshing {}", live.name))
-            .on_cancel(move || flag.store(true, Ordering::Release));
+            .on_cancel(move || {
+                stop.stop();
+                flag.store(true, Ordering::Release);
+            });
         if inline {
             spec = spec.run_inline();
         }
@@ -652,9 +699,11 @@ impl Session {
             JobTicket::New(handle) => handle,
             JobTicket::Existing(record) => return Ok(Started::Existing(record)),
         };
+        self.latest_refresh_job.replace(Some(job.id().clone()));
         Ok(Started::New(RefreshSnapshot {
             job,
             cancel,
+            publication,
             live,
             plan,
             descriptor,
@@ -695,7 +744,7 @@ impl Session {
     ///
     /// [`stage_refresh`]: Self::stage_refresh
     /// [`run_refresh`]: Self::run_refresh
-    fn stage_unfinished(
+    pub(super) fn stage_unfinished(
         &mut self,
         mut prepared: PreparedRefresh,
     ) -> Result<(JobHandle, RefreshPreview), SessionError> {
@@ -706,6 +755,12 @@ impl Session {
         };
         let checked = if prepared.cancel.load(Ordering::Acquire) || job.cancel_requested() {
             Err(SessionError::Cancelled)
+        } else if self.latest_refresh_job.borrow().as_ref() != Some(job.id()) {
+            Err(problem(
+                "/layer_id",
+                "stale_preview",
+                "A newer refresh was started. Review its comparison instead.",
+            ))
         } else if !self.refresh_basis_holds(&prepared) {
             Err(stale())
         } else {
@@ -716,7 +771,16 @@ impl Session {
             return job.finish(Err(error), Vec::new(), None);
         }
         let preview = prepared.preview.clone();
-        self.staged_refresh = Some(Box::new(prepared));
+        let publication = prepared.publication.clone();
+        let next = Box::new(prepared);
+        let previous = {
+            let Ok(_permit) = publication.admit() else {
+                drop(next);
+                return job.finish(Err(SessionError::Cancelled), Vec::new(), None);
+            };
+            self.staged_refresh.replace(next)
+        };
+        drop(previous);
         Ok((job, preview))
     }
 
@@ -865,6 +929,7 @@ impl Session {
         let PreparedRefresh {
             job: _,
             cancel: _,
+            publication: gate,
             prepared,
             preview,
             live,
@@ -963,10 +1028,11 @@ impl Session {
         let mut link = self.data.publication_slot();
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
-        let publication = self.history.transaction_for_with_publication(
+        let publication = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             None,
+            Some(&gate),
             |history, project| {
                 history.execute(project, Box::new(command))?;
                 Ok::<_, SessionError>(())
@@ -1068,6 +1134,7 @@ impl RefreshSnapshot {
         let RefreshSnapshot {
             job,
             cancel,
+            publication,
             live,
             plan,
             descriptor,
@@ -1097,12 +1164,15 @@ impl RefreshSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            local_budget: std::cell::Cell::new(None),
             provider_id: &plan.provider_id,
             checkpoint: None,
             job: &job,
             cancel: &cancel,
             staging: staging.path(),
             limits: &options.limits,
+            #[cfg(test)]
+            natural_earth_cache: options.natural_earth_cache.as_deref(),
             sleeper: options
                 .sleeper
                 .as_deref()
@@ -1205,6 +1275,7 @@ impl RefreshSnapshot {
         Ok(PreparedRefresh {
             job: Some(job),
             cancel,
+            publication,
             candidate_table: comparison.candidate_table,
             candidate_columns: comparison.candidate_columns,
             changed_keys: comparison.changed_keys,

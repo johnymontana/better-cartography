@@ -66,6 +66,7 @@ final class CatalogWorkspaceController {
     /// Back on the map: stop following the document.
     func deactivate() {
         model.isActive = false
+        model.acs.cancel()
         preview.deactivate()
     }
 }

@@ -65,6 +65,23 @@ struct CatalogCompareTests {
         #expect(CatalogCompareView.footer(comparison).hasSuffix("Nothing was requested."))
     }
 
+    @Test func comparisonFitsThreeSourcesAtMinimumSheetWidth() {
+        for width: CGFloat in [760, 900] {
+            for sources in [2, 3] {
+                let columns = CatalogCompareView.Columns(sheetWidth: width, sources: sources)
+                let grid = columns.labelWidth + CGFloat(sources) * (columns.sourceWidth + columns.spacing)
+                let spare = width - grid - 2 * columns.inset - 20
+                #expect(spare >= 0, "Leave room for a vertical scroller")
+                #expect(spare < CGFloat(sources), "Share extra space across the columns")
+                #expect(columns.sourceWidth >= 180)
+                #expect(!columns.scrollHorizontally)
+            }
+        }
+        let narrow = CatalogCompareView.Columns(sheetWidth: 640, sources: 3)
+        #expect(narrow.scrollHorizontally)
+        #expect(narrow.sourceWidth == 180)
+    }
+
     @Test func selectionCapsAtThreeAndKeepsOrder() {
         let document = MapDocument()
         defer { document.close() }

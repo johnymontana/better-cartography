@@ -17,6 +17,7 @@ import Observation
 
 /// Codable mirror of `catalog.schema.json#/$defs/CatalogProposal`.
 struct CatalogProposalValue: Codable, Equatable, Sendable {
+    var naturalEarth: CatalogNaturalEarthComparison?
     var proposalId: String
     var text: String
     var words: [String]
@@ -36,6 +37,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var title: String
     var providerName: String
     var geometry: CatalogGeometry
+    var serviceUse: String?
     var summary: String
     var detail: String?
     var matched: [CatalogMatchReason]
@@ -179,6 +181,7 @@ final class CatalogPlanProposal {
             catalog.select(nil)
             catalog.resetImagery()
             catalog.select(first.datasetId)
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }

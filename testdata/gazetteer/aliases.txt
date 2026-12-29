@@ -1,0 +1,4 @@
+8001	1001	zh	慕尼黑	1					2026
+8002	1001	la	Monachium				1	1200	1500
+8003	1001	de	München	1					2026
+8004	1001	link	https://example.invalid/						2026

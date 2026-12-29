@@ -148,9 +148,9 @@ impl Session {
         } else {
             false
         };
-        let identity_matches = d.is_some_and(|d| Self::refresh_identity_matches(&s, d));
+        let identity_issue = d.and_then(|d| Self::refresh_identity_issue(&s, d));
         let can_compare = live.is_some()
-            && identity_matches
+            && identity_issue.is_none()
             && d.is_some_and(|d| {
                 d.unavailable.is_none() && d.licence.status == carto_catalog::LicenceStatus::Known
             });
@@ -178,8 +178,8 @@ impl Session {
             "A reliable feature key and a local table are required. Keep the versions separate."
         } else if d.is_none() {
             "The source is missing from this catalog. Reconnect the verified source to compare versions."
-        } else if !identity_matches {
-            "The provider or feature key scope changed. Review the new source separately."
+        } else if let Some((_, reason)) = identity_issue {
+            reason
         } else if !can_compare {
             "This edition is unavailable or its terms need review. Check the source in Catalog before comparing versions."
         } else if staged.is_some() {

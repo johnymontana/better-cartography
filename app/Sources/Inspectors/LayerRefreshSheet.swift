@@ -244,6 +244,17 @@ struct LayerRefreshSheet: View {
                         LabeledContent(row.0, value: row.1)
                     }
                 }
+                if preview.providerId == "overture", !preview.sameRelease, !preview.removed.isEmpty {
+                    Section(preview.datasetId == "overture.addresses" ? "Missing address IDs" : "Missing GERS IDs") {
+                        Text("Absent from this area in the new release. These features may have moved or been retired.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        DisclosureGroup("Review missing IDs (\(preview.removed.count) of \(preview.counts.removed))") {
+                            LazyVStack(alignment: .leading) {
+                                ForEach(preview.removed, id: \.self) { Text($0).textSelection(.enabled) }
+                            }
+                        }
+                    }
+                }
                 if let edits = preview.overrides?.geometryChanged, !edits.isEmpty {
                     Section {
                         ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
@@ -428,7 +439,16 @@ struct LayerRefreshSheet: View {
     private func cancel() {
         switch phase {
         case .running(let jobID, _):
-            _ = try? document.engine.cancelJob(jobId: jobID)
+            let engine = document.engine
+            let layerID = report.layerId
+            _ = try? engine.cancelJob(jobId: jobID)
+            // Completion can win between polls. Check the staged result
+            // after cancelling, off the main actor in case staging holds the lock.
+            Task.detached(priority: .utility) {
+                guard let json = try? engine.catalogRefreshPreviewStaged(),
+                      let id = CatalogRefreshPreview.cancellationTarget(in: json, jobID: jobID, layerID: layerID) else { return }
+                _ = try? engine.catalogRefreshDiscard(refreshId: id)
+            }
         case .ready(let preview):
             _ = try? document.engine.catalogRefreshDiscard(refreshId: preview.refreshId)
         case .inspecting:

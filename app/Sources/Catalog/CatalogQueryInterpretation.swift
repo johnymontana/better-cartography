@@ -261,8 +261,9 @@ enum CatalogKeywordInterpreter {
 
 // MARK: ⌘K composer
 
-/// "Find …" or "Add data …" in the ⌘K composer opens the catalog with the
-/// rest of the sentence. Consulted only when no assistant question is pending.
+/// The ⌘K composer opens dataset searches directly. Keep explicit offline
+/// place requests intact for the assistant’s local lookup. A pending
+/// question takes priority over both routes.
 enum CatalogComposerRoute {
     static func query(from draft: String) -> String? {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,10 +272,10 @@ enum CatalogComposerRoute {
         }
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
-        // Descriptor search cannot answer questions about saved collections
-        // or transfer history. Keep the draft for the Assistant in those cases.
-        if lower.hasPrefix("find "), PhaseRouter.prefersCatalogAssistant(text) { return nil }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
+            // Both entry points respect explicit Assistant tasks such as
+            // resuming a transfer or finding editable service features.
+            if PhaseRouter.prefersCatalogAssistant(text) { return nil }
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil

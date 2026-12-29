@@ -311,6 +311,19 @@ fn imagery_describe_refuses_foreign_hosts_and_formats() {
         same_authority(base, "https://user@maps.example.org/wms"),
         None
     );
+    for path in [
+        "/key/token%3Dprivate",
+        "/v=1/tile?signature=private",
+        "/tile?key=private",
+        "/tile?%6Bey=private",
+        "/tile?time={Time}&sIg=private",
+        "/tile?time={Time}%26key%3Dprivate",
+        "/tile?other=private",
+        "/tile/key%3Dprivate",
+        "/public#private",
+    ] {
+        assert!(same_authority(base, &format!("{base}{path}")).is_none());
+    }
     // No PNG or JPEG: unsupported with the formats listed.
     let tiff_only = doc.replace("<Format>image/png</Format><Format>image/jpeg</Format>", "");
     let mut fetch = fetch_of(vec![(caps_url.clone(), tiff_only.into_bytes())]);
@@ -360,6 +373,35 @@ fn imagery_describe_refuses_foreign_hosts_and_formats() {
 
 /// A WMTS plan's format must have a tile address: a ResourceURL serving
 /// it, or the KVP GetTile. A template of another format is not one.
+#[test]
+fn map_service_wmts_resource_query_keeps_only_public_protocol_parameters() {
+    let base = "https://tiles.example.org/wmts";
+    let doc =
+        String::from_utf8(service_document("ogc-imagery/wmts-capabilities.xml", base)).unwrap();
+    let caps = imagery_capabilities_url(base, ServiceKind::Wmts, None);
+    for key in ["key", "sig", "%6Bey", "client_secret"] {
+        let private = doc.replace(".png\"", &format!(".png?{key}=private\""));
+        assert_ne!(doc, private);
+        let mut fetch = fetch_of(vec![(caps.clone(), private.into_bytes())]);
+        let result =
+            describe_imagery_with(base, ServiceKind::Wmts, None, "2026-10-22", &mut fetch).unwrap();
+        assert!(!result.datasets.iter().any(|layer| {
+            layer
+                .service
+                .as_ref()
+                .is_some_and(|service| service.collection == "fx:relief")
+        }));
+        assert!(!serde_json::to_string(&result).unwrap().contains("=private"));
+    }
+    assert!(
+        same_authority(
+            base,
+            &format!("{base}/tile?Time={{Time}}&TileCol={{TileCol}}")
+        )
+        .is_some()
+    );
+}
+
 #[test]
 fn wmts_format_without_a_tile_address_is_refused_at_plan_time() {
     let base = "https://tiles.example.org/wmts";
