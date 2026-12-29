@@ -14,6 +14,7 @@ struct CatalogAssetItem: Codable, Equatable, Sendable {
     var updated: String?
     var metadataUrl: String?
     var survey: CatalogSurveyTile?
+    var seamless: CatalogSeamlessTile?
 }
 
 /// One product The National Map listed for the area.

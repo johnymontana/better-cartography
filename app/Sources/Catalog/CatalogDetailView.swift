@@ -17,6 +17,8 @@ struct CatalogDetailView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if d.id == CatalogSurveyChoice.dataset {
                         CatalogSurveySection(model: model, descriptor: d)
+                    } else if d.id == CatalogSeamlessTile.dataset {
+                        CatalogSeamlessSection(model: model, descriptor: d)
                     }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
@@ -32,7 +34,8 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty, d.id != CatalogSurveyChoice.dataset {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty, d.id != CatalogSurveyChoice.dataset,
+                       d.id != CatalogSeamlessTile.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }

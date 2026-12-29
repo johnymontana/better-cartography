@@ -71,6 +71,10 @@ struct LayerSourceSection: View {
             Divider()
             Text("Source").font(.headline)
                 .accessibilityAddTraits(.isHeader)
+            if report.snapshot.datasetId == CatalogSeamlessTile.dataset {
+                CatalogFootprintInspector(assets: report.snapshot.resolvedAssets)
+                    .id(report.snapshot.planId)
+            }
             ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
                 LabeledContent(row.0) {
                     Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)

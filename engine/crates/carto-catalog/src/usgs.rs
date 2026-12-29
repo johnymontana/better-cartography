@@ -1,18 +1,19 @@
 //! USGS 3D Elevation Program (3DEP) through The National Map (#354).
 //!
-//! The descriptors (`usgs.3dep-1as`, `usgs.3dep-13as`, `usgs.3dep-1m` and
+//! The descriptors (`usgs.3dep-1as`, `usgs.3dep-13as`, `usgs.3dep-1m`, `usgs.3dep-s1m` and
 //! the pinned benchmark `usgs.3dep-1as-tetons`) ship with the app like every
 //! other; search, describe and plan stay offline. Which files acquiring
 //! reads is not known until the user searches The National Map for the area
 //! (`catalog.elevation_products.query`, carto-session's `tnm` module): that
-//! search is the only request before Add, and it is policy.download. Its
-//! result, a [`TnmSelection`], pins the explicitly chosen survey or newest publication per 1° cell by
+//! approved search can include the 1 m metadata checks and S1M byte probe.
+//! Its [`TnmSelection`] pins the survey, S1M generation or newest publication per 1° cell by
 //! sourceId and URL; [`UsgsProvider::with_selection`] makes it the
 //! descriptor's release and pinned files, so the plan id, the job and the
 //! snapshot name exactly those files.
 //!
 //! The supported subset is the [`THREE_DEP_PRODUCTS`] table: 1 and 1/3
-//! arc-second seamless GeoTIFFs, and explicitly selected 1 m project COGs. Every product's native resolution, CRS, vertical unit,
+//! arc-second GeoTIFFs, 1 m project COGs and S1M COG windows. Every
+//! product's native resolution, CRS, vertical unit,
 //! vertical reference and nodata are recorded here and checked against the
 //! delivered files; nothing returned by the search is taken as equivalent to
 //! another product. 1/9 arc-second, 2 arc-second (Alaska) and IFSAR products
