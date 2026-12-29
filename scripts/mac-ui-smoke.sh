@@ -92,8 +92,8 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 7
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly seven passed Mac smoke tests, with no failures or skips")
 captures = ["welcome", "sample", "sample-metal", "catalog-connections", "catalog-overture", "overture-district", "overture-subset", "catalog-hiking-review", "catalog-hiking-offline", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer",
-             "natural-earth-scales", "natural-earth-offline", "map-brief",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add", "catalog-search", "catalog-library", "catalog-intake-cancel", "catalog-intake", "catalog-transfer",
+             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers", "map-brief",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued", "iceland-advice",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "catalog-3dep-surveys", "catalog-3dep-review"]
