@@ -192,12 +192,11 @@ fn stac_add_is_one_undo_step_with_managed_composite_and_snapshot() {
         ]
     );
     let outcome = run(&mut s, p.clone()).unwrap();
-    assert!(
-        s.catalog_transfer_status(&p.plan_id)
-            .unwrap()
-            .attempt
-            .is_none()
-    );
+    let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(status.attempt.is_none() && !status.can_resume);
+    let delivery = status.delivery.unwrap();
+    assert_eq!(delivery.layer_id, outcome.layer.id);
+    assert_eq!(delivery.job_id, outcome.job_id.as_str());
     assert_eq!(s.undo_label(), Some("Add “Imagery”"));
     let layer = s.project.layer(outcome.layer.id.parse().unwrap()).unwrap();
     let LayerKind::Raster { source, style } = &layer.kind else {
