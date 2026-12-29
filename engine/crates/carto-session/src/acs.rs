@@ -198,7 +198,7 @@ impl Session {
         self.check_unlocked(Self::parse_id(id)?)?;
         let (table, _, _) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        Ok(db.census_geoids(table, if plan.level == "county" { 5 } else { 2 })?)
+        Ok(db.census_geoids(table, plan.level == "county")?)
     }
 
     pub fn prepare_acs_fetch(

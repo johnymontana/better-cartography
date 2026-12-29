@@ -33,6 +33,7 @@ public final class TurnContext: Sendable {
         var catalogTransfer = false
         var catalogACS = false
         var catalogCensus = false
+        var censusGoal: String?
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -68,6 +69,9 @@ public final class TurnContext: Sendable {
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogACS = $0.catalogACS || PhaseRouter.asksForACS(words)
                 $0.catalogCensus = $0.catalogCensus || PhaseRouter.asksForCensus(words)
+                if ($0.catalogACS || $0.catalogCensus) && $0.censusGoal == nil {
+                    $0.censusGoal = request.text
+                }
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
         }
@@ -114,6 +118,11 @@ public final class TurnContext: Sendable {
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.censusGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.census_goal", scope: row.id,
+                diagnostic: "Pass the original Census request verbatim so its geography, year and scale can be checked.")
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }

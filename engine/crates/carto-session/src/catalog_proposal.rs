@@ -43,6 +43,99 @@ fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
     })
 }
 
+/// The search index keeps only eight content words and drops all-numeric
+/// tokens. Match any explicit Census constraints against the complete human
+/// request before allowing either a proposed id or an automatic choice.
+struct CensusIntent {
+    level: &'static str,
+    years: BTreeSet<u16>,
+    product: Option<&'static str>,
+    generalized: bool,
+}
+
+impl CensusIntent {
+    fn parse(text: &str) -> Result<Option<Self>, SessionError> {
+        let normalized = text.to_ascii_lowercase().replace("united states", "us");
+        let terms: BTreeSet<_> = normalized
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .collect();
+        let county = terms.contains("county") || terms.contains("counties");
+        let state = terms.contains("state") || terms.contains("states");
+        if !(county || state)
+            || !["population", "census", "geoid", "tiger"]
+                .iter()
+                .any(|t| terms.contains(t))
+        {
+            return Ok(None);
+        }
+        if county && state {
+            return Err(invalid(
+                "/text",
+                "conflict",
+                "Choose county or state boundaries for a single Census proposal.",
+            ));
+        }
+        let level = if county { "county" } else { "state" };
+        let years = terms
+            .iter()
+            .filter(|t| t.len() == 4)
+            .filter_map(|t| t.parse().ok())
+            .collect();
+        let generalized = ["generalized", "generalised", "cartographic"]
+            .iter()
+            .any(|t| terms.contains(t));
+        let mut products = BTreeSet::new();
+        if terms.contains("tiger") || terms.contains("detailed") {
+            products.insert("tiger");
+        }
+        // Check scale ratios separately so 1:5000000 is never mistaken
+        // for 1:500000. Support the short labels used by the inspector.
+        for (left, right) in normalized
+            .match_indices(':')
+            .map(|(i, _)| (&normalized[..i], &normalized[i + 1..]))
+        {
+            if left
+                .trim_end()
+                .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                != Some("1")
+            {
+                continue;
+            }
+            let scale = right
+                .trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != ',')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(',');
+            products.insert(match scale {
+                "500k" | "500000" | "500,000" => "500k",
+                "5m" | "5000000" | "5,000,000" => "5m",
+                "20m" | "20000000" | "20,000,000" => "20m",
+                _ => return Err(invalid("/text","conflict","Choose one supported Census scale: 1:500,000, 1:5,000,000 or 1:20,000,000.")),
+            });
+        }
+        for product in ["500k", "5m", "20m"] {
+            if terms.contains(product) {
+                products.insert(product);
+            }
+        }
+        if products.len() > 1 || generalized && products.contains("tiger") {
+            return Err(invalid(
+                "/text",
+                "conflict",
+                "Choose detailed TIGER/Line or one generalized Census scale.",
+            ));
+        }
+        Ok(Some(Self {
+            level,
+            years,
+            product: products.first().copied(),
+            generalized,
+        }))
+    }
+}
+
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
     /// `request.text`, the bundled datasets that match them (or
@@ -120,50 +213,65 @@ impl Session {
         // statistics table. The search tokenizer drops numeric years, so
         // choose the named vintage explicitly before ranking generic hits.
         let mut requested = request.dataset_ids;
-        let uncertainty = words.iter().any(|w| w == "population")
-            && (words
-                .iter()
-                .any(|w| matches!(w.as_str(), "acs" | "uncertainty" | "moe"))
-                || (words.iter().any(|w| w == "margin") && words.iter().any(|w| w == "error")));
+        let intent = CensusIntent::parse(&request.text)?;
+        let lower = request.text.to_ascii_lowercase();
+        let terms: BTreeSet<_> = lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let has = |choices: &[&str]| choices.iter().any(|t| terms.contains(t));
+        let uncertainty = terms.contains("population")
+            && (has(&["acs", "uncertainty", "moe"])
+                || (terms.contains("margin") && terms.contains("error")));
         let mut statistics = None;
         if uncertainty {
-            let county = words
-                .iter()
-                .any(|w| matches!(w.as_str(), "county" | "counties"));
-            let state = words
-                .iter()
-                .any(|w| matches!(w.as_str(), "state" | "states"));
-            if county == state || requested.len() > 1 {
+            let Some(intent) = intent else {
                 return Err(invalid(
                     "/text",
                     "conflict",
                     "Choose exactly one ACS geography, county or state.",
                 ));
-            }
-            let level = if county { "county" } else { "state" };
-            let years: BTreeSet<u16> = request
-                .text
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|w| w.len() == 4)
-                .filter_map(|w| w.parse().ok())
-                .collect();
-            if !(years.is_empty()
-                || years == BTreeSet::from([2024])
-                || years == BTreeSet::from([2020, 2024]))
-                || words
-                    .iter()
-                    .any(|w| matches!(w.as_str(), "detailed" | "tiger"))
+            };
+            let level = intent.level;
+            let scale = intent.product;
+            if requested.len() > 1
+                || !(intent.years.is_empty()
+                    || intent.years == BTreeSet::from([2024])
+                    || intent.years == BTreeSet::from([2020, 2024]))
+                || scale == Some("tiger")
             {
                 return Err(invalid(
                     "/text",
                     "conflict",
-                    "Use the 2020–2024 ACS period and matching 2024 cartographic boundaries. Other vintages require a reviewed crosswalk.",
+                    "Use the 2020–2024 ACS period and one matching 2024 cartographic boundary. Other vintages require a reviewed crosswalk.",
                 ));
             }
-            let scale = words
-                .iter()
-                .find(|w| matches!(w.as_str(), "20m" | "5m" | "500k"))
-                .map(String::as_str);
+            // The local metadata cache covers just three estimates and two
+            // derived shares. Unknown subgroups must never become totals.
+            let male = has(&["male", "men", "males"]);
+            let female = has(&["female", "women", "females"]);
+            let share =
+                has(&["share", "percent", "percentage", "proportion"]) || lower.contains('%');
+            const SUPPORTED: &str = "a an the this these my map maps draw show create please make with for and of by to in on get display at using use from per all each area current extent view population census acs american community survey 5 year five county counties state states united us u s estimate estimates uncertainty margin margins error moe 90 confidence intervals interval 2020 2024 generalized generalised cartographic boundary boundaries scale 1 500k 5m 20m 20 500 000 500000 5000000 20000000 female women females male men males share percent percentage proportion count counts total";
+            if male && female
+                || share && !(male || female)
+                || terms
+                    .iter()
+                    .any(|t| !SUPPORTED.split_whitespace().any(|x| x == *t))
+            {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Choose one ACS total, female or male population estimate, or one female or male share of the total.",
+                ));
+            }
+            let estimate = if male {
+                "B01001_002E"
+            } else if female {
+                "B01001_026E"
+            } else {
+                carto_catalog::acs::TOTAL
+            };
             if requested.is_empty() {
                 requested.push(format!("census.{level}-2024-{}", scale.unwrap_or("20m")));
             }
@@ -179,8 +287,8 @@ impl Session {
             }
             let status = self.catalog_acs_describe(crate::acs::AcsRequest {
                 boundary_id,
-                estimate: carto_catalog::acs::TOTAL.into(),
-                denominator: None,
+                estimate: estimate.into(),
+                denominator: share.then(|| carto_catalog::acs::DENOMINATOR.into()),
                 comparison_end_year: None,
             })?;
             let counts=status.join.map(|c|format!("{} matched, {} duplicate map keys, {} duplicate table keys, {} unmatched map keys and {} unmatched table keys.",c.matched,c.duplicate_boundaries,c.duplicate_estimates,c.unmatched_boundaries,c.unmatched_estimates)).unwrap_or_else(||"Join counts unavailable until preview.".into());
@@ -189,66 +297,89 @@ impl Session {
             } else {
                 " A connected Census API key is required."
             };
+            let fields = std::iter::once(&status.plan.variable)
+                .chain(&status.plan.denominator)
+                .map(|v| {
+                    format!(
+                        "{}: estimate {}, 90% margin {}, annotations {} and {}.",
+                        v.label, v.estimate, v.margin, v.estimate_annotation, v.margin_annotation
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" Denominator ");
             statistics = Some(format!(
-                "{} · {}. Estimate B01003_001E, 90% margin B01003_001M, annotations B01003_001EA and B01003_001MA. {} {}{} {}",
-                status.plan.credit, status.plan.key, counts, status.next, key, status.plan.notice
+                "{} · {}. {fields} {} {} {}{} {}",
+                status.plan.credit,
+                status.plan.key,
+                status.plan.uncertainty,
+                counts,
+                status.next,
+                key,
+                status.plan.notice
             ));
-        } else if requested.is_empty()
-            && words.iter().any(|w| w == "population")
-            && words
-                .iter()
-                .any(|w| matches!(w.as_str(), "county" | "counties"))
-        {
-            let years: BTreeSet<u16> = request
-                .text
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|word| word.len() == 4)
-                .filter_map(|word| word.parse().ok())
-                .collect();
-            if years.len() > 1 {
+        } else if let Some(intent) = intent {
+            if intent.years.len() > 1 {
                 return Err(invalid(
                     "/text",
                     "conflict",
                     "Choose one Census boundary year. Matching GEOID across vintages requires a reviewed crosswalk.",
                 ));
             }
-            let detailed = words.iter().any(|w| w == "tiger" || w == "detailed");
-            let product = if detailed {
-                "tiger"
-            } else if words.iter().any(|w| w == "20m") {
-                "20m"
-            } else if words.iter().any(|w| w == "5m") {
-                "5m"
-            } else {
-                "500k"
-            };
+            let supplied = requested
+                .first()
+                .and_then(|id| carto_catalog::census::archive(id));
+            if !requested.is_empty()
+                && (requested.len() != 1
+                    || supplied.is_none_or(|a| {
+                        a.level != intent.level
+                            || !intent.years.is_empty() && !intent.years.contains(&a.vintage)
+                            || intent.product.is_some_and(|p| p != a.product)
+                            || intent.generalized && a.product == "tiger"
+                    }))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Choose one boundary matching the requested Census level, vintage and scale.",
+                ));
+            }
+            let product = intent
+                .product
+                .or_else(|| supplied.map(|a| a.product.as_str()))
+                .unwrap_or("500k");
             let current = carto_catalog::census::index()
                 .iter()
-                .filter(|a| a.level == "county" && a.product == product)
+                .filter(|a| a.level == intent.level && a.product == product)
                 .map(|a| a.vintage)
                 .max();
-            let vintage = years.first().copied().or(current).ok_or_else(|| {
-                invalid(
-                    "/text",
-                    "missing_target",
-                    "No indexed Census boundary edition.",
-                )
-            })?;
-            let explicit_scale = words
-                .iter()
-                .any(|w| matches!(w.as_str(), "generalized" | "500k" | "5m" | "20m"));
-            let product = if !explicit_scale && current.is_some_and(|latest| vintage > latest) {
+            let vintage = intent
+                .years
+                .first()
+                .copied()
+                .or_else(|| supplied.map(|a| a.vintage))
+                .or(current)
+                .ok_or_else(|| {
+                    invalid(
+                        "/text",
+                        "missing_target",
+                        "No indexed Census boundary edition.",
+                    )
+                })?;
+            let product = if !intent.generalized
+                && intent.product.is_none()
+                && current.is_some_and(|latest| vintage > latest)
+            {
                 "tiger"
             } else {
                 product
             };
             let review = self.catalog_census_review(carto_catalog::census::CensusRequest {
-                level: "county".into(),
+                level: intent.level.into(),
                 vintage,
                 product: product.into(),
                 table: None,
             })?;
-            requested.push(review.selected_id);
+            requested = vec![review.selected_id];
         }
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> = if requested.is_empty() {
             choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
@@ -381,6 +512,35 @@ mod tests {
         ] {
             assert!(c.summary.contains(field));
         }
+        for (text, field, denominator) in [
+            (
+                "Map female county population with uncertainty",
+                "B01001_026E",
+                false,
+            ),
+            (
+                "Map male share of county population with uncertainty",
+                "B01001_002E",
+                true,
+            ),
+        ] {
+            let proposal = s
+                .catalog_propose(request(&format!("{text} at 1:5,000,000")))
+                .unwrap();
+            let candidate = &proposal.candidates[0];
+            assert_eq!(candidate.dataset_id, "census.county-2024-5m");
+            assert!(candidate.summary.contains(field));
+            assert_eq!(candidate.summary.contains("B01001_001E"), denominator);
+            assert!(!candidate.summary.contains("B01003_001E"));
+        }
+        for text in [
+            "Map county population of children with uncertainty",
+            "Map female and male county population with uncertainty",
+            "Map county population share with uncertainty",
+            "Map county population with uncertainty at 1:100,000",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
         let mut incompatible = request(text);
         incompatible.dataset_ids = vec!["census.state-2024-20m".into()];
         assert!(s.catalog_propose(incompatible).is_err());
@@ -402,6 +562,12 @@ mod tests {
             ("county population map", "2025-500k"),
             ("2024 county population map", "2024-500k"),
             ("2026 county population map", "2026-tiger"),
+            ("2024 county population map at 1:20,000,000", "2024-20m"),
+            ("2024 county population map at 1:5000000", "2024-5m"),
+            (
+                "Draw a county population map for this area where the user specifically requested 2024 at 1 : 500,000",
+                "2024-500k",
+            ),
         ] {
             let proposal = session.catalog_propose(request(text)).unwrap();
             assert_eq!(proposal.candidates.len(), 1);
@@ -415,10 +581,29 @@ mod tests {
         for text in [
             "county population map 2024 and 2025",
             "county population map 2010",
+            "detailed generalized county population map",
+            "county population map 5m 20m",
+            "county population map 1:100,000",
             "generalized county population map 2026",
         ] {
             assert!(session.catalog_propose(request(text)).is_err());
         }
+        for id in [
+            "census.state-2025-tiger",
+            "census.state-2024-20m",
+            "census.county-2025-20m",
+            "census.county-2024-5m",
+        ] {
+            let mut wrong = request("2024 county population map at 1:20,000,000");
+            wrong.dataset_ids = vec![id.into()];
+            assert!(session.catalog_propose(wrong).is_err(), "{id}");
+        }
+        let mut matching = request("2024 county population map at 1:20,000,000");
+        matching.dataset_ids = vec!["census.county-2024-20m".into()];
+        assert_eq!(
+            session.catalog_propose(matching).unwrap().candidates[0].dataset_id,
+            "census.county-2024-20m"
+        );
         assert!(session.job_list().is_empty() && session.list_layers().is_empty());
     }
 
