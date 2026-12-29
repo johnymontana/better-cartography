@@ -265,7 +265,9 @@ struct SQLTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scroll.documentView as? SQLNSTextView else { return }
-        if textView.string != text {
+        // AppKit owns the provisional string until the input method commits.
+        // A layout pass must not replace marked text with the previous binding.
+        if !textView.hasMarkedText(), textView.string != text {
             // An outside change (undo, a revert): show it, caret at the end.
             textView.string = text
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -559,6 +561,17 @@ private final class SQLNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     var onAppearanceChange: (() -> Void)?
     var placeholder = ""
+
+    override func unmarkText() {
+        super.unmarkText()
+        window?.contentView?.needsLayout = true
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let completing = hasMarkedText()
+        super.insertText(string, replacementRange: replacementRange)
+        if completing { window?.contentView?.needsLayout = true }
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

@@ -79,7 +79,9 @@ final class MapInspectorController: NSViewController {
         let context = InspectorPresentationContext(document: document)
         context.isPresented = tab == selectedTab
         context.dismissFocus = { [weak self] in
-            guard let window = self?.view.window else { return }; window.makeFirstResponder(window)
+            guard let window = self?.view.window else { return }
+            if let owner = window.windowController as? MapWindowController { owner.dismissPanelField() }
+            else { window.makeFirstResponder(window) }
         }
         contexts[tab] = context
         let host = NSHostingController(rootView: root.environment(\.inspectorPresentationContext, context))
@@ -95,14 +97,14 @@ final class MapInspectorController: NSViewController {
     func setPresented(_ visible: Bool) {
         for (tab, context) in contexts { context.isPresented = visible && tab == selectedTab && workspaceOverride == nil }
     }
-    func prepareFocusMove() {
+    func prepareFocusMove(resign: Bool = true) {
         guard let context = contexts[selectedTab] else { return }
         if let responder = view.window?.firstResponder as? NSView,
            let host = hosts[selectedTab], responder.isDescendant(of: host.view) {
             priorFocus[selectedTab] = WeakShellResponder(responder)
         }
         context.withoutImplicitCommit {
-            guard let window = view.window else { return }; window.makeFirstResponder(window)
+            guard resign, let window = view.window else { return }; window.makeFirstResponder(window)
         }
     }
     func select(_ tab: MapInspectorTab, restoringFocus: Bool = true) {

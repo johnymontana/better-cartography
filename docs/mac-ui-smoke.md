@@ -11,7 +11,17 @@ Rust engine, the verified Tetons sample and one test-only Metal readback hook.
 `app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
 XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
 
-## What it checks
+## Focused Studio checks
+
+With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
+The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
+899 and 800 points, including a 500-point window height and expansion to 1280.
+The script prints the local output directory for the Xcode result and window captures.
+ScreenCaptureKit sees only the sample window belonging to this test process.
+Run this separately from other Xcode builds in the same worktree.
+
+## What MacSmoke checks
 
 - Search the Tetons map for **1 m DEM** with local interpretation disabled.
   Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
