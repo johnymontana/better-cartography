@@ -56,8 +56,12 @@ extension Journey {
         let draft = try XCTUnwrap(model.drafts.first)
         draft.include = true
         draft.accepted = true
-        let job = try XCTUnwrap(model.add())
-        await job.value
+        // XCTest can run all three edits in one AppKit event. Close the
+        // import's Undo group only after the native publication completes.
+        try await nativeAsyncEdit(document) {
+            let job = try XCTUnwrap(model.add())
+            await job.value
+        }
         XCTAssertNil(model.message)
         try await wait("Verified boundaries") { !review.layers.isEmpty && window.attachedSheet == nil }
         XCTAssertEqual(progress.step, .key, progress.message)
@@ -67,6 +71,8 @@ extension Journey {
         layerArgs.withLock { $0 = JSONValue.object(["layer_id": .string(layer)]).jsonText }
         try await vacancyJoin(document, chat: chat, progress: progress)
         try verifyJoinedRows(document, layer: layer, expected: districts)
+        let joinedRevision = engine.revision()
+        let joinedLayers = try XCTUnwrap(JSONValue.parse(engine.projectJson())["layers"])
         chat.advanceRateMap(progress, document: document)
         try await wait("Vacancy fields") { !chat.busy }
         let guide = ThematicGuide(goal: try XCTUnwrap(chat.thematicReview, progress.message), chat: chat)
@@ -130,12 +136,20 @@ extension Journey {
         // from those same rows at the same bounds, cuts, size and palette.
         let undo = try XCTUnwrap(document.undoManager)
         XCTAssertTrue(undo.canUndo)
+        XCTAssertEqual(undo.groupingLevel, 0)
+        XCTAssertEqual(undo.undoActionName, "Apply Thematic Classification")
+        XCTAssertEqual(engine.revision(), joinedRevision + 1)
         undo.undo()
+        XCTAssertEqual(engine.revision(), joinedRevision + 2)
+        XCTAssertEqual(try JSONValue.parse(engine.projectJson())["layers"], joinedLayers)
         XCTAssertEqual(document.state.selectedLayerID, layer)
         try verifyJoinedRows(document, layer: layer, expected: districts)
         XCTAssertNil(ThematicInspectorModel(document: document).saved)
         try await vacancyClasses(document, guide: nil)
-        try engine.setViewExtent(extent: plan.fit)
+        try nativeEdit(document) {
+            try engine.setViewExtent(extent: plan.fit)
+            document.registerEngineUndo(actionName: "Fit raw-count control")
+        }
         let control = evidence.appending(path: "vacancy-raw-count-control.png")
         try engine.renderPng(width: 1200, height: 800).write(to: control)
         XCTAssertEqual(try wrongColors(control, districts: districts), ["002", "004", "A05"])
@@ -167,9 +181,11 @@ extension Journey {
         XCTAssertEqual(document.engine.revision(), revision)
         XCTAssertEqual(chat.joinReview, review)
         let corrected = try approval("vacancy.csv")
-        let summary = try XCTUnwrap(corrected.apply(document, key: review.key, fileKey: review.key, columns: fields, prefix: nil) {
-            XCTFail(String(describing: $0))
-        })
+        let summary = try nativeEdit(document) {
+            try XCTUnwrap(corrected.apply(document, key: review.key, fileKey: review.key, columns: fields, prefix: nil) {
+                XCTFail(String(describing: $0))
+            })
+        }
         XCTAssertEqual(summary.matched, 5)
         XCTAssertEqual(summary.unmatchedLayerRows, 1)
         XCTAssertEqual(summary.unconvertibleKeys, 0)
@@ -232,10 +248,12 @@ extension Journey {
             let panel = try await classificationWindow(inspector, "Vacancy rates")
             defer { panel.close() }
             try capture(panel, "vacancy-classes")
-            XCTAssertTrue(inspector.commit(), inspector.message ?? "Failed to commit classification")
+            let applied = try nativeEdit(document) { inspector.commit() }
+            XCTAssertTrue(applied, inspector.message ?? "Failed to commit classification")
             XCTAssertTrue(inspector.verifiedBinding)
         } else {
-            XCTAssertTrue(inspector.commit(), inspector.message ?? "Failed to commit raw-count control")
+            let applied = try nativeEdit(document) { inspector.commit() }
+            XCTAssertTrue(applied, inspector.message ?? "Failed to commit raw-count control")
         }
     }
 
