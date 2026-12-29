@@ -102,6 +102,11 @@ final class CatalogWaterSmoke: XCTestCase {
         catalog.chooseWater(selection)
         await catalog.settle()
         XCTAssertEqual(catalog.plan?.serviceOptions?.water, selection)
+        // A finished Add belongs with its source. The next measurement
+        // and the watershed options must be clear for review.
+        let jobs = document.catalogJobs
+        XCTAssertNotNil(jobs.cardRecord(for: CatalogWater.stations))
+        XCTAssertNil(jobs.cardRecord(for: catalog.plan?.datasetId))
         try await capture("catalog-water")
         let observations = try await add(CatalogWater.observations, rows: 3)
         XCTAssertTrue(observations.deliveredDetail?.contains("1 provisional") == true)
@@ -109,10 +114,14 @@ final class CatalogWaterSmoke: XCTestCase {
         catalog.reviewSavedSource(CatalogWater.watersheds)
         await catalog.settle()
         XCTAssertEqual(catalog.plan?.areaRule, .clip)
+        XCTAssertNotNil(jobs.cardRecord(for: CatalogWater.observations))
+        XCTAssertNil(jobs.cardRecord(for: catalog.plan?.datasetId))
+        try await capture("catalog-watershed-review")
         let wbd = try await add(CatalogWater.watersheds, rows: 1)
         let b = try XCTUnwrap(wbd.deliveredArea)
         XCTAssertGreaterThanOrEqual(b.west, -105.180001)
         XCTAssertLessThanOrEqual(b.east, -105.169999)
+        XCTAssertNotNil(jobs.cardRecord(for: CatalogWater.watersheds))
         try await capture("catalog-watershed")
     }
 }

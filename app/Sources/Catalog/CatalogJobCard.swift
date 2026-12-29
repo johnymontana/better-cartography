@@ -10,14 +10,16 @@ struct CatalogJobCard: View {
     @State private var completed: CatalogTransferStatus?
     let model: CatalogJobModel
     let stages: [String]
+    let datasetId: String?
     /// The job operations this card shows: the acquisition under a
     /// dataset's plan, the recipe job under a basemap card (#361).
     let operations: Set<String>
 
-    init(model: CatalogJobModel, stages: [String],
+    init(model: CatalogJobModel, stages: [String], datasetId: String? = nil,
          operations: Set<String> = [NetworkJobPresentation.operationID]) {
         self.model = model
         self.stages = stages
+        self.datasetId = datasetId
         self.operations = operations
     }
 
@@ -28,8 +30,7 @@ struct CatalogJobCard: View {
     @ViewBuilder private var content: some View {
         // The plan's stages describe an acquisition; a refresh preview (#360)
         // shows in its own sheet and the toolbar pill, not under a plan.
-        let record = model.live ?? model.last
-        if let record, let operation = record.operationId, operations.contains(operation),
+        if let record = model.cardRecord(for: datasetId, operations: operations),
            let job = NetworkJobPresentation(record: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
