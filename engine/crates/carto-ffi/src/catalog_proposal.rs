@@ -54,6 +54,14 @@ mod tests {
             let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
             assert_eq!(plan["plan_id"], candidate["plan_id"]);
         }
+        let old =
+            json!({"text":"Get buildings from 2026-09-23.1 here", "area":{"kind":"map_extent"}});
+        let proposal: carto_session::CatalogProposal =
+            serde_json::from_str(&engine.catalog_propose(old.to_string()).unwrap()).unwrap();
+        let c = &proposal.candidates[0];
+        let review = c.release_review.as_ref().unwrap();
+        assert_eq!(review.retired, "2026-09-23.1");
+        assert_eq!(review.replacement, c.release_id);
         assert_eq!(engine.revision(), revision);
         assert!(engine.job_list().is_empty());
         assert!(engine.catalog_propose("{".into()).is_err());
