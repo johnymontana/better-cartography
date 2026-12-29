@@ -3,13 +3,34 @@ import CartoEngine
 import Foundation
 import Testing
 
+private func catalogTestPage(_ engine: Engine, _ text: String, offset: UInt32 = 0) throws -> CatalogSearchPage {
+    let request = try CatalogJSON.encodeText(CatalogSearchRequest(text: text, area: nil, offset: offset))
+    return try CatalogJSON.decode(CatalogSearchPage.self, from: try engine.catalogSearch(requestJson: request))
+}
+
+/// Check the complete offline listing, including providers added at runtime.
+/// Keep page boundaries for rendering and fail fast on a missing or repeated page.
+func bundledCatalogPages(_ engine: Engine) throws -> [CatalogSearchPage] {
+    let first = try catalogTestPage(engine, "")
+    try #require(first.offset == 0 && !first.hits.isEmpty)
+    var pages = [first]
+    var count = first.hits.count
+    while count < Int(first.total) {
+        let page = try catalogTestPage(engine, "", offset: UInt32(count))
+        try #require(Int(page.offset) == count && page.total == first.total)
+        try #require(!page.hits.isEmpty)
+        pages.append(page)
+        count += page.hits.count
+    }
+    try #require(count == Int(first.total))
+    let ids = pages.flatMap(\.hits).map(\.datasetId)
+    try #require(Set(ids).count == count)
+    return pages
+}
+
 /// The Swift mirrors decode the engine's own replies (offline inspections of
 /// the bundled descriptors; nothing is sent).
 struct CatalogTypesTests {
-    private func search(_ engine: Engine, _ text: String, offset: UInt32 = 0) throws -> CatalogSearchPage {
-        let request = try CatalogJSON.encodeText(CatalogSearchRequest(text: text, area: nil, offset: offset))
-        return try CatalogJSON.decode(CatalogSearchPage.self, from: try engine.catalogSearch(requestJson: request))
-    }
     private func plan(_ engine: Engine, _ id: String, area: CatalogAreaKind = .mapExtent) throws -> CatalogAcquisitionPlan {
         let request = try CatalogJSON.encodeText(CatalogPlanRequest(datasetId: id, area: area))
         return try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(requestJson: request))
@@ -32,21 +53,15 @@ struct CatalogTypesTests {
 
     @Test func realRepliesDecode() throws {
         let engine = Engine()
-        let page = try search(engine, "buildings")
+        let page = try catalogTestPage(engine, "buildings")
         #expect(page.hits.first?.datasetId == "overture.buildings")
         #expect(page.hits.first?.matched.contains(CatalogMatchReason(field: "title", term: "buildings")) == true)
         #expect(!page.cachedOn.isEmpty)
         #expect(page.hits.first?.estimates.features.value == nil)
         #expect(page.hits.first?.estimates.features.reason == "no area")
 
-        let first = try search(engine, "")
-        var hits = first.hits
-        while hits.count < Int(first.total) {
-            let next = try search(engine, "", offset: UInt32(hits.count))
-            try #require(!next.hits.isEmpty)
-            hits.append(contentsOf: next.hits)
-        }
-        #expect(Set(hits.map(\.datasetId)).count == Int(first.total) && hits.count >= 8)
+        let hits = try bundledCatalogPages(engine).flatMap(\.hits)
+        #expect(hits.count >= 8)
         for hit in hits {
             let descriptor = try CatalogJSON.decode(CatalogDatasetDescriptor.self,
                                                     from: try engine.catalogDescribe(datasetId: hit.datasetId))
