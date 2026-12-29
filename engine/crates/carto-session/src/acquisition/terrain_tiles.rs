@@ -118,10 +118,7 @@ impl TerrainRunner for TerrainTilesRunner {
         for (x, y) in range.tiles() {
             let url = xyz_tile_url(&xyz.template, zoom, x, y);
             let key = format!("{zoom}/{x}/{y}");
-            let response = send(cx, &url)?;
-            if response.status != 200 {
-                return Err(failed(&key, &url, &response).into());
-            }
+            let response = tile_payload(cx, &url, &key)?;
             total += response.bytes.len() as u64;
             if total > cap {
                 return Err(AcquisitionFailure::SizeCap { bytes: total, cap }.into());
@@ -140,8 +137,8 @@ impl TerrainRunner for TerrainTilesRunner {
                     location: without_query(&url),
                     bytes: Some(response.bytes.len() as u64),
                     sha256: None,
-                    etag: response.header("etag").map(str::to_owned),
-                    last_modified: response.header("last-modified").map(str::to_owned),
+                    etag: response.etag,
+                    last_modified: response.last_modified,
                     bbox: None,
                     pinned: None,
                     published_checksum: None,
@@ -266,15 +263,87 @@ fn retry_after(response: &HttpResponse) -> Option<u64> {
     response.header("retry-after")?.parse().ok()
 }
 
+struct TilePayload {
+    bytes: Vec<u8>,
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+/// One tile is already a bounded, whole request. A fresh Add still performs
+/// exactly one GET per tile. Only explicit Resume probes previously saved
+/// tiles and checks that their validators and sizes are unchanged.
+fn tile_payload(cx: &StageContext<'_>, url: &str, key: &str) -> Result<TilePayload, SessionError> {
+    use super::pinned_files::{Client, strong};
+    use super::transfer::failure;
+    let changed = || AcquisitionFailure::Changed {
+        location: without_query(url),
+    };
+    let mut expected = None;
+    if let Some(cache) = cx.checkpoint {
+        super::checkpoint::require_space(cx.staging(), XYZ_TILE_BYTE_LIMIT).map_err(failure)?;
+        if cache.borrow().recorded(url) {
+            let client = Client {
+                credential: &carto_catalog::CredentialRef::None,
+            };
+            let probe = client.probe_capped(cx, url, Some(XYZ_TILE_BYTE_LIMIT))?;
+            let tag = strong(probe.etag.as_deref()).ok_or_else(changed)?;
+            let size = probe.length.ok_or_else(changed)?;
+            let asset = cache.borrow_mut().bind(url, tag, size).map_err(failure)?;
+            if let Some(bytes) = cache.borrow_mut().reuse(&asset, 0, size).map_err(failure)? {
+                return Ok(TilePayload {
+                    bytes,
+                    etag: probe.etag,
+                    last_modified: probe.last_modified,
+                });
+            }
+            // Missing or corrupt block: the replacement must match the
+            // just-probed identity too.
+            expected = Some((tag.to_string(), size));
+        }
+    }
+    let response = send(cx, url, expected.as_ref().map(|(tag, _)| tag.as_str()))?;
+    if response.status != 200 {
+        return Err(failed(key, url, &response).into());
+    }
+    let etag = response.header("etag");
+    let length = response.bytes.len() as u64;
+    if expected.is_some_and(|(tag, size)| etag != Some(tag.as_str()) || length != size) {
+        return Err(changed().into());
+    }
+    if let Some(cache) = cx.checkpoint {
+        let mut cache = cache.borrow_mut();
+        if let Some(tag) = strong(etag)
+            && response
+                .header("content-length")
+                .and_then(|s| s.parse::<u64>().ok())
+                == Some(length)
+        {
+            let asset = cache.bind(url, tag, length).map_err(failure)?;
+            cache.store(&asset, 0, &response.bytes).map_err(failure)?;
+        } else {
+            cache.staged(length).map_err(failure)?;
+        }
+    }
+    Ok(TilePayload {
+        etag: etag.map(str::to_owned),
+        last_modified: response.header("last-modified").map(str::to_owned),
+        bytes: response.bytes,
+    })
+}
+
 /// One tile's GET, waiting out one 429 on the job's sleeper. No credential
 /// is ever sent. A body over [`XYZ_TILE_BYTE_LIMIT`] fails the job.
-fn send(cx: &StageContext<'_>, url: &str) -> Result<HttpResponse, SessionError> {
+fn send(
+    cx: &StageContext<'_>,
+    url: &str,
+    if_match: Option<&str>,
+) -> Result<HttpResponse, SessionError> {
     let mut throttled = 0;
     loop {
         let request = HttpRequest {
             url,
             range: None,
-            if_match: None,
+            if_match,
             bearer: None,
             limit: XYZ_TILE_BYTE_LIMIT as usize,
             timeout: cx.limits().request_timeout,
