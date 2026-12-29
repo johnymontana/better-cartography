@@ -59,6 +59,8 @@ class CommittedPin(unittest.TestCase):
                 for d in json.loads(bundle.read_text())["descriptors"]
                 if d["provider_id"] == "natural-earth" and d["source_location"].endswith(".geojson")}
         self.assertEqual(committed_record(), pins)
+        sample = ROOT / "testdata/natural-earth-examples/ne_110m_rivers_lake_centerlines.geojson"
+        self.assertEqual(hashlib.sha256(sample.read_bytes()).hexdigest(), pins[sample.name])
 
     def test_eval_inputs_match_the_record(self):
         record = committed_record()

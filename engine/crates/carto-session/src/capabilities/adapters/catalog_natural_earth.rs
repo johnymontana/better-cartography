@@ -35,7 +35,7 @@ mod tests {
         let mut s = Session::new("Sheet");
         let revision = s.revision();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../../../../testdata/catalog-fixtures/natural-earth/scales.json"
+            "../../../../../../testdata/natural-earth-examples/scales.json"
         ))
         .unwrap();
         for case in cases {

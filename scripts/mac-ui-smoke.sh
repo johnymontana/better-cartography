@@ -14,7 +14,7 @@ fi
 
 # Seed one public, immutable source without accessing any user cache.
 name=ne_110m_rivers_lake_centerlines.geojson
-fixture="../testdata/catalog-fixtures/natural-earth/$name"
+fixture="../testdata/natural-earth-examples/$name"
 digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
 grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
 mkdir -p "$root/config/natural-earth-cache-v1"

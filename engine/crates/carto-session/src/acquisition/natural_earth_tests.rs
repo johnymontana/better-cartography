@@ -520,7 +520,7 @@ fn world_layer(s: &Session, id: &str) -> AcquisitionPlan {
 fn natural_earth_prepare_offline_reuses_verified_file_and_names_corruption() {
     const NAME: &str = "ne_110m_rivers_lake_centerlines";
     let data = include_bytes!(
-        "../../../../../testdata/catalog-fixtures/natural-earth/ne_110m_rivers_lake_centerlines.geojson"
+        "../../../../../testdata/natural-earth-examples/ne_110m_rivers_lake_centerlines.geojson"
     );
     let server = FaultServer::start();
     let (mut s, _dir) = session(&server, vec![]);

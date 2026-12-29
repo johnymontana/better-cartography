@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn catalog_cli_natural_earth_round_trips() {
         let cases: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../../testdata/catalog-fixtures/natural-earth/scales.json"
+            "../../../../testdata/natural-earth-examples/scales.json"
         ))
         .unwrap();
         for case in cases {

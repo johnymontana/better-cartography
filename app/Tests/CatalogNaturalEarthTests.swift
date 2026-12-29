@@ -16,7 +16,7 @@ struct CatalogNaturalEarthTests {
             let refused: Bool?
         }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let file = root.appendingPathComponent("testdata/catalog-fixtures/natural-earth/scales.json")
+        let file = root.appendingPathComponent("testdata/natural-earth-examples/scales.json")
         let fixtures = try CatalogJSON.decoder.decode([Fixture].self, from: Data(contentsOf: file))
         let engine = Engine()
         let before = engine.revision()
