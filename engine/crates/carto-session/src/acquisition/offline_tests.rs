@@ -688,7 +688,10 @@ fn overture_assets_report_no_digest_and_the_layer_stays_offline() {
             &format!("/{}", carto_catalog::overture_fixture_key(n)),
             Resource::new(
                 fixtures::read(part),
-                &format!("\"part-{n}-1\""),
+                carto_catalog::overture_fixture_parts()[n as usize]
+                    .etag
+                    .as_deref()
+                    .unwrap(),
                 "application/vnd.apache.parquet",
             ),
         );

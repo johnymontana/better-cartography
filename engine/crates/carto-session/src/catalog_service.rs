@@ -519,8 +519,8 @@ pub(crate) struct OgcCollection {
 }
 
 /// The `rel=license` links of `links`, as text.
-fn licence_links(links: Option<&serde_json::Value>) -> Option<String> {
-    let found: Vec<String> = links?
+pub(crate) fn licence_links(links: Option<&serde_json::Value>) -> Option<String> {
+    let mut found: Vec<String> = links?
         .as_array()?
         .iter()
         .filter(|l| l["rel"].as_str() == Some("license"))
@@ -532,7 +532,17 @@ fn licence_links(links: Option<&serde_json::Value>) -> Option<String> {
             })
         })
         .collect();
+    found.sort();
+    found.dedup();
     (!found.is_empty()).then(|| found.join("; "))
+}
+
+/// Keep both disclosures when a collection adds terms to the landing page.
+pub(crate) fn ogc_terms(service: Option<&str>, collection: Option<&str>) -> Option<String> {
+    match (service, collection) {
+        (Some(a), Some(b)) if a != b => Some(format!("Service {a}\nCollection {b}")),
+        _ => collection.or(service).map(str::to_owned),
+    }
 }
 
 /// A `[w, s, e, n]` array (CRS84) as bounds.
@@ -1077,6 +1087,20 @@ struct CollectionFacts {
     page_size: u32,
 }
 
+/// The user's licence entry replaces the descriptor's note. Keep the
+/// advertised terms bound to that review, including collection links that
+/// were never part of the landing page. Retain the original edition ID for
+/// services without advertised terms.
+pub(crate) fn feature_release_id(capabilities_sha: &str, terms: Option<&str>) -> String {
+    let digest = capabilities_sha.get(..16).unwrap_or_default();
+    let mut id = format!("capabilities-{digest}");
+    if let Some(terms) = terms {
+        id.push('-');
+        id.push_str(&sha256_hex(terms.as_bytes())[..16]);
+    }
+    id
+}
+
 fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescriptor {
     let product = service_product_id(service.url, &c.name);
     let provider_id = service.kind.provider_id();
@@ -1136,7 +1160,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
             }
         },
         release: Release {
-            id: format!("capabilities-{}", &digest[..digest.len().min(16)]),
+            id: feature_release_id(digest, c.licence.as_deref()),
             date: Some(service.retrieved_on.into()),
             pinned: false,
             verified_on: Some(service.retrieved_on.into()),
@@ -1471,7 +1495,7 @@ fn describe_ogc(
                 columns: queryables.unwrap_or(sample.columns),
                 has_ids: sample.has_id,
                 number_matched: sample.number_matched,
-                licence: c.licence.or_else(|| service_licence.clone()),
+                licence: ogc_terms(service_licence.as_deref(), c.licence.as_deref()),
                 output_format: "application/geo+json".into(),
                 srs_name: None,
                 bbox_crs: CRS84.into(),

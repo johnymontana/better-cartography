@@ -66,6 +66,7 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod checkpoint;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
@@ -79,6 +80,7 @@ mod offline_tests;
 mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
+mod transfer;
 // WMS/WMTS imagery (#348).
 mod lookout;
 mod ogc_imagery;
@@ -162,7 +164,7 @@ pub struct AcquisitionLimits {
 impl Default for AcquisitionLimits {
     fn default() -> Self {
         AcquisitionLimits {
-            max_download_bytes: 256 * 1024 * 1024,
+            max_download_bytes: carto_catalog::DEFAULT_TRANSFER_CAP,
             chunk_bytes: carto_catalog::DOWNLOAD_CHUNK_BYTES as usize,
             request_timeout: Duration::from_secs(30),
             max_retries_after_429: 1,
@@ -311,6 +313,7 @@ pub struct AcquisitionSnapshot {
 /// cancel flag, the document basis, the resolved credential and the tile
 /// index. A recipe (#361) captures one per role under one job.
 pub(crate) struct RoleCapture {
+    transfer: Option<checkpoint::Request>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     descriptor: DatasetDescriptor,
@@ -327,6 +330,7 @@ pub(crate) struct RoleCapture {
 /// One role's prepared working copy, not yet published: what
 /// [`prepare_role`] returns.
 pub(crate) struct RolePrepared {
+    checkpoint: Option<checkpoint::Checkpoint>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
     working: PreparedWorking,
@@ -372,6 +376,10 @@ impl std::fmt::Debug for AcquisitionSnapshot {
 /// Dropping it publishes nothing, removes its staging and ends the job
 /// (cancelled when a cancel was requested, else failed).
 pub struct PreparedAcquisition {
+    // Transient only. Never put a secret or its fingerprint in a receipt,
+    // journal, debug rendering or checkpoint.
+    grant: Option<String>,
+    checkpoint: Option<checkpoint::Checkpoint>,
     job: JobHandle,
     publication: Option<Arc<carto_core::command::CommitControl>>,
     cancel: Arc<AtomicBool>,
@@ -756,28 +764,122 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
     ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
-        self.begin_acquisition_job(plan, request, options, false)
+        self.begin_acquisition_job(plan, request, options, false, None)
+    }
+
+    /// Resume a host-reviewed plan and the exact paused attempt the user saw.
+    /// A new key keeps an interrupted prior process from replaying its job.
+    pub fn begin_acquisition_resume(
+        &self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
+        self.begin_acquisition_job(
+            plan,
+            JobRequest::default(),
+            options,
+            false,
+            Some(checkpoint::Review::Resume(prior_job_id.to_owned())),
+        )
+    }
+
+    /// Host confirmation to discard only the paused attempt the user saw.
+    /// A previous process's unfinished journal entry may be UnknownEffect, so
+    /// do not submit the original plan key as an ordinary Add.
+    pub fn begin_acquisition_restart(
+        &self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
+        self.begin_acquisition_job(
+            plan,
+            JobRequest::default(),
+            options,
+            false,
+            Some(checkpoint::Review::Restart(prior_job_id.to_owned())),
+        )
+    }
+
+    /// Synchronous host counterpart for the CLI.
+    pub fn resume_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<AcquisitionOutcome, SessionError> {
+        self.retry_acquisition(
+            plan,
+            checkpoint::Review::Resume(prior_job_id.to_owned()),
+            options,
+        )
+    }
+
+    /// Discard the exact reviewed paused attempt and begin a fresh CLI Add.
+    pub fn restart_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        prior_job_id: &str,
+        options: AcquisitionOptions,
+    ) -> Result<AcquisitionOutcome, SessionError> {
+        self.retry_acquisition(
+            plan,
+            checkpoint::Review::Restart(prior_job_id.to_owned()),
+            options,
+        )
+    }
+
+    fn retry_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        review: checkpoint::Review,
+        options: AcquisitionOptions,
+    ) -> Result<AcquisitionOutcome, SessionError> {
+        let snapshot = self
+            .begin_acquisition_job(plan, JobRequest::default(), options, true, Some(review))?
+            .into_new()?;
+        self.commit_acquisition(snapshot.prepare()?)
     }
 
     fn begin_acquisition_job(
         &self,
-        plan: AcquisitionPlan,
+        mut plan: AcquisitionPlan,
         request: JobRequest,
-        options: AcquisitionOptions,
+        mut options: AcquisitionOptions,
         inline: bool,
+        review: Option<checkpoint::Review>,
     ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
         if let Some(record) = self.existing_job(&request) {
             return Ok(Started::Existing(record));
         }
-        let capture = self.capture_role(&plan)?;
+        // Service discovery and the user's licence entry may be newer than
+        // the reviewed plan. Reconcile only their generated dates before
+        // running the normal catalog, revision and transfer checks.
+        transfer::refresh_service_dates(self, &mut plan);
+        let mut capture = self.capture_role(&plan)?;
+        if self.job_journal_root.is_some()
+            && let Some(budget) = plan
+                .transfer
+                .as_ref()
+                .and_then(|t| t.checkpoint_budget.as_ref())
+        {
+            options.limits.max_download_bytes =
+                options.limits.max_download_bytes.min(budget.body_bytes);
+            options.limits.chunk_bytes =
+                options.limits.chunk_bytes.min(budget.buffer_bytes as usize);
+        }
+        capture.transfer =
+            self.transfer_request(&plan, &capture.descriptor, &options.limits, review)?;
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
-        let publication = if plan.dataset_id == carto_catalog::lookout::DATASET {
-            Some(self.agent_document_control().native_commit_control()?)
-        } else {
-            None
-        };
+        let publication =
+            if plan.dataset_id == carto_catalog::lookout::DATASET || capture.transfer.is_some() {
+                Some(self.agent_document_control().native_commit_control()?)
+            } else {
+                None
+            };
         let stop = publication.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))
@@ -836,6 +938,7 @@ impl Session {
             .provider(&plan.provider_id)
             .and_then(|p| p.tile_index());
         Ok(RoleCapture {
+            transfer: None,
             cancel,
             descriptor,
             runner,
@@ -945,6 +1048,16 @@ impl Session {
         &self,
         plan: &AcquisitionPlan,
     ) -> Result<(DatasetDescriptor, Runner), SessionError> {
+        self.check_plan_for_area(plan, None)
+    }
+
+    /// A refresh uses the area stored with its source, even if the viewport
+    /// or selection has since changed. Only the session supplies this value.
+    fn check_plan_for_area(
+        &self,
+        plan: &AcquisitionPlan,
+        recorded: Option<&carto_catalog::Area>,
+    ) -> Result<(DatasetDescriptor, Runner), SessionError> {
         let recomputed = plan.expected_id();
         if plan.plan_id != recomputed {
             return Err(problem(
@@ -995,6 +1108,39 @@ impl Session {
             return Err(problem("/plan/release", "stale", reason));
         }
         self.check_plan_matches_catalog(plan)?;
+        // A plan ID covers the frozen envelope, but cannot prove the
+        // envelope was derived from these inputs in this document.
+        if plan
+            .transfer
+            .as_ref()
+            .is_some_and(|t| t.checkpoint_budget.is_some())
+        {
+            // A feature-bound corridor records the generated vertices in
+            // the frozen plan. Re-read the binding alone, then compare the
+            // entire result, including the vertices, to the reviewed area.
+            let mut kind = plan.area.kind.clone();
+            if let carto_catalog::AreaKind::RouteCorridor {
+                feature: Some(_),
+                line,
+                ..
+            } = &mut kind
+            {
+                line.clear();
+            }
+            let matches_area = match recorded {
+                Some(area) => area == &plan.area,
+                None => {
+                    matches!(self.freeze_area(kind)?, crate::catalog::Frozen::Area(area) if area == plan.area)
+                }
+            };
+            if !matches_area {
+                return Err(problem(
+                    "/plan/area",
+                    "stale",
+                    "the transfer area changed, review a fresh plan",
+                ));
+            }
+        }
         let owner = pending_owner(&plan.provider_id, &plan.stages);
         if !RUNNABLE_PROVIDERS.contains(&plan.provider_id.as_str()) {
             return Err(AcquisitionFailure::ProviderUnavailable {
@@ -1045,9 +1191,16 @@ impl Session {
                     keep_partial: i.keep_partial,
                 }),
         };
-        let Ok(expected) = self.catalog().plan(&request, plan.area.clone()) else {
-            return Ok(());
-        };
+        let expected = self
+            .catalog()
+            .plan(&request, plan.area.clone())
+            .map_err(|_| {
+                problem(
+                    "/plan",
+                    "mismatch",
+                    "the catalog can no longer produce this plan",
+                )
+            })?;
         let expected = self.refine_imagery_plan(&request, expected)?;
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
@@ -1055,6 +1208,7 @@ impl Session {
             (expected.licence != plan.licence, "licence"),
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
+            (expected.transfer != plan.transfer, "transfer budget"),
             (expected.stages != plan.stages, "stages"),
             (expected.release != plan.release, "release"),
             (expected.provider_id != plan.provider_id, "provider"),
@@ -1095,6 +1249,8 @@ impl Session {
         prepared: PreparedAcquisition,
     ) -> Result<AcquisitionOutcome, SessionError> {
         let PreparedAcquisition {
+            grant,
+            mut checkpoint,
             job,
             publication,
             cancel,
@@ -1127,12 +1283,41 @@ impl Session {
             }
             .into())
         } else {
-            Ok(())
+            // Service grants can change without touching the document's
+            // revision. A non-resumable Add must honor that change too.
+            self.check_plan(&plan).and_then(|(descriptor, _)| {
+                let current = self.plan_credential(&plan, &descriptor)?;
+                if current.as_ref().map(|key| checkpoint::digest(key.expose())) != grant {
+                    return Err(problem(
+                        "/plan/credential",
+                        "stale",
+                        "the connection changed during transfer, review a fresh plan",
+                    ));
+                }
+                if let Some(checkpoint) = checkpoint.as_mut() {
+                    let scope = transfer::scope(self, &plan, &descriptor)?;
+                    checkpoint.publishing(&scope).map_err(transfer::failure)?;
+                }
+                Ok(())
+            })
         };
         if let Err(error) = checked {
+            drop(checkpoint);
             drop(working);
             return job.finish(Err(error), Vec::new(), None);
         }
+        // Logical bytes of what is about to publish, not the HTTP payload.
+        // Only a successful transaction can report this as final storage.
+        let final_disk_bytes = checkpoint.as_ref().and_then(|_| match &working {
+            PreparedWorking::Vector(prepared) => prepared.database_bytes(),
+            PreparedWorking::Terrain(prepared) => prepared
+                .document()
+                .managed_files
+                .iter()
+                .try_fold(0u64, |n, file| n.checked_add(file.bytes)),
+            PreparedWorking::Raster(prepared) => Some(prepared.file.bytes),
+            PreparedWorking::RasterLink(_) => None,
+        });
         // The layer carries its source record (#57) in the same Undo step.
         let result = match working {
             PreparedWorking::Vector(mut vector) => match serde_json::to_value(&snapshot) {
@@ -1145,19 +1330,32 @@ impl Session {
             },
             // The terrain store holds its own copy of every tile; the staged
             // downloads are dropped only after the commit.
-            PreparedWorking::Terrain(prepared) => {
-                terrain::commit_terrain_acquisition(self, prepared, &snapshot, &plan.layer_name)
-            }
+            PreparedWorking::Terrain(prepared) => terrain::commit_terrain_acquisition(
+                self,
+                prepared,
+                &snapshot,
+                &plan.layer_name,
+                publication.as_deref(),
+            ),
             PreparedWorking::Raster(prepared) => raster_commit::commit_raster_acquisition(
                 self,
                 prepared,
                 &snapshot,
                 &plan.layer_name,
+                publication.as_deref(),
             ),
             PreparedWorking::RasterLink(prepared) => {
                 raster_commit::commit_raster_link(self, prepared, &snapshot, &plan.layer_name)
             }
         };
+        if let Some(checkpoint) = checkpoint.as_mut() {
+            if result.is_ok() {
+                checkpoint.committed(final_disk_bytes);
+            } else {
+                checkpoint.publication_failed(self.revision());
+            }
+        }
+        drop(checkpoint);
         drop(_staging);
         let outcome = result.map(|layer| AcquisitionOutcome {
             job_id: job.id().clone(),
@@ -1186,7 +1384,7 @@ impl Session {
         request: JobRequest,
         options: AcquisitionOptions,
     ) -> Result<Started<AcquisitionOutcome>, SessionError> {
-        let snapshot = match self.begin_acquisition_job(plan, request, options, true)? {
+        let snapshot = match self.begin_acquisition_job(plan, request, options, true, None)? {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(Started::Existing(record)),
         };
@@ -1214,8 +1412,13 @@ impl AcquisitionSnapshot {
         if let Err(error) = job.start_unless_cancelled(&move || flag.load(Ordering::Acquire)) {
             return job.finish(Err(error), Vec::new(), None);
         }
+        let grant = capture
+            .credential
+            .as_ref()
+            .map(|key| checkpoint::digest(key.expose()));
         match prepare_role(&job, None, capture, &options) {
             Ok(RolePrepared {
+                checkpoint,
                 cancel,
                 plan,
                 working,
@@ -1224,6 +1427,8 @@ impl AcquisitionSnapshot {
                 basis,
                 staging,
             }) => Ok(PreparedAcquisition {
+                grant,
+                checkpoint,
                 job,
                 publication,
                 cancel,
@@ -1251,6 +1456,7 @@ pub(crate) fn prepare_role(
     options: &AcquisitionOptions,
 ) -> Result<RolePrepared, SessionError> {
     let RoleCapture {
+        transfer,
         cancel,
         plan,
         descriptor,
@@ -1271,7 +1477,14 @@ pub(crate) fn prepare_role(
     let staging =
         staging.map_err(|e| SessionError::Other(format!("making the staging directory: {e}")))?;
     let default_sleeper = CancellableSleep(cancel.clone());
+    let checkpoint = transfer
+        .map(|request| request.start(job.id().to_string()))
+        .transpose()
+        .map_err(transfer::failure)?
+        .map(std::cell::RefCell::new);
     let mut cx = StageContext {
+        provider_id: &plan.provider_id,
+        checkpoint: checkpoint.as_ref(),
         job,
         cancel: &cancel,
         staging: staging.path(),
@@ -1342,6 +1555,7 @@ pub(crate) fn prepare_role(
     drop(cx);
     match result {
         Ok((working, snapshot, duplicate_ids)) => Ok(RolePrepared {
+            checkpoint: checkpoint.map(std::cell::RefCell::into_inner),
             cancel,
             plan,
             working,

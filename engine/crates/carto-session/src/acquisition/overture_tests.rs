@@ -19,8 +19,8 @@ use crate::{AreaKind, Bbox, JobState, PlanRequest};
 const DATASET: &str = "overture.places";
 const PART0: &str = "vector/overture/part-0.parquet";
 const PART1: &str = "vector/overture/part-1.parquet";
-const ETAG0: &str = "\"part-0-1\"";
-const ETAG1: &str = "\"part-1-1\"";
+const ETAG0: &str = "\"414e0e4240461a34\"";
+const ETAG1: &str = "\"465699a4b527502d\"";
 /// Around part 0's first row group, west of its second (10.15–10.19 E).
 const VIEW: [f64; 4] = [10.0, 50.0, 10.1, 50.08];
 
@@ -149,6 +149,8 @@ fn overture_fixture_constants_match_the_manifest() {
     for (asset, name) in parts.iter().zip([PART0, PART1]) {
         let entry = &manifest.outputs[name];
         assert_eq!(asset.bytes, Some(entry.bytes), "{name}");
+        let digest = super::checkpoint::digest(fixtures::read(name));
+        assert_eq!(asset.etag, Some(format!("\"{}\"", &digest[..16])), "{name}");
         let bbox = asset.bbox.unwrap();
         assert_eq!(
             [bbox.west, bbox.south, bbox.east, bbox.north],
@@ -270,7 +272,19 @@ fn overture_add_is_one_undo_step_with_snapshot() {
     assert_eq!(log[0].method, "HEAD");
     let part_len = fixtures::manifest().outputs[PART0].bytes;
     assert_eq!(range(&log[1]), Some((part_len - 8, part_len - 1)));
-    assert_eq!(log[1].headers["if-match"], ETAG0);
+    assert_eq!(
+        log.len(),
+        5,
+        "one HEAD plus signature, trailer, footer and group"
+    );
+    for request in &log[1..] {
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.headers["if-match"], ETAG0);
+        assert!(range(request).is_some(), "unexpected full object request");
+    }
+    assert_eq!(range(&log[2]), Some((0, 3)));
+    assert_eq!(range(&log[3]), Some((part_len - footer, part_len - 9)));
+    assert_eq!(range(&log[4]), Some((4, 4 + selected - 1)));
 
     // The snapshot: pinned release, requested vs delivered area, assets.
     let snapshot = &outcome.snapshot;
@@ -306,10 +320,9 @@ fn overture_add_is_one_undo_step_with_snapshot() {
         snapshot.delivered_detail.as_deref(),
         Some(
             format!(
-                "source features as published, not generalized; {} bytes declared \
-                 for the footers and chosen row groups by the parts' footers; not a measured \
-                 transfer",
-                footer + selected
+                "source features as published, not generalized; {} verified bytes including \
+                 metadata and selected row groups",
+                4 + footer + selected
             )
             .as_str()
         )
@@ -522,22 +535,22 @@ fn overture_retired_release_and_changed_part_fail_before_download() {
     assert_eq!(last_job(&s).state, JobState::Failed);
 }
 
-/// The declared size of the chosen row groups above the cap is refused
-/// after the footers and before any row group is downloaded.
+/// Count every metadata byte against the body cap, including the header.
 #[test]
 fn overture_size_cap_refuses_before_download() {
-    if !httpfs_available() {
-        return;
-    }
     let server = FaultServer::start();
     let (mut s, _dir) = session(&server);
+    let metadata = footer_bytes(PART0) + 12;
+    let selected = manifest_groups(PART0)[0]["bytes"].as_u64().unwrap();
+    let bytes = metadata + selected;
+    let cap = bytes - 1;
     let error = s
         .run_acquisition(
             plan_for(&s, VIEW),
             JobRequest::default(),
             AcquisitionOptions {
                 limits: AcquisitionLimits {
-                    max_download_bytes: 100,
+                    max_download_bytes: cap,
                     ..AcquisitionLimits::default()
                 },
                 ..AcquisitionOptions::default()
@@ -545,20 +558,234 @@ fn overture_size_cap_refuses_before_download() {
         )
         .err()
         .unwrap();
-    let selected = manifest_groups(PART0)[0]["bytes"].as_u64().unwrap();
     assert_eq!(
         error.to_string(),
-        AcquisitionFailure::SizeCap {
-            bytes: selected,
-            cap: 100
-        }
-        .to_string()
+        AcquisitionFailure::SizeCap { bytes, cap }.to_string()
     );
-    let first = manifest_groups(PART0)[0]["offset"].as_u64().unwrap();
-    let end = first + selected;
-    for request in server.requests_for(&route(0)) {
-        if let Some((a, _)) = range(&request) {
-            assert!(a >= end, "bytes from {a} read a row group");
+    let end = 4 + selected;
+    let log = server.requests_for(&route(0));
+    assert_eq!(log.len(), 4);
+    for request in &log[1..] {
+        let (a, b) = range(request).unwrap();
+        assert!(b < 4 || a >= end, "bytes from {a} read a row group");
+    }
+}
+
+#[test]
+fn overture_requires_strong_pinned_validators_for_probes_and_ranges() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let before = s.project_json().unwrap();
+    let resource = Resource::new(
+        fixtures::read(PART0),
+        ETAG0,
+        "application/vnd.apache.parquet",
+    );
+    server.set_resource(&route(0), resource.clone().without_validators());
+    let error = s
+        .run_acquisition(
+            plan_for(&s, VIEW),
+            JobRequest::default(),
+            Default::default(),
+        )
+        .err()
+        .unwrap();
+    assert!(matches!(
+        error,
+        SessionError::Acquisition(AcquisitionFailure::Changed { .. })
+    ));
+    assert_eq!(server.requests().len(), 1);
+    let source = fixtures::read(PART0);
+    let length = source.len();
+    let size = manifest_groups(PART0)[0]["bytes"].as_u64().unwrap() as usize;
+    for (tag, start) in [
+        (ETAG0, 5),
+        ("W/\"414e0e4240461a34\"", 4),
+        ("\"changed\"", 4),
+    ] {
+        let ok = Fault::Ok(resource.clone());
+        // The HEAD peeks at the first GET. Supply the correct bytes but
+        // lie about the range or revision of the final row group.
+        server.script(
+            &route(0),
+            vec![
+                ok.clone(),
+                ok.clone(),
+                ok,
+                Fault::Status {
+                    code: 206,
+                    body: source[4..4 + size].to_vec(),
+                    headers: vec![
+                        (
+                            "Content-Range".into(),
+                            format!("bytes {start}-{}/{length}", start + size - 1),
+                        ),
+                        ("ETag".into(), tag.into()),
+                    ],
+                },
+            ],
+        );
+        let error = s
+            .run_acquisition(
+                plan_for(&s, VIEW),
+                JobRequest::default(),
+                Default::default(),
+            )
+            .err()
+            .unwrap();
+        if tag == ETAG0 {
+            assert!(
+                matches!(
+                    error,
+                    SessionError::Acquisition(AcquisitionFailure::Verify { .. })
+                ),
+                "{error}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    error,
+                    SessionError::Acquisition(AcquisitionFailure::Changed { .. })
+                ),
+                "{error}"
+            );
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn overture_resume_reopens_checked_sparse_groups_only_after_revalidating_the_part() {
+    for (changed, partial) in [(false, false), (true, false), (false, true)] {
+        let server = FaultServer::start();
+        let (mut s, dir) = session(&server);
+        let package = dir.path().join("places.bcarto");
+        s.save_package(&package).unwrap();
+        let journal = dir.path().join("jobs");
+        s.set_job_journal_directory(Some(journal.clone()));
+        let plan = plan_for(&s, VIEW);
+        let transfer = plan.transfer.as_ref().unwrap();
+        assert_eq!(transfer.unit, carto_catalog::TransferUnit::ParquetGroup);
+        assert!(transfer.checkpoint_budget.is_some());
+        let registry = s.jobs();
+        let job = Arc::new(OnceLock::<String>::new());
+        let hook = job.clone();
+        let limits = AcquisitionLimits {
+            chunk_bytes: 512,
+            ..Default::default()
+        };
+        if partial {
+            // Trailer, signature, footer, then one data block succeed.
+            // Stop in the middle of the row group before its second block.
+            let ok = Fault::Ok(Resource::new(
+                fixtures::read(PART0),
+                ETAG0,
+                "application/vnd.apache.parquet",
+            ));
+            let mut replies = vec![ok; 3 + footer_bytes(PART0).div_ceil(512) as usize];
+            replies.push(Fault::Status {
+                code: 503,
+                body: vec![],
+                headers: vec![],
+            });
+            server.script(&route(0), replies);
+        }
+        let options = AcquisitionOptions {
+            limits: limits.clone(),
+            stage_hook: Some(Arc::new(move |stage| {
+                if stage == Stage::Verify {
+                    assert!(registry.cancel(hook.get().unwrap()).unwrap());
+                }
+            })),
+            ..Default::default()
+        };
+        let initial = s
+            .begin_acquisition(plan.clone(), JobRequest::default(), options)
+            .unwrap()
+            .into_new()
+            .unwrap();
+        job.set(initial.job_id().to_string()).unwrap();
+        if partial {
+            assert!(matches!(
+                initial.prepare(),
+                Err(SessionError::Acquisition(AcquisitionFailure::Transport {
+                    status: Some(503),
+                    ..
+                }))
+            ));
+            serve(&server);
+        } else {
+            assert!(matches!(initial.prepare(), Err(SessionError::Cancelled)));
+        }
+        drop(s);
+
+        let mut s = Session::open_package(&package).unwrap();
+        s.set_job_journal_directory(Some(journal));
+        s.set_catalog_overture_base_url(Some(&server.base_url()))
+            .unwrap();
+        let status = s.catalog_transfer_status(&plan.plan_id).unwrap();
+        assert!(status.can_resume);
+        let metadata = footer_bytes(PART0) + 12;
+        let total = metadata + manifest_groups(PART0)[0]["bytes"].as_u64().unwrap();
+        let usage = status.attempt.unwrap().usage;
+        let saved = if partial { metadata + 512 } else { total };
+        assert_eq!(usage.checkpoint_bytes, saved);
+        assert_eq!(usage.observed_body_bytes, saved);
+        assert!(usage.metadata_bytes >= metadata);
+        let log = server.requests_for(&route(0));
+        assert_eq!(log.len() as u64, usage.requests);
+        assert_eq!(log[0].method, "HEAD");
+        for request in &log[1..] {
+            assert_eq!(request.headers["if-match"], ETAG0);
+            let (lo, hi) = range(request).unwrap();
+            assert!(hi - lo < 512);
+        }
+        if changed {
+            server.set_resource(
+                &route(0),
+                Resource::new(
+                    fixtures::read(PART0),
+                    "\"updated\"",
+                    "application/vnd.apache.parquet",
+                ),
+            );
+        }
+        let before = s.project_json().unwrap();
+        let result = s.resume_acquisition(
+            plan.clone(),
+            job.get().unwrap(),
+            AcquisitionOptions {
+                limits,
+                ..Default::default()
+            },
+        );
+        let after = server.requests_for(&route(0));
+        assert_eq!(after.len(), log.len() + 1 + usize::from(partial));
+        assert_eq!(after[log.len()].method, "HEAD");
+        if partial {
+            assert_eq!(range(after.last().unwrap()), range(log.last().unwrap()));
+        }
+        let usage = s
+            .catalog_transfer_status(&plan.plan_id)
+            .unwrap()
+            .attempt
+            .unwrap()
+            .usage;
+        if changed {
+            assert!(matches!(
+                result,
+                Err(SessionError::Acquisition(
+                    AcquisitionFailure::Changed { .. }
+                ))
+            ));
+            assert_eq!(usage.reused_bytes, 0);
+            assert_eq!(s.project_json().unwrap(), before);
+        } else {
+            assert_eq!(result.unwrap().snapshot.delivered_count, Some(5));
+            assert_eq!(usage.reused_bytes, saved);
+            assert_eq!(usage.observed_body_bytes, total);
+            assert_eq!(usage.staged_bytes, total);
+            assert_eq!(usage.checkpoint_bytes, 0);
         }
     }
 }

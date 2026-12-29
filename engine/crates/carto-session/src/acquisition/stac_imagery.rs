@@ -54,6 +54,7 @@ use super::AcquisitionFailure;
 use super::pinned_files::Client;
 use super::raster_commit::{RasterDelivered, RasterRunner};
 use super::runner::{StageContext, without_query};
+use super::transfer::failure;
 use crate::SessionError;
 use crate::catalog_service::ServiceFault;
 use crate::stac::{ItemSearch, StacClient, item_asset_href, item_band, scene_candidate};
@@ -228,6 +229,12 @@ fn text(value: Option<&Value>) -> Option<String> {
 
 /// The scene record of `item`: what the snapshot lists of it.
 fn record_of(item: &Object, collection: &StacCollection) -> Result<SceneRecord, SessionError> {
+    if item
+        .get("collection")
+        .is_some_and(|id| id.as_str() != Some(&collection.collection_id))
+    {
+        return Err(verify("the STAC item belongs to a different collection"));
+    }
     let candidate = scene_candidate(item, collection).map_err(|e| verify(e.to_string()))?;
     if let Some(problem) = &candidate.problem {
         return Err(verify(format!("item {}: {problem}", candidate.item_id)));
@@ -300,11 +307,8 @@ fn resolve_scenes(
         credential: &plan.credential,
     };
     let job_cx: &StageContext<'_> = cx;
-    let mut requests = 0u64;
     let mut fetch =
         |url: &str, limit: usize| -> Result<carto_data::http::HttpResponse, SessionError> {
-            requests += 1;
-            let _ = requests;
             let http = carto_data::http::HttpRequest {
                 url,
                 range: None,
@@ -313,9 +317,35 @@ fn resolve_scenes(
                 limit,
                 timeout: job_cx.limits().request_timeout,
             };
-            client_rules.send_same_origin(job_cx, http)
+            let response = client_rules.send_same_origin(job_cx, http)?;
+            if let Some(cache) = job_cx.checkpoint {
+                cache
+                    .borrow_mut()
+                    .metadata_payload(response.bytes.len() as u64)
+                    .map_err(failure)?;
+            }
+            if response.status == 206 || response.headers.contains_key("content-range") {
+                return Err(verify(
+                    "a partial STAC document cannot identify the requested scenes",
+                ));
+            }
+            Ok(response)
         };
     let mut client = StacClient::new(&endpoint.service_url, collection.mode, &mut fetch);
+    // Described services use a collection digest. Bundled recipes carry a
+    // separately reviewed release and require their pinned scene selection.
+    if !plan.release.pinned && plan.release.id.starts_with("stac-") {
+        let current = client
+            .collection(&collection.collection_id)
+            .map_err(|e| fault(e, &credential))?;
+        if crate::stac::collection_release(&current) != plan.release.id {
+            return Err(AcquisitionFailure::Changed {
+                location: "the STAC collection changed, describe it and review its terms again"
+                    .into(),
+            }
+            .into());
+        }
+    }
     let mut scenes = Vec::new();
     let rule;
     if request.scenes.is_empty() {
@@ -465,53 +495,240 @@ fn gdal_type(data_type: &str) -> Option<&'static str> {
     })
 }
 
-/// A terrain read error during `download` as the job reports it.
-fn read_error(
-    error: TerrainReadError,
-    location: &str,
-    credential: &carto_catalog::CredentialRef,
+/// Freeze the ordered result of an otherwise mutable STAC search, including
+/// effective pixel interpretation. The URL's query can select a different
+/// object under the same path and validator. Only a digest leaves memory.
+fn bind_scenes(
     cx: &StageContext<'_>,
-) -> SessionError {
-    match error {
-        TerrainReadError::Cancelled => SessionError::Cancelled,
-        _ if cx.cancelled() => SessionError::Cancelled,
-        TerrainReadError::BudgetExceeded { requested, .. } => AcquisitionFailure::SizeCap {
-            bytes: requested,
-            cap: cx.limits().max_download_bytes,
-        }
-        .into(),
-        TerrainReadError::SourceChanged(_) => AcquisitionFailure::Changed {
-            location: location.to_string(),
-        }
-        .into(),
-        TerrainReadError::Io(message) => {
-            let status = message
-                .rsplit("HTTP ")
-                .next()
-                .and_then(|s| s.trim_end_matches(')').parse::<u16>().ok());
-            match status {
-                Some(401 | 403) => AcquisitionFailure::AuthRequired {
-                    credential: credential.clone(),
-                    reason: super::AuthReason::Refused,
-                }
-                .into(),
-                Some(429) => AcquisitionFailure::Throttled {
-                    retry_after_s: None,
-                }
-                .into(),
-                _ => AcquisitionFailure::Transport {
-                    status,
-                    message: format!("{location}: the byte-range read failed"),
-                }
-                .into(),
-            }
-        }
-        other => AcquisitionFailure::Transport {
-            status: None,
-            message: format!("{location}: {other}"),
-        }
-        .into(),
+    scenes: &[Scene],
+    bands: [&BandRef; 3],
+) -> Result<(), SessionError> {
+    let Some(cache) = cx.checkpoint else {
+        return Ok(());
+    };
+    let selection: Vec<_> = scenes
+        .iter()
+        .map(|scene| {
+            let identity = bands.map(|band| {
+                let href =
+                    item_asset_href(&scene.item, &band.asset_key).map(super::checkpoint::digest);
+                let (scale, offset, nodata, kind) = band_facts(scene, band);
+                (
+                    href,
+                    scale.to_bits(),
+                    offset.to_bits(),
+                    nodata.map(f64::to_bits),
+                    kind,
+                )
+            });
+            (&scene.record, identity)
+        })
+        .collect();
+    let digest = super::checkpoint::digest(serde_json::to_vec(&selection)?);
+    cache
+        .borrow_mut()
+        .bind("stac:scenes", &digest, scenes.len() as u64)
+        .map_err(failure)?;
+    Ok(())
+}
+
+/// A single conditional range, including the one-byte length probe when
+/// HEAD omitted Content-Length. Never retry as an unbounded GET.
+fn fetch_range(
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
+    url: &str,
+    etag: &str,
+    start: u64,
+    len: usize,
+    total: Option<u64>,
+) -> Result<(Vec<u8>, u64), SessionError> {
+    let end = start
+        .checked_add(len as u64)
+        .and_then(|n| n.checked_sub(1))
+        .filter(|&end| end >= start && total.is_none_or(|n| end < n))
+        .ok_or_else(|| verify("invalid COG interval"))?;
+    let request = carto_data::http::HttpRequest {
+        range: Some((start, end)),
+        if_match: Some(etag),
+        ..client.request(cx, url, len)
+    };
+    let response = client.send_same_origin(cx, request)?;
+    let changed = || AcquisitionFailure::Changed {
+        location: without_query(url),
+    };
+    match response.status {
+        404 | 410 | 412 | 416 => return Err(changed().into()),
+        206 if response.header("etag") == Some(etag) => (),
+        206 => return Err(changed().into()),
+        _ => return Err(Client::failed(url, &response).into()),
     }
+    let prefix = format!("bytes {start}-{end}/");
+    let length = response
+        .header("content-range")
+        .and_then(|value| value.strip_prefix(&prefix))
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|&n| n > end)
+        .ok_or_else(|| verify("the COG response did not match the requested interval"))?;
+    if total.is_some_and(|n| length != n) {
+        return Err(changed().into());
+    }
+    if response.bytes.len() != len
+        || (response.headers.contains_key("content-length")
+            && response
+                .header("content-length")
+                .and_then(|v| v.parse::<usize>().ok())
+                != Some(len))
+        || (response.headers.contains_key("content-encoding")
+            && !response
+                .header("content-encoding")
+                .is_some_and(|v| v.eq_ignore_ascii_case("identity")))
+    {
+        return Err(verify("the COG range has an invalid size or encoding"));
+    }
+    Ok((response.bytes, length))
+}
+
+struct BandWindow {
+    values: Vec<f32>,
+    facts: carto_data::raster_crop::GridFacts,
+    asset: ResolvedAsset,
+    length: u64,
+}
+
+/// All GDAL range requests pass the same ledger as the STAC search and HEAD.
+/// Read the source facts while the same pinned, bounded VSI lease is alive.
+fn band_window(
+    cx: &mut StageContext<'_>,
+    client: &Client<'_>,
+    url: &str,
+    grid: &Grid,
+    band: &BandRef,
+    control: &TerrainReadControl,
+    read_bytes: &mut u64,
+) -> Result<BandWindow, SessionError> {
+    let location = without_query(url);
+    let probe = client.probe_capped(cx, url, None)?;
+    let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
+        if cx
+            .checkpoint
+            .is_some_and(|cache| cache.borrow().recorded(url))
+        {
+            AcquisitionFailure::Changed {
+                location: location.clone(),
+            }
+            .into()
+        } else {
+            verify(format!(
+                "{location} has no strong ETag, so a window of it cannot be read consistently"
+            ))
+        }
+    })?;
+    let length = match probe.length {
+        Some(n) => n,
+        None => fetch_range(cx, client, url, etag, 0, 1, None)?.1,
+    };
+    let checkpoint = cx
+        .checkpoint
+        .map(|cache| {
+            let key = cache.borrow_mut().bind(url, etag, length)?;
+            Ok::<_, std::io::Error>((cache, key))
+        })
+        .transpose()
+        .map_err(failure)?;
+    let before = *read_bytes;
+    let mut sha256 = None;
+    let window = RemoteCog::with_range_reader(
+        etag,
+        length,
+        control,
+        |start, len| {
+            let done = read_bytes.saturating_add(len as u64);
+            if done > cx.limits().max_download_bytes {
+                return Err(AcquisitionFailure::SizeCap {
+                    bytes: done,
+                    cap: cx.limits().max_download_bytes,
+                }
+                .into());
+            }
+            let reused = match &checkpoint {
+                Some((cache, key)) => cache
+                    .borrow_mut()
+                    .reuse(key, start, len as u64)
+                    .map_err(failure)?,
+                None => None,
+            };
+            let bytes = if let Some(bytes) = reused {
+                bytes
+            } else {
+                let (bytes, _) = fetch_range(cx, client, url, etag, start, len, Some(length))?;
+                if let Some((cache, key)) = &checkpoint {
+                    cache
+                        .borrow_mut()
+                        .store(key, start, &bytes)
+                        .map_err(failure)?;
+                }
+                bytes
+            };
+            // A tiny GeoTIFF may fit in the first interval. Hash only bytes
+            // already in hand. Revisiting evicted blocks never proves coverage.
+            if start == 0 && len as u64 == length {
+                sha256 = Some(crate::catalog_service::sha256_hex(&bytes));
+            }
+            *read_bytes = done;
+            cx.bytes(done, None)?;
+            Ok(bytes)
+        },
+        |cog| -> Result<_, SessionError> {
+            // A VRT could cause GDAL to fetch arbitrary secondary sources.
+            let path = Path::new(&cog.vsi_path);
+            let reader = carto_data::RasterReader::open_geotiff(path)
+                .map_err(|e| verify(format!("{location} is not a readable GeoTIFF: {e}")))?;
+            let window = reader
+                .read_window(
+                    &grid.crs,
+                    grid.extent(),
+                    grid.width,
+                    grid.height,
+                    &[band.band_index],
+                    Resampling::Nearest,
+                    true,
+                )
+                .map_err(|e| verify(format!("{location}: the window could not be read: {e}")))?;
+            let facts = carto_data::raster_crop::geotiff_grid_facts(path)
+                .map_err(|e| verify(format!("{location}: {e}")))?;
+            Ok((window.bands.into_iter().next().unwrap_or_default(), facts))
+        },
+    );
+    let (values, facts) = window.map_err(|error| match error {
+        SessionError::Terrain(TerrainReadError::Cancelled) => SessionError::Cancelled,
+        SessionError::Terrain(TerrainReadError::BudgetExceeded { requested, .. }) => {
+            AcquisitionFailure::SizeCap {
+                bytes: requested,
+                cap: cx.limits().max_download_bytes,
+            }
+            .into()
+        }
+        SessionError::Terrain(e) => verify(format!("{location}: {e}")),
+        other => other,
+    })?;
+    let asset = ResolvedAsset {
+        location,
+        bytes: Some(*read_bytes - before),
+        sha256,
+        etag: probe.etag,
+        last_modified: probe.last_modified,
+        bbox: None,
+        pinned: None,
+        item: None,
+        published_checksum: None,
+    };
+    Ok(BandWindow {
+        values,
+        facts,
+        asset,
+        length,
+    })
 }
 
 impl RasterRunner for StacImageryRunner {
@@ -552,6 +769,7 @@ impl RasterRunner for StacImageryRunner {
         };
         let bands = [&collection.red, &collection.green, &collection.blue];
         let total_assets = (scenes.len() * bands.len()) as u64;
+        bind_scenes(cx, &scenes, bands)?;
         // Byte budget of the range reader: the job's download cap.
         let budget = cx
             .limits()
@@ -583,63 +801,20 @@ impl RasterRunner for StacImageryRunner {
                         scene.record.item_id, band.asset_key
                     ))
                 })?;
-                let location = without_query(&href);
-                let probe = client.probe_capped(cx, &href, None)?;
-                let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
-                    verify(format!(
-                        "{location} has no strong ETag, so a window of it cannot be read \
-                         consistently"
-                    ))
-                })?;
-                let cog = match probe.length {
-                    Some(length) => RemoteCog::open_probed(
-                        &href,
-                        etag,
-                        length,
-                        probe.last_modified.as_deref(),
-                        cx.bearer_for(&href),
-                        &control,
-                    ),
-                    // No Content-Length on the HEAD: a one-byte range gives
-                    // it, and must answer the same ETag.
-                    None => RemoteCog::open(&href, Some(etag), cx.bearer_for(&href), &control),
+                if cx.checkpoint.is_some() {
+                    // Reserve headroom for the next uncompressed Float32 grid.
+                    super::checkpoint::require_space(cx.staging(), (w * h) as u64 * 4)
+                        .map_err(failure)?;
                 }
-                .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
-                full_bytes = full_bytes.map(|t| t + cog.length());
-                // GTiff only: a band asset served as a VRT (or any format naming
-                // further files or URLs) would read them outside the range
-                // shim's budget, Cancel and host.
-                let reader = carto_data::RasterReader::open_geotiff(Path::new(&cog.vsi_path));
-                let reader = match reader {
-                    Ok(r) => r,
-                    Err(e) => {
-                        cog.check()
-                            .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
-                        if cx.cancelled() {
-                            return Err(SessionError::Cancelled);
-                        }
-                        return Err(verify(format!("{location} is not a readable GeoTIFF: {e}")));
-                    }
-                };
-                let window = reader.read_window(
-                    &grid.crs,
-                    grid.extent(),
-                    w,
-                    h,
-                    &[band.band_index],
-                    Resampling::Nearest,
-                    true,
-                );
-                cog.check()
-                    .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
-                if cx.cancelled() {
-                    return Err(SessionError::Cancelled);
-                }
-                let window = window.map_err(|e| {
-                    verify(format!("{location}: the window could not be read: {e}"))
-                })?;
-                let values = window.bands.into_iter().next().unwrap_or_default();
-                let path = dir.join(format!("{}.tif", safe(&band.asset_key)));
+                let BandWindow {
+                    values,
+                    facts,
+                    mut asset,
+                    length,
+                } = band_window(cx, &client, &href, &grid, band, &control, &mut read_bytes)?;
+                full_bytes = full_bytes.and_then(|t| t.checked_add(length));
+                // Different channels can refer to different bands of one asset.
+                let path = dir.join(format!("{c}-{}.tif", safe(&band.asset_key)));
                 carto_data::write_float32_geotiff(
                     &path,
                     w,
@@ -649,7 +824,16 @@ impl RasterRunner for StacImageryRunner {
                     &values,
                     f32::NAN,
                 )?;
-                staged_bytes += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let window_bytes = std::fs::metadata(&path)
+                    .map_err(|error| SessionError::Write {
+                        path: path.clone(),
+                        error,
+                    })?
+                    .len();
+                if let Some(cache) = cx.checkpoint {
+                    cache.borrow_mut().staged(window_bytes).map_err(failure)?;
+                }
+                staged_bytes = staged_bytes.saturating_add(window_bytes);
                 if staged_bytes > MAX_STAGED_WINDOW_BYTES {
                     return Err(AcquisitionFailure::SizeCap {
                         bytes: staged_bytes,
@@ -658,56 +842,14 @@ impl RasterRunner for StacImageryRunner {
                     .into());
                 }
                 let (scale, offset, nodata, data_type) = band_facts(scene, band);
-                // The source file's own facts (from its header, already
-                // read): what verify compares with the item.
-                // A Cancel (or a range failure) between the window read and
-                // this reopen makes the shim refuse the open: report that,
-                // not a verify failure.
-                let facts =
-                    match carto_data::raster_crop::geotiff_grid_facts(Path::new(&cog.vsi_path)) {
-                        Ok(facts) => facts,
-                        Err(e) => {
-                            cog.check()
-                                .map_err(|e| read_error(e, &location, &plan.credential, cx))?;
-                            if cx.cancelled() {
-                                return Err(SessionError::Cancelled);
-                            }
-                            return Err(verify(format!("{location}: {e}")));
-                        }
-                    };
                 sources.push((s, c, facts));
-                let bytes = cog.bytes_read();
-                read_bytes += bytes;
-                // Only a window is read, so a band asset records no
-                // SHA-256, unless the window read already fetched every
-                // byte of the file (a small one): then its hash comes from
-                // the range cache with no further request, and the bytes
-                // counted above are all there were.
-                let sha256 = if bytes >= cog.length() {
-                    cog.whole_sha256(cog.length())
-                        .map_err(|e| read_error(e, &location, &plan.credential, cx))?
-                        .filter(|_| cog.bytes_read() == bytes)
-                } else {
-                    None
-                };
-                assets.push(ResolvedAsset {
-                    location: location.clone(),
-                    bytes: Some(bytes),
-                    sha256,
-                    etag: Some(etag.to_string()),
-                    last_modified: probe.last_modified.clone(),
-                    bbox: None,
-                    pinned: None,
-                    item: None,
-                    published_checksum: scene
-                        .record
-                        .assets
-                        .iter()
-                        .find(|a| a.key == band.asset_key)
-                        .and_then(|a| a.published_checksum.clone()),
-                });
-                drop(reader);
-                drop(cog);
+                asset.published_checksum = scene
+                    .record
+                    .assets
+                    .iter()
+                    .find(|a| a.key == band.asset_key)
+                    .and_then(|a| a.published_checksum.clone());
+                assets.push(asset);
                 windows.push(Window {
                     path,
                     scene: s,
@@ -717,15 +859,6 @@ impl RasterRunner for StacImageryRunner {
                     nodata,
                     data_type,
                 });
-                if read_bytes > cx.limits().max_download_bytes {
-                    return Err(AcquisitionFailure::SizeCap {
-                        bytes: read_bytes,
-                        cap: cx.limits().max_download_bytes,
-                    }
-                    .into());
-                }
-                cx.set_progress_offset(read_bytes, None);
-                cx.bytes(0, None)?;
             }
         }
 
@@ -844,8 +977,8 @@ impl RasterRunner for StacImageryRunner {
                     .join(", ")
             ),
             format!(
-                "AOI-local windows of each band; full assets were not downloaded ({read_bytes} \
-                 bytes read of {full})"
+                "AOI-local windows of each band; full assets were not downloaded separately \
+                 ({read_bytes} window bytes processed, full assets {full})"
             ),
             format!(
                 "values are raw × scale + offset as each item declares ({scale_text}); no cloud \

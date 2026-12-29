@@ -16,6 +16,15 @@ python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_fixture_pid=$!
 trap 'kill "$source_fixture_pid" 2>/dev/null || true' EXIT
 xcodegen generate --spec project-smoke.yml
+# Serve only the pinned fixture pack, slowly enough to stop between ranges.
+python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+fixture_pid=$!
+trap 'kill "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true; wait "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true' EXIT
+for _ in {1..100}; do
+  [[ -s "$root/fixture-port" ]] && break
+  sleep 0.1
+done
+[[ -s "$root/fixture-port" ]] || { echo "Loopback fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -62,11 +71,11 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 2
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 3
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly two passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly three passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library", "catalog-intake"):
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
