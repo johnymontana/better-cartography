@@ -506,9 +506,11 @@ private struct Journey {
             _ = try XCTUnwrap(coverage.image)
             try await Task.sleep(for: .milliseconds(250))
             try capture(window, "catalog-search")
-            try await offlinePlaces(catalog, window: window)
             try await verifyOfflineCatalogPaging(sample)
             try await compareElevation(sample, controller: controller, window: window)
+            // Returning from place lookup pins the selected dataset, so
+            // compare all three results before leaving the DEM search.
+            try await offlinePlaces(catalog, window: window)
             try await inspectSource(sample, model: catalog, window: window)
             controller.showMap()
             window.setFrame(searchFrame, display: true)
