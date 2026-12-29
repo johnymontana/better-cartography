@@ -95,9 +95,8 @@ mod pinned_files;
 mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
-mod cog;
 mod stac_imagery;
-pub(crate) use cog::envelope as project_envelope;
+pub(crate) use stac_imagery::envelope as project_envelope;
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
