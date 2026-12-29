@@ -338,7 +338,9 @@ pub(crate) mod tests {
         session
             .set_view_extent(TileCoord::new(1, 1, 0).unwrap().bounds())
             .unwrap();
-        let blank = session.render_png(256, 256).unwrap();
+        // The first layer initializes the database. Save without drawing any
+        // tiles so that reopening is the first opportunity to read the pixels.
+        assert!(session.database().is_none());
         session
             .add_pmtiles(path.to_str().unwrap(), PmtilesSpec::default())
             .unwrap();
@@ -348,10 +350,19 @@ pub(crate) mod tests {
 
         let opened = Session::open_package(&package).unwrap();
         let status = opened.offline_readiness(None).unwrap();
+        assert!(status.ready);
         let bounds = status.layers[0].covered_area.unwrap();
         assert_eq!((bounds.west, bounds.south, bounds.east), (0., 0., 180.));
-        assert_ne!(opened.render_png(256, 256).unwrap(), blank);
+        let png = opened.render_png(256, 256).unwrap();
         assert!(opened.last_render_warnings().is_empty());
+        // Sample the centres of three checkerboard squares in the fixture.
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        let red = |x: usize| pixels[96 * frame.line_size + x * frame.color_type.samples()];
+        assert!(red(96) < red(160) && red(160) > red(224));
         // A truncated archive cannot pass on the strength of a valid header
         // or an in-memory rendering from a preceding frame.
         std::fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
