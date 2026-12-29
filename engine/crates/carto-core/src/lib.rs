@@ -8,6 +8,7 @@
 
 pub mod art;
 pub mod assets;
+pub mod catalog_library;
 pub mod color;
 pub mod color_profile;
 pub mod command;

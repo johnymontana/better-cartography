@@ -1,0 +1,1 @@
+- Ask Assistant to give rivers more presence while keeping hand-placed names. Compare the change before applying it, or ask for advice without editing (#1101).
