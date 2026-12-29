@@ -241,7 +241,9 @@ private struct Journey {
             .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"I inspected Iceland candidates and the current projection. The map is unchanged.","outcome":"done"}"#)]),
             .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
-            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)])
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -335,7 +337,77 @@ private struct Journey {
             document.engine.revision() == revision + 2 && document.state.layers.contains { $0.id == lakes.id && $0.visible }
         }
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
+        try await composePage(document, chat: chat, controller: controller, window: window)
         controller.showStyle(nil)
+    }
+
+    /// Inspect actual page data and render a page proof, independently of
+    /// the Assistant transcript and the Metal surface in the window capture.
+    func composePage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                     window: NSWindow) async throws {
+        let engine = document.engine
+        let before = engine.revision()
+        let prompt = "Fit this map on an A4 portrait page"
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Page review") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing page review")
+        XCTAssertTrue(question.question.contains("210 × 297 mm"))
+        XCTAssertEqual(engine.revision(), before)
+        AgentQuestionOptions(model: chat, question: question).choose("Set up page")
+        try await wait("Confirmed page") { !chat.busy }
+        let first = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "No verified frame")
+        XCTAssertEqual(engine.revision(), before + 2)
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Page history") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix("compose-page v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "compose-page")
+
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Reuse existing page") { !chat.busy || chat.question != nil }
+        XCTAssertNil(chat.question)
+        let second = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Frame was not reused")
+        XCTAssertEqual(second.pageID, first.pageID)
+        XCTAssertEqual(second.frameID, first.frameID)
+        XCTAssertEqual(engine.revision(), before + 2)
+        try await wait("Native page refresh") { second.isCurrent(document) }
+        second.open(document)
+        try await wait("Selected frame in Layout") {
+            controller.isLayoutVisible && controller.layoutWorkspace?.model.selectedFrameItem?.id == first.frameID
+        }
+        let model = try XCTUnwrap(controller.layoutWorkspace?.model)
+        let page = try XCTUnwrap(model.selectedPage)
+        XCTAssertEqual(model.pages.count, 1)
+        XCTAssertEqual(model.pageItems.count, 1)
+        XCTAssertEqual(page.id, first.pageID)
+        XCTAssertEqual(page.width / LayoutUnits.pointsPerMillimetre, 210, accuracy: 0.01)
+        XCTAssertEqual(page.height / LayoutUnits.pointsPerMillimetre, 297, accuracy: 0.01)
+        let frame = try XCTUnwrap(model.frameRecord(first.frameID))
+        XCTAssertEqual(frame.crs, document.state.crs)
+        XCTAssertGreaterThan(frame.scaleDenominator, 0)
+        XCTAssertTrue(document.state.layers.contains { $0.name == "Relief" && $0.visible })
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "compose-layout")
+        let proof = evidence.appending(path: "compose-proof.png")
+        let pageID = page.id
+        let result = try await Task.detached {
+            let job = try engine.preparePageExport(pageId: pageID, svg: false, dpi: 144, includeBleed: false, svgUnit: .mm)
+            return try job.run(path: proof.path, listener: nil)
+        }.value
+        let receipt = try JSONValue.parse(result)
+        XCTAssertEqual(receipt["page_id"], .string(page.id))
+        let warnings = try XCTUnwrap(receipt["warnings"]?.arrayValue)
+        XCTAssertFalse(warnings.contains { $0.jsonText.lowercased().contains("terrain") }, "\(warnings)")
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
+        XCTAssertGreaterThan(image.pixelsWide, 1100)
+        XCTAssertGreaterThan(image.pixelsHigh, 1600)
+        try log("Verified A4 page \(page.id), frame \(frame.id), 1:\(frame.scaleDenominator), \(frame.crs). Proof \(image.pixelsWide) × \(image.pixelsHigh).")
+        guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
     }
 
     /// A ready job alone can describe a newer image than the one on screen.
