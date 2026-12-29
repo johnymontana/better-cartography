@@ -276,6 +276,10 @@ mod tests {
             expected,
         );
         assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        assert!(matches!(
+            s.invoke(InvokeRequest::new("catalog.region.import",json!({"dataset_id":"qc.bassins"}))),
+            Outcome::Unavailable{ref state,..} if state == "host-only"
+        ));
         assert!(!s.can_undo());
     }
 
