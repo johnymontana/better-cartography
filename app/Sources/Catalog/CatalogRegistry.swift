@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -76,8 +77,8 @@ struct CatalogRegistrySection: View {
                             }
                         } else {
                             HStack {
-                                Button("Check for Updates…") { picking = true }
-                                    .help("Choose a signed registry file. No network request is sent.")
+                                RegistryFileButton { picking = true }
+                                    .fixedSize()
                                 if report.canRollback {
                                     Button("Roll Back…") { rollingBack = true }
                                 }
@@ -152,6 +153,43 @@ struct CatalogRegistrySection: View {
             guard !Task.isCancelled else { return }
             // Session-only services have no bundled publisher record.
             failure = error.localizedDescription
+        }
+    }
+}
+
+/// Expose a native, keyboard-focusable action even when SwiftUI has not
+/// created its virtual accessibility children in the scrolling detail.
+@MainActor
+private struct RegistryFileButton: NSViewRepresentable {
+    let choose: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(choose) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "Check for Updates…", target: context.coordinator,
+                              action: #selector(Coordinator.press(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier("CatalogRegistry.chooseFile")
+        button.setAccessibilityLabel(button.title)
+        button.toolTip = "Choose a signed registry file. No network request is sent."
+        button.setAccessibilityHelp(button.toolTip)
+        if let cell = button.cell as? NSButtonCell {
+            cell.setAccessibilityLabel(button.title)
+            cell.setAccessibilityHelp(button.toolTip)
+        }
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.choose = choose
+        button.isEnabled = context.environment.isEnabled
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var choose: () -> Void
+        init(_ choose: @escaping () -> Void) { self.choose = choose }
+        @objc func press(_ sender: NSButton) {
+            if sender.isEnabled { choose() }
         }
     }
 }

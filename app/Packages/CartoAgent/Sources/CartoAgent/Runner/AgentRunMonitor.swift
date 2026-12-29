@@ -84,6 +84,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
         var continuationPrompts: [OperationKey: String] = [:]
         var inFlight = Set<String>()
         var modelCalls = Set<String>()
+        var workflowCalls = 0
         var discoveryAttempts = 0
         var validations: [String: Int] = [:]
         var unresolvedValidation = Set<String>()
@@ -134,7 +135,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
             Snapshot(stopped: value.stopped, stage: value.stage, haltKind: value.haltKind, reason: value.reason, pending: value.pending,
                      completions: value.completions, skillReads: value.skillPresentations.values.map { $0.receipt }.sorted { $0.key.index < $1.key.index }, presentationObservedKeys: value.presentationObservedKeys,
                      resultDeliveries: value.presentations.mapValues(\.delivery), inFlight: value.inFlight,
-                     calls: value.modelCalls.count, unresolvedValidation: value.unresolvedValidation, unresolvedFailures: value.unresolvedFailures,
+                     calls: value.modelCalls.count + value.workflowCalls, unresolvedValidation: value.unresolvedValidation, unresolvedFailures: value.unresolvedFailures,
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
                      pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
@@ -204,6 +205,21 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
         try store.resolveApproval(localID, state: resolution, reason: reason)
     }
 
+    // Host workflow operations spend the same run budget as SDK calls.
+    // Never fabricate a model call ID or claim the model saw a host read.
+    var remainingWorkflowCalls: Int {
+        state.withLock { limits.toolCalls - $0.modelCalls.count - $0.workflowCalls }
+    }
+    func reserveWorkflowCall() -> Bool {
+        state.withLock {
+            guard !$0.stopped, $0.pending == nil,
+                  $0.activeSeconds + Self.elapsed($0.computingSince) < limits.activeSeconds,
+                  $0.workflowCalls + $0.modelCalls.count < limits.toolCalls else { return false }
+            $0.workflowCalls += 1
+            return true
+        }
+    }
+
     func admit(_ call: Transcript.ToolCall) throws {
         let id = CapabilityManifest.toolName(for: call.toolName)
         let discovery = Self.isDiscoveryAttempt(call)
@@ -219,7 +235,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
                 return value.reason
             }
             if value.modelCalls.contains(call.id) { return "A duplicate model call id was refused; inspect its earlier outcome before retrying." }
-            if value.modelCalls.count >= limits.toolCalls {
+            if value.modelCalls.count + value.workflowCalls >= limits.toolCalls {
                 value.reason = "The \(limits.toolCalls)-call tool budget was exhausted."
                 return value.reason
             }

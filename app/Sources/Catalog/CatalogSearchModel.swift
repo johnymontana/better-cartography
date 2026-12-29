@@ -107,6 +107,7 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 final class CatalogSearchModel {
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
+    @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
 
     var query = ""
@@ -382,7 +383,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -553,7 +554,15 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
-        track { [weak self] in await self?.performPlan() }
+        // A changed input invalidates Add and retry actions synchronously.
+        // Ignore any older reply even before the replacement task starts.
+        planSequence &+= 1
+        let requested = planSequence
+        isPlanning = true
+        track { [weak self] in
+            guard let self, self.planSequence == requested else { return }
+            await self.performPlan()
+        }
     }
 
     private func performPlan() async {
@@ -590,7 +599,15 @@ final class CatalogSearchModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
+        do {
+            addError = nil
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            if let source = workflowSource {
+                document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
+                    plan: plan, jobID: jobID, document: document)
+            }
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 

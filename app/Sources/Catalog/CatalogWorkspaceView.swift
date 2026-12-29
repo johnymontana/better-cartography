@@ -114,7 +114,7 @@ struct CatalogWorkspaceView: View {
                     ForEach(model.visibleHits) { hit in
                         CatalogResultRow(hit: hit).tag(hit.datasetId)
                     }
-                    if let page = model.page {
+                    if model.collection != .projectFolder, let page = model.page {
                         HStack {
                             Text("\(page.hits.count) of \(page.total)").monospacedDigit()
                                 .help("Exact resolution first, then matched words, imagery support, matching fields, title and dataset ID.")

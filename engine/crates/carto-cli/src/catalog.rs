@@ -198,7 +198,9 @@ pub(crate) enum CatalogAction {
         )]
         restart: Option<String>,
         /// A plan JSON file, or `-` for standard input.
-        #[arg(long)]
+        // Explicit defaults are overrides too. AreaChoiceArgs::given()
+        // cannot distinguish them from values supplied by the parser.
+        #[arg(long, conflicts_with_all = ["distance", "area_rule"])]
         plan: Option<String>,
         #[arg(long, value_enum, default_value_t = PlanArea::MapExtent, conflicts_with = "plan")]
         area: PlanArea,
@@ -816,7 +818,7 @@ fn describe_into(
     };
     let description = session
         .catalog_describe_service(url)
-        .context("describing the service")?;
+        .context("describing the requested service")?;
     if let (Some(name), Some(attribution)) = (&licence.licence_name, &licence.licence_attribution) {
         let Some(dataset_id) = dataset_id else {
             bail!("--licence-name needs a dataset id");
@@ -1246,6 +1248,14 @@ pub(crate) fn add(
     else {
         unreachable!("add runs CatalogAction::Add")
     };
+    if plan.is_some() && choice.given() {
+        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
+    }
+    if plan.is_some() && (stac.service_options()?.is_some() || imagery.request().is_some()) {
+        bail!(
+            "--plan uses the reviewed imagery options. Create a new plan to change scenes or image settings."
+        );
+    }
     let mut session = open(&package)?;
     if let Some(url) = &fixture_base_url {
         session
@@ -1273,9 +1283,6 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
-    if plan.is_some() && choice.given() {
-        bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
-    }
     let plan: AcquisitionPlan = match (plan, dataset_id) {
         (Some(file), _) => {
             let text = if file == "-" {
@@ -1285,6 +1292,15 @@ pub(crate) fn add(
             };
             let plan: AcquisitionPlan =
                 serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
+            if service.is_some()
+                && (carto_catalog::ServiceKind::of_provider(&plan.provider_id).is_none()
+                    || !carto_catalog::is_dataset_id(&plan.dataset_id)
+                    || !plan
+                        .dataset_id
+                        .starts_with(&format!("{}.", plan.provider_id)))
+            {
+                bail!("--service requires a saved plan for a service dataset");
+            }
             // The saved plan never supplies a URL or authorizes discovery.
             describe_into(
                 &mut session,
@@ -2803,6 +2819,44 @@ mod tests {
     use super::*;
     use crate::{Cli, Command};
 
+    #[test]
+    fn saved_plan_rejects_even_explicit_area_defaults() {
+        for option in [
+            ["--area-rule", "clip"],
+            ["--area-rule", "intersect"],
+            ["--distance", "500"],
+        ] {
+            let mut args = vec![
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "--plan",
+                "plan.json",
+            ];
+            args.extend(option);
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+    }
+
+    #[test]
+    fn saved_plan_rejects_ignored_imagery_overrides_before_opening_a_document() {
+        for mode in [None, Some("--resume"), Some("--restart")] {
+            for option in [["--scenes", "other"], ["--storage", "live"]] {
+                let mut args = vec!["add", "map.bcarto", "--plan", "plan.json"];
+                if let Some(flag) = mode {
+                    args.extend([flag, "job"]);
+                }
+                args.extend(option);
+                let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+                assert!(
+                    error.to_string().contains("reviewed imagery options"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
     fn action(args: &[&str]) -> CatalogAction {
         let mut command = vec!["carto", "catalog"];
         command.extend_from_slice(args);
@@ -4319,6 +4373,72 @@ mod tests {
         let pages = server.requests_for("/ogc/n/2").len();
         assert_eq!(pages, 0);
 
+        // An explicit service URL cannot make an unreadable plan valid.
+        let plan_path = dir.path().join("service-plan.json");
+        std::fs::write(&plan_path, "{}").unwrap();
+        let reviewed = [
+            "add",
+            p,
+            "--plan",
+            plan_path.to_str().unwrap(),
+            "--service",
+            &base,
+            "--licence-name",
+            "CC0-1.0",
+            "--licence-attribution",
+            "Fixture service",
+            "--licence-release",
+            "stale-edition",
+            "--licence-printing",
+            "true",
+        ];
+        let requests = server.requests().len();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(format!("{error:#}").contains("not an AcquisitionPlan"));
+        assert_eq!(server.requests().len(), requests);
+
+        // A public service cannot replace the provider in a saved file plan.
+        let countries = run_lines(&[
+            "plan",
+            p,
+            "natural-earth.ne_110m_admin_0_countries",
+            "--json",
+        ]);
+        std::fs::write(&plan_path, &countries[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--service requires a saved plan"),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), requests);
+
+        // A provider label alone cannot turn a file plan into a service plan.
+        let mut edited: serde_json::Value = serde_json::from_str(&countries[0]).unwrap();
+        edited["provider_id"] = json!("wfs");
+        std::fs::write(&plan_path, edited.to_string()).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--service requires a saved plan"),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), requests);
+
+        // A saved plan supplies the dataset identity for the edition check,
+        // never the destination or publication permission.
+        let json = run_lines(&["plan", p, &id, "--service", &base, "--json"]);
+        std::fs::write(&plan_path, &json[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("service edition changed"),
+            "{error:#}"
+        );
+        assert_eq!(server.requests_for("/ogc/n/2").len(), 0);
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+
         // The licence recorded: shown, not saved.
         let recorded = run_lines(&[
             "service",
@@ -5056,7 +5176,7 @@ mod tests {
             assert!(lines(action(&args), open).is_err(), "{args:?}");
         }
         let error = lines(
-            action(&["add", p, "--plan", "-", "--area-rule", "clip"]),
+            action(&["add", p, "--plan", "-", "--bounds", "1,2,3,4"]),
             open,
         )
         .unwrap_err();
