@@ -47,72 +47,149 @@ pub(crate) const OVERTURE_DELIVERED_CLAUSE: &str = "source features as published
 /// The staging table the provider connection collects rows in.
 const STAGED: &str = "staged";
 
-/// The columns the working copy keeps per product, as the provider
-/// connection selects them: flat names for nested fields, geometry last.
-/// Each list is the descriptor's `columns` (a test checks it).
-pub(crate) fn columns_sql(product: &str) -> Option<&'static str> {
-    Some(match product {
-        "places" => {
-            "id, names.primary AS \"names.primary\", taxonomy.primary AS \"taxonomy.primary\", \
-             confidence, geometry"
+/// Only catalog declarations supply SQL identifiers. Read nested leaves
+/// without their siblings. Flat aliases preserve the public field names.
+pub(super) fn projection<'a>(
+    descriptor: &'a DatasetDescriptor,
+    options: Option<&carto_catalog::OvertureOptions>,
+) -> Result<(String, Vec<&'a str>), SessionError> {
+    if !matches!(
+        descriptor.product.as_str(),
+        "places"
+            | "buildings"
+            | "transportation"
+            | "water"
+            | "land_use"
+            | "divisions"
+            | "building_parts"
+            | "connectors"
+            | "addresses"
+    ) {
+        return Err(AcquisitionFailure::ProviderUnavailable {
+            owner: "#58".into(),
         }
-        "buildings" => {
-            "id, names.primary AS \"names.primary\", class, height, num_floors, geometry"
-        }
-        "transportation" => "id, names.primary AS \"names.primary\", subtype, class, geometry",
-        _ => return None,
-    })
-}
-
-/// The output column names of [`columns_sql`].
-pub(crate) fn column_names(product: &str) -> Option<Vec<&'static str>> {
-    Some(match product {
-        "places" => vec![
-            "id",
-            "names.primary",
-            "taxonomy.primary",
-            "confidence",
-            "geometry",
-        ],
-        "buildings" => vec![
-            "id",
-            "names.primary",
-            "class",
-            "height",
-            "num_floors",
-            "geometry",
-        ],
-        "transportation" => vec!["id", "names.primary", "subtype", "class", "geometry"],
-        _ => return None,
-    })
-}
-
-/// The source leaf columns [`columns_sql`] reads, checked in each footer
-/// so a schema change fails Verify before any row group is downloaded.
-fn source_leaves(product: &str) -> &'static [&'static str] {
-    match product {
-        "places" => &[
-            "id",
-            "names.primary",
-            "taxonomy.primary",
-            "confidence",
-            "geometry",
-        ],
-        "buildings" => &[
-            "id",
-            "names.primary",
-            "class",
-            "height",
-            "num_floors",
-            "geometry",
-        ],
-        "transportation" => &["id", "names.primary", "subtype", "class", "geometry"],
-        _ => &[],
+        .into());
     }
+    let names: Vec<_> = descriptor
+        .columns
+        .iter()
+        .filter(|c| options.is_none_or(|o| o.fields.contains(&c.name)))
+        .map(|c| c.name.as_str())
+        .collect();
+    if names.first() != Some(&"id") || names.last() != Some(&"geometry") {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Overture needs both the feature key and geometry.".into(),
+        }
+        .into());
+    }
+    let select = names
+        .iter()
+        .map(|name| {
+            let flat = carto_data::quote_ident(name);
+            if let Some((root, leaf)) = name.split_once('.') {
+                format!(
+                    "{}.{} AS {flat}",
+                    carto_data::quote_ident(root),
+                    carto_data::quote_ident(leaf)
+                )
+            } else {
+                flat
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok((select, names))
+}
+
+/// Combine adjacent selected leaves but never fetch the gaps, nested
+/// siblings, provenance lists or unselected attributes between them.
+fn project_group(columns: &[String], chunks: &[Range<u64>], expected: &[&str]) -> Vec<Range<u64>> {
+    let mut spans: Vec<Range<u64>> = Vec::new();
+    for (name, range) in columns.iter().zip(chunks) {
+        if !matches!(
+            name.as_str(),
+            "bbox.xmin" | "bbox.xmax" | "bbox.ymin" | "bbox.ymax"
+        ) && !expected.contains(&name.as_str())
+        {
+            continue;
+        }
+        if let Some(last) = spans.last_mut()
+            && last.end == range.start
+        {
+            last.end = range.end;
+        } else {
+            spans.push(range.clone());
+        }
+    }
+    spans
+}
+
+/// Stable across part order, row ids, file encodings and save/reopen.
+/// Hash the column sequence, then fixed-width per-row digests ordered by
+/// feature key. The NULL marker is not a valid hexadecimal digest.
+pub(super) fn subset_checksum(
+    db: &carto_data::Database,
+    table: &str,
+    geometry: &str,
+    fields: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String, SessionError> {
+    use carto_data::quote_ident;
+    use sha2::{Digest, Sha256};
+    let invalid = || -> SessionError {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            SessionError::Cancelled
+        } else {
+            AcquisitionFailure::Verify {
+                reason: "Could not verify the portable Overture subset and its selected fields."
+                    .into(),
+            }
+            .into()
+        }
+    };
+    if !(2..=32).contains(&fields.len())
+        || fields.first().is_none_or(|n| n != "id")
+        || fields.last().is_none_or(|n| n != "geometry")
+        || fields.iter().any(|n| {
+            n.len() > 64
+                || !n
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._".contains(&b))
+        })
+    {
+        return Err(invalid());
+    }
+    let columns = fields
+        .iter()
+        .map(|name| {
+            let value = if name == "geometry" {
+                format!("system.main.ST_AsWKB({})", quote_ident(geometry))
+            } else {
+                format!("system.main.encode(CAST({} AS VARCHAR))", quote_ident(name))
+            };
+            format!("coalesce(system.main.sha256({value}), system.main.repeat('-',64))")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT system.main.sha256(system.main.concat({columns})) FROM {} ORDER BY id",
+        quote_ident(table)
+    );
+    let mut digest = Sha256::new();
+    digest.update(serde_json::to_vec(fields)?);
+    let mut query = db.conn().prepare(&sql).map_err(|_| invalid())?;
+    let mut rows = query.query([]).map_err(|_| invalid())?;
+    while let Some(row) = rows.next().map_err(|_| invalid())? {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        digest.update(row.get::<_, String>(0).map_err(|_| invalid())?.as_bytes());
+    }
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 /// Bound sparse offsets independently of the transfer budget. The reviewed
-/// indexes contain sub-GiB parts for the runnable products.
+/// indexes contain parts below 2 GiB, including the mixed Water theme.
 const MAX_PART: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_LOGICAL: u64 = 16 * 1024 * 1024 * 1024;
 const HEADER: u64 = 4;
@@ -127,6 +204,7 @@ struct Part {
     last_modified: Option<String>,
     bbox: Option<GeographicBounds>,
     selected: Vec<Range<u64>>,
+    rows: Vec<Range<u64>>,
     groups: usize,
 }
 
@@ -199,15 +277,8 @@ impl AcquisitionRunner for OvertureRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
-        let (Some(select), Some(expected)) = (
-            columns_sql(&descriptor.product),
-            column_names(&descriptor.product),
-        ) else {
-            return Err(AcquisitionFailure::ProviderUnavailable {
-                owner: "#58".into(),
-            }
-            .into());
-        };
+        let (select, expected) = projection(descriptor, plan.overture_options())?;
+        let split = plan.overture_options().is_some_and(|o| o.split);
         let bounds = plan.area.bounds;
         let area = [bounds.west, bounds.south, bounds.east, bounds.north];
         let client = Client {
@@ -222,6 +293,13 @@ impl AcquisitionRunner for OvertureRunner {
             .filter(|a| a.bbox.is_none_or(|b| b.meets(&bounds)))
             .collect();
         let total_parts = descriptor.part_index.len();
+        if total_parts == 0 {
+            return Err(AcquisitionFailure::Verify {
+                reason: "No reviewed part index for this edition. Check for a catalog update."
+                    .into(),
+            }
+            .into());
+        }
         if candidates.is_empty() {
             return Err(AcquisitionFailure::NoFeatures.into());
         }
@@ -254,10 +332,11 @@ impl AcquisitionRunner for OvertureRunner {
             let footer = provider
                 .parquet_footer(&part.path)
                 .map_err(|e| provider_error(cx, e))?;
-            check_geo(&part.url, &footer)?;
-            let missing: Vec<&str> = source_leaves(&descriptor.product)
+            check_geo(&part.url, &footer, descriptor, part.bbox)?;
+            let missing: Vec<&str> = descriptor
+                .columns
                 .iter()
-                .copied()
+                .map(|c| c.name.as_str())
                 .filter(|c| !footer.columns.iter().any(|f| f == c))
                 .collect();
             if !missing.is_empty() {
@@ -273,6 +352,7 @@ impl AcquisitionRunner for OvertureRunner {
             }
             part.groups = footer.row_groups.len();
             let mut previous = HEADER;
+            let mut first_row = 0;
             for group in &footer.row_groups {
                 let end = group.offset.saturating_add(group.bytes);
                 if group.offset < previous
@@ -287,15 +367,27 @@ impl AcquisitionRunner for OvertureRunner {
                 previous = end;
                 // A row group without bbox statistics cannot be ruled out.
                 if group.bbox.is_none_or(|b| b.intersects(area)) {
-                    selected += group.bytes;
-                    part.selected.push(group.offset..end);
+                    for span in project_group(&footer.columns, &group.chunks, &expected) {
+                        selected += span.end - span.start;
+                        part.selected.push(span);
+                    }
+                    part.rows.push(first_row..first_row + group.rows);
                 }
+                first_row += group.rows;
             }
             cx.bytes(read, None)?;
         }
         cx.bytes(read, Some(read))?;
         within(metadata + selected, cap)?;
-        require_space(cx.staging(), selected).map_err(failure)?;
+        // Reserve local spill separately from metered range payloads.
+        // Both are bounded and disappear with the private staging tree.
+        let spill = selected.min(128 * 1024 * 1024);
+        require_space(cx.staging(), selected + spill).map_err(failure)?;
+        if spill > 0 {
+            provider
+                .allow_spill(spill)
+                .map_err(|e| provider_error(cx, e))?;
+        }
 
         cx.enter(Stage::Download)?;
         let predicate = bbox_predicate(area).map_err(|e| provider_error(cx, e))?;
@@ -315,19 +407,38 @@ impl AcquisitionRunner for OvertureRunner {
                 part.read(&client, cx, span.clone(), &mut file, Some(&mut download))?;
             }
             drop(file);
-            let count = provider
-                .copy_rows_into(&part.path, select, &predicate, STAGED)
-                .map_err(|e| provider_error(cx, e))?;
-            rows = rows
-                .checked_add(count)
-                .ok_or_else(|| AcquisitionFailure::Verify {
-                    reason: "Overture row count overflow.".into(),
-                })?;
+            if split {
+                for group in &part.rows {
+                    let mut first = group.start;
+                    while first < group.end {
+                        let last = first.saturating_add(32_768).min(group.end);
+                        let copied = provider
+                            .copy_partition_into(
+                                &part.path,
+                                &select,
+                                &predicate,
+                                STAGED,
+                                first..last,
+                            )
+                            .map_err(|e| provider_error(cx, e))?;
+                        rows = rows.saturating_add(copied);
+                        first = last;
+                    }
+                }
+            } else {
+                let count = provider
+                    .copy_rows_into(&part.path, &select, &predicate, STAGED)
+                    .map_err(|e| provider_error(cx, e))?;
+                rows = rows.saturating_add(count);
+            }
             std::fs::remove_file(&part.path).map_err(failure)?;
         }
         if rows == 0 {
             return Err(AcquisitionFailure::NoFeatures.into());
         }
+        let unique = provider
+            .deduplicate_seams(STAGED)
+            .map_err(|e| provider_error(cx, e))?;
         let file = cx.staging().join(format!("{}.parquet", descriptor.product));
         provider
             .export_parquet(STAGED, &file)
@@ -358,16 +469,31 @@ impl AcquisitionRunner for OvertureRunner {
             }
             .into());
         }
-        if written != rows {
+        for (column, declared) in columns.iter().zip(
+            descriptor
+                .columns
+                .iter()
+                .filter(|c| expected.contains(&c.name.as_str())),
+        ) {
+            if column.name != "geometry"
+                && !column.data_type.eq_ignore_ascii_case(&declared.data_type)
+            {
+                return Err(AcquisitionFailure::Verify {
+                    reason: format!("{}: unexpected type for {}", descriptor.id, declared.name),
+                }
+                .into());
+            }
+        }
+        if written != unique {
             return Err(AcquisitionFailure::Verify {
-                reason: format!("{rows} rows were read but {written} were staged"),
+                reason: format!("{unique} unique rows were read but {written} were staged"),
             }
             .into());
         }
         cx.bytes(written, Some(written))?;
 
         let read_parts = parts.len();
-        let selected_groups: usize = parts.iter().map(|p| p.selected.len()).sum();
+        let selected_groups: usize = parts.iter().map(|p| p.rows.len()).sum();
         let groups: usize = parts.iter().map(|p| p.groups).sum();
         // What was read is a detail of the delivery; each asset records the
         // object's size as resolve_release checked it, which with the ETag
@@ -428,10 +554,17 @@ fn resolve(
             return Err(AcquisitionFailure::Transport {
                 status: Some(response.status),
                 message: format!(
-                    "{}: release {} is no longer published on S3; plan again",
-                    without_query(url),
+                    "A part of Overture {} is missing. The edition may have retired. \
+                     Keep any local copy and review available editions in Catalog.",
                     plan.release.id
                 ),
+            }
+            .into());
+        }
+        500..=599 => {
+            return Err(AcquisitionFailure::Transport {
+                status: Some(response.status),
+                message: "Overture is temporarily unavailable. Retry the same plan later.".into(),
             }
             .into());
         }
@@ -465,6 +598,7 @@ fn resolve(
             .or_else(|| pinned.last_modified.clone()),
         bbox: pinned.bbox,
         selected: Vec::new(),
+        rows: Vec::new(),
         groups: 0,
     })
 }
@@ -604,7 +738,12 @@ impl Part {
 
 /// The footer must declare GeoParquet with a WKB `geometry` primary column
 /// and the `bbox` covering columns the row groups are chosen by.
-fn check_geo(url: &str, footer: &ParquetFooter) -> Result<(), SessionError> {
+fn check_geo(
+    url: &str,
+    footer: &ParquetFooter,
+    descriptor: &DatasetDescriptor,
+    pinned: Option<GeographicBounds>,
+) -> Result<(), SessionError> {
     let geo = footer.geo.as_ref();
     let primary = geo.and_then(|g| g["primary_column"].as_str());
     let encoding = geo
@@ -618,6 +757,40 @@ fn check_geo(url: &str, footer: &ParquetFooter) -> Result<(), SessionError> {
             reason: format!(
                 "{}: not GeoParquet with a WKB geometry column",
                 without_query(url)
+            ),
+        }
+        .into());
+    }
+    // This bundle uses the GeoParquet default CRS (OGC:CRS84). A null CRS
+    // denotes unknown coordinates, not the default. Reject incompatible
+    // geometries and changed coverage before requesting any row group.
+    let geometry = &geo.expect("primary column checked above")["columns"]["geometry"];
+    let kinds_match = geometry["geometry_types"].as_array().is_some_and(|kinds| {
+        !kinds.is_empty()
+            && kinds.iter().all(|kind| {
+                matches!(
+                    (descriptor.product.as_str(), kind.as_str()),
+                    ("places" | "addresses" | "connectors", Some("Point"))
+                        | (
+                            "buildings" | "building_parts" | "divisions",
+                            Some("Polygon" | "MultiPolygon")
+                        )
+                        | (
+                            "land_use" | "water",
+                            Some("LineString" | "Polygon" | "MultiPolygon")
+                        )
+                        | ("water", Some("Point"))
+                        | ("transportation", Some("LineString" | "MultiLineString"))
+                )
+            })
+    });
+    let bounds = serde_json::from_value::<[f64; 4]>(geometry["bbox"].clone()).ok();
+    let matches_bounds = pinned.is_some_and(|b| bounds == Some([b.west, b.south, b.east, b.north]));
+    if !kinds_match || !matches_bounds || geometry.get("crs").is_some() {
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "{}: geometry, bounds or CRS differs from the reviewed edition",
+                descriptor.id
             ),
         }
         .into());

@@ -39,7 +39,9 @@ mod proposal;
 mod provider;
 mod recipe;
 pub mod registry;
+mod rights;
 mod search;
+pub use rights::{EditionRights, PublicationReview, UseDecision};
 mod service;
 mod snapshot;
 mod stac;
@@ -62,7 +64,10 @@ pub use compare::{
     COMPARE_MAX, COMPARE_MIN, CompareRequest, Comparison, ComparisonEntry,
     OBSERVED_COLLECTION_EXTENT, OBSERVED_NOT_IN_DESCRIPTOR, comparison_entry,
 };
-pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
+pub use connection::{
+    CatalogConnections, ConnectionCost, ConnectionProfile, ConnectionScope, ConnectionUse,
+    is_profile_id,
+};
 pub use copernicus::{
     COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
     COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,
@@ -78,6 +83,7 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
+    OvertureOptions, OvertureReleaseReview, OvertureSubset, RETIRED_OVERTURE_RELEASE,
     overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
     overture_rebased,
 };

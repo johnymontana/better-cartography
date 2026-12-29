@@ -174,6 +174,7 @@ pub(crate) fn prepare_raster_working_copy(
             other => other,
         })?;
     let snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -358,6 +359,7 @@ pub(crate) fn prepare_raster_link(
     }
     delivered.source.validate().map_err(verify)?;
     let snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

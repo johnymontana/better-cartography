@@ -48,7 +48,7 @@ public struct ToolBridge: Sendable {
         // The latched overlap route has fixed engine-enforced tools; the whole
         // style skill would push its 4096-token request over budget (#47).
         guard !turn.requiresLabelOverlap else { return }
-        if turn.requiresCatalogPlan { skillState?.request("catalog-plans"); return }
+        if turn.requiresCatalogRights || turn.requiresCatalogPlan { skillState?.request("catalog-plans"); return }
         if let id = SkillReadState.hint(for: trustedGoal) { skillState?.request(id) }
     }
     var skillHint: String {
@@ -80,6 +80,9 @@ public struct ToolBridge: Sendable {
 
     private func routedTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
+        if let inspections = turn.catalogRightsTools(router.ranking) {
+            return router.controlTools + inspections.map { $0 as any Tool }
+        }
         if turn.requiresCatalogPlan {
             return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, osm: turn.catalogOSM, naturalEarth: turn.catalogNaturalEarth).map { $0 as any Tool }
         }

@@ -95,7 +95,7 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
-            LayerOfflineSection(document: document, layerID: report.layerId)
+            LayerOfflineSection(document: document, layerID: report.layerId, hasSubset: report.snapshot.overture != nil)
         }
         .padding(12)
         .sheet(item: $refreshing) { report in
@@ -123,6 +123,15 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        if let review = report.releaseReview {
+            rows.append(("Edition review", review.message))
+            rows.append(("Checked", CatalogText.date(review.checkedOn)))
+        }
+        if let subset = s.overture {
+            rows.append(("Fields", subset.options.fields.joined(separator: ", ")))
+            rows.append(("Local SHA-256", subset.localSha256))
+            rows.append(("Publisher digest", "Unavailable for the selected ranges"))
+        }
         if let bounds = s.deliveredArea {
             rows.append(("Delivered area", CatalogText.bounds(bounds)))
         }
@@ -131,6 +140,12 @@ enum LayerSourceText {
             ("Attribution", report.attributionText ?? "None given"),
             ("Retrieved", CatalogText.date(s.retrievedOn)),
         ]
+        if let rights = report.rights {
+            rows += rights.rows
+            if let notice = rights.notice { rows.append(("Usage", notice)) }
+        }
+        if let terms = s.licence.url { rows.append(("Terms", terms)) }
+        if let date = s.licence.checkedOn { rows.append(("Reviewed", CatalogText.date(date))) }
         return rows
     }
 

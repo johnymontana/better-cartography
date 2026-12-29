@@ -18,6 +18,7 @@ struct CatalogPlanInspector: View {
         let title: String
         let host: String
         let advertised: String?
+        let releaseId: String
     }
 
     var body: some View {
@@ -26,12 +27,14 @@ struct CatalogPlanInspector: View {
                 // #349: the user's own entry clears the licence blocker
                 // (catalog.service_licence.set is host-only).
                 CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
+                                           releaseId: target.releaseId,
                                            advertised: target.advertised,
                                            offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts."),
                                            offersRangeStorage: CatalogStac.isStac(target.id)) {
-                    name, attribution, url, permitsStorage in
+                    name, attribution, url, permitsStorage, publication in
                     await model.recordServiceLicence(name: name, attribution: attribution, url: url,
-                                                     permitsStorage: permitsStorage)
+                                                     permitsStorage: permitsStorage, publication: publication,
+                                                     expectedDataset: target.id)
                 }
             }
     }
@@ -47,9 +50,11 @@ struct CatalogPlanInspector: View {
                             recordLicence: model.canRecordServiceLicence ? {
                                 recordingLicence = LicenceTarget(id: plan.datasetId, title: plan.title,
                                                                  host: plan.destination.destinationHost,
-                                                                 advertised: model.descriptor?.licence.note)
+                                                                 advertised: model.descriptor?.licence.note,
+                                                                 releaseId: plan.release.id)
                             } : nil,
-                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil)
+                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil,
+                            overture: plan.providerId == "overture" ? model : nil)
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
@@ -85,6 +90,7 @@ struct CatalogPlanForm: View {
     var recordLicence: (() -> Void)? = nil
     /// A STAC dataset's model (#347): the Imagery section edits its choices.
     var imagery: CatalogSearchModel? = nil
+    var overture: CatalogSearchModel? = nil
     @State private var draftName = ""
 
     var body: some View {
@@ -118,8 +124,16 @@ struct CatalogPlanForm: View {
             if let imagery {
                 CatalogImagerySection(model: imagery)
             }
+            if let overture, let descriptor = overture.descriptor, descriptor.id == plan.datasetId {
+                CatalogOvertureFields(model: overture, descriptor: descriptor, plan: plan)
+            }
             Section("Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
+                if let scope = plan.connectionScope {
+                    LabeledContent("Account", value: scope.profileId)
+                    LabeledContent("Purpose", value: scope.intendedUse == "acquire_snapshot" ? "Acquire snapshot" : "Review required")
+                    LabeledContent("Charges", value: scope.cost == "no_charge" ? "None authorized" : "Review required")
+                }
                 Label(Self.networkNote(plan), systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -156,6 +170,20 @@ struct CatalogPlanForm: View {
                 LabeledContent("Attribution", value: (attributionRequired ?? (plan.attribution != nil)) ? "Required on the map" : "Not required")
                 if let attribution = plan.attribution {
                     Text(attribution).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if let rights = plan.rights {
+                    ForEach(Array(rights.rows.enumerated()), id: \.offset) { _, row in
+                        LabeledContent(row.0, value: row.1)
+                    }
+                    if let notice = rights.notice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let checked = plan.licence.checkedOn {
+                    LabeledContent("Terms reviewed", value: CatalogText.date(checked))
+                }
+                if let terms = plan.licence.url {
+                    Text(terms).font(.caption).textSelection(.enabled)
                 }
                 ForEach(plan.licence.restrictions, id: \.self) { restriction in
                     Text(restriction).font(.caption).foregroundStyle(.secondary)

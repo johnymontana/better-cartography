@@ -311,7 +311,7 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 
 /// Why a frame scope counts no frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScopeGap {
+pub(crate) enum ScopeGap {
     /// Its frame is not on the page.
     Missing,
     /// Its frame is hidden, or in a hidden group.
@@ -327,7 +327,7 @@ enum ScopeGap {
 /// extent's), so a layer's scale range is judged as the frame draws it. A
 /// page scope counts the visible frames, those in visible groups included
 /// (#855); a frame scope its frame while it is shown, as the page draws it.
-fn framed_projects<'a>(
+pub(crate) fn framed_projects<'a>(
     project: &'a Project,
     page: &Page,
     scope: AttributionScope,

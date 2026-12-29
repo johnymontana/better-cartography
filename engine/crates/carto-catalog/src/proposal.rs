@@ -195,7 +195,7 @@ pub struct ProposalCandidate {
     pub title: String,
     pub provider_name: String,
     pub geometry: Geometry,
-    /// The descriptor's summary, verbatim.
+    /// The descriptor summary, or the narrower requested subset and limits.
     pub summary: String,
     /// Native resolution or source scale, as the descriptor states it.
     pub detail: Option<String>,
@@ -221,6 +221,9 @@ pub struct ProposalCandidate {
     pub acquirable: bool,
     /// The plan's blockers, verbatim: proposing clears none.
     pub blockers: Vec<Blocker>,
+    /// An older edition requested here or saved in this map is no longer published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_review: Option<crate::OvertureReleaseReview>,
 }
 
 impl ProposalCandidate {
@@ -251,6 +254,7 @@ impl ProposalCandidate {
             estimates: plan.estimates.clone(),
             acquirable: plan.acquirable,
             blockers: plan.blockers.clone(),
+            release_review: None,
         }
     }
 }

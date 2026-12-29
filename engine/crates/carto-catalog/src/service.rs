@@ -695,6 +695,7 @@ mod tests {
                 note: Some("a live service has no release".into()),
             },
             licence: Licence {
+                publication: None,
                 status: licence,
                 name: None,
                 url: None,

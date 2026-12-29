@@ -439,10 +439,16 @@ impl Catalog {
                     .map_err(|e| {
                         CatalogError::InvalidRequest(format!("service_options.imagery.{e}"))
                     })?;
-                Some(crate::stac::ServiceOptions { imagery }).filter(|o| !o.is_empty())
+                let overture = options
+                    .overture
+                    .as_ref()
+                    .map(|o| o.normalized(descriptor))
+                    .transpose()?;
+                Some(crate::stac::ServiceOptions { imagery, overture }).filter(|o| !o.is_empty())
             }
             // A STAC plan always records its (default) imagery request.
             None if stac => Some(crate::stac::ServiceOptions {
+                overture: None,
                 imagery: Some(
                     crate::stac::normalize_imagery(&crate::stac::ImageryRequest::default())
                         .map_err(CatalogError::InvalidRequest)?,
@@ -457,7 +463,11 @@ impl Catalog {
         } else {
             provider.plan(descriptor, area, request, &self.cached_on)
         };
-        Ok(with_area_estimate(plan))
+        let mut plan = with_area_estimate(plan);
+        if descriptor.id == "overture.buildings" {
+            crate::overture::guide_plan(descriptor, &mut plan);
+        }
+        Ok(plan)
     }
 }
 

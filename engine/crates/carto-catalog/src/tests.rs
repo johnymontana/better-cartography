@@ -90,7 +90,7 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         assert_eq!(d.release.pinned, d.release.id != "unpinned", "{}", d.id);
         // Natural Earth's release was checked live (#339, 2026-10-20: every
         // pinned file's SHA-256 matched), GLO-30's (#353, below) and
-        // Overture's (#340, 2026-10-21: every part listed and its footer
+        // Overture's (#1139, 2026-12-28: every part listed and its footer
         // read); nothing else is claimed.
         if d.id == crate::lookout::DATASET {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-11-01"));
@@ -118,7 +118,11 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-11"));
         } else if d.provider_id == OVERTURE_PROVIDER_ID {
-            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
+            let reviewed = match d.product.as_str() {
+                "land_cover" | "places" | "buildings" | "transportation" => "2026-12-28",
+                _ => "2026-12-29",
+            };
+            assert_eq!(d.release.verified_on.as_deref(), Some(reviewed));
             // Land cover's licence stays unreviewed.
             let checked = d.licence.status == LicenceStatus::Known;
             assert_eq!(d.licence.checked_on.is_some(), checked, "{}", d.id);
@@ -210,7 +214,7 @@ fn every_known_licence_has_name_and_attribution() {
             .licence
             .name
             .as_deref(),
-        Some("CDLA-Permissive-2.0")
+        Some("CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source")
     );
     for id in ["overture.buildings", "overture.transportation"] {
         let d = Catalog::bundled().describe(id).unwrap();
@@ -672,6 +676,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -1256,6 +1261,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -1769,13 +1775,57 @@ fn terrain_tiles_rebased_reads_tiles_from_the_base_url() {
     assert!(terrain_tiles_rebased("http://x", Some(17)).is_err());
 }
 
-/// Overture's descriptors pin release 2026-09-23.1 and every part of it,
+#[test]
+fn overture_retirement_requires_a_reviewed_replacement_for_the_same_product() {
+    let catalog = Catalog::bundled();
+    for d in catalog.descriptors() {
+        let review = OvertureReleaseReview::for_release(d, RETIRED_OVERTURE_RELEASE);
+        if matches!(
+            d.id.as_str(),
+            "overture.places" | "overture.buildings" | "overture.transportation"
+        ) {
+            let review = review.unwrap();
+            assert_eq!(review.replacement, d.release.id);
+            assert_eq!(review.checked_on, "2026-12-28");
+            assert_eq!(Some(&review.replacement_licence), d.licence.name.as_ref());
+            assert!(review.message.contains("Preview Refresh"));
+        } else {
+            assert_eq!(review, None, "{}", d.id);
+        }
+        assert_eq!(OvertureReleaseReview::for_release(d, "2026-11-18.0"), None);
+        assert_eq!(
+            OvertureReleaseReview::for_release(d, OVERTURE_RELEASE),
+            None
+        );
+    }
+    assert!(overture_bundled_parts("overture.buildings", RETIRED_OVERTURE_RELEASE).is_empty());
+}
+
+/// Overture's descriptors pin release 2026-12-16.0 and every part of it,
 /// as `scripts/overture-parts.py` listed them live: size, multipart ETag,
 /// and the bbox of each part's GeoParquet footer; never a content digest.
 #[test]
 fn overture_descriptors_pin_parts_with_bboxes() {
     let catalog = Catalog::bundled();
     for (id, theme, parts) in [
+        ("overture.water", "theme=base/type=water", 32),
+        ("overture.land_use", "theme=base/type=land_use", 32),
+        (
+            "overture.divisions",
+            "theme=divisions/type=division_area",
+            8,
+        ),
+        (
+            "overture.building_parts",
+            "theme=buildings/type=building_part",
+            1,
+        ),
+        (
+            "overture.connectors",
+            "theme=transportation/type=connector",
+            32,
+        ),
+        ("overture.addresses", "theme=addresses/type=address", 64),
         ("overture.places", "theme=places/type=place", 16),
         ("overture.buildings", "theme=buildings/type=building", 512),
         (
@@ -1786,7 +1836,7 @@ fn overture_descriptors_pin_parts_with_bboxes() {
     ] {
         let d = catalog.describe(id).unwrap();
         assert_eq!(d.release.id, OVERTURE_RELEASE, "{id}");
-        assert_eq!(d.release.date.as_deref(), Some("2026-09-23"));
+        assert_eq!(d.release.date.as_deref(), Some("2026-12-16"));
         assert!(d.release.pinned && d.release.verified_on.is_some(), "{id}");
         assert_eq!(
             d.source_location,
@@ -1797,6 +1847,15 @@ fn overture_descriptors_pin_parts_with_bboxes() {
             "{id}: parts live in the part index"
         );
         assert_eq!(d.part_index.len(), parts, "{id}");
+        assert!(d.licence.attribution.is_some() && d.attribution_required);
+        let rights = d.edition_rights();
+        assert_eq!(rights.processing, UseDecision::Allowed);
+        if d.product == "addresses" {
+            assert_eq!(rights.printing, UseDecision::Blocked);
+            assert_eq!(rights.redistribution, UseDecision::Blocked);
+        } else {
+            assert_eq!(rights.printing, UseDecision::Conditional);
+        }
         let summary = d.parts.unwrap();
         assert_eq!(summary.count, parts as u64, "{id}");
         assert_eq!(
@@ -1806,6 +1865,16 @@ fn overture_descriptors_pin_parts_with_bboxes() {
         assert!(d.network.can_reveal_area, "{id}");
         assert_eq!(d.credential, CredentialNeed::None);
         assert_eq!(d.feature_key.as_ref().unwrap().column, "id");
+        // The pinned GeoParquet files omit `crs`. DuckDB reads their source
+        // geometry as longitude-first CRS84 before any project reprojection.
+        assert_eq!(
+            d.columns
+                .iter()
+                .find(|c| c.name == "geometry")
+                .map(|c| c.data_type.as_str()),
+            Some("GEOMETRY('OGC:CRS84')"),
+            "{id}"
+        );
         let prefix = format!("{OVERTURE_HTTPS_BASE}/release/{OVERTURE_RELEASE}/{theme}/part-");
         let mut seen = BTreeSet::new();
         for asset in &d.part_index {
@@ -1825,7 +1894,10 @@ fn overture_descriptors_pin_parts_with_bboxes() {
         }
     }
     let places = catalog.describe("overture.places").unwrap();
-    assert_eq!(places.licence.name.as_deref(), Some("CDLA-Permissive-2.0"));
+    assert_eq!(
+        places.licence.name.as_deref(),
+        Some("CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source")
+    );
     assert!(places.licence.checked_on.is_some());
     for id in ["overture.buildings", "overture.transportation"] {
         let d = catalog.describe(id).unwrap();
@@ -1872,8 +1944,8 @@ fn overture_rebased_serves_the_fixture_parts() {
     assert_eq!(
         locations,
         [
-            "http://127.0.0.1:8124/release/2026-09-23.1/theme=places/type=place/part-0.parquet",
-            "http://127.0.0.1:8124/release/2026-09-23.1/theme=places/type=place/part-1.parquet",
+            "http://127.0.0.1:8124/release/2026-12-16.0/theme=places/type=place/part-0.parquet",
+            "http://127.0.0.1:8124/release/2026-12-16.0/theme=places/type=place/part-1.parquet",
         ]
     );
     assert_eq!(places.network.destination_host, "127.0.0.1:8124");
@@ -1886,7 +1958,7 @@ fn overture_rebased_serves_the_fixture_parts() {
     assert!(
         buildings.part_index[0]
             .location
-            .starts_with("http://127.0.0.1:8124/release/2026-09-23.1/theme=buildings/")
+            .starts_with("http://127.0.0.1:8124/release/2026-12-16.0/theme=buildings/")
     );
     assert_eq!(
         overture_part_url("https://h/", "/release/x/part-0.parquet"),
@@ -2356,6 +2428,7 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
     // Scenes chosen: acquirable, with the composite's estimates.
     let mut chosen = request(SENTINEL_2);
     chosen.service_options = Some(ServiceOptions {
+        overture: None,
         imagery: Some(ImageryRequest {
             scenes: vec!["S2B_12TWP_20260605_0_L2A".into()],
             ..ImageryRequest::default()
@@ -2503,4 +2576,71 @@ fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
     let oversized: SearchRequest =
         serde_json::from_value(json!({"text":"x".repeat(4097)})).unwrap();
     assert!(Catalog::bundled().search(&oversized, None).is_err());
+}
+
+#[test]
+fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
+    let catalog = Catalog::bundled();
+    let plan = |dataset: &str, fields: &[&str], split| {
+        let mut r = request(dataset);
+        r.service_options = Some(ServiceOptions {
+            imagery: None,
+            overture: Some(OvertureOptions {
+                fields: fields.iter().map(|s| (*s).to_owned()).collect(),
+                split,
+            }),
+        });
+        catalog.plan(&r, area(13.39, 52.51, 13.40, 52.52))
+    };
+    let id = "overture.buildings";
+    let narrow = plan(id, &["num_floors", "height"], false).unwrap();
+    assert!(narrow.acquirable);
+    assert_eq!(narrow.estimates.download_bytes.value, None);
+    assert!(
+        narrow
+            .estimates
+            .download_bytes
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("Measured mean")
+    );
+    assert_ne!(
+        narrow.estimates.download_bytes,
+        plan(id, &[], false).unwrap().estimates.download_bytes
+    );
+    let mut world = request(id);
+    world.service_options = narrow.service_options.clone();
+    let outside = catalog
+        .plan(&world, area(-180.0, -89.0, 180.0, 89.0))
+        .unwrap();
+    assert!(!outside.acquirable && outside.blockers[0].reason().contains("smaller district"));
+    assert_eq!(
+        narrow.overture_options().unwrap().fields,
+        ["id", "height", "num_floors", "geometry"]
+    );
+    assert_eq!(
+        narrow.plan_id,
+        plan(id, &["height", "num_floors", "id"], false)
+            .unwrap()
+            .plan_id
+    );
+    assert_ne!(narrow.plan_id, plan(id, &[], false).unwrap().plan_id);
+    assert_ne!(
+        narrow.plan_id,
+        plan(id, &["height", "num_floors"], true).unwrap().plan_id
+    );
+    for fields in [
+        vec!["height", "height"],
+        vec!["names"],
+        vec!["id FROM secrets"],
+    ] {
+        let error = plan(id, &fields, false).unwrap_err().to_string();
+        assert!(!error.contains("secrets") && error.contains("reviewed columns"));
+    }
+    assert!(plan("aws.terrain-tiles", &[], true).is_err());
+    let p = plan("overture.addresses", &[], true).unwrap();
+    assert_eq!(p.overture_options().unwrap().fields, ["id", "geometry"]);
+    assert_eq!(p.rights.printing, UseDecision::Blocked);
+    assert!(p.is_consistent());
 }

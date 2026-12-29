@@ -23,6 +23,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Select the synthetic Berlin district, choose Buildings and keep height with split
+  batches. Review the plan in `overture-district.png`, reject an unlisted field, then
+  run Add against two local GeoParquet parts. Expect three clipped features, 17,419
+  downloaded bytes and a matching local subset checksum. Capture the resulting
+  map in `overture-subset.png`.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

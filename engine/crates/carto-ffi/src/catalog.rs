@@ -240,6 +240,17 @@ impl Engine {
         self.spawn_catalog_transfer(snapshot)
     }
 
+    /// Explicit QA fixture, restricted to this process's loopback
+    /// interface. The host supplies only the ephemeral server port.
+    pub fn set_catalog_overture_fixture_port(&self, port: u16) -> Result<(), EngineError> {
+        self.with(|s| {
+            if port == 0 {
+                return Err(SessionError::Other("Missing loopback fixture port.".into()));
+            }
+            s.set_catalog_overture_base_url(Some(&format!("http://127.0.0.1:{port}/district-v1")))
+        })
+    }
+
     /// Debug QA only: add the loopback fixture provider served from `url`
     /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
     /// (`None`). Kept when another document is opened.
@@ -313,16 +324,40 @@ impl Engine {
         provider_profile: String,
         secret: String,
     ) -> Result<(), EngineError> {
+        self.set_scoped_catalog_credential(profile_id, provider_profile, secret, None)
+    }
+
+    /// Host only. The destination is Keychain metadata, never an endpoint
+    /// supplied by a model, document or provider response.
+    pub fn set_scoped_catalog_credential(
+        &self,
+        profile_id: String,
+        provider_profile: String,
+        secret: String,
+        destination_host: Option<String>,
+    ) -> Result<(), EngineError> {
         let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
         CREDENTIALS
-            .set(
+            .set_scoped(
                 ConnectionProfile {
                     profile_id,
                     provider_profile,
                 },
                 secret,
+                destination_host,
             )
             .map_err(credential_error)
+    }
+
+    /// Single user-requested connection test. No provider response body
+    /// crosses this boundary, including an authentication refusal.
+    pub fn test_catalog_connection(
+        &self,
+        profile_id: String,
+        destination_host: String,
+    ) -> Result<bool, EngineError> {
+        let check = self.with(|s| s.prepare_connection_check(&profile_id, &destination_host))?;
+        Ok(check.run()?)
     }
 
     /// Disconnect: forget `profile_id`'s secret (the app also deletes its
@@ -748,6 +783,28 @@ mod tests {
             e.with(|s| s.catalog_library_query("project", "", 0, false))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn overture_district_ffi_matches_the_projected_plan_and_refuses_unknown_columns() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/overture-district.json"))
+                .unwrap();
+        let e = Engine::new();
+        let mut request = fixture["request"].clone();
+        let plan = e.catalog_plan(request.to_string()).unwrap();
+        let direct = e
+            .with(|s| s.catalog_plan(serde_json::from_value(request.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(serde_json::to_string(&direct).unwrap(), plan);
+        assert_eq!(
+            direct.overture_options().unwrap().fields,
+            ["id", "height", "geometry"]
+        );
+        request["service_options"]["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let err = e.catalog_plan(request.to_string()).unwrap_err().to_string();
+        assert!(!err.contains("not-a-field"));
+        assert!(e.set_catalog_overture_fixture_port(0).is_err());
     }
 
     #[test]
@@ -1467,6 +1524,25 @@ mod tests {
         gate.release();
         assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
         assert_eq!(engine.project_json().unwrap(), before);
+    }
+
+    #[test]
+    fn ffi_connection_check_refuses_unreviewed_destinations_without_disclosing_input() {
+        let engine = Engine::new();
+        let canary = "ffi-1144-private";
+        let error = engine
+            .test_catalog_connection("missing".into(), format!("public.example/key/{canary}"))
+            .unwrap_err();
+        assert!(!error.to_string().contains(canary));
+        let invalid = engine
+            .set_scoped_catalog_credential(
+                "test-1144".into(),
+                "fixture".into(),
+                canary.into(),
+                Some("public.example".into()),
+            )
+            .unwrap_err();
+        assert!(!invalid.to_string().contains(canary));
     }
 
     /// #338: a profile set through one engine is listed (names only) and

@@ -20,6 +20,7 @@
 //!   `DescribeFeatureType` (columns and the GML geometry property) and
 //!   `GetFeature resultType=hits` (`numberMatched`); a GeoJSON-output
 //!   service also gets a one-feature sample to see whether it sends ids.
+//!   A paid or unresolved Fees declaration stops at GetCapabilities.
 //!
 //! Every body is capped (capabilities and service JSON 4 MiB,
 //! DescribeFeatureType and samples 1 MiB). XML is parsed by roxmltree,
@@ -99,6 +100,8 @@ pub struct ServiceLicence {
     /// [`carto_catalog::STORAGE_PERMITTED_BY_USER`].
     #[serde(default)]
     pub permits_storage: bool,
+    #[serde(default)]
+    pub publication: Option<carto_catalog::PublicationReview>,
 }
 
 pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> SessionError {
@@ -112,7 +115,66 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
 /// `url` without its query and fragment: what a record and a message
 /// name, so a query (a key someone pasted) never reaches either.
 pub(crate) fn without_query(url: &str) -> String {
-    url.split(['?', '#']).next().unwrap_or(url).to_string()
+    let public = url.split(['?', '#']).next().unwrap_or(url);
+    if private_path(public) || url::Url::parse(public).is_ok_and(|parsed| private_location(&parsed))
+    {
+        return "[private location]".into();
+    }
+    public.to_owned()
+}
+
+/// Decode the entire path before splitting. Treat nested percent escapes
+/// and malformed UTF-8 as ambiguous instead of recording a possible secret.
+fn private_path(raw: &str) -> bool {
+    let Ok(decoded) = percent_encoding::percent_decode_str(raw).decode_utf8() else {
+        return true;
+    };
+    if decoded
+        .as_bytes()
+        .windows(3)
+        .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
+    {
+        return true;
+    }
+    decoded
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')))
+        .any(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "key"
+                    | "apikey"
+                    | "api_key"
+                    | "api-key"
+                    | "access_token"
+                    | "access-token"
+                    | "token"
+                    | "signature"
+                    | "x-amz-signature"
+                    | "x-goog-signature"
+                    | "sig"
+                    | "bearer"
+                    | "password"
+                    | "authorization"
+                    | "client_secret"
+                    | "access_key"
+                    | "secret"
+                    | "secret_key"
+                    | "auth_key"
+            )
+        })
+}
+
+fn private_location(parsed: &url::Url) -> bool {
+    !parsed.username().is_empty() || parsed.password().is_some() || private_path(parsed.path())
+}
+
+fn private_text(text: &str) -> bool {
+    text.split_whitespace().any(|part| {
+        let word = part.trim_matches(['(', ')', '<', '>', '"']);
+        (word.contains("://") && (word.contains(['?', '#']) || without_query(word) != word))
+            || ((word.contains(['=', ':', '/', '%']) || word.eq_ignore_ascii_case("bearer"))
+                && private_path(word))
+    })
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -164,9 +226,9 @@ pub(crate) fn service_target(url: &str) -> Result<(String, Option<String>), Sess
 fn canonical_and_query(url: &str) -> Result<(String, Option<String>), SessionError> {
     let refuse = |message: String| invalid("/url", "format", message);
     let parsed = url::Url::parse(url.trim()).map_err(|e| refuse(format!("not a URL: {e}")))?;
-    if !parsed.username().is_empty() || parsed.password().is_some() {
+    if private_location(&parsed) || private_path(url.split(['?', '#']).next().unwrap_or(url)) {
         return Err(refuse(
-            "a service URL must not carry user information; put keys in a connection profile"
+            "a service URL must not carry user information or a key path. Put keys in a connection profile"
                 .into(),
         ));
     }
@@ -188,6 +250,11 @@ fn canonical_and_query(url: &str) -> Result<(String, Option<String>), SessionErr
                     return Err(refuse("name one feature type in typeNames".into()));
                 }
                 collection = Some(names[0].trim().to_string());
+                if private_text(&v) {
+                    return Err(refuse(
+                        "Use a public collection name without credentials.".into(),
+                    ));
+                }
             } else if !standard.contains(&key.as_str()) {
                 other = true;
             }
@@ -356,6 +423,19 @@ impl ServiceFault {
 /// (or WFS 1.x `ServiceExceptionReport`) root, or an OGC JSON
 /// `{code, description}`. Read before any body is used as data.
 pub(crate) fn service_exception(bytes: &[u8]) -> Option<(String, String)> {
+    let (code, text) = parse_service_exception(bytes)?;
+    let private =
+        |value: &str| private_text(value) || value.to_ascii_lowercase().contains("bearer ");
+    if private(&code) || private(&text) {
+        return Some((
+            "ServiceException".into(),
+            "The provider refused this request.".into(),
+        ));
+    }
+    Some((code, text))
+}
+
+fn parse_service_exception(bytes: &[u8]) -> Option<(String, String)> {
     let start = bytes.iter().position(|b| !b.is_ascii_whitespace())?;
     let body = &bytes[start..];
     match body.first()? {
@@ -732,11 +812,77 @@ pub(crate) struct WfsFeatureType {
 pub(crate) struct WfsCapabilities {
     pub title: Option<String>,
     pub licence_text: Option<String>,
+    pub fee_notice: Option<&'static str>,
     pub output_formats: Vec<String>,
     pub paging: bool,
     pub count_default: Option<u32>,
     pub constraints: Vec<String>,
     pub feature_types: Vec<WfsFeatureType>,
+}
+
+/// WFS, WMS and WMTS publish Fees in the service metadata. An absent
+/// declaration carries no fee requirement. Accept only complete no-charge
+/// statements, so "free for the first 100" or a second conflicting Fees
+/// element cannot authorize a paid request. Never echo a billing URL.
+pub(crate) fn fee_notice(root: roxmltree::Node<'_, '_>) -> Option<&'static str> {
+    let blocked = root
+        .children()
+        .filter(|n| {
+            n.is_element() && matches!(n.tag_name().name(), "Service" | "ServiceIdentification")
+        })
+        .flat_map(|n| n.children())
+        .filter(|n| n.is_element() && n.tag_name().name() == "Fees")
+        .any(|fees| {
+            if fees.children().any(|n| n.is_element())
+                || fees.attributes().any(|a| a.name() == "href")
+            {
+                return true;
+            }
+            let mut text = String::new();
+            for part in fees
+                .children()
+                .filter(|n| n.is_text())
+                .filter_map(|n| n.text())
+            {
+                if text.len() + part.len() > 128 {
+                    return true;
+                }
+                text.push_str(part);
+            }
+            let text = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if text.is_empty() {
+                return false;
+            }
+            !matches!(
+                text.strip_suffix('.').unwrap_or(&text),
+                "none"
+                    | "no"
+                    | "n/a"
+                    | "not applicable"
+                    | "free"
+                    | "gratis"
+                    | "free of charge"
+                    | "no cost"
+                    | "no fee"
+                    | "no fees"
+                    | "no fees apply"
+                    | "no charge"
+                    | "no charges"
+                    | "no charges apply"
+                    | "0"
+                    | "0.0"
+                    | "0.00"
+                    | "$0"
+                    | "$0.00"
+            )
+        });
+    blocked.then_some(
+        "Fees apply or need verification. This build cannot authorize charges. Choose a service with no fees.",
+    )
 }
 
 fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
@@ -893,9 +1039,13 @@ pub(crate) fn wfs_capabilities(bytes: &[u8]) -> Result<WfsCapabilities, String> 
             });
         }
     }
+    let fee_notice = fee_notice(root);
     Ok(WfsCapabilities {
         title,
-        licence_text: (!terms.is_empty()).then(|| terms.join("; ")),
+        fee_notice,
+        licence_text: fee_notice
+            .map(str::to_owned)
+            .or_else(|| (!terms.is_empty()).then(|| terms.join("; "))),
         output_formats,
         paging,
         count_default,
@@ -1168,6 +1318,7 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
             note: Some(release_note),
         },
         licence: Licence {
+            publication: None,
             status,
             name: None,
             url: None,
@@ -1573,6 +1724,10 @@ fn describe_wfs(
             name: ft.name.clone(),
             reason,
         };
+        if let Some(notice) = caps.fee_notice {
+            unsupported.push(skip(notice.into()));
+            continue;
+        }
         if only.is_none()
             && let Some(list) = index.as_deref_mut()
         {
@@ -1815,10 +1970,31 @@ impl Session {
             .as_deref()
             .map(str::trim)
             .filter(|u| !u.is_empty());
-        if let Some(url) = url
-            && !(url.starts_with("https://") || url.starts_with("http://"))
+        if let Some(raw) = url
+            && !url::Url::parse(raw).is_ok_and(|parsed| {
+                matches!(parsed.scheme(), "http" | "https")
+                    && parsed.host_str().is_some()
+                    && !private_location(&parsed)
+                    && !private_path(raw)
+                    && parsed.query().is_none()
+                    && parsed.fragment().is_none()
+            })
         {
-            return Err(invalid("/url", "format", "the licence URL must be http(s)"));
+            return Err(invalid(
+                "/url",
+                "format",
+                "Use a public http(s) terms URL without sign-in, key paths, queries or fragments.",
+            ));
+        }
+        if private_text(name)
+            || private_text(attribution)
+            || licence.note.as_deref().is_some_and(private_text)
+        {
+            return Err(invalid(
+                "/licence",
+                "format",
+                "Remove private links from licence evidence before recording it.",
+            ));
         }
         let Some(current) = self.catalog().describe(dataset_id).cloned() else {
             return Err(invalid(
@@ -1827,7 +2003,7 @@ impl Session {
                 format!("no catalog dataset {dataset_id}; describe its service first"),
             ));
         };
-        if current.service.is_none() {
+        if current.service.is_none() || Catalog::bundled().describe(dataset_id).is_some() {
             return Err(invalid(
                 "/dataset_id",
                 "unsupported",
@@ -1837,10 +2013,20 @@ impl Session {
                 ),
             ));
         }
+        if let Some(review) = &licence.publication
+            && review.release_id != current.release.id
+        {
+            return Err(invalid(
+                "/publication/release_id",
+                "stale",
+                "The service edition changed. Read its current terms before recording permitted uses.",
+            ));
+        }
         let today = utc_today();
         let entered = format!("entered by the user on {today}");
         let mut updated = current;
         updated.licence = Licence {
+            publication: licence.publication,
             status: LicenceStatus::Known,
             name: Some(name.into()),
             url: url.map(str::to_owned),

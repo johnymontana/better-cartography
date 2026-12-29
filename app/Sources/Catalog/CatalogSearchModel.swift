@@ -71,6 +71,7 @@ struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
     var url: String?
     /// The terms permit storing copies of a WMS/WMTS layer's images (#348).
     var permitsStorage = false
+    var publication: CatalogPublicationReview?
 }
 
 /// One editable search chip (data, category, area, release). A submitted
@@ -145,6 +146,8 @@ final class CatalogSearchModel {
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
+    /// Nil retains the full schema and the original plan identity.
+    private(set) var overture: CatalogOvertureOptions?
     /// The latest scene search, after the user clicked Find Scenes….
     private(set) var sceneSearch: CatalogSceneSearch?
     private(set) var sceneSearchError: String?
@@ -261,6 +264,7 @@ final class CatalogSearchModel {
               ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
               descriptor?.unavailable == nil,
               let plan else { return false }
+        if plan.licence.publication != nil { return true }
         return plan.blockers.contains {
             switch $0 {
             case .licenceToCheck, .licenceVaries: true
@@ -273,12 +277,16 @@ final class CatalogSearchModel {
     /// dataset, then describe and plan it again. Returns the engine's
     /// refusal as text, or `nil` when it was recorded.
     func recordServiceLicence(name: String, attribution: String, url: String?,
-                              permitsStorage: Bool = false) async -> String? {
+                              permitsStorage: Bool = false, publication: CatalogPublicationReview? = nil,
+                              expectedDataset: String? = nil) async -> String? {
         guard let datasetId = selectedDatasetId else { return "Choose a dataset first." }
+        if let expectedDataset, expectedDataset != datasetId {
+            return "The selected dataset changed. Review its terms again."
+        }
         let client = client
         do {
             let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url,
-                                                permitsStorage: permitsStorage)
+                                                permitsStorage: permitsStorage, publication: publication)
             let json = try CatalogJSON.encodeText(request)
             _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
         } catch { return CatalogText.message(error) }
@@ -518,6 +526,7 @@ final class CatalogSearchModel {
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
         confirmedOSMPlan = nil
+        if datasetId != selectedDatasetId { overture = nil }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -554,6 +563,15 @@ final class CatalogSearchModel {
             }
             await self.performPlan()
         }
+    }
+
+    func setOverture(_ options: CatalogOvertureOptions?) {
+        guard selectedDatasetId?.hasPrefix("overture.") == true, overture != options else { return }
+        overture = options
+        // Block Add immediately, even before the queued planner starts.
+        planSequence &+= 1
+        isPlanning = true
+        replan()
     }
 
     func chooseArea(_ kind: CatalogAreaKind) {
@@ -609,6 +627,8 @@ final class CatalogSearchModel {
                                          areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
         if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
+        } else if let overture, datasetId.hasPrefix("overture.") {
+            request.serviceOptions = CatalogServiceOptions(overture: overture)
         }
         let client = client
         let reply: Result<(String, CatalogAcquisitionPlan), Error>

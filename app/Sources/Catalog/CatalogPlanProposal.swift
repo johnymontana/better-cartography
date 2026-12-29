@@ -52,6 +52,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var estimates: CatalogEstimates
     var acquirable: Bool
     var blockers: [CatalogBlocker]
+    var releaseReview: CatalogOvertureReleaseReview?
     var id: String { datasetId }
 }
 
@@ -170,6 +171,7 @@ final class CatalogPlanProposal {
             catalog.select(nil)
             catalog.resetImagery()
             catalog.select(first.datasetId)
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }

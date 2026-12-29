@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             "text",
             ValueType::String,
             Unit::None,
-            "The user's request, verbatim, 1 to 500 characters.",
+            "The user's request, verbatim, 1 to 500 characters. For building outlines in a district, use selected_polygon with the single current host feature.",
         ),
         arg(
             "area",
@@ -62,6 +62,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     owner: "#362",
     tests: &[
         "catalog_proposal_get_matches_session",
+        "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",
