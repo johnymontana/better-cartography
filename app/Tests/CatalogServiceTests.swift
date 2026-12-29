@@ -10,19 +10,7 @@ import Testing
 @MainActor
 struct CatalogServiceTests {
     @Test func servicesCollectionHoldsOnlyServiceDatasets() throws {
-        let engine = Engine()
-        // New providers can push imagery past the first page.
-        var hits: [CatalogSearchHit] = []
-        while true {
-            let request = #"{"text":"","offset":\#(hits.count)}"#
-            let page = try CatalogJSON.decode(CatalogSearchPage.self, from: try engine.catalogSearch(requestJson: request))
-            try #require(Int(page.offset) == hits.count && !page.hits.isEmpty)
-            hits.append(contentsOf: page.hits)
-            if hits.count >= Int(page.total) {
-                #expect(hits.count == Int(page.total))
-                break
-            }
-        }
+        let hits = try bundledCatalogPages(Engine()).flatMap(\.hits)
         #expect(hits.filter(CatalogCollection.services.contains).isEmpty)
         #expect(hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
                 == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-l2a-01fccd95"])
