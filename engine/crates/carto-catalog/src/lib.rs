@@ -30,6 +30,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 pub mod lookout;
+pub mod places;
 mod natural_earth;
 mod ogc_imagery;
 mod overture;
@@ -162,6 +163,10 @@ struct CatalogSchemas {
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,
     search_page: SearchPage,
+    place_extract: places::PlaceExtract,
+    place_query: places::PlaceQuery,
+    place_page: places::PlacePage,
+    place_candidates: places::PlaceCandidates,
     estimates: Estimates,
     stage: Stage,
     blocker: Blocker,
