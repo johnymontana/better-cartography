@@ -9379,6 +9379,61 @@
       }
     },
     {
+      "id": "catalog.connection.check",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Test a saved account at its reviewed no-charge destination. Only the host can start a check. This build supports the local keyed fixture only.",
+      "arguments": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The account selected in Catalog > Connections."
+        },
+        {
+          "name": "destination_host",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The exact host and port shown when the user chose Test Access."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1144",
+      "tests": [
+        "connection_check_requires_the_reviewed_destination",
+        "catalog_connection_list_matches_session_without_secrets"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_connection_check"
+        ],
+        "ffi": [
+          "Engine.test_catalog_connection"
+        ],
+        "cli": [
+          "catalog connections"
+        ],
+        "native": [
+          "CatalogConnectionsSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.connection.list",
       "version": 1,
       "domain": "catalog",
@@ -9471,7 +9526,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "action",
-      "summary": "Connect a provider that needs an API key: the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
+      "summary": "Connect or replace a provider account for no-charge acquisitions to the declared host only. In Catalog > Connections the user can test Keychain access or revoke the profile. To connect, the user enters the key in the app's Connect sheet (saved in the Keychain) or gives it to `carto catalog connect` through the environment or standard input. There is no key argument: the assistant can see that a key is needed and ask the user to connect, but never sets, reads or receives a key.",
       "arguments": [
         {
           "name": "profile_id",
@@ -9518,14 +9573,16 @@
           "Session.set_credential_store"
         ],
         "ffi": [
-          "Engine.set_catalog_credential"
+          "Engine.set_catalog_credential",
+          "Engine.set_scoped_catalog_credential"
         ],
         "cli": [
           "catalog connect"
         ],
         "native": [
           "CatalogConnectSheet",
-          "CatalogKeychain"
+          "CatalogKeychain",
+          "CatalogConnectionsSheet"
         ]
       }
     },
@@ -10584,6 +10641,14 @@
           "doc": "Where the terms are published."
         },
         {
+          "name": "publication",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/PublicationReview",
+          "unit": "none",
+          "required": false,
+          "doc": "The user's review of printing, embedding and redistribution for this release. Missing decisions remain unknown and prevent the corresponding export."
+        },
+        {
           "name": "permits_storage",
           "type": "boolean",
           "unit": "none",
@@ -10723,11 +10788,18 @@
           "unit": "none",
           "required": true,
           "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "selected_rights_only",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "For a rights question, set true and pass the single current layer_id from host.selection.get. Return compact edition rights without the file inventory. Refuse a stale, ambiguous or changed selection."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source."
+        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only."
       },
       "availability": {
         "state": "implemented"

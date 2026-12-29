@@ -729,6 +729,7 @@ dependencies = [
  "gdal",
  "jsonschema",
  "libc",
+ "percent-encoding",
  "png",
  "resvg",
  "roxmltree 0.20.0",

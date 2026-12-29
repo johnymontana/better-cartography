@@ -54,6 +54,7 @@ pub struct LayerSourceReport {
     pub release_review: Option<carto_catalog::OvertureReleaseReview>,
     /// What the acquisition delivered, exactly as it was recorded.
     pub snapshot: SourceSnapshot,
+    pub rights: carto_catalog::EditionRights,
 }
 
 /// One layer of [`LayerSourcesReport::sources`].
@@ -232,6 +233,7 @@ impl Session {
                 .and_then(|d| {
                     carto_catalog::OvertureReleaseReview::for_release(d, &snapshot.release.id)
                 }),
+            rights: snapshot.edition_rights(self.catalog()),
             snapshot,
         }))
     }
@@ -447,6 +449,7 @@ mod tests {
         assert_eq!(source.attribution_text, added.snapshot.attribution_text());
         let p = reopened
             .catalog_propose(crate::ProposalRequest {
+                filters: Default::default(),
                 text: "Find places here".into(),
                 area: AreaKind::MapExtent,
                 dataset_ids: vec!["overture.places".into(), "overture.buildings".into()],

@@ -18,6 +18,7 @@ struct CatalogWorkspaceView: View {
     /// Compare up to three results (#779).
     @Bindable var compare: CatalogCompareModel
     @FocusState private var searchFocused: Bool
+    @State private var showingConnections = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,6 +42,9 @@ struct CatalogWorkspaceView: View {
         }
         .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
+            CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
+        }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
     }
 
@@ -67,10 +71,13 @@ struct CatalogWorkspaceView: View {
             .background(.regularMaterial, in: .capsule)
             .overlay(Capsule().strokeBorder(.separator))
             chipRow
-            Label {
-                Text("Searches cached descriptors on this Mac. Nothing is requested until you add data.")
-            } icon: { Image(systemName: "lock.shield") }
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Label("Searches cached descriptors on this Mac.", systemImage: "lock.shield")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Connections…", systemImage: "key") { showingConnections = true }
+                    .accessibilityHint("Check a saved provider account, replace a key or revoke access on this Mac")
+            }
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
     }
