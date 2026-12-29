@@ -16,7 +16,8 @@ struct AgentChatPanel: View {
             model.composer = value
         })
         return CartoComposerField(text: draft,
-            placeholder: model.question == nil ? "Ask or revise the goal…" : "Your answer…",
+            placeholder: model.mapBrief?.question != nil ? "Totals or density…" :
+                (model.question == nil ? "Ask or revise the goal…" : "Your answer…"),
             isBusy: model.busy, canSubmit: model.canSubmitComposer,
             onSubmit: {
                 let current = document.engine.documentLifecycleControl()
@@ -60,7 +61,12 @@ struct AgentChatPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if model.rows.isEmpty {
+                        if let brief = model.mapBrief {
+                            AgentMapBriefView(model: model, brief: brief, revision: document.state.revision)
+                                .id(brief.originalEventID)
+                            Divider()
+                        }
+                        if model.rows.isEmpty && model.mapBrief == nil {
                             Text("Ask about this map. Selection and view come from the map window. Generated text is shown separately from actual engine results.")
                                 .foregroundStyle(.secondary)
                             Text(model.capabilityScopeHelp)
@@ -77,7 +83,12 @@ struct AgentChatPanel: View {
                         }
                     }.padding(.vertical, 4)
                 }.accessibilityLabel("Conversation text and actual engine results")
-                    .onChange(of: model.rows) { _, rows in if let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    .onChange(of: model.mapBrief?.originalEventID) { _, id in
+                        if let id { proxy.scrollTo(id, anchor: .top) }
+                    }
+                    .onChange(of: model.rows) { _, rows in
+                        if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
             }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
@@ -141,6 +152,10 @@ struct AgentChatPanel: View {
                 } else {
                     Button("Send") { model.submitComposer() }.disabled(!model.canSend)
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
+                    else {
+                        Button("Map brief") { model.requestBrief() }.disabled(!model.canSend)
+                            .help("Review the request and current map without editing the document")
+                    }
                 }
                 Spacer()
                 Text("Local only").font(.caption).foregroundStyle(.secondary)
