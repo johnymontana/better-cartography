@@ -24,6 +24,12 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
+- Inspect the bundled Overture Buildings source in Catalog. Confirm that
+  **Check for Updates…** is visible and enabled in Source Health, capture
+  `catalog-health.png` and leave the map revision unchanged.
+- Compare the map typography before and after the proposed changes in color
+  and grayscale. Inspect the printed symbols and linked key together in
+  `symbols-key-grayscale.png`. Check individual labels and symbols at print size.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
