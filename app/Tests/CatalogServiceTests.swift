@@ -8,6 +8,28 @@ import Testing
 /// any request (the engine refuses a query string before sending).
 @MainActor
 struct CatalogServiceTests {
+    @Test func arcGISLayerChoiceInvalidatesStaleAccess() throws {
+        let record = CatalogDirectoryPage.Record(id: "fixture", publisherId: String(repeating: "a", count: 32),
+            publisher: "USFS", title: "Synthetic trails", edition: "42", terms: "Public", stale: false, distributions: [])
+        let draft = CatalogArcGISReview(record: record, host: "example.invalid")
+        #expect(draft.request?.layerId == nil)
+        draft.layer = "-1"
+        #expect(draft.request == nil)
+        draft.layer = "0"
+        let ticket = ServiceDescribeControl()
+        draft.control = ticket
+        draft.fields = "CLASS, UPDATED"
+        #expect(ticket.isCancelled())
+        let request = try #require(draft.request)
+        #expect(request.layerId == 0 && request.fields == ["CLASS", "UPDATED"])
+        #expect(try CatalogJSON.encodeText(request).contains("item_id"))
+        let engine = Engine()
+        #expect(try engine.catalogArcgisAccess(terms: "USFS trails").contains("Unavailable"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogArcgisInspect(itemJson: #"{"token":"refused"}"#, control: ServiceDescribeControl())
+        }
+    }
+
     @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
         #expect(AgentComposerPresentation.directoryTerms("Get public trails here") == "trails")
         #expect(AgentComposerPresentation.directoryTerms("  Find public Forest Roads  ") == "Forest Roads")

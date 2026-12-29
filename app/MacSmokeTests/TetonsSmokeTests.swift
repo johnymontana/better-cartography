@@ -195,6 +195,7 @@ private struct Journey {
         XCTAssertTrue(review.online.isEmpty)
         XCTAssertEqual(review.pages.map(\.portal), [.canada, .arcgis, .earthSearch])
         XCTAssertEqual(review.pages.map { $0.records.count }, [1, 1, 0])
+        let arcgis = try XCTUnwrap(review.pages.first(where: { $0.portal == .arcgis })?.records.first)
         let record = try XCTUnwrap(review.pages.first?.records.first, review.error ?? "Missing cached record")
         let item = try XCTUnwrap(record.distributions.first)
         XCTAssertEqual(item.format, "MapServer")
@@ -218,6 +219,29 @@ private struct Journey {
         XCTAssertEqual(engine.revision(), before)
         model.showingDirectory = false
         try await wait("Close public catalogs") { window.attachedSheet == nil }
+
+        let address = try String(contentsOf: root.appending(path: "ogc-address"), encoding: .utf8)
+        let base = try XCTUnwrap(URL(string: address)?.deletingLastPathComponent())
+        guard base.host == "127.0.0.1" else { throw Failure("Expected the isolated ArcGIS service") }
+        let layer = base.appending(path: "trails/MapServer/0").absoluteString
+        XCTAssertThrowsError(try engine.catalogDescribeService(url: layer + "?token=secret"))
+        let text = try await Task.detached { try engine.catalogDescribeService(url: layer) }.value
+        let draft = CatalogArcGISReview(record: arcgis, host: "127.0.0.1")
+        draft.report = try CatalogJSON.decode(CatalogArcGISReport.self, from: text)
+        let endpoint = try XCTUnwrap(draft.report?.datasets.first?.service)
+        XCTAssertEqual(endpoint.arcgis.layerId, 0)
+        XCTAssertEqual(endpoint.arcgis.server, "MapServer")
+        XCTAssertEqual(endpoint.numberMatched, 3)
+        XCTAssertEqual(endpoint.pageSize, 2)
+        let body = CatalogArcGISSheet(engine: engine, review: draft) { _ in XCTFail("Unexpected Add handoff") }
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: body))
+        window.beginSheet(sheet, completionHandler: nil)
+        try await wait("Review feature access") { sheet.isVisible }
+        try await Task.sleep(for: .milliseconds(400))
+        try capture(sheet, "catalog-arcgis")
+        window.endSheet(sheet)
+        try await wait("Dismiss feature review") { window.attachedSheet == nil }
+        XCTAssertEqual(engine.revision(), before)
     }
 
     func run() async throws {

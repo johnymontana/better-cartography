@@ -89,6 +89,13 @@ fn ids(body: &Value, key: &str, n: u64) -> Result<Vec<i64>, SessionError> {
             "Expected one distinct object ID for every match. Check for changes or a transfer limit.",
         )
     };
+    if n == 0
+        && !exceeded(body)
+        && body["objectIdFieldName"] == key
+        && body.get("objectIds").is_some_and(Value::is_null)
+    {
+        return Ok(Vec::new());
+    }
     let mut result = BTreeSet::new();
     let values = body["objectIds"].as_array().ok_or_else(bad)?;
     if exceeded(body) || body["objectIdFieldName"] != key || values.len() as u64 != n {

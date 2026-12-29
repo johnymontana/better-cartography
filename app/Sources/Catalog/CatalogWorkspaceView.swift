@@ -467,7 +467,10 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $model.showingDirectory) {
-            CatalogDirectorySheet(engine: model.document.engine, review: model.directory)
+            CatalogDirectorySheet(engine: model.document.engine, review: model.directory) { id in
+                model.showingDirectory = false
+                model.servicesDescribed(kind: "arcgis", selected: id)
+            }
         }
         .sheet(isPresented: $model.addingSource, onDismiss: {
             model.sourceCandidate = ""

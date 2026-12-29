@@ -403,6 +403,11 @@ extension PhaseRouter {
     /// is not one: the ⌘K composer opens the catalog for it (#777) and the
     /// assistant reads it as a question. Quoted names and code spans are
     /// arguments, not intent.
+    static func asksForArcGIS(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return terms.contains("editable") && (terms.contains("arcgis") || terms.isSuperset(of: ["usfs", "trails"]))
+    }
+
     static func asksForLibrary(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.isSuperset(of: ["my", "sources"])
@@ -413,7 +418,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForLibrary(words) { return true }
+        if asksForLibrary(words) || asksForArcGIS(words) { return true }
         if asksForTransfer(words) || asksForScenes(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
@@ -467,7 +472,8 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false, directory: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false, directory: Bool = false, arcgis: Bool = false) -> [String] {
+        if arcgis { return ["catalog.arcgis.get"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
@@ -479,8 +485,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false, directory: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes, directory: directory)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false, directory: Bool = false, arcgis: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes, directory: directory, arcgis: arcgis)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

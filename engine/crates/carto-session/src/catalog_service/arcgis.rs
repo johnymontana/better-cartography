@@ -172,7 +172,20 @@ fn inspect_with(
     {
         return Err(refused(CHANGED));
     }
-    describe((base, server, n), Some(request), fetch)
+    let mut description = describe((base, server, n), Some(request), fetch)?;
+    // Portal and service names frequently differ (USFS "Trails" resolves
+    // to "Trans_Trail_NFS_Publish"). Retain bounded inert search words.
+    if let Some(title) = data["title"].as_str().filter(|t| {
+        t.len() <= 160
+            && !private_text(t)
+            && t.chars()
+                .all(|c| c.is_alphanumeric() || " _-().,".contains(c))
+    }) {
+        for d in &mut description.datasets {
+            d.keywords.push(title.into());
+        }
+    }
+    Ok(description)
 }
 
 pub(super) fn describe_url(
@@ -307,9 +320,18 @@ fn describe(
             "Image only or query unavailable. No verified feature layer at this ID.",
         ));
     }
+    // Some MapServer metadata omits flags that are false. In that
+    // case the 2D query probe and per-feature dimensional checks still
+    // apply. Never reinterpret an explicit Z/M declaration.
+    let absent = |key: &str| server.eq_ignore_ascii_case("MapServer") && data.get(key).is_none();
+    let dimensions = if absent("hasZ") || absent("hasM") {
+        "Source Z/M flags incomplete. Only 2D output is requested."
+    } else {
+        "No Z or M values."
+    };
     if !has("supportedQueryFormats", "geoJSON")
-        || data["hasZ"] != false
-        || data["hasM"] != false
+        || (!absent("hasZ") && data["hasZ"] != false)
+        || (!absent("hasM") && data["hasM"] != false)
         || data["hasCurves"] == true
         || data["uniqueIdField"]["isSystemMaintained"] == false
     {
@@ -362,7 +384,13 @@ fn describe(
     let mut columns = vec![];
     for f in fields {
         let name = f["name"].as_str().ok_or_else(|| refused(FEATURES))?;
-        if f["type"] == "esriFieldTypeGeometry"
+        // A MapServer can list computed expressions, such as
+        // st_length(shape), alongside the raw queryable columns.
+        let derived = ["shapeLengthFieldName", "shapeAreaFieldName"]
+            .iter()
+            .any(|k| data["geometryProperties"][*k] == name);
+        if (derived && name.contains('(') && f["type"] == "esriFieldTypeDouble")
+            || f["type"] == "esriFieldTypeGeometry"
             || (!selected.is_empty()
                 && name != object_id
                 && Some(name) != global_id.as_deref()
@@ -397,7 +425,9 @@ fn describe(
     )?)?;
     if exceeded(&no_ids)
         || no_ids["objectIdFieldName"] != object_id
-        || no_ids["objectIds"].as_array().is_none_or(|a| !a.is_empty())
+        || !no_ids
+            .get("objectIds")
+            .is_some_and(|v| v.is_null() || v.as_array().is_some_and(|a| a.is_empty()))
     {
         return Err(refused("The service did not verify object ID queries."));
     }
@@ -446,7 +476,7 @@ fn describe(
             name: n.to_string(),
             title: Some(title.clone()),
             summary: Some(format!(
-                "Read-only {} layer {n}. Local editable copy. Native WKID {wkid}, 2D output in EPSG:4326. Public queries only. Verify costs and terms. Up to {MAX_IDS} IDs and {MAX_REQUESTS} requests. Edits during transfer can be missed.",
+                "Read-only {} layer {n}. Local editable copy. Native WKID {wkid}, 2D output in EPSG:4326. {dimensions} Public queries only. Verify costs and terms. Up to {MAX_IDS} IDs and {MAX_REQUESTS} requests. Edits during transfer can be missed.",
                 layer.server
             )),
             keywords: vec![
@@ -572,10 +602,11 @@ mod tests {
             fields: vec!["CLASS".into()],
         };
         let item = json!({"type":"Feature Service","id":request.item_id,"owner":"USFS","modified":1234,"access":"public","url":"https://data.example.gov/trails/MapServer/0"});
-        let fixture: Value = serde_json::from_str(include_str!(
+        let mut fixture: Value = serde_json::from_str(include_str!(
             "../../../../../testdata/catalog-arcgis/replay.json"
         ))
         .unwrap();
+        fixture["/query?f=json&where=1%3D0&returnIdsOnly=true"]["objectIds"] = Value::Null;
         let mut layer = fixture["?f=json"].clone();
         let inspect = |data: &Value, meta: &Value| {
             inspect_with(&request, &mut |url, _| {
@@ -595,6 +626,19 @@ mod tests {
                 Ok(reply(response))
             })
         };
+        let mut usfs = layer.clone();
+        usfs.as_object_mut().unwrap().remove("hasZ");
+        usfs.as_object_mut().unwrap().remove("hasM");
+        usfs["geometryProperties"] = json!({"shapeLengthFieldName":"st_length(shape)"});
+        usfs["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"st_length(shape)","type":"esriFieldTypeDouble"}));
+        assert!(
+            inspect(&item, &usfs).unwrap().datasets[0]
+                .summary
+                .contains("Z/M flags incomplete")
+        );
         let description = inspect(&item, &layer).unwrap();
         let d = &description.datasets[0];
         let details = d.service.as_ref().unwrap().arcgis.as_ref().unwrap();

@@ -31,6 +31,7 @@ public final class TurnContext: Sendable {
         var catalogRightsIDs: [String]?
         var catalogLookouts = false
         var catalogHealth = false
+        var catalogArcGIS = false
         var catalogDirectory = false
         var catalogLibrary = false
         var catalogScenes = false
@@ -57,6 +58,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogArcGIS: Bool { state.withLock { $0.catalogArcGIS } }
     var catalogDirectory: Bool { state.withLock { $0.catalogDirectory } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
@@ -75,6 +77,7 @@ public final class TurnContext: Sendable {
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
+                $0.catalogArcGIS = $0.catalogArcGIS || PhaseRouter.asksForArcGIS(words)
                 $0.catalogDirectory = $0.catalogDirectory || words.contains("public")
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
                 $0.catalogScenes = $0.catalogScenes || PhaseRouter.asksForScenes(words)
@@ -129,7 +132,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.selection_required", scope: row.id,
                 diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, scenes: catalogScenes, directory: catalogDirectory).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, scenes: catalogScenes, directory: catalogDirectory, arcgis: catalogArcGIS).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

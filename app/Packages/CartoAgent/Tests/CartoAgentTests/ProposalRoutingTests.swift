@@ -308,6 +308,23 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func editableTrailGoalOnlyOffersVerifiedArcGISAccess() throws {
+        let request = RoutingRequest(text: "editable USFS trails")
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.catalogArcGIS)
+        #expect(tools.filter { $0.hasPrefix("catalog_") } == ["catalog_arcgis_get"])
+        let manifest = bridge.router.ranking.catalog.manifest
+        let list = try #require(manifest.row(id: "catalog.arcgis.list"))
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: list, argumentsJSON: "{}") != nil)
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") != nil)
+        let access = try engine.catalogArcgisAccess(terms: "USFS trails")
+        #expect(access.contains("Unavailable"))
+        #expect(engine.jobList().isEmpty)
+    }
+
     @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
         let request = RoutingRequest(text: "Get public trails here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

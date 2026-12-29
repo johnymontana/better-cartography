@@ -1,9 +1,15 @@
 ---
 id: catalog-plans
-version: "9"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query"]
+version: "10"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.arcgis.get"]
 ---
 # Catalog plans
+
+For “editable USFS trails”, call `catalog_arcgis_get` with terms “USFS trails”.
+Report the verified server type, layer ID, query capabilities and date, or
+say unavailable. A portal title or image cannot prove access. Only a local
+copy is editable. The user chooses Search Online → ArcGIS → Inspect Layer,
+checks both hosts, costs and licence, and starts Add. Never request tokens.
 
 For clear Sentinel-2 scenes, use catalog_scene_get offline. Confirm the area,
 month and year. Give returned IDs and dates. Rank only measured local clear
