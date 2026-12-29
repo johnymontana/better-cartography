@@ -1213,12 +1213,6 @@ pub(crate) fn add(
             .context("rebasing Overture")?;
     }
     load_credentials(&mut session)?;
-    describe_into(
-        &mut session,
-        service.as_deref(),
-        dataset_id.as_deref(),
-        &licence,
-    )?;
     if plan.is_some() && choice.given() {
         bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
     }
@@ -1229,9 +1223,24 @@ pub(crate) fn add(
             } else {
                 std::fs::read_to_string(&file).with_context(|| format!("reading {file}"))?
             };
-            serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?
+            let plan: AcquisitionPlan =
+                serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
+            // The saved plan never supplies a URL or authorizes discovery.
+            describe_into(
+                &mut session,
+                service.as_deref(),
+                Some(&plan.dataset_id),
+                &licence,
+            )?;
+            plan
         }
         (None, Some(dataset_id)) => {
+            describe_into(
+                &mut session,
+                service.as_deref(),
+                Some(&dataset_id),
+                &licence,
+            )?;
             let plan = session
                 .catalog_plan(PlanRequest {
                     dataset_id,
@@ -3889,6 +3898,42 @@ mod tests {
         assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
         let pages = server.requests_for("/ogc/n/2").len();
         assert_eq!(pages, 0);
+
+        // An explicit service URL cannot make an unreadable plan valid.
+        let plan_path = dir.path().join("service-plan.json");
+        std::fs::write(&plan_path, "{}").unwrap();
+        let reviewed = [
+            "add",
+            p,
+            "--plan",
+            plan_path.to_str().unwrap(),
+            "--service",
+            &base,
+            "--licence-name",
+            "CC0-1.0",
+            "--licence-attribution",
+            "Fixture service",
+            "--licence-release",
+            "stale-edition",
+            "--licence-printing",
+            "true",
+        ];
+        let requests = server.requests().len();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(format!("{error:#}").contains("not an AcquisitionPlan"));
+        assert_eq!(server.requests().len(), requests);
+
+        // A saved plan supplies the dataset identity for the edition check,
+        // never the destination or publication permission.
+        let json = run_lines(&["plan", p, &id, "--service", &base, "--json"]);
+        std::fs::write(&plan_path, &json[0]).unwrap();
+        let error = lines(action(&reviewed), open).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("service edition changed"),
+            "{error:#}"
+        );
+        assert_eq!(server.requests_for("/ogc/n/2").len(), 0);
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
 
         // The licence recorded: shown, not saved.
         let recorded = run_lines(&[
