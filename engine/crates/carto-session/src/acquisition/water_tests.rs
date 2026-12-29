@@ -39,7 +39,7 @@ fn request(id: &str) -> PlanRequest {
                 start: "2024-05-01".into(),
                 end: "2024-05-03".into(),
             }),
-            imagery: None,
+            ..Default::default()
         }),
         ogc_imagery: None,
     }

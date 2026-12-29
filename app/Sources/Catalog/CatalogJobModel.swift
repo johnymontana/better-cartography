@@ -14,9 +14,12 @@ final class CatalogJobModel {
     private(set) var live: JobRecord?
     /// The last one that ended.
     private(set) var last: JobRecord?
-    // Read only the identity fields once, even for a large asset inventory.
+    // Read just the identity once, even for a large asset inventory.
     private struct Receipt: Decodable {
-        struct Source: Decodable { let datasetId, planId: String }
+        struct Source: Decodable {
+            let datasetId, planId: String
+            let providerId: String?
+        }
         let snapshot: Source
     }
     private var receipt: Receipt?
@@ -31,6 +34,24 @@ final class CatalogJobModel {
 
     init(document: MapDocument) {
         self.document = document
+    }
+
+    // Bind the source and checklist to the job launched from this plan.
+    // Changing selection must not turn an offline import into a download.
+    private var launch: (id: String, source: NetworkJobPresentation.Source, stages: [String])?
+
+    func rememberLaunch(_ id: String, plan: CatalogAcquisitionPlan) {
+        let source: NetworkJobPresentation.Source = plan.providerId == "osm-local" ? .localFiles
+            : (plan.usesBundledSolent ? .bundled : .network)
+        launch = (id, source, plan.stages.map(\.rawValue))
+    }
+
+    func presentation(for record: JobRecord, stages: [String]) -> NetworkJobPresentation? {
+        let acquisition = record.operationId == NetworkJobPresentation.operationID
+        let current = acquisition && record.id == launch?.id ? launch : nil
+        let restored = acquisition && record.id == last?.id && receipt?.snapshot.providerId == "osm-local"
+        return NetworkJobPresentation(record: record, stages: current?.stages ?? stages,
+                                      source: restored ? .localFiles : (current?.source ?? .network))
     }
 
     /// Follow the engine's job events, then read its current jobs, so a job

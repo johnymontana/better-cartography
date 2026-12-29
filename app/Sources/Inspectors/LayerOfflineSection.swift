@@ -142,6 +142,7 @@ struct CatalogOfflineOutcome: Codable, Equatable, Sendable {
     var pinned: [Pinned]
     var verifiedImageSha256: String?
     var alreadyPinned: Int
+    var verifiedSubsetSha256: String?
     var gaps: [CatalogOfflineGap]
     var coveredArea: CatalogGeographicBounds?
 }
@@ -299,6 +300,7 @@ enum LayerOfflineText {
             return "Downloading · \(NetworkJobPresentation.bytes(p.done)) of \(total)"
         case "verify": return "Verifying SHA-256"
         case "verify_image": return "Verifying the local display image"
+        case "verify_subset": return "Checking local subset SHA-256"
         case "pin": return "Pinning into the project"
         default: return p.stage
         }
@@ -318,6 +320,7 @@ enum LayerOfflineText {
                 return "Prepared"
             }
             if o.verifiedImageSha256 != nil { return "Local image verified · No new tiles downloaded" }
+            if let hash = o.verifiedSubsetSha256 { return "Local subset verified · \(hash)" }
             if o.pinned.isEmpty { return "Nothing new to pin" }
             let bytes = o.pinned.reduce(UInt64(0)) { $0 + $1.bytes }
             let files = o.pinned.count == 1 ? "1 file" : "\(o.pinned.count) files"
@@ -475,6 +478,7 @@ struct LayerOfflineSection: View {
     /// `.terrain` in a terrain layer's Data tab (#318): Prepare Offline
     /// copies its remote DEM into the map.
     var operation: LayerOfflineModel.Operation = .catalog
+    var hasSubset = false
 
     @State private var model: LayerOfflineModel?
     @State private var report: CatalogLayerOfflineReadiness?
@@ -538,7 +542,7 @@ struct LayerOfflineSection: View {
             Label(line, systemImage: "exclamationmark.circle")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        if operation == .catalog, LayerOfflineText.sourceFiles(r) != nil {
+        if operation == .catalog, hasSubset || LayerOfflineText.sourceFiles(r) != nil {
             job(r)
         } else if operation == .terrain,
                   LayerOfflineText.canPrepareTerrain(r) || model?.live != nil || model?.last != nil {
@@ -548,13 +552,14 @@ struct LayerOfflineSection: View {
 
     private func canPrepare(_ r: CatalogLayerOfflineReadiness) -> Bool {
         switch operation {
-        case .catalog: LayerOfflineText.canPrepare(r)
+        case .catalog: hasSubset || LayerOfflineText.canPrepare(r)
         case .terrain: LayerOfflineText.canPrepareTerrain(r)
         }
     }
 
     private func prepareHelp(_ r: CatalogLayerOfflineReadiness) -> String {
         if r.mapDelivery != nil { return "Verify a stored display image locally, without downloading tiles" }
+        if hasSubset { return "Check the saved fields and geometries against the local SHA-256 without downloading" }
         return switch (operation, canPrepare(r)) {
         case (.catalog, true): "Download and pin this layer's source files into the project"
         case (.catalog, false): "Nothing to pin"
@@ -595,7 +600,7 @@ struct LayerOfflineSection: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
-                Button("Prepare Offline") { model?.prepare() }
+                Button(hasSubset ? "Verify Local Subset" : "Prepare Offline") { model?.prepare() }
                 .controlSize(.small)
                 .disabled(!canPrepare(r))
                 .help(prepareHelp(r))

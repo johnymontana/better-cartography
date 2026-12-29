@@ -138,6 +138,8 @@ enum Sample {
         outside_pt: f64,
         source_label: String,
     },
+    /// A single discrete raster class.
+    Class(Color),
     /// A ramp bar.
     Bar(Vec<GradientStop>),
 }
@@ -395,6 +397,43 @@ fn candidates(
                 }
             }
             LayerKind::Raster { style, .. } if shown => match &style.bands {
+                BandStyle::SingleBand {
+                    band: 1,
+                    ramp: RampSpec::Stops(stops),
+                    interpolate: false,
+                    ..
+                } if carto_core::raster_style::class_legend(layer).is_some() => {
+                    let Some(legend_data) = carto_core::raster_style::class_legend(layer) else {
+                        continue;
+                    };
+                    if stops.len() != legend_data.classes.len()
+                        || !stops
+                            .iter()
+                            .zip(&legend_data.classes)
+                            .all(|((v, _), (n, _, _))| *v == f64::from(*n))
+                    {
+                        diagnostics.push(format!(
+                            "Legend “{legend}”: review the edited class breaks for “{}”.",
+                            layer.name
+                        ));
+                        continue;
+                    }
+                    for (index, ((n, _, name), (_, color))) in
+                        legend_data.classes.iter().zip(stops).enumerate()
+                    {
+                        out.push(Candidate {
+                            id: LegendEntryId {
+                                layer_id: layer.id,
+                                rule_index: index,
+                                rule_name: format!("{}-{n}", legend_data.dataset_id),
+                            },
+                            layer_name: layer.name.clone(),
+                            label: format!("{n} · {name}"),
+                            kind: SampleKind::Fill,
+                            sample: Sample::Class(*color),
+                        });
+                    }
+                }
                 BandStyle::SingleBand { ramp, .. } => match raster_stops(ramp) {
                     Ok(stops) => out.push(Candidate {
                         id: LegendEntryId {
@@ -882,6 +921,12 @@ pub(super) fn legend_group(
                     )
                 }
             }
+            Sample::Class(color) => legend_sample::ramp_bar(
+                &ramp_stops(&[*color, *color]),
+                g.sample_w,
+                g.sample_h,
+                c.id.layer_id,
+            ),
             Sample::Bar(stops) => {
                 legend_sample::ramp_bar(stops, g.sample_w, g.sample_h, c.id.layer_id)
             }

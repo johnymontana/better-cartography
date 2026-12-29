@@ -17,6 +17,7 @@ import Observation
 
 /// Codable mirror of `catalog.schema.json#/$defs/CatalogProposal`.
 struct CatalogProposalValue: Codable, Equatable, Sendable {
+    var naturalEarth: CatalogNaturalEarthComparison?
     var proposalId: String
     var text: String
     var words: [String]
@@ -179,8 +180,11 @@ final class CatalogPlanProposal {
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
             catalog.select(nil)
             catalog.resetImagery()
-            catalog.waterSelection = first.planRequest.serviceOptions?.water
-            catalog.select(first.datasetId)
+            catalog.select(first.datasetId, water: first.planRequest.serviceOptions?.water)
+            if let survey = first.planRequest.serviceOptions?.survey, first.datasetId == CatalogSwissSurvey.dataset {
+                catalog.chooseSurvey(survey.choice)
+            }
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }

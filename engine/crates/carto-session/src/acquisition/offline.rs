@@ -82,6 +82,10 @@ pub struct OfflineOutcome {
     /// The checksum of the stored display image, never of unvisited tiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_image_sha256: Option<String>,
+    /// Verified locally against the acquisition receipt, independent of
+    /// the availability of any original publisher files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_subset_sha256: Option<String>,
     /// Files that were already pinned and present.
     pub already_pinned: usize,
     /// Files that cannot be pinned, and why.
@@ -108,6 +112,7 @@ pub struct OfflineSnapshot {
     snapshot: SourceSnapshot,
     image: Option<crate::terrain_assets::ManagedAssetLease>,
     wanted: Vec<Wanted>,
+    subset: Option<(carto_data::DatabaseReadCapture, String, String)>,
     already_pinned: usize,
     gaps: Vec<OfflineGap>,
     credential_ref: CredentialRef,
@@ -136,8 +141,8 @@ pub struct PreparedOffline {
     layer_name: String,
     provenance: Option<LayerSource>,
     snapshot: SourceSnapshot,
-    /// (index in `resolved_assets`, the pinned file, its location).
     verified_image_sha256: Option<String>,
+    /// (index in `resolved_assets`, the pinned file, its location).
     pinned: Vec<(usize, ManagedTerrainFile, String)>,
     already_pinned: usize,
     gaps: Vec<OfflineGap>,
@@ -258,6 +263,17 @@ impl Session {
             }
             _ => None,
         };
+        let subset = if snapshot.overture.is_some() {
+            let (table, geometry, _) = self.layer_table(layer_id)?;
+            let db = self.database().ok_or(AcquisitionFailure::NoFeatures)?;
+            Some((
+                db.capture_read_snapshot()?,
+                table.to_owned(),
+                geometry.to_owned(),
+            ))
+        } else {
+            None
+        };
         let mut wanted = Vec::new();
         let mut gaps = Vec::new();
         let mut already_pinned = 0;
@@ -313,6 +329,7 @@ impl Session {
             credential_ref: snapshot.credential.clone(),
             image,
             snapshot,
+            subset,
             wanted,
             already_pinned,
             gaps,
@@ -397,6 +414,7 @@ impl Session {
             job_id: job.id().clone(),
             layer_id: layer.to_string(),
             verified_image_sha256,
+            verified_subset_sha256: snapshot.overture.as_ref().map(|s| s.local_sha256.clone()),
             pinned: reports,
             already_pinned,
             gaps,
@@ -491,6 +509,7 @@ impl OfflineSnapshot {
             layer_name,
             provenance,
             snapshot,
+            subset,
             wanted,
             already_pinned,
             gaps,
@@ -520,12 +539,15 @@ impl OfflineSnapshot {
         };
         let default_sleeper = CancellableSleep(cancel.clone());
         let mut cx = StageContext {
+            local_budget: std::cell::Cell::new(None),
             provider_id: &snapshot.provider_id,
             checkpoint: None,
             job: &job,
             cancel: &cancel,
             staging: staging.path(),
             limits: &options.limits,
+            #[cfg(test)]
+            natural_earth_cache: options.natural_earth_cache.as_deref(),
             sleeper: options
                 .sleeper
                 .as_deref()
@@ -534,6 +556,7 @@ impl OfflineSnapshot {
             stage: Stage::ResolveRelease,
             reached: Vec::new(),
             credential: credential.as_ref(),
+            aws: None,
             credential_host: &host,
             progress_offset: 0,
             progress_total: None,
@@ -555,7 +578,26 @@ impl OfflineSnapshot {
                 }
                 verified_image_sha256 = Some(hash);
             }
-            run_stages(&mut cx, &client, &wanted, &cancel)
+            if let Some((db, table, geometry)) = subset
+                && let Some(receipt) = &snapshot.overture
+            {
+                enter_named(&mut cx, "verify_subset", Stage::Verify)?;
+                let control = TerrainReadControl::with_cancellation(PIN_BUDGET, cancel.clone())?;
+                let read = db.prepare_cancellable(&control, "verify-overture-subset")?;
+                let hash = super::overture::subset_checksum(
+                    read.database(),
+                    &table,
+                    &geometry,
+                    &receipt.options.fields,
+                    &cancel,
+                )?;
+                if hash != receipt.local_sha256 {
+                    return Err(AcquisitionFailure::Verify {
+                        reason: "The local Overture subset differs from its acquisition checksum. Check edits or a changed database. No publisher file was requested.".into(),
+                    }.into());
+                }
+            }
+            run_stages(&mut cx, &client, &wanted, &cancel, &snapshot.dataset_id)
         })();
         drop(cx);
         drop(staging);
@@ -620,15 +662,40 @@ fn run_stages(
     client: &Client<'_>,
     wanted: &[Wanted],
     cancel: &Arc<AtomicBool>,
+    dataset: &str,
 ) -> Result<(TerrainAssetStore, Vec<(usize, ManagedTerrainFile, String)>), SessionError> {
     let n = wanted.len() as u64;
     let cap = cx.limits().max_download_bytes;
 
     enter_named(cx, "resolve_assets", Stage::ResolveRelease)?;
+    let mut cache = None;
+    let mut cache_hit = None;
+    if let [want] = wanted
+        && let Some(entry) = super::natural_earth_cache::Entry::open(
+            cx,
+            dataset,
+            &want.location,
+            Some(&want.sha256),
+            client.credential,
+        )?
+    {
+        let path = cx
+            .staging()
+            .join(format!("0-{}", file_name(&want.location)));
+        cache_hit = entry.restore(&want.location, &path)?;
+        cache = Some(entry);
+    }
     let mut probes: Vec<Probe> = Vec::with_capacity(wanted.len());
     let mut declared: u64 = 0;
     for (i, want) in wanted.iter().enumerate() {
-        let probe = client.probe(cx, &want.location)?;
+        let probe = match &cache_hit {
+            Some(hit) => Probe {
+                length: hit.bytes,
+                etag: None,
+                last_modified: None,
+            },
+            None => client.probe(cx, &want.location)?,
+        };
         if let (Some(recorded), Some(length)) = (want.bytes, probe.length)
             && recorded != length
         {
@@ -666,6 +733,11 @@ fn run_stages(
             .staging()
             .join(format!("{i}-{}", file_name(&want.location)));
         cx.set_progress_offset(done, total);
+        if let Some(hit) = &cache_hit {
+            cx.bytes(hit.bytes.unwrap_or_default(), hit.bytes)?;
+            staged.push(path);
+            continue;
+        }
         let downloaded = match client.download(cx, &want.location, &probes[i], &path) {
             Err(Fetch::Changed) => {
                 let probe = client.probe(cx, &want.location)?;
@@ -719,6 +791,11 @@ fn run_stages(
                 ),
             }
             .into());
+        }
+        if let Some(cache) = &cache
+            && cache_hit.is_none()
+        {
+            cache.publish(path)?;
         }
         verified.push(ManagedTerrainFile {
             path: pinned_path(&want.location, &sha256),

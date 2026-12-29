@@ -57,7 +57,18 @@ impl RasterPreparationJob {
 impl Engine {
     pub fn raster_input_info(&self, layer_id: String) -> Result<String, EngineError> {
         let id = layer_id.parse().map_err(failed)?;
-        let info = self.with(|s| s.raster_input(id))?;
+        let (facts, legend) = self.with(|s| {
+            let facts = s.raster_input(id)?;
+            let legend = s
+                .project()
+                .layer(id)
+                .and_then(carto_core::raster_style::class_legend);
+            Ok((facts, legend))
+        })?;
+        let mut info = serde_json::to_value(facts).map_err(failed)?;
+        if let Some(legend) = legend {
+            info["class_legend"] = serde_json::to_value(legend).map_err(failed)?;
+        }
         serde_json::to_string(&info).map_err(failed)
     }
     pub fn estimate_raster_preparation(&self, request_json: String) -> Result<String, EngineError> {
