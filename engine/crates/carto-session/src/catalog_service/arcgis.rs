@@ -84,7 +84,7 @@ fn endpoint(url: &str, chosen: Option<u32>) -> Result<(String, String, u32), Ses
     Ok((base, server, n))
 }
 
-fn read(
+pub(crate) fn read(
     url: &str,
     limit: usize,
     limits: &AcquisitionLimits,
@@ -142,6 +142,17 @@ fn inspect_with(
     {
         return Err(refused(CHANGED));
     }
+    inspect_item(request, &data, fetch)
+}
+
+/// The caller has checked the item ID, edition and publisher. Curated
+/// sources can bind the owner by digest and display a public credit instead
+/// of recording a personal account name.
+pub(crate) fn inspect_item(
+    request: &ItemRequest,
+    data: &Value,
+    fetch: &mut Fetch<'_>,
+) -> Result<ServiceDescription, SessionError> {
     if data["access"] != "public"
         || data["premium"] == true
         || data["typeKeywords"]

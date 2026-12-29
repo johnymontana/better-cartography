@@ -33,6 +33,7 @@ pub mod directory;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
+pub mod outdoors;
 mod overture;
 mod plan;
 mod proposal;
@@ -184,6 +185,7 @@ struct CatalogSchemas {
     recipe_plan: RecipePlan,
     arcgis_item_request: ArcgisItemRequest,
     arcgis_access: ArcgisAccess,
+    outdoor_comparison: outdoors::OutdoorComparison,
     service_description: ServiceDescription,
     service_inspection: ServiceInspection,
     directory_query: directory::DirectoryQuery,

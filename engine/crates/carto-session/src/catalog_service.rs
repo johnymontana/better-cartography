@@ -2070,6 +2070,7 @@ impl Session {
                 },
             ),
         };
+        crate::outdoors::retain_credit(&mut updated);
         updated.attribution_required = true;
         let replacement = updated.clone();
         self.replace_service_descriptors(|_, existing| {

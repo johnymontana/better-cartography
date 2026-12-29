@@ -443,6 +443,12 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: crate::catalog_recipe::RecipeAction,
     },
+    /// Compare USFS, BLM and PAD-US offline. --inspect SOURCE contacts
+    /// ArcGIS Online and that publisher's verified host (usfs, blm, pad_us).
+    Outdoors {
+        #[arg(long)]
+        inspect: Option<String>,
+    },
     /// WFS 2.0.0 and OGC API Features services (#349).
     Service {
         #[command(subcommand)]
@@ -1854,6 +1860,18 @@ pub(crate) fn lines(
             }
             Ok(scene_lines(&search))
         }
+        CatalogAction::Outdoors { inspect } => {
+            let mut session = Session::new("Trails and public lands");
+            if let Some(source) = inspect {
+                let review = carto_session::outdoors::inspect(
+                    &source,
+                    &Default::default(),
+                    &std::sync::atomic::AtomicBool::new(false),
+                )?;
+                session.catalog_record_outdoor(review)?;
+            }
+            Ok(vec![serde_json::to_string(&session.catalog_outdoors())?])
+        }
         CatalogAction::Service {
             action: ServiceAction::Arcgis { item },
         } => {
@@ -2913,6 +2931,20 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn outdoor_cli_and_refusal() {
+        let expected = Session::new("CLI").catalog_outdoors();
+        assert_eq!(
+            run_lines(&["outdoors"]),
+            [serde_json::to_string(&expected).unwrap()]
+        );
+        let bad = lines(
+            action(&["outdoors", "--inspect", "https://secret.invalid"]),
+            |_| panic!(),
+        );
+        assert!(!bad.unwrap_err().to_string().contains("secret"));
     }
 
     #[test]

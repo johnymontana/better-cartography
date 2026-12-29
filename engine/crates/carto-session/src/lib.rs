@@ -1748,6 +1748,10 @@ pub struct Session {
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    outdoor_checks: std::collections::BTreeMap<
+        carto_catalog::outdoors::OutdoorSource,
+        carto_catalog::outdoors::OutdoorListing,
+    >,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
@@ -1834,6 +1838,7 @@ impl Session {
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
             acquisition_catalog: None,
+            outdoor_checks: Default::default(),
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,
@@ -11807,6 +11812,7 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 mod catalog;
 pub mod catalog_directory;
 mod catalog_library;
+pub mod outdoors;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{
