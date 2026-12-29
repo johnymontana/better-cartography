@@ -74,6 +74,12 @@ pub(crate) enum ThreeDepAction {
         /// The new layer's name; default the dataset's title.
         #[arg(long)]
         name: Option<String>,
+        /// Recheck this exact survey, area and paused job before reusing verified ranges.
+        #[arg(long, conflicts_with = "restart")]
+        resume: Option<String>,
+        /// Discard this matching paused attempt and start with a fresh budget.
+        #[arg(long)]
+        restart: Option<String>,
     },
 }
 
@@ -229,7 +235,12 @@ pub(crate) fn run(
             }
             Ok(())
         }
-        ThreeDepAction::Add { args, name } => {
+        ThreeDepAction::Add {
+            args,
+            name,
+            resume,
+            restart,
+        } => {
             let mut session = open_with(&args, &open)?;
             let pinned = session
                 .catalog_describe(&args.dataset)
@@ -258,7 +269,20 @@ pub(crate) fn run(
                 .context("planning an acquisition")?;
             // The shared `catalog add` path runs the plan exactly, in this
             // process's session, so its stage lines and save are the same.
-            crate::catalog::add_session(session, &args.package, plan, args.json, events, sink)
+            if !args.json {
+                for line in crate::catalog::plan_lines(&plan) {
+                    sink(line);
+                }
+            }
+            crate::catalog::add_session(
+                session,
+                &args.package,
+                plan,
+                args.json,
+                events,
+                sink,
+                (resume, restart),
+            )
         }
     }
 }
