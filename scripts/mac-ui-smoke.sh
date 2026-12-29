@@ -19,12 +19,20 @@ xcodegen generate --spec project-smoke.yml
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
-trap 'kill "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true; wait "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true' EXIT
+# The connected imagery test stops its own listener before reopening.
+python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
+stac_pid=$!
+stop_smoke_fixtures() {
+  touch "$root/stac-stop"
+  kill "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true
+  wait "$source_fixture_pid" "$fixture_pid" "$stac_pid" 2>/dev/null || true
+}
+trap stop_smoke_fixtures EXIT
 for _ in {1..100}; do
-  [[ -s "$root/fixture-port" ]] && break
+  [[ -s "$root/fixture-port" && -s "$root/stac-port" ]] && break
   sleep 0.1
 done
-[[ -s "$root/fixture-port" ]] || { echo "Loopback fixture failed to start."; exit 1; }
+[[ -s "$root/fixture-port" && -s "$root/stac-port" ]] || { echo "Loopback fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -71,11 +79,13 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 3
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly three passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer", "catalog-sentinel-c1"):
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library",
+             "catalog-intake", "catalog-transfer", "catalog-sentinel-c1", "catalog-connected-stac",
+             "catalog-connected-stac-export"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
