@@ -77,7 +77,10 @@ final class CanvasLabelEditor: NSObject {
         guard let latest = registration() else { suspend(); return }
         frame = latest
         labels = document.engine.placedLabels()
-        if selectedID?.target != document.state.selectedLabel { syncTarget(); return }
+        if selectedID?.target != document.state.selectedLabel || document.state.labelPlacement != nil {
+            syncTarget()
+            return
+        }
         if let selected { readOverride(for: selected) }
         drawSelection()
     }
@@ -104,15 +107,22 @@ final class CanvasLabelEditor: NSObject {
     /// Honor a selection made in diagnostics without guessing between classes.
     func syncTarget() {
         let target = document.state.selectedLabel
-        guard enabled, selectedID?.target != target else { return }
+        let placement = document.state.labelPlacement
+        guard enabled, selectedID?.target != target || placement != nil else { return }
         drag = nil
-        let matches = labels.filter { LabelID($0).target == target }
+        let valid = placement?.current(in: document.engine) ?? true
+        let matches = labels.filter { label in
+            guard LabelID(label).target == target, valid else { return false }
+            guard let placement else { return true }
+            return label.layerId == placement.layer && label.featureId == placement.feature
+                && label.rule == UInt64(exactly: placement.rule) && label.symbol == UInt64(exactly: placement.symbol)
+        }
         selectedID = nil
         selectionAnchor = nil
         panel.subject = nil
         overlay.clear()
         if let label = matches.first, matches.allSatisfy({ LabelID($0) == LabelID(label) }) {
-            select(label)
+            select(label, fromDiagnostics: true)
         }
     }
 
@@ -223,11 +233,13 @@ final class CanvasLabelEditor: NSObject {
         labels.reversed().first { LabelGeometry.contains(point, quad: $0.points) }
     }
 
-    private func select(_ label: PlacedLabel) {
+    private func select(_ label: PlacedLabel, fromDiagnostics: Bool = false) {
+        if !fromDiagnostics { document.state.labelPlacement = nil }
         selectedID = LabelID(label)
         selectionAnchor = label.anchorPoint
         // The engine's host context names the label (#323).
-        document.state.selectedLabel = SelectedLabel(layerID: label.layerId, featureID: label.featureId)
+        let target = SelectedLabel(layerID: label.layerId, featureID: label.featureId)
+        if document.state.selectedLabel != target { document.state.selectedLabel = target }
         readOverride(for: label)
         drawSelection()
         overlay.setAccessibilityLabel("Selected label: \(label.text)\(locked ? ", locked" : "")")

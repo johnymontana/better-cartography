@@ -88,6 +88,22 @@ extension StudioSmokeTests {
         XCTAssertTrue(next.report.decisions.contains { $0.text == "وادي الجبل" })
         XCTAssertEqual(try engine.labelOverrides(layerId: id).first { $0.featureId == pinned }?.labelOverride, edit)
         XCTAssertEqual(try engine.queryTable(layerId: id, query: query).rows, all)
+        try await sample.settle()
         try await sample.capture("placement-detail")
+        XCTAssertTrue(host.switchStudio(to: .drawing))
+        canvas.board.choose(.labels)
+        let editor = try XCTUnwrap(canvas.board.labels.editor)
+        for _ in 0..<45 {
+            try await sample.settle()
+            if editor.registration() != nil && editor.cycle(forward: true) { break }
+        }
+        let item = try XCTUnwrap(canvas.board.labels.subject)
+        canvas.board.labels.inspectClass(item)
+        try await sample.settle()
+        XCTAssertEqual(host.studio.mode, .workbench)
+        XCTAssertEqual(doc.state.selectedLabel?.featureID, item.label.featureId)
+        XCTAssertNil(doc.state.labelClassRequest)
+        try await sample.settle()
+        try await sample.capture("placement-class")
     }
 }

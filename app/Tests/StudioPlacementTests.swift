@@ -53,6 +53,22 @@ struct StudioPlacementTests {
         expected.rules[0].layers[1] = normal
         #expect(action.applying(to: style) == expected)
         #expect(action.applying(to: expected) == nil)
+        var swapped = style
+        swapped.rules[0].layers.swapAt(0, 1)
+        #expect(!LabelPlacementTarget.sameSlot(in: style, and: swapped, rule: 0, symbol: 1))
+        #expect(LabelPlacementTarget.sameSlot(in: style, and: expected, rule: 0, symbol: 1))
+        let selection = PlacementSelection()
+        selection.checkStyle(style)
+        selection.choose(row("a", 7, 0, "Lac"))
+        selection.checkStyle(swapped)
+        selection.reconcile([row("a", 7, 0, "Lac")], target: nil)
+        #expect(selection.changedClass && selection.current == nil)
+        let owner = engine.documentLifecycleControl().incarnationId()
+        let included = LabelRuleScope(incarnation: owner, revision: engine.revision(), layer: id, filter: "name = 'Lac'")
+        let excluded = LabelRuleScope(incarnation: owner, revision: engine.revision(), layer: id, filter: "name = 'Mer'")
+        #expect(try included.count(in: engine) == 1)
+        #expect(try excluded.count(in: engine) == 0)
+        #expect(!included.current(in: Engine()))
     }
 
     @Test func handoffLooksUpTheDrawnClassAndReviewCannotCrossDocuments() {

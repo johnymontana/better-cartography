@@ -10,6 +10,8 @@ struct LabelClassReset {
     let style: StyleRules
     let rule, symbol: Int
     let replacement: SymbolLayerSpec
+    var scope: LabelRuleScope?
+    var count: Int64 = 0
 
     func applying(to current: StyleRules) -> StyleRules? {
         guard current == style, current.rules.indices.contains(rule),
@@ -18,6 +20,27 @@ struct LabelClassReset {
         var result = current
         result.rules[rule].layers[symbol] = replacement
         return result
+    }
+}
+
+/// Count rows matching the actual rule, independent of the table filter,
+/// current viewport and diagnostic cap. Never call this a count of drawn names.
+struct LabelRuleScope: Equatable, Sendable {
+    let incarnation: String
+    let revision: UInt64
+    let layer: String
+    let filter: String?
+
+    func count(in engine: Engine) throws -> Int64 {
+        guard current(in: engine) else { throw LabelReview.ReviewError.changed }
+        let page = try engine.queryTable(layerId: layer, query: TableQuery(offset: 0, limit: 1, sort: nil, filter: filter))
+        guard current(in: engine) else { throw LabelReview.ReviewError.changed }
+        return page.total
+    }
+
+    func current(in engine: Engine) -> Bool {
+        let owner = engine.documentLifecycleControl()
+        return !owner.isClosed() && owner.incarnationId() == incarnation && revision == engine.revision()
     }
 }
 
@@ -62,6 +85,50 @@ struct StyleEditor: View {
     @State private var selectedSymbolLayer: Int?
     /// A rule to start renaming in place (one just added).
     @State private var renamingRule: Int?
+    @State private var scopeRequest = MetadataRequest()
+    @State private var countedScope: LabelRuleScope?
+    @State private var countedRows: Int64?
+    private var labelScope: LabelRuleScope? {
+        guard let i = selectedRule, let j = selectedSymbolLayer, rules.rules.indices.contains(i),
+              rules.rules[i].layers.indices.contains(j), case .label = rules.rules[i].layers[j],
+              let owner else { return nil }
+        return LabelRuleScope(incarnation: owner.incarnationId(), revision: UInt64(clamping: document.state.revision),
+                              layer: layerID, filter: rules.rules[i].filter)
+    }
+
+    private var matchingRows: Int64? { labelScope == countedScope ? countedRows : nil }
+
+    private func countMatches() {
+        scopeRequest.cancel()
+        countedScope = nil
+        countedRows = nil
+        guard let scope = labelScope, ownsCurrentDocument else { return }
+        let engine = document.engine
+        scopeRequest.start(prepare: { try scope.count(in: engine) }, apply: { count in
+            guard scope == labelScope, scope.current(in: engine) else { return }
+            countedRows = count
+            countedScope = scope
+        }, failure: { _ in countedRows = nil })
+    }
+
+    @ViewBuilder private var classScope: some View {
+        if let matchingRows {
+            let selected = document.state.selectedFeatureLayerID == layerID ? document.state.selectedFeatureIDs.count : 0
+            Text("\(matchingRows) matching features · \(selected) selected on layer")
+                .font(.callout.weight(.medium)).monospacedDigit()
+            Text("Font, halo and placement apply to the full class, regardless of table filters or selection. Rule scale limits drawing.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if scopeRequest.isLoading {
+            Text("Counting matching features…").font(.callout)
+        } else {
+            Text("Count unavailable. Check the rule filter and source.").font(.callout)
+            Button("Retry Count", action: countMatches)
+        }
+        if presentation?.hasPendingFields == true {
+            Text("Finish or cancel the current field before restoring this class.").font(.caption)
+        }
+    }
+
     @State private var inspectedClass: LabelClassRequest?
     @State private var classReset: LabelClassReset?
     @State private var widthReview: StrokeWidthReview?
@@ -128,17 +195,18 @@ struct StyleEditor: View {
                             if case .label = rules.rules[index].layers[layer] {
                                 VStack(alignment: .leading, spacing: 6) {
                                     StudioHeading("Label class · Rule \(index + 1) · Symbol \(layer + 1)")
-                                    Text("Type, halo and placement affect every matching name. Filter and scale apply to all symbols in this rule.")
-                                        .font(.callout).foregroundStyle(.secondary)
+                                    classScope
                                     Button("Restore Class Defaults…") {
-                                        guard let replacement = newSymbolLayer(.label) else { return }
-                                        classReset = LabelClassReset(style: rules, rule: index, symbol: layer, replacement: replacement)
-                                    }.disabled(presentation?.hasPendingFields == true || rules != committed || !ownsCurrentDocument)
+                                        guard let replacement = newSymbolLayer(.label), let matchingRows, let labelScope else { return }
+                                        classReset = LabelClassReset(style: rules, rule: index, symbol: layer, replacement: replacement,
+                                                                     scope: labelScope, count: matchingRows)
+                                    }.disabled(presentation?.hasPendingFields == true || rules != committed || !ownsCurrentDocument || matchingRows == nil)
                                 }
                             }
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
                                 defaults: defaults, swatches: swatches)
+                                .disabled(labelScope != nil && matchingRows == nil)
                                 // New property state (the last constant of a
                                 // property in SQL) per symbol layer.
                                 .id("\(index)/\(layer)")
@@ -159,13 +227,14 @@ struct StyleEditor: View {
                       set: { if !$0 { classReset = nil } }), presenting: classReset) { reset in
             Button("Restore Class Defaults") {
                 guard ownsCurrentDocument, !locked, presentation?.hasPendingFields != true,
+                      let scope = reset.scope, scope == labelScope, scope.current(in: document.engine),
                       let next = reset.applying(to: rules), committed == rules else { return }
                 edited.wrappedValue = next
                 flush()
             }
             Button("Cancel", role: .cancel) {}
         } message: { reset in
-            Text("Replace label settings, including the text source, for Rule \(reset.rule + 1) · Symbol \(reset.symbol + 1). Keep filters, scale, other symbols and feature overrides.")
+            Text("Replace label settings and text source for \(reset.count) matching features in Rule \(reset.rule + 1) · Symbol \(reset.symbol + 1). Keep filters, scale, other symbols and feature overrides.")
         }
         .sheet(item: $widthReview) { review in
             StrokeWidthEditor(review: review) { widthReview = nil }
@@ -184,7 +253,11 @@ struct StyleEditor: View {
             selectedSymbolLayer = request.symbol
             inspectedClass = request
         }
-        .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
+        .onChange(of: labelScope, initial: true) { countMatches() }
+        .onDisappear {
+            scopeRequest.cancel()
+            if presentation?.suppressesImplicitCommit != true { flush() }
+        }
     }
 
     // MARK: - Header and style-level options

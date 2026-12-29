@@ -238,6 +238,7 @@ final class MapCanvasViewController: NSViewController {
                   document.engine.documentLifecycleControl().incarnationId() == frame.incarnation else { return }
             let target = SelectedLabel(layerID: item.label.layerId, featureID: item.label.featureId)
             document.state.selectedLayerIDs = [target.layerID]
+            document.state.labelPlacement = nil
             document.state.selectedLabel = target
             document.state.labelClassRequest = LabelClassRequest(target: target, rule: rule, symbol: symbol,
                 incarnation: frame.incarnation, revision: frame.revision)
@@ -398,7 +399,7 @@ final class MapCanvasViewController: NSViewController {
     private var selected: CanvasSelection? { CanvasSelection.current(document.state, table: table) }
 
     private func observeSelection() {
-        withObservationTracking { _ = selected; _ = document.state.selectedLabel } onChange: { [weak self] in
+        withObservationTracking { _ = selected; _ = document.state.selectedLabel; _ = document.state.labelPlacement } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 if let ready = self.inspection.frame, ready == self.registration { self.settleInspection() }

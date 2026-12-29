@@ -83,8 +83,12 @@ final class DocumentState {
     var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.
     var selectedLabel: SelectedLabel? {
-        didSet { if labelClassRequest?.target != selectedLabel { labelClassRequest = nil } }
+        didSet {
+            if labelClassRequest?.target != selectedLabel { labelClassRequest = nil }
+            if selectedLabel != oldValue { labelPlacement = nil }
+        }
     }
+    var labelPlacement: LabelPlacementTarget?
     var labelClassRequest: LabelClassRequest?
     /// The page items selected on the Layout canvas (#849), as art ids, in
     /// the order they were selected. Pushed to the engine as host context

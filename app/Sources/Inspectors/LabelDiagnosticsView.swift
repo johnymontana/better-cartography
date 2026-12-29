@@ -42,9 +42,16 @@ struct CanvasLabelReport: Decodable {
             case "no_free_position": detail = "No free position found"
             default: detail = "Reason unavailable"
             }
-            if let otherLabel { return "\(detail) · \(otherLabel)" }
-            if let obstacle { return "\(detail) #\(obstacle) \(obstacleLayer ?? "")" }
             return detail
+        }
+
+        func detail(in report: CanvasLabelReport) -> String {
+            if let otherLabel,
+               let other = report.decisions.first(where: { $0.id == otherLabel }) {
+                return "\(explanation) · \(other.text) #\(other.featureId)"
+            }
+            if let obstacle { return "\(explanation) #\(obstacle)" }
+            return explanation
         }
     }
 
@@ -104,6 +111,7 @@ struct LabelReview {
             state.selectedFeatureLayerID = row.layerId
             state.selectedFeatureIDs = [row.featureId]
             state.selectedLabel = SelectedLabel(layerID: row.layerId, featureID: row.featureId)
+            state.labelPlacement = LabelPlacementTarget(row: row, engine: document.engine)
             return true
         case .zoom:
             return document.performEngineEdit("Zoom to Label Feature", onError: onError) { engine in
@@ -117,6 +125,41 @@ struct LabelReview {
                 return try engine.clearLabelOverride(layerId: row.layerId, featureId: row.featureId)
             }
         }
+    }
+}
+
+/// Rules have positions, but no persistent IDs. A property edit on
+/// this exact symbol may survive. Never follow a shifted slot or infer
+/// continuity from the feature text after a structural change.
+struct LabelPlacementTarget: Equatable {
+    let layer: String
+    let feature: Int64
+    let rule, symbol: Int
+    let style: StyleRules?
+    let incarnation: String
+
+    init(row: CanvasLabelReport.Decision, engine: Engine) {
+        layer = row.layerId
+        feature = row.featureId
+        rule = row.rule
+        symbol = row.symbol
+        style = try? engine.styleRules(layerId: layer)
+        incarnation = engine.documentLifecycleControl().incarnationId()
+    }
+
+    func current(in engine: Engine) -> Bool {
+        guard engine.documentLifecycleControl().incarnationId() == incarnation, let style,
+              let latest = try? engine.styleRules(layerId: layer) else { return false }
+        return Self.sameSlot(in: style, and: latest, rule: rule, symbol: symbol)
+    }
+
+    static func sameSlot(in old: StyleRules, and new: StyleRules, rule: Int, symbol: Int) -> Bool {
+        guard old.rules.indices.contains(rule), new.rules.indices.contains(rule),
+              old.rules[rule].layers.indices.contains(symbol), new.rules[rule].layers.indices.contains(symbol),
+              case .label = old.rules[rule].layers[symbol], case .label = new.rules[rule].layers[symbol] else { return false }
+        var previous = old
+        previous.rules[rule].layers[symbol] = new.rules[rule].layers[symbol]
+        return previous == new
     }
 }
 
@@ -140,16 +183,32 @@ final class PlacementSelection {
         }
     }
     private var requested: Key?
+    private var previousStyle: StyleRules?
+    private(set) var changedClass = false
+
+    func checkStyle(_ next: StyleRules?) {
+        defer { previousStyle = next }
+        guard let requested, let previousStyle else { return }
+        guard let next, LabelPlacementTarget.sameSlot(in: previousStyle, and: next,
+            rule: requested.rule, symbol: requested.symbol) else {
+            choose(nil)
+            changedClass = true
+            return
+        }
+    }
     private var lastTarget: SelectedLabel?
     private(set) var current: CanvasLabelReport.Decision?
     var missing: Bool { current == nil && requested != nil }
 
     func choose(_ row: CanvasLabelReport.Decision?) {
+        changedClass = false
         requested = row.map(Key.init)
         current = row
     }
 
     func handoff(_ request: LabelClassRequest) {
+        changedClass = false
+        previousStyle = nil
         requested = Key(request)
         lastTarget = request.target
         current = nil
@@ -159,9 +218,11 @@ final class PlacementSelection {
         if lastTarget != target {
             lastTarget = target
             if let target, requested?.target != target {
+                changedClass = false
                 requested = nil
             }
         }
+        guard !changedClass else { return }
         if let requested {
             current = rows.first { Key($0) == requested }
         } else if let target {
@@ -234,7 +295,9 @@ struct LabelDiagnosticsView: View {
                         if let row = selection.current, choices.contains(row) {
                             detail(row, review)
                         } else if selection.missing {
-                            Text("The selected feature and class are absent at this scale. Refresh after zooming.")
+                            Text("This name and class are missing from the current report. Try zooming closer.")
+                        } else if selection.changedClass {
+                            Text("The class list changed. Choose the name and class again.")
                         }
                     }
                     if review.report.truncated || review.report.evidenceLimited {
@@ -243,12 +306,15 @@ struct LabelDiagnosticsView: View {
                 }
             }.font(.callout).padding(.vertical, 6)
         }
+        .onChange(of: expanded) {
+            if expanded { refresh() } else { pending = false }
+        }
         .onChange(of: frame) {
             if frame != reviewedFrame {
                 if review != nil { message = "Map changed. Refresh labels for the current view." }
                 review = nil
             }
-            if frame != nil && pending { refresh() }
+            if expanded && (pending || presentation?.isPresented != false) { refresh() }
         }
         .onChange(of: target, initial: true) {
             selection.reconcile(rows, target: target)
@@ -269,7 +335,7 @@ struct LabelDiagnosticsView: View {
             if let current = review, current.revision != document.engine.revision() {
                 review = nil
                 message = "Map changed. Refresh labels for the current view."
-                if pending { refresh() }
+                if expanded { refresh() }
             }
         }
     }
@@ -278,7 +344,10 @@ struct LabelDiagnosticsView: View {
         Text(row.title).fontWeight(.medium).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         Text("Rule \(row.rule + 1) · Symbol \(row.symbol + 1) · Drawn \(row.placed)")
             .foregroundStyle(.secondary)
-        Text(row.explanation).textSelection(.enabled)
+        Text(row.detail(in: review.report)).textSelection(.enabled)
+        if presentation?.hasPendingFields == true || !canChangeClass {
+            Text("Finish or cancel the current edit to inspect another class.").font(.caption)
+        }
         HStack {
             actionButton("Select", .select, row, review)
             actionButton("Zoom", .zoom, row, review)
@@ -317,6 +386,7 @@ struct LabelDiagnosticsView: View {
             guard frame.incarnation == next.incarnation, frame.revision == next.revision else {
                 throw LabelReview.ReviewError.changed
             }
+            selection.checkStyle(try? document.engine.styleRules(layerId: layerID))
             reviewedFrame = frame
             review = next
             selection.reconcile(rows, target: target)
