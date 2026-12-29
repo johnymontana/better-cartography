@@ -52,9 +52,11 @@ and the manager’s current rules before drawing conclusions.
 
 Printing requires permission for the same edition and a visible page
 attribution block. Credits include the publisher, item ID, date, layer
-number and caveat. After reopening, reconnect the same edition and review
-its terms before exporting. Keep layers without permission out of the
-export. A local snapshot remains viewable.
+number and caveat. After reopening, inspect the same item again and record
+the same terms, permitted uses and credit. A later review date is fine if
+the host, edition and evidence still match. Export uses the local snapshot.
+Keep layers without permission out of the export. A local snapshot remains
+viewable.
 
 The CLI command `carto catalog outdoors` reads the offline comparison.
 Appending `--inspect usfs`, `--inspect blm` or `--inspect pad_us` contacts

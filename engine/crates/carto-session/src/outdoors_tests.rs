@@ -4,7 +4,7 @@ use crate::{
     AcquisitionOptions, AreaKind, Bbox, JobRequest, PageExportFormat, PageExportOptions,
     PublicationReview, ServiceLicence,
 };
-use carto_catalog::{CredentialRef, PlanRequest};
+use carto_catalog::{CredentialRef, PlanRequest, SourceSnapshot, UseDecision};
 use carto_data::http::HttpResponse;
 use carto_testkit::catalog::server::{FaultServer, Resource};
 use serde_json::{Value, json};
@@ -156,6 +156,18 @@ fn outdoor_status_retries_503_and_keeps_map_images_out_of_feature_plans() {
         assert_eq!(rows[0].item_id, source.item);
         assert_eq!(rows[1..], initial.listings[1..]);
     }
+    let id = s.catalog_outdoors().listings[0].dataset_id.clone().unwrap();
+    assert!(s.catalog_describe(&id).is_ok());
+    s.catalog_record_outdoor(review(source, 503, false))
+        .unwrap();
+    assert!(
+        s.catalog_describe(&id).is_err(),
+        "the failed inspection must retire stale Add plans"
+    );
+    assert_eq!(
+        s.catalog_outdoors().listings[0].status,
+        OutdoorStatus::Unavailable
+    );
     let mut calls = 0;
     let r = inspect_with(source, &mut |_, _| {
         calls += 1;
@@ -171,6 +183,47 @@ fn outdoor_status_retries_503_and_keeps_map_images_out_of_feature_plans() {
     assert_eq!(calls, 1);
     assert_eq!(r.listing.status, OutdoorStatus::Unavailable);
     assert!(!r.listing.message.contains("secret"));
+}
+
+fn stamp(snapshot: &mut SourceSnapshot, day: &str) {
+    snapshot.retrieved_on = day.into();
+    snapshot.release.date = Some(day.into());
+    snapshot.release.verified_on = Some(day.into());
+    snapshot.licence.checked_on = Some(day.into());
+    snapshot.licence.note = Some(format!("entered by the user on {day}"));
+}
+
+fn check_review_identity(s: &Session, saved: &SourceSnapshot) {
+    let rights = |copy: &SourceSnapshot| copy.edition_rights(s.catalog()).printing;
+    assert_eq!(rights(saved), UseDecision::Conditional);
+
+    let mut changed = saved.clone();
+    changed.licence.publication.as_mut().unwrap().printing = Some(false);
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
+    changed.dataset_id.push_str("-another-layer");
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
+    changed.release.id.push_str("-another-edition");
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
+    changed.resolved_assets[0].location = "https://other.invalid/MapServer/0".into();
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
+    changed.licence.attribution = Some("Replacement credit".into());
+    assert_eq!(rights(&changed), UseDecision::Unknown);
+    let mut changed = saved.clone();
+    if let Some(key) = changed.feature_key.as_mut() {
+        key.scope.push_str("-different-fields");
+        assert_eq!(rights(&changed), UseDecision::Unknown);
+    }
+    let mut changed = saved.clone();
+    stamp(&mut changed, "2999-12-31");
+    assert_eq!(
+        rights(&changed),
+        UseDecision::Unknown,
+        "a prior review cannot authorize a later snapshot"
+    );
 }
 
 #[test]
@@ -202,11 +255,25 @@ fn outdoor_retrieval_preserves_access_and_overlap() {
             .unwrap()
             .into_new()
             .unwrap();
+        // Simulate a project saved the previous day. Neither the metadata
+        // digest, the item edition nor the user's terms changed overnight.
+        let now = carto_catalog::rfc3339_seconds(&format!("{}T00:00:00Z", utc_today())).unwrap();
+        let mut previous = result.snapshot.clone();
+        stamp(&mut previous, &civil_date((now as i64 / 86_400) - 1));
+        let layer = s
+            .project
+            .layer_mut(result.layer.id.parse().unwrap())
+            .unwrap();
+        layer.source = Some(carto_core::LayerSource::Catalog {
+            snapshot: serde_json::to_value(previous).unwrap(),
+        });
         let mut credit = spec();
         credit.font = carto_core::art::FontSpec::new("Helvetica", 5.0);
         s.add_attribution(&page, credit).unwrap();
         let package = dir.path().join("Hiking.bcarto");
         s.save_package(&package).unwrap();
+        drop(s);
+        let _offline = carto_data::http::NetworkDenied::enter();
         let mut opened = Session::open_package(&package).unwrap();
         let source_record = opened.layer_source(&result.layer.id).unwrap().unwrap();
         if source.source == PadUs {
@@ -259,6 +326,7 @@ fn outdoor_retrieval_preserves_access_and_overlap() {
             "rights are checked again on reopen"
         );
         install(&mut opened, source, &server);
+        check_review_identity(&opened, &source_record.snapshot);
         opened
             .export_page(&page, &output, &config, JobRequest::default(), &mut |_| {
                 true

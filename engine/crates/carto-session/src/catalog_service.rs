@@ -2090,7 +2090,7 @@ impl Session {
 
     /// Rebuild the catalog with each service kind's descriptors as `edit`
     /// gives them from the current ones.
-    fn replace_service_descriptors(
+    pub(crate) fn replace_service_descriptors(
         &mut self,
         mut edit: impl FnMut(ServiceKind, &[DatasetDescriptor]) -> Vec<DatasetDescriptor>,
     ) -> Result<(), SessionError> {

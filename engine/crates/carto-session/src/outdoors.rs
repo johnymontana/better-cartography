@@ -31,7 +31,7 @@ const SOURCES: &[Source] = &[
         source: Usfs,
         title: "National Forest System Trails",
         publisher: "USFS",
-        item: "0969eb1cbb2f4a1d861ee58fff587cc2",
+        item: Usfs.item_id(),
         owner_digest: "e1f5441269bf924a79af19ebc7839801447dc18996eb7973489a7045feb294e3",
         item_date: "2022-08-25",
         endpoint: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_TrailNFSPublish_01/MapServer/0",
@@ -43,7 +43,7 @@ const SOURCES: &[Source] = &[
         source: Blm,
         title: "Surface Management Agency",
         publisher: "BLM",
-        item: "c829e6eac5584ac79846a0ac8c162731",
+        item: Blm.item_id(),
         owner_digest: "0483befe2b3d65c303385a1145487416ba08b641e01ce53ce1ad4c7245389a18",
         item_date: "2025-11-07",
         endpoint: "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/Natl_BLM_SMA/FeatureServer",
@@ -55,7 +55,7 @@ const SOURCES: &[Source] = &[
         source: PadUs,
         title: "PAD-US designations and access",
         publisher: "USGS",
-        item: "d1c464bac63d44bc88a4a059dc69d259",
+        item: PadUs.item_id(),
         owner_digest: "13dd0f1e5ef0ce41ddb878c38c2eceb080ddd853c7de3083d06ff6256c31fd6f",
         item_date: "2026-07-30",
         endpoint: "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer",
@@ -234,10 +234,28 @@ impl Session {
         &mut self,
         inspection: OutdoorInspection,
     ) -> Result<(), SessionError> {
+        let listing = inspection.listing;
         if let Some(d) = inspection.description {
             self.catalog_add_service(d)?;
+        } else if let Some(previous) = self.outdoor_checks.get(&listing.source)
+            && let (Some(id), Some(edition)) =
+                (previous.dataset_id.clone(), previous.release_id.clone())
+        {
+            // The new inspection supersedes this listing's earlier proof.
+            // Invalidate stale plans in the general catalog too. A separate
+            // direct service inspection at that URL is not ours to remove.
+            self.replace_service_descriptors(|_, existing| {
+                existing
+                    .iter()
+                    .filter(|d| {
+                        d.id != id
+                            || d.release.id != edition
+                            || source_of(d).is_none_or(|s| s.source != listing.source)
+                    })
+                    .cloned()
+                    .collect()
+            })?;
         }
-        let listing = inspection.listing;
         self.outdoor_checks.insert(listing.source, listing);
         Ok(())
     }

@@ -140,9 +140,9 @@ impl SourceSnapshot {
     pub fn edition_rights(&self, catalog: &Catalog) -> EditionRights {
         if let Some(d) = catalog.describe(&self.dataset_id)
             && d.provider_id == self.provider_id
-            && d.release == self.release
             && d.licence.status == LicenceStatus::Known
-            && d.licence == self.licence
+            && ((d.release == self.release && d.licence == self.licence)
+                || crate::outdoors::reviewed_again(self, d))
         {
             return d.edition_rights();
         }
