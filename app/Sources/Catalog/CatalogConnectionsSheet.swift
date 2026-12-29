@@ -36,8 +36,8 @@ struct CatalogConnectionsSheet: View {
             }
             Form {
                 Section("Usage and costs") {
-                    LabeledContent("Charge limit", value: "No charges authorized")
-                    Text("Requester-pays downloads and unverified commercial integrations are disabled. Review printing and sharing under Usage for each edition.")
+                    LabeledContent("AWS Requester Pays", value: "Approval required for each Add")
+                    Text("Check the payer, destination and transfer limits before approving AWS charges. A saved account cannot authorize charges on its own. Review printing and sharing under Usage for each edition.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !ready {
