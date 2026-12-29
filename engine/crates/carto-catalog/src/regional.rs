@@ -3,6 +3,7 @@
 use crate::GeographicBounds;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
 pub const QC: &str = "qc.bassins";
@@ -38,6 +39,15 @@ pub fn sources() -> &'static [RegionalSource] {
 
 pub fn source(id: &str) -> Option<&'static RegionalSource> {
     sources().iter().find(|r| r.dataset_id == id)
+}
+
+/// The reviewed single-feature extracts. Other pilots require user selection.
+pub fn sample(id: &str) -> Option<&'static [u8]> {
+    match id {
+        QC => Some(include_bytes!("../assets/regional-ca-file.geojson")),
+        AU => Some(include_bytes!("../assets/regional-au-data.geojson")),
+        _ => None,
+    }
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -129,9 +139,55 @@ impl RegionalSource {
             checked_on: Some("2026-12-29".into()),
             restrictions: vec![],
             note: Some(format!(
-                "Only {} · {}. Retain credit and indicate changes.",
-                self.edition, self.delivery
+                "Only {} · {} from {}. Retain credit and indicate changes.",
+                self.edition, self.delivery, self.host
             )),
+        }
+    }
+
+    pub fn plan_id(&self, digest: &str) -> String {
+        format!(
+            "{:x}",
+            Sha256::digest(format!("{}:{digest}", self.dataset_id))
+        )
+    }
+
+    fn matches_delivery(&self, snapshot: &crate::SourceSnapshot) -> bool {
+        let crs = if self.dataset_id == AFRICA {
+            "EPSG:6933"
+        } else {
+            "EPSG:4326"
+        };
+        if snapshot.requested_area.source_crs != crs {
+            return false;
+        }
+        match self.dataset_id.as_str() {
+            QC | AU => {
+                snapshot.delivered_count == Some(1)
+                    && snapshot.class_legend.is_none()
+                    && sample(&self.dataset_id).is_some_and(|bytes| {
+                        let digest = format!("{:x}", Sha256::digest(bytes));
+                        snapshot.plan_id == self.plan_id(&digest)
+                    })
+            }
+            NZ => {
+                snapshot.class_legend.is_none()
+                    && matches!(snapshot.delivered_count, Some(1..=2000))
+            }
+            BRASIL | AFRICA => {
+                snapshot.delivered_count.is_none()
+                    && snapshot.delivered_detail.as_deref() == Some(self.edition.as_str())
+                    && match (&snapshot.class_legend, self.dataset_id.as_str()) {
+                        (Some(saved), BRASIL) => {
+                            saved.dataset_id == BRASIL
+                                && crate::land_cover::legend(BRASIL)
+                                    .is_some_and(|l| l.classes == saved.classes)
+                        }
+                        (None, AFRICA) => true,
+                        _ => false,
+                    }
+            }
+            _ => false,
         }
     }
 }
@@ -142,24 +198,57 @@ pub(crate) fn rights(snapshot: &crate::SourceSnapshot) -> Option<crate::EditionR
     use crate::UseDecision::{Allowed, Conditional};
     let r = source(&snapshot.dataset_id)?;
     let area = snapshot.delivered_area.as_ref()?;
-    if !matches!(r.dataset_id.as_str(), QC | NZ | AU | AFRICA | BRASIL)
-        || !r
-            .dataset_id
-            .starts_with(&format!("{}.", snapshot.provider_id))
-        || r.verify(&r.delivery, area).is_err()
+    if r.dataset_id.split_once('.')?.0 != snapshot.provider_id
+        || r.verify(snapshot.requested_detail.as_deref()?, area)
+            .is_err()
+        || !snapshot.requested_area.is_canonical()
+        || snapshot.requested_area.bounds != *area
+        || !r.matches_delivery(snapshot)
         || !snapshot.release.pinned
         || snapshot.release.id != r.edition
         || snapshot.licence != r.licence()
         || snapshot.attribution.as_deref() != Some(r.credit.as_str())
+        || snapshot.completeness != crate::Completeness::Complete
+        || snapshot.credential != crate::CredentialRef::None
         || !snapshot.resolved_assets.is_empty()
+        || snapshot.feature_key.is_some()
+        || snapshot.survey.is_some()
+        || snapshot.lookout.is_some()
         || snapshot.imagery.is_some()
         || snapshot.ogc_imagery.is_some()
     {
         return None;
     }
-    Some(crate::EditionRights{
-        viewing:Allowed,processing:Allowed,caching:Allowed,printing:Conditional,
-        notice:Some("Print with the visible regional credit. Verify the original edition of user-selected exports. Data redistribution is unavailable.".into()),
+    Some(crate::EditionRights {
+        viewing: Allowed,
+        processing: Allowed,
+        caching: Allowed,
+        printing: Conditional,
+        notice: Some("Print with the visible regional credit. Verify the original edition of user-selected exports. Data redistribution is unavailable.".into()),
         ..Default::default()
     })
+}
+
+#[test]
+fn regional_receipts_use_reviewed_extracts_and_legends() {
+    for id in [QC, AU] {
+        let data: serde_json::Value = serde_json::from_slice(sample(id).unwrap()).unwrap();
+        assert_eq!(data["type"], "FeatureCollection");
+        assert_eq!(data["features"].as_array().unwrap().len(), 1);
+    }
+    for id in [NZ, AFRICA, BRASIL, crate::swiss::ID] {
+        assert!(sample(id).is_none());
+    }
+    let credit = &source(NZ).unwrap().credit;
+    assert!(credit.contains(
+        "Contains data sourced from the LINZ Data Service licensed for reuse under CC BY 4.0"
+    ));
+    assert!(credit.contains("Adapted to WGS84 GeoJSON"));
+    for id in [AFRICA, BRASIL] {
+        let r = source(id).unwrap();
+        let l = crate::land_cover::legend(id).unwrap();
+        assert_eq!(l.method, r.edition);
+        assert_eq!(l.credit, r.credit);
+        assert_eq!(l.kind == crate::land_cover::Kind::Classes, id == BRASIL);
+    }
 }

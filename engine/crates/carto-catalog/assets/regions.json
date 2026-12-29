@@ -53,7 +53,7 @@
       "east": 179.99,
       "north": -34
     },
-    "credit": "Contains data sourced from the LINZ Data Service licensed for reuse under CC BY 4.0",
+    "credit": "Contains data sourced from the LINZ Data Service licensed for reuse under CC BY 4.0. Adapted to WGS84 GeoJSON.",
     "terms": "CC BY 4.0"
   },
   {

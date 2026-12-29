@@ -62,14 +62,7 @@ impl RegionalVector {
         let bad = || invalid("Choose the permitted regional file, not a metadata page or service.");
         let source = regional::source(id).ok_or_else(bad)?;
         let (bytes, rows) = match (id, path) {
-            (regional::QC, None) => (
-                include_bytes!("../../../carto-catalog/assets/regional-ca-file.geojson").to_vec(),
-                1,
-            ),
-            (regional::AU, None) => (
-                include_bytes!("../../../carto-catalog/assets/regional-au-data.geojson").to_vec(),
-                1,
-            ),
+            (_, None) => (regional::sample(id).ok_or_else(bad)?.to_vec(), 1),
             (regional::NZ, Some(p))
                 if p.is_absolute()
                     && p.is_file()
@@ -138,9 +131,7 @@ impl RegionalVector {
                 verified_on: None,
                 note: Some(detail.into()),
             },
-            plan_id: crate::catalog_service::sha256_hex(
-                format!("{}:{}", r.dataset_id, self.digest).as_bytes(),
-            ),
+            plan_id: r.plan_id(&self.digest),
             requested_area: area,
             delivered_area: Some(b),
             requested_detail: Some(r.delivery.clone()),
@@ -231,6 +222,29 @@ fn regional_vectors_reopen_offline_with_credit_and_refuse_metadata() {
             Some(regional::source(id).unwrap().credit.as_str())
         );
         assert_eq!(saved.delivered_count, Some(1));
+        let (table, _, _) = reopened.layer_table(&layer.id).unwrap();
+        let (columns, expected) = match id {
+            regional::QC => (
+                "NOM AS basin, NIVEAU AS depth",
+                serde_json::json!({"basin":"Étang du Moulin","depth":2}),
+            ),
+            regional::AU => (
+                r#""year" AS observed, certainty, tide_datum"#,
+                serde_json::json!({"observed":1999,"certainty":"unstable data","tide_datum":"0.0 m AMSL"}),
+            ),
+            regional::NZ => ("t50_fid AS river", serde_json::json!({"river":1})),
+            _ => unreachable!(),
+        };
+        let rows = reopened
+            .database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT {columns} FROM {}",
+                carto_data::quote_ident(table)
+            ))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(serde_json::from_str::<Value>(&rows[0]).unwrap(), expected);
         check_print(&mut reopened, &page, dir.path(), &saved);
     }
     std::fs::write(&file, b"<html>not data</html>").unwrap();
@@ -252,18 +266,66 @@ pub(super) fn check_print(s: &mut Session, page: &str, dir: &Path, snapshot: &So
         s.require_snapshot_use(snapshot, CatalogUse::Printing(&[credit]))
             .is_ok()
     );
-    let mut altered = snapshot.clone();
-    altered.licence.name = None;
-    assert_eq!(
-        altered.edition_rights(s.catalog()).printing,
-        UseDecision::Unknown
-    );
-    let file = dir.join("reviewed.svg");
+    let refused = |edit: fn(&mut SourceSnapshot)| {
+        let mut altered = snapshot.clone();
+        edit(&mut altered);
+        assert_eq!(
+            altered.edition_rights(s.catalog()).printing,
+            UseDecision::Unknown
+        );
+    };
+    refused(|a| a.licence.name = None);
+    refused(|a| a.requested_detail = None);
+    refused(|a| a.requested_detail = Some("HTML".into()));
+    refused(|a| a.requested_area.source_crs = "EPSG:3857".into());
+    refused(|a| a.requested_area.bounds.west -= 0.01);
+    match snapshot.dataset_id.as_str() {
+        regional::QC | regional::AU => refused(|a| a.plan_id.clear()),
+        regional::NZ => refused(|a| a.delivered_count = Some(2001)),
+        regional::AFRICA => refused(|a| a.delivered_detail = Some("count_wet".into())),
+        regional::BRASIL => {
+            refused(|a| a.class_legend = None);
+            refused(|a| a.class_legend.as_mut().unwrap().classes.clear());
+        }
+        _ => unreachable!(),
+    }
+
+    // The shared attribution fixture starts over Europe. Fit the layer before
+    // export so a blank frame with a valid credit cannot pass this check.
+    let frame = s.project().pages[0]
+        .items
+        .iter()
+        .find(|n| matches!(&n.kind, carto_core::art::ArtKind::Frame { .. }))
+        .unwrap()
+        .id
+        .to_string();
+    let b = snapshot.delivered_area.unwrap();
+    let extent = [b.west, b.south, b.east, b.north];
+    s.set_frame(
+        &frame,
+        crate::FramePatch {
+            fit_extent: Some(Some(extent)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(s.frame_get(&frame).unwrap().fit_extent, Some(extent));
+    let file = dir.join(format!("{}.svg", snapshot.dataset_id));
     let options = PageExportOptions {
         format: PageExportFormat::Svg,
         ..Default::default()
     };
     s.export_page(page, &file, &options, JobRequest::default(), &mut |_| true)
         .unwrap();
-    assert!(std::fs::read_to_string(file).unwrap().contains(credit));
+    let svg = std::fs::read_to_string(file).unwrap();
+    assert!(svg.contains(credit));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    if snapshot.delivered_count.is_some() {
+        assert!(
+            doc.descendants()
+                .any(|n| n.has_tag_name("path") && n.has_attribute("data-id"))
+        );
+    } else {
+        assert!(doc.descendants().any(|n| n.has_tag_name("image")));
+    }
 }
