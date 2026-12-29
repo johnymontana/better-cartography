@@ -107,6 +107,36 @@
           }
         },
         "turn_index": 1,
+        "require_delivery": false,
+        "arguments_subset": {
+          "layer_id": "$layer:Countries"
+        }
+      },
+      {
+        "assert": "verified_outcome",
+        "operation_id": "label.simple.get",
+        "pointer": "/outcome",
+        "expect": {
+          "equals": {
+            "value": "success"
+          }
+        },
+        "turn_index": 1,
+        "require_delivery": true,
+        "arguments_subset": {
+          "layer_id": "$layer:Countries"
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "layer.style.get",
+        "pointer": "/rules",
+        "expect": {
+          "count": {
+            "count": 1
+          }
+        },
+        "turn_index": 1,
         "require_delivery": true,
         "arguments_subset": {
           "layer_id": "$layer:Countries"
