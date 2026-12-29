@@ -10551,7 +10551,7 @@
           "Engine.invoke"
         ],
         "cli": [
-          "invoke"
+          "capability invoke"
         ],
         "native": [
           "PhaseRouter"

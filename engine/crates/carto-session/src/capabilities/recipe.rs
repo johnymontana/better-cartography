@@ -182,7 +182,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.offline_readiness",
             ],
             ffi: &["Engine.invoke"],
-            cli: &["invoke"],
+            cli: &["capability invoke"],
             native: &["PhaseRouter"],
         },
     },
