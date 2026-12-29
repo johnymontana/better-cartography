@@ -993,6 +993,8 @@ mod tests {
                 "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
                 "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
                 "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {},
+                "water": {"station_ids": ["USGS-00000001"], "parameter_code": "00060",
+                    "start": "2024-05-01", "end": "2024-05-03"},
                 "bounds": {"west": 0, "south": 0, "east": 1, "north": 1}, "line": [[0, 0], [1, 1]],
                 "distance_m": 500.0, "feature": {"layer_id": "x", "feature_id": 0},
                 "area_rule": "intersect"}),
