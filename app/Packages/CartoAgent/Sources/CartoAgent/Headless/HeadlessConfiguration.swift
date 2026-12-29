@@ -14,13 +14,19 @@ public struct HeadlessConfiguration: Sendable {
     public let capabilityScope: AgentCapabilityScope
     public let configurationSHA256: String
     public let mockSkillLibraryDirectory: URL?
+    /// Host-only evaluation control. Does not change the capability scope.
+    let skillGuidance: Bool
 
     public static func decode(_ data: Data, physicalMemoryBytes: Int64 = Int64(clamping: ProcessInfo.processInfo.physicalMemory), configurationDirectory: URL? = nil) throws -> Self {
         guard data.count <= HeadlessRequest.maxLineBytes,
               let text = String(data: data, encoding: .utf8),
               let object = try JSONValue.parse(text).objectValue else { throw HeadlessConfigurationError.invalid }
         guard object["schema_version"] == .integer(1),
-              Set(object.keys).isSubset(of: ["schema_version", "provider", "profile_id", "models_directory", "resource_profile", "capability_scope", "script", "mock_skill_library_directory"]) else {
+              Set(object.keys).isSubset(of: ["schema_version", "provider", "profile_id", "models_directory", "resource_profile", "capability_scope", "script", "mock_skill_library_directory", "skill_guidance"]) else {
+            throw HeadlessConfigurationError.invalid
+        }
+        guard case .bool(let guidance) = object["skill_guidance"] ?? .bool(true),
+              guidance || object["mock_skill_library_directory"] == nil else {
             throw HeadlessConfigurationError.invalid
         }
         // Presence (including null) is forbidden for every actual/unknown provider,
@@ -86,7 +92,7 @@ public struct HeadlessConfiguration: Sendable {
         }
         return Self(provider: provider, resourceProfile: resources, capabilityScope: scope,
             configurationSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-            mockSkillLibraryDirectory: mockDirectory)
+            mockSkillLibraryDirectory: mockDirectory, skillGuidance: guidance)
     }
 
     private static func resolveMockSkillDirectory(_ raw: JSONValue?, base: URL?) throws -> URL? {
