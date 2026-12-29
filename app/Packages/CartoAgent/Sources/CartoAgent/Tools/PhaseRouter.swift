@@ -425,6 +425,20 @@ extension PhaseRouter {
         return true
     }
 
+    /// A named place in an acquisition goal is not the open map's extent.
+    /// This check runs only on the human goal. Never geocode it automatically.
+    static func needsCatalogAreaReview(_ request: RoutingRequest) -> Bool {
+        let words = request.text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        for i in words.indices where ["in", "near", "around", "within"].contains(words[i]) {
+            let after = words.dropFirst(i + 1).drop { ["the", "this", "my"].contains($0) }
+            if let first = after.first,
+               !["map", "current", "view", "visible", "selected", "selection", "route", "here"].contains(first) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Layer, style, output and table/document words that are never catalog
     /// data (#362): "Get the stroke width", "Download a PDF", "Get the
     /// attributes of the selected feature", "Get the extent of Countries".
