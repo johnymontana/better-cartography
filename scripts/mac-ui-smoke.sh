@@ -20,19 +20,51 @@ if [[ -n "${CARTO_SMOKE_OSM_PBF:-}" ]]; then
   head -c 3255784 < "$CARTO_SMOKE_OSM_PBF" > "$root/liechtenstein-260101.osm.pbf"
 fi
 
-python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
-source_fixture_pid=$!
-trap 'kill "$source_fixture_pid" 2>/dev/null || true' EXIT
 xcodegen generate --spec project-smoke.yml
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" >"$root/ogc.log" 2>&1 &
+source_server_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
-trap 'kill "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true; wait "$source_fixture_pid" "$fixture_pid" 2>/dev/null || true' EXIT
-for _ in {1..100}; do
-  [[ -s "$root/fixture-port" ]] && break
+stop_catalog_fixtures() {
+  if [[ -n "${source_server_pid:-}" ]]; then
+    kill "$source_server_pid" 2>/dev/null || true
+    wait "$source_server_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${fixture_pid:-}" ]]; then
+    kill "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" 2>/dev/null || true
+  fi
+}
+trap stop_catalog_fixtures EXIT
+# Keep the private fixture log out of CI. Report only a bounded startup
+# phase, a known exception type and the child status, never a traceback.
+fixture_failed() {
+  local phase cause
+  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
+  echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
+  exit 1
+}
+for _ in {1..300}; do
+  if ! kill -0 "$fixture_pid" 2>/dev/null; then
+    fixture_status=0
+    wait "$fixture_pid" || fixture_status=$?
+    fixture_pid=""
+    fixture_failed "exit $fixture_status"
+  fi
+  if [[ -n "${source_server_pid:-}" ]] && ! kill -0 "$source_server_pid" 2>/dev/null; then
+    source_status=0
+    wait "$source_server_pid" || source_status=$?
+    source_server_pid=""
+    echo "Add Source fixture exited before launch (status $source_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  [[ -s "$root/fixture-port" && -s "$root/ogc-address" ]] && break
   sleep 0.1
 done
-[[ -s "$root/fixture-port" ]] || { echo "Loopback fixture failed to start."; exit 1; }
+[[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
+[[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -82,12 +114,14 @@ summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
-captures = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-            "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add",
-            "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"]
+def require_capture(filename):
+    if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {filename}")
+
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add",
+             "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"):
+    require_capture(f"{name}.png")
 if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
-    captures.append("catalog-osm-pinned-add")
-for name in captures:
-    if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
-        sys.exit(f"Missing or invalid capture: {name}.png")
+    require_capture("catalog-osm-pinned-add.png")
 PY
