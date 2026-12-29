@@ -70,6 +70,7 @@ struct SkillHeadlessTests {
         completed.withLock { $0 = done["has_in_flight_effect"] == .bool(false) && done["unknown_effect"] == .bool(false) }
         #expect(done["outcome"] == .string("completed"))
         let metadata = try JSONValue.parse(String(contentsOf: out.appending(path: "metadata.json"), encoding: .utf8))
+        #expect(metadata["initial_can_undo"] == .bool(false) && metadata["final_can_undo"] == .bool(false))
         let reads = try #require(metadata["skill_reads"]?.arrayValue); try #require(reads.count == 1)
         let read = reads[0]
         let identity = try #require(SkillCatalog.entries.first { $0.id == "projection-selection" }).identity
