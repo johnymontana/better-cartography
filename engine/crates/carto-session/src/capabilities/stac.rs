@@ -16,6 +16,46 @@ const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "catalog.legend.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect raw codes, published colours and methods offline. Compare land cover or water editions without asserting a change or starting Add. Defaults to WorldCover 2021.",
+        arguments: &[
+            opt(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "One edition ID such as worldcover.map-2021-v200.",
+            ),
+            opt(
+                "compare_with",
+                ValueType::String,
+                Unit::None,
+                "Other edition ID such as worldcover.map-2020-v100.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/CoverReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1160",
+        tests: &[
+            "catalog_legend_checks_methods_offline",
+            "land_cover_profiles_preserve_domain_and_method",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_land_cover"],
+            ffi: &["Engine.catalog_land_cover"],
+            cli: &["catalog legend"],
+            native: &["CatalogLandCoverLegend"],
+        },
+    },
+    Capability {
         id: "catalog.scene.get",
         version: 1,
         domain: Domain::Catalog,

@@ -52,16 +52,27 @@ impl Session {
         let request = &report.recipe.request;
         self.check_unlocked(request.source)?;
         let input = self.preparation_input(request.source)?;
+        input.validate_categories(request)?;
         if !same_file_state(&source_state, &stamp(&input.path)?)
+            || input.class_legend != report.recipe.class_legend
             || report.recipe.input != worker::inspect(&input.path)?
         {
             return Err(invalid("Source changed. Prepare a fresh preview."));
         }
-        let mut style = RasterStyle::default_for(request.bands.len() as u32, None);
-        style.resampling = if request.categorical {
-            Resampling::Nearest
+        let style = if let Some(legend) = &report.recipe.class_legend {
+            // Restore the exact edition colours even if the catalog has
+            // moved on, the source was restyled or the map is offline.
+            legend
+                .style()
+                .ok_or_else(|| invalid("Invalid retained class legend."))?
         } else {
-            Resampling::Bilinear
+            let mut style = RasterStyle::default_for(request.bands.len() as u32, None);
+            style.resampling = if request.categorical {
+                Resampling::Nearest
+            } else {
+                Resampling::Bilinear
+            };
+            style
         };
         let name = request.name.clone();
         let mut layer = Layer::raster(

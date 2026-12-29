@@ -341,6 +341,17 @@ private struct Journey {
         XCTAssertEqual(sample.engine.revision(), beforeSearch)
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-swissalti3d")
+
+        XCTAssertTrue(controller.showCatalog(query: "WorldCover"))
+        await catalog.settleInterpretation()
+        let landCover = "worldcover.map-2021-v200"
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == landCover })
+        catalog.select(landCover)
+        await catalog.settle()
+        XCTAssertEqual(catalog.descriptor?.id, landCover)
+        XCTAssertEqual(sample.engine.revision(), beforeSearch)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-worldcover")
         controller.showMap()
         window.setFrame(searchFrame, display: true)
         try await inspectConnections(sample, window)

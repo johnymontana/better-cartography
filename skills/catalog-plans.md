@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "10"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query"]
+version: "11"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.legend.get"]
 ---
 # Catalog plans
 
@@ -12,6 +12,8 @@ LV95 grid, LN02 heights in metres, two-cell halo and gaps or unknown
 coverage. A 0.5 m grid can be oversampled. Never promise that accuracy
 or substitute a 2 m grid. A survey edition date does not date each
 measurement. Only the user starts Find Surveys or Add to Map.
+
+For forest change, inspect each edition with catalog_legend_get and compare_with. Give IDs and relevant classes. WorldCover 2020 and 2021 use different methods. Require a documented crosswalk and comparable observation quality before calculating change. Keep percentages, counts and class codes separate. Never start Add.
 
 For clear Sentinel-2 scenes, use catalog_scene_get offline. Confirm the area,
 month and year. Give returned IDs and dates. Rank only measured local clear
