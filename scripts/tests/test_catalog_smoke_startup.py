@@ -31,7 +31,7 @@ evidence=$1
             self.assertNotIn("private-path-and-secret", result.stderr + result.stdout)
             self.assertEqual((Path(directory) / "smoke.log").read_text(), result.stderr)
 
-    def test_both_servers_publish_numeric_addresses_without_dns(self):
+    def test_servers_publish_numeric_addresses_without_dns(self):
         scripts = Path(__file__).resolve().parents[1]
         for name in ("catalog-fixture-serve.py", "catalog/add_source_fixture.py", "catalog/connected_stac_smoke.py"):
             server = runpy.run_path(str(scripts / name))["LoopbackServer"]

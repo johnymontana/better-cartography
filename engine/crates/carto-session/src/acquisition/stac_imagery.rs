@@ -663,7 +663,6 @@ pub(super) fn band_window(
     let ((values, facts), asset, length) =
         pinned_window(cx, client, url, preview, control, read_bytes, |path| {
             // A VRT could cause GDAL to fetch arbitrary secondary sources.
-
             let reader = carto_data::RasterReader::open_geotiff(path)
                 .map_err(|e| verify(format!("{location} is not a readable GeoTIFF: {e}")))?;
             let window = reader

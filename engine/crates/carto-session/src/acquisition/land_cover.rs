@@ -337,6 +337,7 @@ impl crate::Session {
             .filter(|_| licence.publication.is_some())
             .unwrap_or_else(super::utc_today);
         let snapshot = SourceSnapshot {
+            survey: None,
             class_legend: (l.kind == land_cover::Kind::Classes).then(|| {
                 carto_core::raster_style::ClassLegend {
                     dataset_id: l.id.clone(),
