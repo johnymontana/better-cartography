@@ -760,10 +760,17 @@ mod tests {
             .bind("https://example.test/a", "\"v1\"", 16)
             .unwrap();
         transfer.store(&key, 0, b"abcdefgh").unwrap();
-        // An untrusted length must never wrap the staging estimate or the interval.
+        // The first block already occupies both staging and checkpoint space.
+        // Neither rejected overflow may charge or erase those bytes.
+        let before = transfer.ledger.attempt.usage.clone();
+        assert_eq!(before.staged_bytes, 8);
+        assert_eq!(before.checkpoint_bytes, 8);
         assert!(transfer.staged(u64::MAX).is_err());
+        assert_eq!(transfer.ledger.attempt.usage, before);
         assert!(transfer.store(&key, u64::MAX, b"abcdefgh").is_err());
-        assert_eq!(transfer.ledger.attempt.usage.staged_bytes, 0);
+        assert_eq!(transfer.ledger.attempt.usage, before);
+        let saved = Ledger::inspect(root, &digest("plan")).unwrap().unwrap();
+        assert_eq!(saved.attempt.usage, before);
         drop(transfer);
 
         let reviewed = request(root, Some(&first)).preflight().unwrap();
