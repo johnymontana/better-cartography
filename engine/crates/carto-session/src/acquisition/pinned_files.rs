@@ -98,6 +98,7 @@ impl AcquisitionRunner for PinnedFilesRunner {
 
         cx.enter(Stage::ResolveRelease)?;
         let mut probe = client.probe(cx, transport)?;
+        super::census::check_size(descriptor, probe.length)?;
 
         cx.enter(Stage::Download)?;
         let file = cx.staging().join(file_name(location));
@@ -105,6 +106,7 @@ impl AcquisitionRunner for PinnedFilesRunner {
             Err(Fetch::Changed) => {
                 // The file changed under us: start it again, once.
                 probe = client.probe(cx, transport)?;
+                super::census::check_size(descriptor, probe.length)?;
                 match client.download(cx, transport, &probe, &file) {
                     Err(Fetch::Changed) => {
                         return Err(AcquisitionFailure::Changed {
@@ -133,6 +135,10 @@ impl AcquisitionRunner for PinnedFilesRunner {
                 ),
             }
             .into());
+        }
+        if descriptor.provider_id == "census" {
+            downloaded.asset.sha256 = Some(sha256);
+            return super::census::prepare(&file, descriptor, downloaded.asset, cx);
         }
         if descriptor.id == carto_catalog::lookout::DATASET {
             #[cfg(test)]

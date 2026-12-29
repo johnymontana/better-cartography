@@ -367,7 +367,7 @@ pub fn review(request: &CensusRequest) -> Result<CensusReview, CatalogError> {
         selected_id: format!("census.{}", selected.slug()),
         precision: PRECISION.into(),
         statistics: format!(
-            "Boundaries contain no population measure. Review a separate {} {} statistics table. Join on GEOID as {}-digit text (for example {}). Keep ALAND and AWATER as separate whole-area measures in m².",
+            "Boundaries contain no population measure. Review a separate {} {} statistics table with GEOLEVEL and VINTAGE fields. Join on GEOID as {}-digit text (for example {}). Keep ALAND and AWATER as separate whole-area measures in m².",
             selected.vintage,
             selected.level,
             selected.width(),
