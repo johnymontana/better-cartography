@@ -257,6 +257,33 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
+        for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_elevation_products_query"))
+            #expect(!names.contains("catalog_acquisition_run") && names.count <= PhaseRouter.maximumTools)
+            let manifest = bridge.router.ranking.catalog.manifest
+            let query = try #require(manifest.row(id: "catalog.elevation_products.query"))
+            let add = try #require(manifest.row(id: "catalog.acquisition.run"))
+            #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: "{}") == nil)
+            #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") != nil)
+        }
+        for goal in ["Get trails for \"one-metre bare earth\"", "Get 1 m elevation transfer status"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(!names.contains("catalog_elevation_products_query"))
+        }
+        let result: JSONValue = .object([
+            "dataset_id": .string("usgs.3dep-1m"), "surveys": .array([.string("D23"), .string("B20")]),
+            "candidates": .string(String(repeating: "tile", count: 4000)),
+        ])
+        let reply = OutcomeRepresentation(operationID: "catalog.elevation_products.query",
+            toolName: "catalog_elevation_products_query", outcome: .success(revision: 0, result: result, summary: ""))
+        #expect(reply.delivery.status == .complete)
+        #expect(reply.text.contains("D23") && reply.text.contains("B20") && !reply.text.contains("candidates"))
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)

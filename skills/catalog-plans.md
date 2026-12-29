@@ -1,13 +1,21 @@
 ---
 id: catalog-plans
-version: "2"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get"]
+version: "3"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get", "catalog.elevation_products.query"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
 
-For a data request such as "Get trails and huts for this valley", call
+For one-metre bare earth, use `catalog_elevation_products_query` before
+proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.
+The search requires approval to send the area and read USGS tile records.
+Show each survey ID, UTM zone, reported period, vertical reference and
+uncovered tiles. Explain that Add checks usable pixels. Ask which project
+the user wants. Never choose by date or size. Offer `usgs.3dep-13as`
+separately. The user chooses the project and starts Add in Catalog.
+
+For other data requests such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,
 and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
