@@ -12,11 +12,12 @@ extension MapWindowController {
     var isCatalogVisible: Bool { catalogWorkspace?.mapCenter?.workspace == .catalog }
 
     @IBAction func toggleCatalog(_ sender: Any?) {
-        if isCatalogVisible { showMap() } else { showCatalog() }
+        if isCatalogVisible { returnFromStudioTask() } else { showCatalog() }
     }
 
     func showCatalog() {
-        guard let catalogWorkspace, !isCatalogVisible else { return }
+        guard let catalogWorkspace, !isCatalogVisible, prepareStudioTask() else { return }
+        defer { updateStudioTools() }
         // From the layout (#841): leaving it is refused like any transition.
         if isLayoutVisible, !leaveLayout() { return }
         if isProcessingVisible, !leaveProcessing() { return }
@@ -61,6 +62,8 @@ extension MapWindowController {
     }
 
     func showMap() {
+        if studio.mode == .proof, !switchStudio(to: .workbench) { return }
+        defer { updateStudioTools() }
         if isProcessingVisible {
             guard leaveProcessing() else { return }
             if let canvas = canvas?.view, canvas.window != nil { window?.makeFirstResponder(canvas) }
@@ -84,7 +87,7 @@ extension MapWindowController {
 
     func makeAddDataToolbarItem() -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: Self.addDataToolbar)
-        let button = NSButton(image: NSImage(), target: self, action: #selector(toggleCatalog(_:)))
+        let button = NSButton(image: NSImage(), target: self, action: #selector(addDataOrReturn(_:)))
         button.bezelStyle = .texturedRounded
         item.view = button
         catalogWorkspace?.addDataButton = button
@@ -93,12 +96,19 @@ extension MapWindowController {
         return item
     }
 
-    private func updateAddDataItem() {
-        let visible = isCatalogVisible
+    @objc private func addDataOrReturn(_ sender: Any?) {
+        if isCatalogVisible || isProcessingVisible { returnFromStudioTask() }
+        else { showCatalog() }
+    }
+
+    func updateAddDataItem() {
+        let visible = isCatalogVisible || isProcessingVisible
         let addDataItem = catalogWorkspace?.addDataItem, addDataButton = catalogWorkspace?.addDataButton
-        let title = visible ? "Show Map" : "Add Data"
-        let symbol = visible ? "map" : "plus.rectangle.on.folder"
-        addDataItem?.label = title; addDataItem?.toolTip = visible ? "Show Map" : "Add Data from the Catalog"
+        let title = visible ? (studio.taskOrigin?.layout == true && isLayoutAvailable ? "Show Layout" : "Show Map") : "Add Data"
+        let symbol = visible ? "chevron.backward" : "plus.rectangle.on.folder"
+        addDataButton?.imagePosition = visible ? .imageLeading : .imageOnly
+        addDataButton?.title = visible ? title : ""
+        addDataItem?.label = title; addDataItem?.toolTip = visible ? title : "Add Data from the Catalog"
         addDataButton?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         addDataButton?.setAccessibilityLabel(title); addDataButton?.toolTip = addDataItem?.toolTip
     }

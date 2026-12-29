@@ -18,6 +18,7 @@ sha2 = "0.10"
 ring = "0.17"
 base64 = "0.22"
 tempfile = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 jsonschema = { workspace = true }

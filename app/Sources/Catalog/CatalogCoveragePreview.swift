@@ -35,6 +35,9 @@ final class CatalogCoveragePreviewModel {
     @ObservationIgnored private(set) var isActive = false
     /// Renders started, for tests.
     @ObservationIgnored private(set) var renderCount = 0
+    @ObservationIgnored private var rendering: Task<Void, Never>?
+
+    func settle() async { await rendering?.value }
 
     func activate(for kind: CatalogAreaKind) { isActive = true; update(for: kind) }
     func deactivate() { isActive = false }
@@ -93,9 +96,17 @@ final class CatalogCoveragePreviewModel {
         let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration,
                        outline: shaped ? outline : nil)
         guard next != key else { return }
-        key = next; error = nil; renderCount += 1
+        // Never draw the new outline over a map rendered for a different
+        // extent. An older request can still complete after returning to A
+        // from B, so compare the render generation as well as its inputs.
+        key = next
+        renderCount += 1
+        let generation = renderCount
+        rendering = nil
+        image = nil
+        error = placeError
         outlineRings = []
-        if let placeError { image = nil; error = placeError; return }
+        guard placeError == nil else { return }
         if let outline, shaped {
             outlineRings = CatalogAreaChoices.project(outline, into: Self.frame).map { ring in
                 ring.map { CGPoint(x: $0.x / Self.frame.width, y: $0.y / Self.frame.height) }
@@ -105,15 +116,18 @@ final class CatalogCoveragePreviewModel {
         let view = extent.map { ViewExtent(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
         let area = view ?? document.state.extent
         areaFraction = Self.fraction(areaWidth: area.maxX - area.minX, areaHeight: area.maxY - area.minY)
-        Task { [weak self] in
+        rendering = Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
                 Result { try engine.renderMapPng(width: width, height: height, extent: view) }
             }.value
-            guard let self, self.key == next else { return }
+            guard let self, self.renderCount == generation, self.key == next else { return }
             switch result {
             case .success(let data):
-                let image = NSImage(data: data)
-                image?.size = Self.frame
+                guard let image = NSImage(data: data) else {
+                    self.error = "The map preview could not be displayed."
+                    return
+                }
+                image.size = Self.frame
                 self.image = image
             case .failure(let error):
                 self.image = nil; self.error = CatalogText.message(error)
