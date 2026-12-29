@@ -52,7 +52,9 @@ struct NativeDocumentHistoryTests {
         let history = document.inspectorHistory
         let applied = try #require(history.rows.last)
         #expect(applied.actor == "Assistant" && applied.action == "Applied")
-        #expect(applied.operationID == "layer.opacity.set")
+        // A direct controlled capability is not a tagged transaction.
+        // The operation must be the receipt label, never an inferred ID.
+        #expect(applied.operationID == nil && applied.label == "Change opacity")
         #expect(applied.targets.map(\.name) == [layer.name])
         #expect(applied.targets.first?.id == layer.id)
         #expect(history.rows.dropLast().last?.actor == "You")
@@ -61,13 +63,48 @@ struct NativeDocumentHistoryTests {
         document.consumeNativeHistory()
         #expect(history.rows.last?.action == "Undid")
         #expect(history.rows.last?.actor == "You")
-        #expect(history.rows.last?.targets == applied.targets)
+        #expect(history.rows.last?.targets.map(\.id) == applied.targets.map(\.id))
         manager.redo()
         document.consumeNativeHistory()
         #expect(history.rows.last?.action == "Redid")
         #expect(history.rows.last?.revision == document.engine.revision())
         history.reset()
         #expect(history.rows.isEmpty && manager.canUndo)
+    }
+
+    @Test func studioHistoryFreezesOnlyTheMatchingReleaseAndName() throws {
+        let (doc, layer, directory) = try fixture()
+        defer { doc.close(); try? FileManager.default.removeItem(at: directory) }
+        func snapshot(_ name: String, _ release: String) -> LayerSummary {
+            var row = layer
+            row.name = name
+            row.source = LayerSourceSummary(providerId: "usgs", providerName: "USGS", datasetId: "hydro",
+                releaseId: release, retrievedOn: "2026-01-01", attribution: nil, completeness: "complete")
+            return row
+        }
+        let before = snapshot("River", "A")
+        let after = snapshot("Rivers", "B")
+        let receipt = NativeHistoryReceipt(documentId: "map", incarnationId: "session", sequence: 1,
+            revision: 7, origin: .manual, kind: .apply, label: "Refresh layer", operationId: nil,
+            document: [], layers: [.init(id: layer.id, revision: 7, facets: [.data])],
+            stackChange: .added, stepId: nil, undoDepth: 1, redoDepth: 0, integrityFailure: false)
+        let history = MapHistoryPresentation()
+        history.append(receipt, layers: [before])
+        history.resolve(revision: 6, layers: [before])
+        #expect(history.rows.first?.targets.first?.source == nil)
+        history.resolve(revision: 7, layers: [after])
+        history.resolve(revision: 8, layers: [before])
+        let retained = try #require(history.rows.first?.targets.first)
+        #expect(retained.name == "Rivers" && retained.source == "USGS · B")
+        history.reset()
+        history.append(receipt, layers: [])
+        history.resolve(revision: 7, layers: [after])
+        history.resolve(revision: 8, layers: [before])
+        #expect(history.rows.first?.targets.first == retained)
+        history.reset()
+        history.append(receipt, layers: [before])
+        history.resolve(revision: 8, layers: [after])
+        #expect(history.rows.first?.targets.first?.source == nil)
     }
 
     @Test func studioHistoryBoundsSessionAndNeverMislabelsMissingTargets() throws {

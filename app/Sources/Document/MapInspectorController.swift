@@ -9,7 +9,7 @@ struct MapHistoryEntry: Identifiable {
         let id: String
         let name: String
         let source: String?
-        let wasKnown: Bool
+        let versionKnown: Bool
     }
     let id: String
     let label: String
@@ -17,7 +17,8 @@ struct MapHistoryEntry: Identifiable {
     let action: String
     let revision: UInt64
     let operationID: String?
-    let targets: [Target]
+    private(set) var targets: [Target]
+    private(set) var resolved = false
     let scope: String
 
     init(_ receipt: NativeHistoryReceipt, layers: [LayerSummary]) {
@@ -35,16 +36,27 @@ struct MapHistoryEntry: Identifiable {
         label = receipt.label
         revision = receipt.revision
         operationID = receipt.operationId
-        // Resolve only IDs carried by this receipt. The selection, transcript
-        // and current task may belong to completely different objects.
+        // The tree may still describe the previous revision, e.g. on
+        // removal. Retain a known name, never attribute its release to
+        // the change until we have the matching post-commit snapshot.
         targets = receipt.layers.map { change in
-            let layer = layers.first { $0.id == change.id }
-            let credit = layer?.source.map { "\($0.providerName ?? $0.providerId) · \($0.releaseId)" }
-            return Target(id: change.id, name: layer?.name ?? "Unavailable layer", source: credit, wasKnown: layer != nil)
+            let name = layers.first { $0.id == change.id }?.name
+            return Target(id: change.id, name: name ?? "Unavailable layer", source: nil, versionKnown: false)
         }
         scope = receipt.document.contains(.page) ? "Page" :
             receipt.document.contains(.view) ? "Map view" :
             receipt.document.contains(.tree) ? "Layers" : "Document"
+    }
+
+    mutating func resolve(revision snapshot: UInt64, layers: [LayerSummary]) {
+        guard !resolved, snapshot >= revision else { return }
+        resolved = true
+        guard snapshot == revision else { return }
+        targets = targets.map { target in
+            guard let layer = layers.first(where: { $0.id == target.id }) else { return target }
+            let source = layer.source.map { "\($0.providerName ?? $0.providerId) · \($0.releaseId)" }
+            return Target(id: layer.id, name: layer.name, source: source, versionKnown: true)
+        }
     }
 }
 
@@ -58,6 +70,13 @@ final class MapHistoryPresentation {
         guard !rows.contains(where: { $0.id == row.id }) else { return }
         rows.append(row)
         if rows.count > Self.capacity { rows.removeFirst(rows.count - Self.capacity) }
+    }
+    // Delayed agent batches can skip revisions. Never fill in a past
+    // source from a newer revision or follow a later rename.
+    func resolve(revision: UInt64, layers: [LayerSummary]) {
+        for i in rows.indices where !rows[i].resolved {
+            rows[i].resolve(revision: revision, layers: layers)
+        }
     }
     func reset() { rows.removeAll() }
 }
@@ -286,12 +305,15 @@ private struct InspectorDataView: View {
                         .help("Inspect and rerun a saved extract, or start an extract from this layer.")
                         LabelDiagnosticsView(document: document, layerID: layer.id)
                             .id(layer.id)
-                        if let columns = document.state.schemas.columns[layer.id], !columns.isEmpty {
-                            Divider()
+                        Divider()
+                        if let columns = document.state.schemas.columns[layer.id] {
                             StudioHeading("Fields (\(columns.count))")
+                            if columns.isEmpty { Text("No fields available.").foregroundStyle(.secondary) }
                             ForEach(columns, id: \.name) { column in
                                 LabeledContent(column.name, value: column.dataType).font(.callout)
                             }
+                        } else {
+                            ProgressView("Reading fields…").controlSize(.small)
                         }
                     }
                 } else { Text("Select a layer to inspect its data.").foregroundStyle(.secondary) }
@@ -300,6 +322,9 @@ private struct InspectorDataView: View {
         .modifier(StudioPanel())
         .onChange(of: document.state.selectedLayerID, initial: true) { _, id in
             if let id { document.state.schemas.load(id, engine: document.engine) }
+        }
+        .onChange(of: document.state.schemas.generation) {
+            if let id = document.state.selectedLayerID { document.state.schemas.load(id, engine: document.engine) }
         }
     }
 }
@@ -311,6 +336,7 @@ extension MapDocument {
     func inspectStudioSource(_ id: String) {
         guard let host = windowForSheet?.windowController as? MapWindowController,
               host.inspector?.document === self, state.layers.contains(where: { $0.id == id }) else { return }
+        if state.selectedLayerIDs != [id], !host.canChangeStudioPresentation() { return }
         host.showInspector(tab: .data)
         guard host.studio.mode == .workbench, !host.isCatalogVisible, !host.isProcessingVisible,
               !host.isLayoutVisible, host.inspector?.selectedTab == .data else { return }
@@ -344,18 +370,19 @@ private struct InspectorHistoryView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         if row.targets.isEmpty { Text(row.scope).foregroundStyle(.secondary) }
                         ForEach(row.targets) { target in
-                            if let layer = document.state.layers.first(where: { $0.id == target.id }) {
-                                // Insert receipts can arrive before the first tree snapshot.
-                                let name = target.wasKnown ? target.name : layer.name
+                            if document.state.layers.contains(where: { $0.id == target.id }) {
+                                let name = target.name
                                 Button {
                                     document.inspectStudioSource(target.id)
                                 } label: { Label(name, systemImage: "square.3.layers.3d") }
                                     .buttonStyle(.link)
                                     .accessibilityLabel("Inspect data for \(name)")
                             } else {
-                                Text(target.name).foregroundStyle(.secondary)
+                                Text("\(target.name) · Layer unavailable").foregroundStyle(.secondary)
                             }
-                            if let source = target.source {
+                            if !target.versionKnown {
+                                Text("Source at this revision unavailable").font(.caption).foregroundStyle(.secondary)
+                            } else if let source = target.source {
                                 Text(source).font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -385,11 +412,22 @@ private struct InspectorBriefView: View {
                     AgentMapBriefView(model: model, brief: brief, revision: document.state.revision)
                         .id(brief.conversationID)
                         .id(brief.originalEventID)
+                } else if !model.supportsMapBrief {
+                    StudioHeading("Map Brief", isTarget: true)
+                    Text("Map planning isn’t available for this conversation.").foregroundStyle(.secondary)
+                } else if model.busy || model.loadingHistory {
+                    ProgressView(model.loadingHistory ? "Opening conversation…" : model.activity).controlSize(.small)
                 } else {
                     StudioHeading("Map Brief", isTarget: true)
                     Text("No active brief for this conversation.")
                     Text("Describe who the map is for and what it should show. Choose Map brief in the assistant to plan without editing the map.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if let issue = model.unavailable, model.mapBrief != nil {
+                    Label(issue, systemImage: "exclamationmark.triangle").font(.callout)
+                } else if model.stage == .failed {
+                    Label("The last request failed. Open Chat for details.", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
                 }
                 Divider()
                 Button(action: openAssistant) {

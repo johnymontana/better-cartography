@@ -678,7 +678,10 @@ class MapDocument: DraftAwareDocument {
                 // display or after a divider drag. Its scale and hidden-layer
                 // set belong to the original logical canvas dimensions.
                 if size != self.state.canvasSize { continue }
-                if let snapshot { self.state.apply(snapshot) }
+                if let snapshot {
+                    self.inspectorHistory.resolve(revision: UInt64(clamping: snapshot.revision), layers: snapshot.layers)
+                    self.state.apply(snapshot)
+                }
                 if self.nativeRefreshGeneration == generation { return }
             } while !Task.isCancelled
         }
@@ -686,7 +689,11 @@ class MapDocument: DraftAwareDocument {
 
     /// Call after any engine mutation.
     func changed() {
+        let revision = engine.revision()
         state.refresh(from: engine)
+        if UInt64(clamping: state.revision) == revision {
+            inspectorHistory.resolve(revision: revision, layers: state.layers)
+        }
     }
 
     /// Run one engine edit from the UI: `edit` returns whether it changed the
