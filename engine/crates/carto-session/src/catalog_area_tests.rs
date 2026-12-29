@@ -419,6 +419,8 @@ fn area_choices_refuse_invalid_input() {
     // A search with an area choice estimates for it, like a plan.
     let page = s
         .catalog_search(crate::CatalogSearchRequest {
+            filters: Default::default(),
+            cursor: None,
             text: "places".into(),
             area: Some(corridor(&layer, 0, 500.0)),
             limit: 5,

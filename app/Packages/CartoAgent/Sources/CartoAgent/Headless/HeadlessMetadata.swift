@@ -17,6 +17,7 @@ public enum HeadlessMetadata {
             "schema_version": .integer(1),
             "provider_kind": .string(configuration.providerKind),
             "capability_scope": .string(configuration.capabilityScope.name),
+            "skill_guidance": .bool(configuration.skillGuidance),
             "configuration_sha256": .string(configuration.configurationSHA256),
             "qualification": .string(configuration.providerKind == "mock" ? "mock-only" : "unqualified-local-attempt"),
             "profile": try value(profile), "actual_models": try value(actualModels),
