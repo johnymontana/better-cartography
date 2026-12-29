@@ -125,7 +125,12 @@ private struct Journey {
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
+        // GitHub's display can open an 800 × 500 document. Give the live
+        // inspector room for the question, Skill receipt and engine result.
+        let initialSize = try XCTUnwrap(window.contentView).bounds.size
+        window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
+        window.setContentSize(initialSize)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
@@ -180,6 +185,7 @@ private struct Journey {
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
+        try await reviewBrief(reopened)
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
@@ -193,11 +199,17 @@ private struct Journey {
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
         let skill = try library.read(id: "projection-selection").identity
         let expected = "\(skill.id) v\(skill.version) · \(skill.sha256)"
+        let lakes = try XCTUnwrap(document.state.layers.first { $0.name == "Lakes" && $0.visible })
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/projection", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: [
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
-            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the projection guidance. No edit made.","outcome":"done"}"#)])
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the projection guidance. No edit made.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
+            .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Checked the current CRS without editing the map.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -232,6 +244,42 @@ private struct Journey {
         XCTAssertEqual(document.engine.revision(), revision)
         XCTAssertEqual(document.engine.canUndo(), canUndo)
         try log("Scripted SDK read and native history agreed on \(expected).")
+
+        // Keep the prompts separate so each receipt is attributable to its
+        // request. The paraphrase gets a real CRS inspection without a switch.
+        chat.newConversation()
+        chat.composer = "Which coordinate system would minimize distortion in this region?"
+        chat.submitComposer()
+        try await wait("Coordinate system advice") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(chat.rows.filter { $0.kind == .skill }.map(\.text), [expected])
+        XCTAssertTrue(chat.rows.contains { $0.kind == .verified && $0.text.contains("projection.crs.get") })
+        XCTAssertEqual(document.engine.revision(), revision)
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen the paraphrase") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "projection-paraphrase")
+
+        chat.newConversation()
+        chat.composer = "Hide Lakes"
+        chat.submitComposer()
+        try await wait("Direct Lakes visibility edit") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(document.engine.revision(), revision + 1)
+        XCTAssertFalse(chat.rows.contains { $0.kind == .skill })
+        try await wait("Direct edit in the map") {
+            document.state.layers.contains { $0.id == lakes.id && !$0.visible } && document.undoManager?.canUndo == true
+        }
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen the direct edit") { !mounted.loadingHistory }
+        XCTAssertFalse(mounted.rows.contains { $0.kind == .skill })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "direct-hide-lakes")
+        document.undoManager?.undo()
+        try await wait("Undo the direct edit") {
+            document.engine.revision() == revision + 2 && document.state.layers.contains { $0.id == lakes.id && $0.visible }
+        }
+        try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         controller.showStyle(nil)
     }
 
@@ -280,6 +328,37 @@ private struct Journey {
         try XCTUnwrap(captureResult).get()
         try capture(window, name)
         try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
+    }
+
+    /// Exercise the mounted Assistant on a clean saved package. No model or
+    /// credentials are installed on the smoke host.
+    func reviewBrief(_ document: MapDocument) async throws {
+        let window = try XCTUnwrap(document.windowForSheet)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let revision = document.engine.revision()
+        let canUndo = document.engine.canUndo()
+        let chat = document.chatModel
+        controller.showAssistant(nil)
+        try await wait("Assistant history for the reopened map") { !chat.loadingHistory }
+        chat.composer = "Make an A4 visitor map for families"
+        XCTAssertTrue(chat.canSubmitComposer)
+        chat.submitComposer()
+        try await wait("Read-only map brief") { !chat.busy }
+        let label = try XCTUnwrap(chat.mapBrief?.labels.first, chat.unavailable ?? "Expected a placed label in the map brief")
+        chat.changeBriefOrientation("Landscape")
+        try await wait("Brief orientation") { !chat.busy }
+        chat.toggleBriefPin(label)
+        try await wait("Brief pin") { !chat.busy }
+        XCTAssertEqual(chat.mapBrief?.orientation, "Landscape")
+        XCTAssertTrue(chat.mapBrief?.pins.contains(label) == true)
+        XCTAssertEqual(controller.inspector?.selectedTab, .assistant)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "map-brief")
+        XCTAssertEqual(document.engine.revision(), revision)
+        XCTAssertEqual(document.engine.canUndo(), canUndo)
+        XCTAssertFalse(document.isDocumentEdited)
+        try log("Reviewed the visitor map brief, switched to landscape and pinned a label without editing the package.")
+        controller.showStyle(nil)
     }
 
     /// Queue the copy behind Skia's writes, before the drawable is presented.
