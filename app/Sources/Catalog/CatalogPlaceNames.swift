@@ -107,7 +107,7 @@ final class CatalogPlacesModel {
         do {
             page = try await read(CatalogPlaceQuery(text: request, offset: offset))
             submitted = request
-        } catch { error = CatalogText.message(error) }
+        } catch { self.error = CatalogText.message(error) }
     }
 
     func prepare() async {
@@ -132,7 +132,7 @@ final class CatalogPlacesModel {
                 self.page = try await read(CatalogPlaceQuery(text: text))
                 submitted = text
             }
-        } catch { error = CatalogText.message(error) }
+        } catch { self.error = CatalogText.message(error) }
     }
 
     func saveLabel(reset: Bool = false) async {
@@ -149,7 +149,7 @@ final class CatalogPlacesModel {
             let fresh = try await read(CatalogPlaceQuery(text: submitted, offset: page.offset))
             self.page = fresh
             if let updated = fresh.hits.first(where: { $0.id == hit.id }) { select(updated) }
-        } catch { error = CatalogText.message(error) }
+        } catch { self.error = CatalogText.message(error) }
     }
 
     /// A user action only. Recheck this account's version after another
@@ -168,7 +168,7 @@ final class CatalogPlacesModel {
                 return
             }
             catalog.useOfflineArea(hit.reviewArea)
-        } catch { error = CatalogText.message(error) }
+        } catch { self.error = CatalogText.message(error) }
     }
 }
 
