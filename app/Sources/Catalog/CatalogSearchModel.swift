@@ -130,7 +130,16 @@ final class CatalogSearchModel {
         if !directory.query.terms.isEmpty { directory.search(document.engine) }
     }
 
-    var addingSource = false
+    var addingSource = false {
+        didSet {
+            guard oldValue && !addingSource else { return }
+            // Invalidate the ticket when the presenter closes, even if
+            // AppKit is still animating a change in sheet height.
+            sourceReview.clearReport()
+            sourceReview.url = ""
+            sourceCandidate = ""
+        }
+    }
     let sourceReview = CatalogSourceReview()
 
     let document: MapDocument
