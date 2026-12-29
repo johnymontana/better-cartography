@@ -476,6 +476,10 @@ pub struct ImageryRequest {
 #[serde(deny_unknown_fields)]
 pub struct ImagerySelection {
     pub scenes: Vec<SceneRecord>,
+    /// Reviewed Collection 1 band identities in red, green, blue order by item.
+    /// Add requires matching session evidence, including after a restart.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preview_keys: std::collections::BTreeMap<String, [String; 3]>,
 }
 
 /// Provider-specific plan options. Each service family adds its own field
@@ -922,6 +926,14 @@ pub fn normalize_imagery(request: &ImageryRequest) -> Result<ImageryRequest, Str
         if out.scenes.is_empty() || ids != out.scenes.iter().map(String::as_str).collect::<Vec<_>>()
         {
             return Err("selection: it must list exactly the chosen scenes, in order".into());
+        }
+        if selection.preview_keys.iter().any(|(id, keys)| {
+            !out.scenes.contains(id)
+                || keys
+                    .iter()
+                    .any(|k| k.len() != 64 || !k.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            return Err("selection: review the previewed bands of the chosen scenes again".into());
         }
     }
     Ok(out)
