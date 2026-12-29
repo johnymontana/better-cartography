@@ -160,8 +160,15 @@ extension Journey {
         XCTAssertTrue(added)
         let id = try XCTUnwrap(document.state.selectedLayerID)
         XCTAssertFalse(sources.contains(id))
-        let request = #"{"source":{"type":"feature","layer_id":"\#(id)","feature_id":0},"policy":{"method":"planar","processing_crs":"EPSG:3857","tolerance_m":0.01,"vertical_unit":"unknown"}}"#
+        // Processed features have stable IDs derived from their keys. The
+        // first row's position is unrelated to its measurement identity.
+        let result = try engine.queryTable(layerId: id, query: .init(offset: 0, limit: 1, sort: nil, filter: nil))
+        XCTAssertEqual(result.total, 1)
+        let feature = try XCTUnwrap(result.rows.first).featureId
+        let request = #"{"source":{"type":"feature","layer_id":"\#(id)","feature_id":\#(feature)},"policy":{"method":"planar","processing_crs":"EPSG:3857","tolerance_m":0.01,"vertical_unit":"unknown"}}"#
         let record = try JSONValue.parse(engine.inspectMeasurement(requestJson: request))
+        XCTAssertEqual(record["recipe"]?["source"]?["layer_id"], .string(id))
+        XCTAssertEqual(record["recipe"]?["source"]?["feature_id"], .integer(feature))
         XCTAssertEqual(try XCTUnwrap(record["area_m2"]?.doubleValue), squareMetres, accuracy: 0.01)
         undo.undo()
         try await wait("Undo prepared vector layer") { engine.revision() == before + 2 }
