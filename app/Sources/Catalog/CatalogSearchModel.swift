@@ -422,6 +422,11 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
+        // Disable Add synchronously, including between a switch to the
+        // offline sample and the next run of the main-actor task. A previous
+        // inspection must not re-enable its network plan during that gap.
+        planSequence &+= 1
+        isPlanning = true
         track { [weak self] in await self?.performPlan() }
     }
 

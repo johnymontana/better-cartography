@@ -209,10 +209,16 @@ struct CatalogSearchModelTests {
         defer { document.close() }
         model.browse(.elevation)
         await model.settle()
-        model.chooseArea(CatalogGebco.solent)
         var choice = try #require(CatalogGebco(id: "gebco.2026-surface"))
         model.select(choice.id)
+        model.chooseTypedBounds(.init(west: -1.8, south: 50.7, east: -1.2, north: 50.8))
         await model.settle()
+        #expect(model.canAdd && model.plan?.destination.canRevealArea == true)
+        model.chooseArea(CatalogGebco.solent)
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        await model.settle()
+        #expect(model.canAdd && model.plan?.destination.canRevealArea == false)
         let firstID = model.plan?.planId
         choice.subIce = true
         choice.includeTypes = true
