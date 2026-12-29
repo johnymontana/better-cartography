@@ -248,6 +248,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
                 Text(CatalogCollection.landCover.title).tag(CatalogCollection.landCover)
+                Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
                     Text(CatalogCollection.services.title).tag(CatalogCollection.services)
@@ -475,12 +476,12 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
+        .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
         .sheet(isPresented: $model.showingRegions) { CatalogRegionSheet(model: model) }
         .sheet(isPresented: $model.showingDirectory, onDismiss: model.directoryDismissed) {
             CatalogDirectorySheet(engine: model.document.engine, review: model.directory,
                                   chooseRegion: model.chooseRegion)
         }
-        .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
         .sheet(isPresented: $model.addingSource, onDismiss: {
             model.sourceCandidate = ""
             localSource?.inspect(in: model.document)

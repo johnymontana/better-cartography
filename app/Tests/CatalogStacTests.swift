@@ -10,6 +10,9 @@ import Testing
 @MainActor
 struct CatalogStacTests {
     @Test func regionalPilotUsesOfflineNamesAndRefusesExternalURLs() throws {
+        #expect(CatalogComposerRoute.query(from: "Find hydrographie in Québec") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find stations near Québec") == "stations near Québec")
+        #expect(CatalogComposerRoute.query(from: "Find “hydrographie Québec”") == "“hydrographie Québec”")
         let engine = Engine()
         let before = engine.revision()
         let names = ["Get hydrographie in Québec", "Höhenmodell", "awa", "shorelines", "eau Afrique", "cobertura"]

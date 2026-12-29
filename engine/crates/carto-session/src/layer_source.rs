@@ -49,6 +49,9 @@ pub struct LayerSourceReport {
     pub provider_name: Option<String>,
     /// [`SourceSnapshot::attribution_text`]: what Copy Attribution copies.
     pub attribution_text: Option<String>,
+    /// Current review advice, kept outside the historical record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_review: Option<carto_catalog::OvertureReleaseReview>,
     /// What the acquisition delivered, exactly as it was recorded.
     pub snapshot: SourceSnapshot,
     pub rights: carto_catalog::EditionRights,
@@ -250,6 +253,13 @@ impl Session {
             provider_name: provider_name(self.catalog(), &snapshot),
             attribution_text: snapshot.attribution_text(),
             rights: snapshot.edition_rights(self.catalog()),
+            release_review: self
+                .catalog()
+                .describe(&snapshot.dataset_id)
+                .filter(|d| d.provider_id == snapshot.provider_id)
+                .and_then(|d| {
+                    carto_catalog::OvertureReleaseReview::for_release(d, &snapshot.release.id)
+                }),
             snapshot,
         }))
     }
@@ -427,6 +437,54 @@ mod tests {
             .unwrap();
         assert_eq!(reopened.layer_source(&id).unwrap(), Some(report));
         assert_eq!(reopened.list_layer_sources(), s.list_layer_sources());
+    }
+
+    #[test]
+    fn overture_retired_source_reopens_and_draws_offline_without_replacement() {
+        let server = FaultServer::start();
+        let (mut s, dir, _) = session(&server);
+        let added = add(&mut s, None);
+        let package = dir.path().join("retired.bcarto");
+        s.save_package(&package).unwrap();
+        // Replay an older package using the fixture's existing working copy.
+        // Never change the credits or use the network on read.
+        let file = package.join("project.json");
+        let mut project: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let layer = project["layers"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|l| l["id"] == added.layer.id.as_str())
+            .unwrap();
+        let stored = &mut layer["provenance"]["snapshot"];
+        assert_eq!(stored["dataset_id"], "fixture.places");
+        stored["dataset_id"] = serde_json::json!("overture.places");
+        stored["provider_id"] = serde_json::json!("overture");
+        stored["release"]["id"] = serde_json::json!(carto_catalog::RETIRED_OVERTURE_RELEASE);
+        stored["release"]["date"] = serde_json::json!("2026-09-23");
+        std::fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let reopened = Session::open_package(&package).unwrap();
+        let before = reopened.project_json().unwrap();
+        let source = reopened.layer_source(&added.layer.id).unwrap().unwrap();
+        let review = source.release_review.unwrap();
+        assert_eq!(source.snapshot.release.id, review.retired);
+        assert_eq!(review.replacement, carto_catalog::OVERTURE_RELEASE);
+        assert_eq!(source.attribution_text, added.snapshot.attribution_text());
+        let p = reopened
+            .catalog_propose(crate::ProposalRequest {
+                filters: Default::default(),
+                text: "Find places here".into(),
+                area: AreaKind::MapExtent,
+                dataset_ids: vec!["overture.places".into(), "overture.buildings".into()],
+            })
+            .unwrap();
+        assert_eq!(p.candidates[0].release_review.as_ref(), Some(&review));
+        assert!(p.candidates[1].release_review.is_none());
+        assert!(!reopened.render_png(128, 64).unwrap().is_empty());
+        assert_eq!(reopened.project_json().unwrap(), before);
     }
 
     #[test]

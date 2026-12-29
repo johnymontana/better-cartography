@@ -12,9 +12,6 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
-mkdir "$root/source-test"
-cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
-
 # Synthetic WorldCover v200 sample, centred at (-105, 40) on the 1/12000° grid.
 python3 - "$root/synthetic-v200.tif" <<'PY'
 from pathlib import Path
@@ -33,6 +30,8 @@ chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * 
 Path(sys.argv[1]).write_bytes(chip)
 PY
 
+mkdir "$root/source-test"
+cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
 xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_server_pid=$!
@@ -61,7 +60,7 @@ trap stop_catalog_fixtures EXIT
 # phase, a known exception type and the child status, never a traceback.
 fixture_failed() {
   local phase cause
-  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
   cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
   echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
   exit 1
@@ -149,11 +148,15 @@ summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library",
-             "catalog-intake", "catalog-transfer", "catalog-sentinel-c1", "catalog-connected-stac",
-             "catalog-connected-stac-export", "catalog-swissalti3d", "catalog-connections",
-             "catalog-directory", "catalog-worldcover", "catalog-regions", "catalog-regions-added",
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "iceland-advice", "compose-page", "compose-layout",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "visitor-plan", "visitor-plan-needs-elevation",
+             "workflow-catalog", "workflow-review", "workflow-continued",
+             "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
+             "catalog-directory", "catalog-swissalti3d", "catalog-intake", "catalog-intake-cancel", "catalog-worldcover",
+             "catalog-regions", "catalog-regions-added",
              "catalog-worldcover-local", "catalog-worldcover-local-page"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

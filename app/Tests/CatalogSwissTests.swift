@@ -3,6 +3,13 @@ import Testing
 
 @MainActor
 struct CatalogSwissTests {
+    @Test func findKeepsSurveySpacingAndQuotedDatasetSearchSeparate() {
+        #expect(CatalogComposerRoute.query(from: "Find half-metre Alpine terrain") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find swissALTI3D 2m 2024") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find swissALTI3D") == "swissALTI3D")
+        #expect(CatalogComposerRoute.query(from: "Find “half-metre Alpine terrain”") == "“half-metre Alpine terrain”")
+    }
+
     @Test func offlineSurveyPinsBothTilesAndOnlyAddStartsTheReviewedPlan() async throws {
         let document = MapDocument()
         defer { document.close() }

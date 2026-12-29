@@ -76,6 +76,7 @@ final class ConnectedStacSmoke: XCTestCase {
         await model.settle()
         guard model.selectedDatasetId == dataset.id else { return XCTFail("Lost connected collection") }
         model.findScenes()
+        XCTAssertFalse(model.canAdd)
         await model.settle()
         let result = try XCTUnwrap(model.sceneSearch, "No connected STAC scenes")
         XCTAssertEqual(result.datasetId, dataset.id)
@@ -86,23 +87,6 @@ final class ConnectedStacSmoke: XCTestCase {
         let scene = try XCTUnwrap(result.candidates.first { $0.itemId == "s2-32632" && $0.problem == nil })
         XCTAssertEqual(scene.datetime, "2026-08-01T10:00:00Z")
 
-        // A real connected-service search is insufficient authority for either
-        // Collection 1 pixel operation. Exercise the native model and UniFFI,
-        // including the session's refusal before attempting any pixel request.
-        let searchId = try XCTUnwrap(result.searchId)
-        XCTAssertFalse(searchId.isEmpty)
-        for purpose in [CatalogScenePurpose.mask, .preview] {
-            let request = CatalogSceneRead(searchId: searchId, itemId: scene.itemId, purpose: purpose, area: model.areaKind)
-            model.readScene(request)
-            XCTAssertEqual(model.sceneRead, request, "The request must reach the engine")
-            await model.settle()
-            XCTAssertNil(model.sceneRead)
-            XCTAssertTrue(model.sceneSearchError?.contains("Find Collection 1 scenes again") == true,
-                          model.sceneSearchError ?? "Missing Collection 1 refusal")
-            XCTAssertEqual(model.sceneSearch, result)
-            XCTAssertTrue(model.scenePreviews.isEmpty)
-            XCTAssertEqual(document.engine.revision(), original)
-        }
         model.toggleScene(scene.itemId)
         model.setStretch(.fixed(min: 0, max: 0.3))
         await model.settle()
@@ -112,6 +96,26 @@ final class ConnectedStacSmoke: XCTestCase {
         XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "Cannot add fixture")
         XCTAssertEqual(document.engine.revision(), original)
 
+        // A real connected-service search is insufficient authority for either
+        // Collection 1 pixel operation. Exercise the native model and UniFFI,
+        // including the session's refusal before attempting any pixel request.
+        let searchId = try XCTUnwrap(result.searchId)
+        XCTAssertFalse(searchId.isEmpty)
+        for purpose in [CatalogScenePurpose.mask, .preview] {
+            let request = CatalogSceneRead(searchId: searchId, itemId: scene.itemId, purpose: purpose, area: model.areaKind)
+            model.readScene(request)
+            XCTAssertEqual(model.sceneRead, request, "The request must reach the engine")
+            XCTAssertFalse(model.canAdd)
+            await model.settle()
+            XCTAssertNil(model.sceneRead)
+            XCTAssertTrue(model.canAdd)
+            XCTAssertEqual(model.plan?.planId, plan.planId)
+            XCTAssertTrue(model.sceneSearchError?.contains("Find Collection 1 scenes again") == true,
+                          model.sceneSearchError ?? "Missing Collection 1 refusal")
+            XCTAssertEqual(model.sceneSearch, result)
+            XCTAssertTrue(model.scenePreviews.isEmpty)
+            XCTAssertEqual(document.engine.revision(), original)
+        }
         let job = try XCTUnwrap(model.add(), model.addError ?? "STAC Add did not start")
         try await journey.wait("STAC Add") { document.catalogJobs.last?.id == job }
         guard document.catalogJobs.last?.state == .completed else {
