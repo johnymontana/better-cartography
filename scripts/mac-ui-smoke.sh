@@ -12,6 +12,14 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+# The optional local Geofabrik copy stays outside the evidence directory.
+# Bound the copy even if the input grows. The host checks the release digest.
+cp ../testdata/osm/border-v1.osm.pbf "$root/border-v1.osm.pbf"
+if [[ -n "${CARTO_SMOKE_OSM_PBF:-}" ]]; then
+  [[ -f "$CARTO_SMOKE_OSM_PBF" ]] || { echo "Expected a local Liechtenstein PBF."; exit 1; }
+  head -c 3255784 < "$CARTO_SMOKE_OSM_PBF" > "$root/liechtenstein-260101.osm.pbf"
+fi
+
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_fixture_pid=$!
 trap 'kill "$source_fixture_pid" 2>/dev/null || true' EXIT
@@ -71,11 +79,15 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 3
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly three passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"):
+    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+captures = ["welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
+            "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-osm-add",
+            "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"]
+if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
+    captures.append("catalog-osm-pinned-add")
+for name in captures:
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

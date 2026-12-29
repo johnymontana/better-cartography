@@ -17,6 +17,12 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Review **OpenStreetMap → Liechtenstein · Trails** and verify that Add requires
+  confirmation of the entire file in `catalog-osm.png`. No regional download starts.
+  Decline and then confirm ODbL for the synthetic border fixture. Run **Add to Map**
+  through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
+  Check the resulting editable vector layer, both rows, the incomplete relation,
+  the reviewed digest and the OpenStreetMap credit.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
@@ -70,6 +76,17 @@ scripts/build-engine.sh release
 python3 scripts/prepare-beta-sample.py --fetch-inputs
 python3 scripts/prepare-beta-sample.py --profile release
 scripts/mac-ui-smoke.sh
+```
+
+To also exercise **Add to Map** with a local copy of the
+[verified Liechtenstein edition](osm-pbf.md), supply its path after reviewing
+the ODbL terms. The smoke test checks the file against the selected region’s
+size and SHA-256 before Add. It uses the local importer and captures the
+completed job in `catalog-osm-pinned-add.png`. The Geofabrik transport is
+outside this offline test.
+
+```sh
+CARTO_SMOKE_OSM_PBF=/path/to/liechtenstein-260101.osm.pbf scripts/mac-ui-smoke.sh
 ```
 
 The script prints the private evidence directory under `/private/tmp`. Its parent
