@@ -99,14 +99,27 @@ final class MeasurementInspectorModel {
     let owner: DocumentLifecycleControl
     var tab = "Measure"
     var input: String { didSet { clearMeasurement() } }
-    var wkt = "LINESTRING (-113.2 46.8, -113.0 47.0)" { didSet { clearMeasurement() } }
+    static let exampleWKT = "LINESTRING (-113.2 46.8, -113.0 47.0)"
+    var wkt = MeasurementInspectorModel.exampleWKT { didSet { clearMeasurement() } }
     var sourceCrs = "EPSG:4326" { didSet { clearMeasurement() } }
     var draft = MeasurementPolicyDraft() { didSet { clearMeasurement() } }
+    enum ExtentOrigin: Equatable {
+        case example, measured(String), edited
+
+        var label: String {
+            switch self {
+            case .example: "Example bounds · Montana. Use the measured extent or enter your own coordinates."
+            case .measured(let name): "Bounds copied from \(name)"
+            case .edited: "Edited bounds · Verify all four coordinates before checking the CRS."
+            }
+        }
+    }
+    private(set) var extentOrigin: ExtentOrigin = .example
     var extentCrs = "EPSG:4326" { didSet { clearProcessing() } }
-    var west = "-113.2" { didSet { clearProcessing() } }
-    var south = "46.8" { didSet { clearProcessing() } }
-    var east = "-113.0" { didSet { clearProcessing() } }
-    var north = "47.0" { didSet { clearProcessing() } }
+    var west = "-113.2" { didSet { if oldValue != west { extentOrigin = .edited; clearProcessing() } } }
+    var south = "46.8" { didSet { if oldValue != south { extentOrigin = .edited; clearProcessing() } } }
+    var east = "-113.0" { didSet { if oldValue != east { extentOrigin = .edited; clearProcessing() } } }
+    var north = "47.0" { didSet { if oldValue != north { extentOrigin = .edited; clearProcessing() } } }
     var candidate = "" { didSet { clearProcessing() } }
 
     private(set) var revision: UInt64?
@@ -181,7 +194,7 @@ final class MeasurementInspectorModel {
             try checkOwner()
             if let blocked { throw measurementError(blocked) }
             let subject = input == "feature" ? feature : nil
-            let generation = document.state.refreshGeneration
+            let requestedRevision = document.engine.revision()
             let source: Source
             if input == "feature" {
                 guard let subject else { throw measurementError("Select one feature.") }
@@ -196,7 +209,7 @@ final class MeasurementInspectorModel {
                 try checkOwner()
                 let result = try CatalogJSON.decode(MapMeasurement.self, from: json)
                 guard result.recipe.documentRevision == document.engine.revision(),
-                      generation == document.state.refreshGeneration,
+                      result.recipe.documentRevision == requestedRevision,
                       subject == nil || subject == feature else {
                     throw measurementError("The geometry or map changed. Measure the current geometry again.")
                 }
@@ -209,10 +222,18 @@ final class MeasurementInspectorModel {
 
     func useMeasuredExtent() {
         guard let measured else { return }
+        let origin: String
+        if let feature = measuredFeature {
+            let name = document.state.layers.first { $0.id == feature.layer }?.name ?? feature.layer
+            origin = "\(name) · Feature \(feature.id)"
+        } else {
+            origin = wkt == Self.exampleWKT ? "Example WKT" : "Custom WKT"
+        }
         extentCrs = measured.sourceCrs
         let area = measured.operation.areaOfInterestWgs84
         west = String(area.minX); south = String(area.minY)
         east = String(area.maxX); north = String(area.maxY)
+        extentOrigin = .measured(origin)
     }
     @discardableResult
     func checkCrs() -> Task<Void, Never>? {
@@ -326,7 +347,7 @@ struct MeasurementInspector: View {
         .onDisappear { model.dismiss() }
         .onReceive(model.document.publisher(for: \.isLocked, options: [.initial, .new])) { locked = $0 }
         .onChange(of: model.feature) { if model.input == "feature" { model.clearMeasurement() } }
-        .onChange(of: model.document.state.refreshGeneration) { model.clearMeasurement() }
+        .onChange(of: model.document.state.revision) { model.clearMeasurement() }
     }
 
     private func readout(_ name: String, _ value: String) -> some View {
@@ -374,6 +395,8 @@ struct MeasurementInspector: View {
                         if let factor = r.metresPerSourceUnit { readout("Metres per source unit", String(factor)) }
                         if let factor = r.radiansPerSourceUnit { readout("Radians per source unit", String(factor)) }
                         readout("Geometry dimensions", "Z \(r.dimensions.hasZ ? "present" : "absent") · M \(r.dimensions.hasM ? "present" : "absent")")
+                        readout("Document measured", r.recipe.documentId)
+                        readout("Document revision measured", String(r.recipe.documentRevision))
                         readout("Ground tolerance", "\(r.policy.toleranceM) m")
                         readout("Maximum operation error", r.policy.maxAccuracyM.map { "\($0) m" } ?? "Unspecified")
                         readout("Declared vertical unit", verticalName(r.policy.verticalUnit))
@@ -385,8 +408,6 @@ struct MeasurementInspector: View {
                     }
                 }
                 if let planar = r.planar { processingResult(planar) }
-                readout("Document measured", r.recipe.documentId)
-                readout("Document revision measured", String(r.recipe.documentRevision))
                 Button("Save Measurement Record…") {
                     let panel = NSSavePanel()
                     panel.allowedContentTypes = [.json]
@@ -428,7 +449,11 @@ struct MeasurementInspector: View {
                 model.candidate = model.draft.processingCrs
                 model.tab = "Processing CRS"
             }
-            Text("Check a suggested or explicit processing CRS for your area of interest.").font(.caption)
+            if let checked = model.processing, checked.targetCrs == model.draft.processingCrs {
+                Text(model.extentOrigin.label).font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text("Check a suggested or explicit processing CRS for your area of interest.").font(.caption)
+            }
             field("Ground tolerance (m)", $model.draft.tolerance)
             field("Maximum operation error (m)", $model.draft.accuracy, prompt: "Optional")
             Picker("Vertical unit", selection: $model.draft.verticalUnit) {
@@ -452,10 +477,7 @@ struct MeasurementInspector: View {
                 GridRow { field("South", $model.south); field("North", $model.north) }
             }
             Button("Use Measured Extent") { model.useMeasuredExtent() }.disabled(model.measured == nil)
-            if model.measured == nil {
-                Text("Initial bounds are an example. Measure a geometry first to use its actual extent.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+            Text(model.extentOrigin.label).font(.callout).foregroundStyle(.secondary)
             field("Candidate processing CRS", $model.candidate, prompt: "Leave blank for a local suggestion")
             Button("Check Processing CRS") { model.checkCrs() }.disabled(model.processingRequest.isLoading)
             if model.processingRequest.isLoading { ProgressView("Checking coordinate operation…").controlSize(.small) }

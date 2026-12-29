@@ -7,6 +7,7 @@ import SwiftUI
 /// the highlighted CRS. `ProjectionPickerModel` does the work.
 struct ProjectionPicker: View {
     @Bindable var model: ProjectionPickerModel
+    var document: MapDocument? = nil
     @State private var showCurrent = false
 
     var body: some View {
@@ -67,6 +68,11 @@ struct ProjectionPicker: View {
             }
         }
         .padding(20)
+        .background {
+            if let document {
+                Color.clear.onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { model.locked = $0 }
+            }
+        }
     }
 }
 
@@ -267,6 +273,19 @@ private struct CustomProjectionForm: View {
     var body: some View {
         Form {
             Section {
+                TextField("Code or definition", text: model.customTextBinding,
+                          prompt: Text("EPSG:3035, ESRI:54009, +proj=… or WKT"), axis: .vertical)
+                    .lineLimit(1...4)
+                    .font(.body.monospaced())
+                    .accessibilityLabel("Any EPSG or ESRI code, PROJ string or WKT")
+            } footer: {
+                Text(model.customSource == .text
+                     ? "Preview and Apply use this definition. Edit a parameter below to switch."
+                     : "Using the parameters below. Enter a definition here to switch.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Picker("Projection", selection: $model.customProjection) {
                     ForEach(CustomProjection.allCases) { projection in
                         Text(projection.title).tag(projection)
@@ -293,19 +312,6 @@ private struct CustomProjectionForm: View {
                 }
             } footer: {
                 Text("Prefilled from the data: centred on it, standard parallels at 1/6 and 5/6 of its latitudes.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                TextField("Code or definition", text: model.customTextBinding,
-                          prompt: Text("EPSG:3035, ESRI:54009, +proj=… or WKT"), axis: .vertical)
-                    .lineLimit(1...4)
-                    .font(.body.monospaced())
-                    .accessibilityLabel("Any EPSG or ESRI code, PROJ string or WKT")
-            } footer: {
-                Text(model.customSource == .text
-                     ? "Apply uses this definition. Edit a field above to use the PROJ string instead."
-                     : "Type here to apply any code, PROJ string or WKT instead.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -366,7 +372,9 @@ private struct ProjectionPreviewPane: View {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle")
                                 .accessibilityHidden(true)
-                            Text("Preview unavailable: \(message)")
+                            Text(model.needsHiddenTerrain
+                                 ? "This preview can’t prepare visible terrain. The current map is unchanged."
+                                 : "Preview unavailable: \(message)")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .font(.callout)

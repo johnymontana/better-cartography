@@ -13,6 +13,11 @@ struct StudioProjectionTests {
         model.wkt = "LINESTRING(-111 46,-110.9 46.1)"
         await model.measure()?.value
         #expect(model.record != nil)
+        #expect(model.extentOrigin == .example)
+        model.useMeasuredExtent()
+        #expect(model.extentOrigin == .measured("Custom WKT"))
+        model.east = "-110.89"
+        #expect(model.extentOrigin == .edited)
         model.sourceCrs = "+proj=longlat +ellps=clrk66 +nadgrids=carto-missing-test-grid.tif +type=crs"
         await model.measure()?.value
         #expect(model.record == nil)
@@ -69,6 +74,12 @@ struct StudioProjectionTests {
         #expect(!model.canApply)
         try await settle()
         #expect(model.canApply)
+        model.locked = true
+        #expect(!model.canApply)
+        #expect(model.applyExplanation?.contains("Unlock") == true)
+        model.apply()
+        #expect(applied.isEmpty)
+        model.locked = false
         _ = try document.engine.setCrs(crs: "EPSG:32612")
         model.apply()
         #expect(applied.isEmpty)

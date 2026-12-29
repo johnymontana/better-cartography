@@ -88,17 +88,27 @@ final class ProjectionPickerModel {
     let history: DocumentLifecycleControl
     private let revision: UInt64
     private var rejected = false
+    var locked = false
 
     var current: Bool {
         !rejected && !history.isClosed() && (state.map { $0.revision == revision } ?? true)
     }
 
+    var needsHiddenTerrain: Bool {
+        guard case .failed(let reason) = preview else { return false }
+        return reason.contains("visible terrain requires a prepared Final scene")
+    }
+
     var applyExplanation: String? {
         if !current { return "The map changed. Cancel and reopen Projection to refresh the preview." }
         switch preview {
-        case .image: return nil
+        case .image: return locked ? "Unlock this document to change its display projection." : nil
         case .loading: return "Waiting for this projection to render…"
-        case .failed: return "Correct the definition or choose another projection."
+        case .failed:
+            if needsHiddenTerrain {
+                return "Cancel, hide visible terrain in Layers, then reopen Projection."
+            }
+            return "Correct the definition or choose another projection."
         case .none: return "Select a projection to continue."
         }
     }
@@ -337,7 +347,7 @@ final class ProjectionPickerModel {
     }
 
     var canApply: Bool {
-        guard current, case .image = preview, case let .success(crs) = candidate,
+        guard !locked, current, case .image = preview, case let .success(crs) = candidate,
               let wanted = previewWanted else { return false }
         return crs.utf8.elementsEqual(wanted.utf8)
     }
