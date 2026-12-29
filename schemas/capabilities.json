@@ -10452,6 +10452,100 @@
       }
     },
     {
+      "id": "catalog.registry.apply",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Review and explicitly install or roll back a signed local registry update. Only the host selects files and approves changes.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Bundled dataset id."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/Review"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1142",
+      "tests": [
+        "registry_rejects_tampering_drift_stale_and_unreviewed_updates"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_registry_review"
+        ],
+        "ffi": [
+          "Engine.catalog_registry_review"
+        ],
+        "cli": [
+          "catalog registry"
+        ],
+        "native": [
+          "CatalogRegistrySection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.registry.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Read cached registry version and separate metadata, sample asset and export evidence for one bundled product. Missing evidence is unknown.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Bundled dataset id."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/Review"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1142",
+      "tests": [
+        "catalog_registry_matches_offline_inspection",
+        "catalog_cli_health_matches_the_engine",
+        "catalog_ffi_registry_is_offline_and_refuses_unknown_products"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_registry_status"
+        ],
+        "ffi": [
+          "Engine.catalog_registry_status"
+        ],
+        "cli": [
+          "catalog health"
+        ],
+        "native": [
+          "CatalogRegistrySection"
+        ]
+      }
+    },
+    {
       "id": "catalog.service_licence.set",
       "version": 1,
       "domain": "catalog",
