@@ -114,6 +114,32 @@ pub fn inspect(
     inspect_with(request, &mut |url, limit| read(url, limit, limits, cancel))
 }
 
+/// A portal listing and its layer can advertise different restrictions.
+/// Check both before following the item or issuing any feature query.
+fn restricted(data: &Value) -> bool {
+    if ["premium", "requiresSubscription", "requiresCredits", "paid"]
+        .iter()
+        .any(|key| data.get(*key).is_some_and(|v| v != false))
+    {
+        return true;
+    }
+    let Some(keywords) = data.get("typeKeywords") else {
+        return false;
+    };
+    let Some(keywords) = keywords.as_array() else {
+        return true;
+    };
+    keywords.iter().any(|v| {
+        v.as_str().is_none_or(|word| {
+            let word = word.to_ascii_lowercase();
+            ["premium", "subscriber", "requires credits"]
+                .iter()
+                .any(|s| word.contains(s))
+                || word.trim() == "paid"
+        })
+    })
+}
+
 fn inspect_with(
     request: &ItemRequest,
     fetch: &mut Fetch<'_>,
@@ -142,19 +168,7 @@ fn inspect_with(
     {
         return Err(refused(CHANGED));
     }
-    if data["access"] != "public"
-        || data["premium"] == true
-        || data["typeKeywords"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .any(|v| {
-                ["premium", "subscriber", "requires credits"]
-                    .iter()
-                    .any(|s| v.to_lowercase().contains(s))
-            })
-    {
+    if data["access"] != "public" || restricted(&data) {
         return Err(refused(PRICE));
     }
     let (base, server, n) = endpoint(
@@ -350,7 +364,7 @@ fn describe(
     {
         return Err(refused(FEATURES));
     }
-    if data["premium"] == true || data["requiresSubscription"] == true {
+    if restricted(&data) {
         return Err(refused(PRICE));
     }
     let geometry = match data["geometryType"].as_str() {
@@ -631,6 +645,32 @@ mod tests {
         .unwrap();
         fixture["/query?f=json&where=1%3D0&returnIdsOnly=true"]["objectIds"] = Value::Null;
         let mut layer = fixture["?f=json"].clone();
+        // Either document can declare a charge or subscription. Refuse at
+        // that document, even if the other one claims public access.
+        for (key, value) in [
+            ("requiresSubscription", json!(true)),
+            ("requiresCredits", json!(true)),
+            ("typeKeywords", json!(["Requires Credits"])),
+            ("premium", json!(true)),
+            ("paid", json!(true)),
+        ] {
+            for on_item in [true, false] {
+                let mut requests = 0;
+                let error = inspect_with(&request, &mut |url, _| {
+                    requests += 1;
+                    let portal = url.starts_with("https://www.arcgis.com/");
+                    assert!(portal || url.ends_with("/MapServer/0?f=json"));
+                    let mut data = if portal { item.clone() } else { layer.clone() };
+                    if portal == on_item {
+                        data[key] = value.clone();
+                    }
+                    Ok(reply(&data))
+                })
+                .unwrap_err();
+                assert!(error.to_string().contains(PRICE));
+                assert_eq!(requests, if on_item { 1 } else { 2 });
+            }
+        }
         let inspect = |data: &Value, meta: &Value| {
             inspect_with(&request, &mut |url, _| {
                 let response = if url.starts_with("https://www.arcgis.com/") {
