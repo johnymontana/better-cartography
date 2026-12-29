@@ -24,6 +24,9 @@ struct CatalogDetailView: View {
                     if d.providerId != "osm-local" {
                         CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
                     }
+                    if d.id == CatalogSurveyChoice.dataset {
+                        CatalogSurveySection(model: model, descriptor: d)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     if d.providerId != "osm-local" {
@@ -41,7 +44,7 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty, d.id != CatalogSurveyChoice.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }

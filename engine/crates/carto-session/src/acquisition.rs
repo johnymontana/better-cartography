@@ -67,6 +67,7 @@ use crate::{
 };
 
 mod checkpoint;
+mod cog;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;
@@ -98,6 +99,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) use stac_imagery::envelope as project_envelope;
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
@@ -109,6 +111,7 @@ mod tests;
 mod usgs_3dep;
 #[cfg(test)]
 mod usgs_3dep_tests;
+mod usgs_project;
 
 pub use offline::{
     OFFLINE_OPERATION, OfflineOutcome, OfflineSnapshot, PinnedAssetReport, PreparedOffline,

@@ -1106,6 +1106,7 @@ fn overture_district_proposal_uses_the_selected_polygon_and_never_starts_add() {
     let before = s.job_list().len();
     let propose = |area| {
         s.catalog_propose(carto_catalog::ProposalRequest {
+            filters: Default::default(),
             text: "Get building outlines for this district".into(),
             area,
             dataset_ids: Vec::new(),

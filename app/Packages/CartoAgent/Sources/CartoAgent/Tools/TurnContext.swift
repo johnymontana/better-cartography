@@ -36,6 +36,7 @@ public final class TurnContext: Sendable {
         var catalogOSM = false
         var catalogTransfer = false
         var districtOutlinesGoal: String?
+        var catalogSurvey = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
@@ -64,6 +65,7 @@ public final class TurnContext: Sendable {
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogOSM: Bool { state.withLock { $0.catalogOSM } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
+    var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
@@ -87,6 +89,7 @@ public final class TurnContext: Sendable {
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
                 $0.catalogOSM = $0.catalogOSM || PhaseRouter.asksForOSM(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
+                $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
             }
         }
     }
@@ -137,7 +140,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.selection_required", scope: row.id,
                 diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, naturalEarth: catalogNaturalEarth).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, naturalEarth: catalogNaturalEarth, survey: catalogSurvey).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

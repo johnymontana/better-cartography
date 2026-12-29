@@ -242,7 +242,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, bool, u32, bool, bool),
+    rank: (bool, u32, bool, bool, bool, u32, bool, bool),
 }
 
 impl Ranked<'_> {
@@ -356,6 +356,7 @@ impl Catalog {
                     || wants_osm
                     || words.is_empty()
                     || matches!(coverage(descriptor, area), CoverageMatch::Contains),
+                words.iter().any(|w| w == &descriptor.product),
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,

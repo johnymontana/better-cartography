@@ -78,16 +78,23 @@ impl TransferPlan {
         tiles: Option<u64>,
     ) -> Self {
         let provider = descriptor.provider_id.as_str();
-        let unit = TransferUnit::for_provider(provider);
-        let eligible = matches!(
-            unit,
-            TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
-        ) || (unit == TransferUnit::CogWindow
-            && descriptor
-                .licence
-                .restrictions
-                .iter()
-                .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
+        let project = descriptor.id == crate::PROJECT_1M;
+        let unit = if project {
+            TransferUnit::CogWindow
+        } else {
+            TransferUnit::for_provider(provider)
+        };
+        let eligible = project
+            || matches!(
+                unit,
+                TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
+            )
+            || (unit == TransferUnit::CogWindow
+                && descriptor
+                    .licence
+                    .restrictions
+                    .iter()
+                    .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
             || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
         // Scale the synthetic 1,230-byte QA pack to three requests so Stop
         // can exercise a real range boundary with no external provider.

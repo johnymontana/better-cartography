@@ -1,11 +1,19 @@
 ---
 id: catalog-plans
-version: "9"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.osm.get", "catalog.natural_earth.get", "catalog.source.describe"]
+version: "10"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.osm.get", "catalog.natural_earth.get", "catalog.source.describe", "catalog.elevation_products.query"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
+
+For one-metre bare earth, use `catalog_elevation_products_query` before
+proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.
+The search requires approval to send the area and read USGS tile records.
+Show each survey ID, UTM zone, reported period, vertical reference and
+uncovered tiles. Explain that Add checks usable pixels. Ask which project
+the user wants. Never choose by date or size. Offer `usgs.3dep-13as`
+separately. The user chooses the project and starts Add in Catalog.
 
 For rights questions about an existing layer, read `host_selection_get`.
 Ask the user to select exactly one layer if the selection is missing,

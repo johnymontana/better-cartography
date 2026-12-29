@@ -196,6 +196,7 @@ impl StageContext<'_> {
     fn same_origin_only(&self) -> bool {
         self.checkpoint.is_some()
             || self.provider_id == "osm"
+            || self.provider_id == carto_catalog::USGS_PROVIDER_ID
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
@@ -214,18 +215,35 @@ impl StageContext<'_> {
         &self,
         request: HttpRequest<'_>,
     ) -> Result<HttpResponse, SessionError> {
-        self.follow_same_origin(request, false)
+        self.follow_same_origin(request, false, false)
+    }
+
+    pub(super) fn fetch_partial(
+        &self,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.follow_same_origin(request, false, true)
     }
 
     fn follow_same_origin(
         &self,
         request: HttpRequest<'_>,
         head_only: bool,
+        strict: bool,
     ) -> Result<HttpResponse, SessionError> {
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
-            |hop, send| self.bounded(hop, send),
+            |hop, send| {
+                self.bounded(
+                    hop,
+                    if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        send
+                    },
+                )
+            },
             |error| self.http_error(&request, error),
         )
     }
@@ -249,7 +267,7 @@ impl StageContext<'_> {
 
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
         if self.same_origin_only() {
-            return self.follow_same_origin(request, true);
+            return self.follow_same_origin(request, true, false);
         }
         self.bounded(request, carto_data::http::head)
     }
