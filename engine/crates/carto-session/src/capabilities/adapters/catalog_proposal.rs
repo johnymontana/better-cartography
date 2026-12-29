@@ -42,6 +42,11 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             blocked
         )
     };
+    for candidate in &proposal.candidates {
+        if let Some(usage) = &candidate.service_use {
+            summary.push_str(&format!("; {}: {usage}", candidate.dataset_id));
+        }
+    }
     if !proposal.unmatched.is_empty() {
         summary.push_str(&format!(
             "; no dataset matched: {}",

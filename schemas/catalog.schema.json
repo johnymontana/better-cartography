@@ -6188,6 +6188,13 @@
         "geometry": {
           "$ref": "#/$defs/Geometry"
         },
+        "service_use": {
+          "description": "Trusted interpretation from the descriptor kind, never provider text.\nA plan alone cannot establish snapshot completeness.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "summary": {
           "description": "The descriptor's summary, verbatim.",
           "type": "string"

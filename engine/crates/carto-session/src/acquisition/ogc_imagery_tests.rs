@@ -789,6 +789,20 @@ fn keep_partial_publishes_partial_named() {
     );
     let delivery = outcome.snapshot.ogc_imagery.as_ref().unwrap();
     assert_eq!(delivery.missing_tiles.len(), 2);
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = tmp.path().join("partial.bcarto");
+    s.save_package(&saved).unwrap();
+    let reopened = Session::open_package(&saved).unwrap();
+    let report = reopened.offline_readiness(Some(&outcome.layer.id)).unwrap();
+    assert!(report.ready); // The partial image itself is local.
+    assert!(
+        report.layers[0]
+            .map_delivery
+            .as_deref()
+            .unwrap()
+            .contains("Partial display")
+    );
+    assert!(report.layers[0].covered_area.is_none());
     assert_eq!(outcome.layer.kind, "raster");
 }
 
@@ -1484,4 +1498,17 @@ fn map_service_layer_200_is_display_only_and_preserves_the_reviewed_request() {
     let evidence = outcome.snapshot.ogc_imagery.as_ref().unwrap();
     assert_eq!(evidence.plan, i);
     assert!(outcome.snapshot.feature_key.is_none());
+}
+
+#[test]
+fn map_service_exception_redacts_credential_echoes_from_partial_receipts() {
+    for body in [
+        r#"<ServiceExceptionReport><ServiceException code="denied">/api/token%3Dprivate/data</ServiceException></ServiceExceptionReport>"#,
+        r#"{"code":"denied","description":"https://service.test/query?key=private"}"#,
+        r#"{"code":"Bearer private","description":"refused"}"#,
+    ] {
+        let (code, text) = crate::catalog_service::service_exception(body.as_bytes()).unwrap();
+        assert_eq!(code, "ServiceException");
+        assert!(!text.contains("private"));
+    }
 }

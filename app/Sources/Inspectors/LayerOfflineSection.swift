@@ -23,6 +23,7 @@ struct CatalogLayerOfflineReadiness: Codable, Equatable, Sendable {
     var requestedArea: CatalogArea?
     var linkedFiles: [String]
     var sourcePinning: CatalogSourcePinning
+    var mapDelivery: String?
 }
 
 /// A size that may be unknown, with why.
@@ -513,6 +514,12 @@ struct LayerOfflineSection: View {
             Text(LayerOfflineText.offline(r)).multilineTextAlignment(.trailing).textSelection(.enabled)
         }
         .font(.callout)
+        if let delivery = r.mapDelivery {
+            LabeledContent("Display") { Text(verbatim: delivery).multilineTextAlignment(.trailing) }
+                .font(.callout)
+            Button("Check Offline Status") { load() }
+                .help("Check this copy and its coverage locally. No tiles are downloaded.")
+        }
         if let files = LayerOfflineText.sourceFiles(r) {
             LabeledContent("Source files") {
                 Text(files).multilineTextAlignment(.trailing).textSelection(.enabled)

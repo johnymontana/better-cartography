@@ -558,6 +558,10 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
+        // A change invalidates Add immediately, including while the old
+        // background plan is still returning and the new task is queued.
+        planSequence &+= 1
+        isPlanning = true
         track { [weak self] in await self?.performPlan() }
     }
 

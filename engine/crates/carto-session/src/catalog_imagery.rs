@@ -1906,9 +1906,7 @@ impl Session {
             }
         });
         plan.estimates.disk_bytes = if live {
-            Estimate::unknown(
-                "a live link stores no image; visited tiles stay in the package cache",
-            )
+            Estimate::unknown("a live link uses the network and stores no image or tile cache")
         } else {
             Estimate::known_with(
                 u64::from(width) * u64::from(height) * 4,

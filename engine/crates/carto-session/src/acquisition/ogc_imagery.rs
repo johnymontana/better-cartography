@@ -38,7 +38,7 @@
 //! `live`): `resolve_release` as above, `verify` one 64×64 GetMap (or one
 //! tile) at the area's centre through the same checks, then `add_layer`
 //! with a [`carto_core::RasterSource::OgcService`], which the renderer
-//! reads through GDAL's WMS/WMTS drivers with a package cache. The job
+//! reads through GDAL's WMS/WMTS drivers without a package cache. The job
 //! itself never uses those drivers.
 //!
 //! # Axis order
@@ -253,7 +253,17 @@ fn fetch_image(
     bytes: &mut u64,
     assets: &mut Vec<ResolvedAsset>,
 ) -> Result<Answer, SessionError> {
-    let response = client.send_same_origin(cx, client.request(cx, url, IMAGE_LIMIT))?;
+    let cap = cx.limits().max_download_bytes;
+    let remaining = cap.saturating_sub(*bytes);
+    if remaining == 0 {
+        return Err(AcquisitionFailure::SizeCap {
+            bytes: bytes.saturating_add(1),
+            cap,
+        }
+        .into());
+    }
+    let limit = remaining.min(IMAGE_LIMIT as u64) as usize;
+    let response = client.send_same_origin(cx, client.request(cx, url, limit))?;
     *bytes += response.bytes.len() as u64;
     if *bytes > cx.limits().max_download_bytes {
         return Err(AcquisitionFailure::SizeCap {
@@ -1079,8 +1089,7 @@ impl RasterLinkRunner for OgcImageryLiveRunner {
                 imagery.crs.code
             )),
             transformations: vec![format!(
-                "linked {} {} layer {} live ({}); nothing is stored but visited tiles in the \
-                 package cache",
+                "linked {} {} layer {} live ({}); no image or tile cache is stored",
                 imagery.kind.title(),
                 imagery.version,
                 imagery.layer,

@@ -197,6 +197,21 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
+    @Test func editableTrailsRequiresTheOriginalConstraint() throws {
+        let goal = "Get editable trails"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
+        #expect(bridge.turn.requiresCatalogPlan)
+        let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
+        let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
+        let changed = JSONValue.object(["text": .string("Get trails"), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: changed.jsonText)?.tag == "denied")
+    }
+
     /// #362: a data request ("Get trails and huts for this valley") latches the
     /// catalog route, not the map-proposal route: the run reads the catalog-plans
     /// playbook, then sees only the catalog inspections; any non-inspection

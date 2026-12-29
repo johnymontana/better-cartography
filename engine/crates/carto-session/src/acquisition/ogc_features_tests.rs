@@ -2186,3 +2186,71 @@ fn map_service_refuses_unsafe_or_repeated_relative_cursor() {
         assert!(!why.contains("wrong"));
     }
 }
+
+#[test]
+fn map_service_get_editable_trails_excludes_raster_even_by_id() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let this = service_document("ogc/collections.json", &base);
+    let trails = String::from_utf8(this)
+        .unwrap()
+        .replace("Fixture service places", "District trails");
+    server.set_resource("/ogc/collections", json(trails.into_bytes()));
+    let (mut s, _tmp) = session();
+    let features = s.catalog_describe_service(&base).unwrap().datasets[0]
+        .id
+        .clone();
+    let caps = crate::catalog_imagery::imagery_capabilities_url(
+        &server.url("/routes"),
+        carto_catalog::ServiceKind::Wms,
+        Some("1.3.0"),
+    );
+    server.set_resource(
+        &route(&caps),
+        Resource::new(
+            include_bytes!("../../../../../testdata/map-service-layers.xml").to_vec(),
+            "caps",
+            "application/xml",
+        ),
+    );
+    let layer = crate::inspect_service(
+        &caps,
+        Some("route-200"),
+        &AcquisitionLimits::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    let image = s.catalog_add_service(layer.description).unwrap()[0]
+        .id
+        .clone();
+    let count = server.requests().len();
+    let mut request = crate::ProposalRequest {
+        text: "Get editable trails".into(),
+        area: AreaKind::MapExtent,
+        dataset_ids: vec![],
+        filters: Default::default(),
+    };
+    let proposal = s.catalog_propose(request.clone()).unwrap();
+    assert_eq!(proposal.candidates.len(), 1);
+    assert_eq!(proposal.candidates[0].dataset_id, features);
+    assert!(
+        proposal.candidates[0]
+            .service_use
+            .as_deref()
+            .unwrap()
+            .contains("completeness unknown")
+    );
+    assert!(proposal.unmatched.is_empty());
+    request.dataset_ids.push(image);
+    assert!(s.catalog_propose(request.clone()).is_err());
+    request.text = "Get trails".into();
+    let display = s.catalog_propose(request).unwrap();
+    assert!(
+        display.candidates[0]
+            .service_use
+            .as_deref()
+            .unwrap()
+            .contains("Display reference only")
+    );
+    assert_eq!(server.requests().len(), count);
+}

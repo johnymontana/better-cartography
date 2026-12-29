@@ -56,6 +56,9 @@ pub struct LayerOfflineReadiness {
     /// Mac, not portable.
     pub linked_files: Vec<String>,
     pub source_pinning: SourcePinning,
+    /// Availability and the completeness of an acquired map are independent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_delivery: Option<String>,
 }
 
 /// Whether a layer renders with the network denied.
@@ -230,6 +233,7 @@ impl Session {
     pub(crate) fn layer_readiness(&self, layer: &Layer) -> LayerOfflineReadiness {
         let (kind, mut state, mut covered_area, linked_files) = data_readiness(layer);
         let mut requested_area = None;
+        let mut map_delivery = None;
         let source_pinning = match &layer.source {
             None
             | Some(
@@ -242,6 +246,35 @@ impl Session {
                     Ok(snapshot) => {
                         covered_area = snapshot.delivered_area;
                         requested_area = Some(snapshot.requested_area.clone());
+                        if let Some(delivery) = &snapshot.ogc_imagery {
+                            let stale = self
+                                .catalog()
+                                .describe(&snapshot.dataset_id)
+                                .is_some_and(|d| d.release.id != snapshot.release.id);
+                            let summary = if delivery.plan.storage.mode
+                                == carto_catalog::OgcImageryStorageMode::Live
+                            {
+                                "Live display · no stored coverage".to_owned()
+                            } else if !delivery.missing_tiles.is_empty()
+                                || !matches!(
+                                    snapshot.completeness,
+                                    carto_catalog::Completeness::Complete
+                                )
+                            {
+                                covered_area = None;
+                                format!(
+                                    "Partial display image · {} missing tiles or chunks",
+                                    delivery.missing_tiles.len()
+                                )
+                            } else {
+                                "Complete display image".into()
+                            };
+                            map_delivery = Some(if stale {
+                                format!("{summary} · stale service description, inspect again")
+                            } else {
+                                summary
+                            });
+                        }
                         // A live WMS/WMTS link (#348) names why it is not
                         // stored: the storage basis of its plan.
                         if let (
@@ -280,6 +313,7 @@ impl Session {
             requested_area,
             linked_files,
             source_pinning,
+            map_delivery,
         }
     }
 
@@ -461,6 +495,37 @@ fn data_readiness(
         owner: Some(TILES_OWNER.into()),
         bytes_estimate: unknown_bytes("the size of an area's tiles is not known in advance"),
     };
+    let local_archive = |kind: &'static str, path: &str| {
+        let files = vec![path.to_owned()];
+        match carto_data::pmtiles::PmtilesReader::local_subset(path) {
+            Ok(info)
+                if (info.tile_type == carto_data::pmtiles::TileType::Mvt) == (kind == "vector") =>
+            {
+                let b = info.bounds;
+                (
+                    kind,
+                    OfflineState::Offline,
+                    Some(GeographicBounds {
+                        west: b.min_x,
+                        south: b.min_y,
+                        east: b.max_x,
+                        north: b.max_y,
+                    }),
+                    files,
+                )
+            }
+            _ => (
+                kind,
+                OfflineState::Unknown {
+                    reason:
+                        "Local PMTiles archive unavailable, empty or invalid. Reconnect the subset."
+                            .into(),
+                },
+                None,
+                files,
+            ),
+        }
+    };
     let remote = |path: &str| path.starts_with("http://") || path.starts_with("https://");
     match &layer.kind {
         LayerKind::Vector { source, .. } => match source {
@@ -476,7 +541,7 @@ fn data_readiness(
             VectorSource::Tiles {
                 url: TileUrl::Pmtiles(path),
                 ..
-            } => ("vector", OfflineState::Offline, None, vec![path.clone()]),
+            } => local_archive("vector", path),
             VectorSource::File { path, .. } => (
                 "vector",
                 OfflineState::Offline,
@@ -489,12 +554,7 @@ fn data_readiness(
             RasterSource::Pmtiles { path_or_url, .. } if remote(path_or_url) => {
                 ("raster", tiles("Remote PMTiles tiles"), None, Vec::new())
             }
-            RasterSource::Pmtiles { path_or_url, .. } => (
-                "raster",
-                OfflineState::Offline,
-                None,
-                vec![path_or_url.clone()],
-            ),
+            RasterSource::Pmtiles { path_or_url, .. } => local_archive("raster", path_or_url),
             // A managed copy (#347/#348) is in the package, not linked.
             RasterSource::File {
                 managed: Some(_), ..

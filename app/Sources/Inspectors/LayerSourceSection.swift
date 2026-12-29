@@ -123,8 +123,20 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
-        if let bounds = s.deliveredArea {
-            rows.append(("Delivered area", CatalogText.bounds(bounds)))
+        if let delivery = s.ogcImagery {
+            let plan = delivery.plan
+            rows.append(("Display", "\(plan.kind.uppercased()) \(plan.version) · \(plan.layer)"))
+            rows.append(("Style", plan.style.isEmpty ? "Service default" : plan.style))
+            if let time = plan.time { rows.append(("Time", time)) }
+            if let elevation = plan.elevation { rows.append(("Elevation", elevation)) }
+            rows += CatalogImageryText.lines(plan)
+            if !delivery.missingTiles.isEmpty {
+                rows.append(("Missing", "\(delivery.missingTiles.count) tiles or chunks"))
+            }
+        }
+        if let bounds = s.deliveredArea, s.ogcImagery?.plan.storage.mode != "live" {
+            let partial = s.ogcImagery?.missingTiles.isEmpty == false
+            rows.append((partial ? "Partial extent" : "Delivered area", CatalogText.bounds(bounds)))
         }
         rows += [
             ("Licence", CatalogText.licence(s.licence)),

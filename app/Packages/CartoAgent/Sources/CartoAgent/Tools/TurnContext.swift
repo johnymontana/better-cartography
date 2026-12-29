@@ -32,6 +32,7 @@ public final class TurnContext: Sendable {
         var catalogHealth = false
         var catalogLibrary = false
         var catalogTransfer = false
+        var editableGoal: String?
         var catalogPlanRequired = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
@@ -67,6 +68,7 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if words.contains("editable"), $0.editableGoal == nil { $0.editableGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
@@ -107,6 +109,12 @@ public final class TurnContext: Sendable {
             guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
+            }
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.editableGoal }) {
+            guard (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue == goal else {
+                return .denied(reasonCode: "catalog.editable_features", scope: row.id,
+                    diagnostic: "Use the user's request verbatim so a display image cannot replace editable features.")
             }
         }
         guard requiresProposal else { return nil }

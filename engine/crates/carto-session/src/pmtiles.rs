@@ -251,6 +251,16 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!(group.name, "small-map");
+        let readiness = session.offline_readiness(None).unwrap();
+        assert!(readiness.ready);
+        assert_eq!(readiness.layers.len(), 2);
+        for layer in &readiness.layers {
+            let extent = layer.covered_area.unwrap();
+            assert_eq!(extent.west, info.bounds.min_x);
+            assert_eq!(extent.east, info.bounds.max_x);
+            assert_eq!(extent.south, info.bounds.min_y);
+            assert_eq!(extent.north, info.bounds.max_y);
+        }
         let children = session.project.layers[0].children().unwrap();
         assert_eq!(children.len(), 2);
         for layer in children {
@@ -305,6 +315,8 @@ pub(crate) mod tests {
         session.save_package(&package).unwrap();
         std::fs::remove_file(path).unwrap();
         let reopened = Session::open_package(&package).unwrap();
+        // A cached frame is not proof of complete archive coverage.
+        assert!(!reopened.offline_readiness(None).unwrap().ready);
         assert_eq!(reopened.render_png(512, 512).unwrap(), expected);
     }
 

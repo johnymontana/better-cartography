@@ -1893,6 +1893,9 @@ fn offline_lines(r: &carto_session::OfflineReadinessReport) -> Vec<String> {
             "{}  {}  {state}  covers {covers}  sources {sources}",
             l.layer_id, l.layer_name
         ));
+        if let Some(summary) = &l.map_delivery {
+            out.push(format!("  {summary}"));
+        }
         out.extend(gaps.iter().map(|g| format!("  {}", gap_line(g))));
         out.extend(l.linked_files.iter().map(|p| format!("  linked {p}")));
     }

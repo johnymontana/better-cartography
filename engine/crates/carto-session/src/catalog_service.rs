@@ -356,6 +356,25 @@ impl ServiceFault {
 /// (or WFS 1.x `ServiceExceptionReport`) root, or an OGC JSON
 /// `{code, description}`. Read before any body is used as data.
 pub(crate) fn service_exception(bytes: &[u8]) -> Option<(String, String)> {
+    let (code, text) = parse_service_exception(bytes)?;
+    // Providers sometimes echo the whole request in exception details.
+    // Those details reach both diagnostics and kept partial snapshots.
+    let public = |value: &str| {
+        value.len() <= 1024
+            && intake::public_path(value)
+            && !value.contains(['?', '@', '='])
+            && !value.contains("://")
+    };
+    if !public(&code) || !public(&text) {
+        return Some((
+            "ServiceException".into(),
+            "The provider refused this request.".into(),
+        ));
+    }
+    Some((code, text))
+}
+
+fn parse_service_exception(bytes: &[u8]) -> Option<(String, String)> {
     let start = bytes.iter().position(|b| !b.is_ascii_whitespace())?;
     let body = &bytes[start..];
     match body.first()? {
