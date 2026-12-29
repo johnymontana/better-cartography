@@ -187,6 +187,11 @@
           "items": {
             "$ref": "#/$defs/DatasetDescriptor"
           }
+        },
+        "include_hydrosheds": {
+          "description": "Include the compact HydroSHEDS regional archive index.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,
