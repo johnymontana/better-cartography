@@ -1,5 +1,7 @@
 # VEC — Precise artwork refinement
 
+> **Studio UI · milestone 20.** Use the [Studio contract](../studio.md#drawing-board) for the replacement. This earlier reference retains its original scope and behavioral requirements.
+
 > **Native reference (v0.3):** [native concept v0.2](../../../design/native-v0.2/README.md), boards 07–08. Adoption: M5 #63/#367/#62 per the [adoption plan](../reviews/698-native-adoption-plan.md).
 
 Draft v0.1 · #703 · Approval pending · Implementation status: not assessed.

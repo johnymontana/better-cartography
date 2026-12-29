@@ -238,6 +238,9 @@ impl LicenceStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Licence {
+    /// Host-reviewed publication terms for a connected service edition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<crate::PublicationReview>,
     pub status: LicenceStatus,
     /// "CDLA-Permissive-2.0", "ODbL-1.0", "Public domain".
     pub name: Option<String>,

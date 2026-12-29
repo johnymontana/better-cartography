@@ -149,8 +149,8 @@ impl Engine {
     /// `JobRecord.result_json`. A retried `idempotency_key` returns the
     /// recorded job's id and starts nothing while that job is live or after
     /// it completed; after it was cancelled or failed the same key starts a
-    /// new job (`Session::acquisition_retry_request`), so the plan's id can
-    /// be the key and Add after Cancel still retries.
+    /// new job (`Session::acquisition_retry_request`) for ordinary plans.
+    /// A paused checkpoint requires explicit Resume or Start Over instead.
     pub fn catalog_acquisition_run(
         self: Arc<Self>,
         plan_json: String,
@@ -169,6 +169,58 @@ impl Engine {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(record.id.to_string()),
         };
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Redacted, offline status for exactly one plan in the active document.
+    pub fn catalog_transfer_status(&self, plan_id: String) -> Result<String, EngineError> {
+        let status = self.with(|s| s.catalog_transfer_status(&plan_id))?;
+        encoded(serde_json::to_string(&status))
+    }
+
+    /// Host-only: the user reviewed this plan and the paused job it names.
+    pub fn catalog_acquisition_resume(
+        self: Arc<Self>,
+        plan_json: String,
+        prior_job_id: String,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let snapshot = self.with(|s| {
+            s.begin_acquisition_resume(plan, &prior_job_id, AcquisitionOptions::default())?
+                .into_new()
+        })?;
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Host-only: discard only the paused attempt the user confirmed.
+    pub fn catalog_acquisition_restart(
+        self: Arc<Self>,
+        plan_json: String,
+        prior_job_id: String,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let snapshot = self.with(|s| {
+            s.begin_acquisition_restart(plan, &prior_job_id, AcquisitionOptions::default())?
+                .into_new()
+        })?;
+        self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Debug QA only: add the loopback fixture provider served from `url`
+    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
+    /// (`None`). Kept when another document is opened.
+    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
+    }
+}
+
+impl Engine {
+    fn spawn_catalog_transfer(
+        self: Arc<Self>,
+        snapshot: carto_session::AcquisitionSnapshot,
+    ) -> Result<String, EngineError> {
         let id = snapshot.job_id().to_string();
         // The thread holds the engine weakly: a closed document's engine is
         // not kept alive by its download. Closing cancels the job
@@ -193,13 +245,6 @@ impl Engine {
             )));
         }
         Ok(id)
-    }
-
-    /// Debug QA only: add the loopback fixture provider served from `url`
-    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
-    /// (`None`). Kept when another document is opened.
-    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
-        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
     }
 }
 
@@ -236,16 +281,40 @@ impl Engine {
         provider_profile: String,
         secret: String,
     ) -> Result<(), EngineError> {
+        self.set_scoped_catalog_credential(profile_id, provider_profile, secret, None)
+    }
+
+    /// Host only. The destination is Keychain metadata, never an endpoint
+    /// supplied by a model, document or provider response.
+    pub fn set_scoped_catalog_credential(
+        &self,
+        profile_id: String,
+        provider_profile: String,
+        secret: String,
+        destination_host: Option<String>,
+    ) -> Result<(), EngineError> {
         let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
         CREDENTIALS
-            .set(
+            .set_scoped(
                 ConnectionProfile {
                     profile_id,
                     provider_profile,
                 },
                 secret,
+                destination_host,
             )
             .map_err(credential_error)
+    }
+
+    /// Single user-requested connection test. No provider response body
+    /// crosses this boundary, including an authentication refusal.
+    pub fn test_catalog_connection(
+        &self,
+        profile_id: String,
+        destination_host: String,
+    ) -> Result<bool, EngineError> {
+        let check = self.with(|s| s.prepare_connection_check(&profile_id, &destination_host))?;
+        Ok(check.run()?)
     }
 
     /// Disconnect: forget `profile_id`'s secret (the app also deletes its
@@ -538,6 +607,30 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_transfer_ffi_checks_identity_before_any_request() {
+        let engine = Engine::new();
+        let plan_id = "a".repeat(64);
+        let status: serde_json::Value =
+            serde_json::from_str(&engine.catalog_transfer_status(plan_id.clone()).unwrap())
+                .unwrap();
+        assert_eq!(status["plan_id"], plan_id);
+        assert_eq!(status["can_resume"], false);
+        assert!(status["delivery"].is_null());
+        assert!(engine.catalog_transfer_status("../jobs".into()).is_err());
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_resume("{}".into(), "other".into())
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_acquisition_restart("{}".into(), "other".into())
+                .is_err()
+        );
+    }
 
     #[test]
     fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {
@@ -1063,6 +1156,77 @@ mod tests {
     }
 
     #[test]
+    fn ffi_transfer_rechecks_the_reviewed_job_before_reuse() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
+        let server = FaultServer::start();
+        let resource = Resource::new(
+            carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+            "\"v1\"",
+            "application/geo+json",
+        );
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(route, vec![Fault::Ok(resource.clone()), Fault::Reset]);
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        engine.set_job_journal_directory(Some(
+            dir.path().join("jobs").to_string_lossy().into_owned(),
+        ));
+        let prior = engine
+            .clone()
+            .catalog_acquisition_run(plan.clone(), None)
+            .unwrap();
+        assert_eq!(
+            wait_for(&engine, &prior).state,
+            crate::jobs::JobState::Failed
+        );
+        let inspect = || {
+            let reply = engine
+                .catalog_transfer_status(reviewed.plan_id.clone())
+                .unwrap();
+            serde_json::from_str::<carto_catalog::TransferStatus>(&reply).unwrap()
+        };
+        let paused = inspect();
+        assert!(paused.can_resume && paused.delivery.is_none());
+        assert_eq!(paused.attempt.unwrap().usage.checkpoint_bytes, 512);
+        let count = server.requests().len();
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(plan.clone(), None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_restart(plan.clone(), "other".into())
+                .is_err()
+        );
+        assert_eq!(inspect().attempt.unwrap().job_id, prior);
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_resume(plan.clone(), "other".into())
+                .is_err()
+        );
+        assert_eq!(server.requests().len(), count);
+        server.set_resource(route, resource);
+        let next = engine
+            .clone()
+            .catalog_acquisition_resume(plan, prior)
+            .unwrap();
+        assert_eq!(
+            wait_for(&engine, &next).state,
+            crate::jobs::JobState::Completed
+        );
+        let done = inspect();
+        let usage = done.attempt.unwrap().usage;
+        assert_eq!(usage.reused_bytes, 512);
+        assert_eq!(usage.observed_body_bytes, 1230);
+        assert_eq!(done.delivery.unwrap().job_id, next);
+    }
+
+    #[test]
     fn catalog_ffi_runs_a_fixture_acquisition_off_lock() {
         use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
         let server = FaultServer::start();
@@ -1272,6 +1436,25 @@ mod tests {
         gate.release();
         assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
         assert_eq!(engine.project_json().unwrap(), before);
+    }
+
+    #[test]
+    fn ffi_connection_check_refuses_unreviewed_destinations_without_disclosing_input() {
+        let engine = Engine::new();
+        let canary = "ffi-1144-private";
+        let error = engine
+            .test_catalog_connection("missing".into(), format!("public.example/key/{canary}"))
+            .unwrap_err();
+        assert!(!error.to_string().contains(canary));
+        let invalid = engine
+            .set_scoped_catalog_credential(
+                "test-1144".into(),
+                "fixture".into(),
+                canary.into(),
+                Some("public.example".into()),
+            )
+            .unwrap_err();
+        assert!(!invalid.to_string().contains(canary));
     }
 
     /// #338: a profile set through one engine is listed (names only) and
