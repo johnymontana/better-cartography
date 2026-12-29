@@ -109,18 +109,22 @@ struct CatalogConnectionsSheet: View {
             LabeledContent("Destination", value: profile.destinationHost ?? "No approved public host")
             LabeledContent("Open projects", value: impact[profile.profileId]?.joined(separator: ", ") ?? "None")
             HStack {
-                Button("Test Keychain") {
-                    do {
-                        try connections.test(profile, engine: engine)
-                        notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
-                    } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
-                }
-                if profile.destinationHost != nil && profile.providerProfile != CatalogStac.landsatProfile && profile.providerProfile != "naip-aws" {
-                    Button("Test Access…") { testing = profile }
-                }
-                Button("Replace Key…") {
-                    edit = Edit(id: profile.providerProfile,
-                                host: profile.destinationHost ?? "No approved public host", existing: profile)
+                if profile.providerProfile == CatalogOpenTopographyReview.provider {
+                    Text("Commercial access disabled").foregroundStyle(.secondary)
+                } else {
+                    Button("Test Keychain") {
+                        do {
+                            try connections.test(profile, engine: engine)
+                            notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
+                        } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
+                    }
+                    if profile.destinationHost != nil && !CatalogConnectSheet.requiresPayerApproval(profile.providerProfile) {
+                        Button("Test Access…") { testing = profile }
+                    }
+                    Button("Replace Key…") {
+                        edit = Edit(id: profile.providerProfile,
+                                    host: profile.destinationHost ?? "No approved public host", existing: profile)
+                    }
                 }
                 Spacer()
                 Button("Revoke…", role: .destructive) { revoking = profile }
@@ -129,7 +133,8 @@ struct CatalogConnectionsSheet: View {
     }
 
     private func testAccess(_ profile: CatalogConnectionProfile) {
-        guard let host = profile.destinationHost else { return }
+        guard let host = profile.destinationHost, profile.providerProfile != CatalogOpenTopographyReview.provider,
+              !CatalogConnectSheet.requiresPayerApproval(profile.providerProfile) else { return }
         let engine = engine
         isTesting = true
         notice = nil

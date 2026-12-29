@@ -511,7 +511,11 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.last_frame_was_stale",
             ],
             cli: &[],
-            native: &["MapCanvasRenderer", "MapCanvasViewController"],
+            native: &[
+                "MapCanvasRenderer",
+                "MapCanvasViewController",
+                "MapWindowController.chooseStudioMode",
+            ],
         },
     },
     Capability {
@@ -568,7 +572,12 @@ pub(super) const ROWS: &[Capability] = &[
                 "NativePlateCanvas.render_into_texture",
             ],
             cli: &[],
-            native: &["LayoutPageRenderer", "LayoutPageScene"],
+            native: &[
+                "LayoutPageRenderer",
+                "LayoutPageScene",
+                "MapWindowController.chooseStudioMode",
+                "StudioReview",
+            ],
         },
     },
     Capability {

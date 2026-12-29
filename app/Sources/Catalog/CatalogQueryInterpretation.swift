@@ -170,7 +170,10 @@ enum CatalogKeywordInterpreter {
     ]
 
     static func interpret(_ query: String) -> CatalogQueryInterpretation {
-        let words = tokens(query)
+        // An edition next to an underscore must not absorb the dataset
+        // word. Preserve ordinary underscored terms in other queries.
+        let splitEdition = query.contains("_") && !editions(in: query).isEmpty
+        let words = tokens(splitEdition ? query.replacingOccurrences(of: "_", with: " ") : query)
         var used = Set<Int>()
         func mark(_ indices: [Int]) { used.formUnion(indices) }
         func indices(_ names: Set<String>) -> [Int] { words.indices.filter { names.contains(words[$0]) } }
@@ -236,6 +239,18 @@ enum CatalogKeywordInterpreter {
             area: area, releaseHint: release, unresolved: [])
     }
 
+    /// Match the literal boundaries used by OvertureReleaseReview.query_parts.
+    /// Only the engine decides whether an edition has been retired.
+    static func editions(in text: String) -> [String] {
+        text.split { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+            .compactMap { token in
+                var word = token
+                while word.last == "." { word = word.dropLast() }
+                guard word.wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+/#) != nil else { return nil }
+                return String(word)
+            }
+    }
+
     /// Lowercased words; a version keeps its dots and dashes
     /// (`2026-09-17.0`), a sentence's final full stop is dropped.
     static func tokens(_ text: String) -> [String] {
@@ -261,8 +276,9 @@ enum CatalogKeywordInterpreter {
 
 // MARK: ⌘K composer
 
-/// "Find …" or "Add data …" in the ⌘K composer opens the catalog with the
-/// rest of the sentence. Consulted only when no assistant question is pending.
+/// The ⌘K composer opens dataset searches directly. Keep explicit offline
+/// place requests intact for the assistant’s local lookup. A pending
+/// question takes priority over both routes.
 enum CatalogComposerRoute {
     static func query(from draft: String) -> String? {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,10 +287,10 @@ enum CatalogComposerRoute {
         }
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
-        // Keep queries about the library, transfer history and local scene
-        // quality in the Assistant. Ordinary dataset names open Catalog.
-        if lower.hasPrefix("find "), PhaseRouter.prefersCatalogAssistant(text) { return nil }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
+            // Both entry points respect explicit Assistant tasks such as
+            // resuming a transfer or finding editable service features.
+            if PhaseRouter.prefersCatalogAssistant(text) { return nil }
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil
@@ -628,6 +644,7 @@ extension CatalogSearchModel {
         guard let best = groups.values.map(\.count).max(), best > 0 else { return .suggested }
         let leaders = groups.filter { $0.value.count == best }.map { key, _ -> CatalogCollection in
             if key.hasPrefix("overture.") { return .overture(product: String(key.dropFirst("overture.".count))) }
+            if key == "administrative-boundaries" { return .administrativeBoundaries }
             if key == "natural-earth" { return .naturalEarth }
             if key == "elevation" { return .elevation }
             return .suggested
@@ -641,6 +658,7 @@ extension CatalogSearchModel {
         let words: [String] = switch collection {
         case .overture(let product): [product.replacingOccurrences(of: "_", with: " ")]
         case .naturalEarth: ["natural earth"]
+        case .administrativeBoundaries: ["administrative boundaries", "gbopen", "gadm"]
         case .elevation: ["elevation"]
         default: []
         }

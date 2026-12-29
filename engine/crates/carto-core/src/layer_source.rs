@@ -50,6 +50,9 @@ pub enum LayerSource {
     /// A materialized, independently styled local GeoTIFF.
     RasterPreparationV1 {
         recipe: Box<crate::raster_preparation::RasterPreparation>,
+        /// Original catalog evidence retained at adoption, independent of the input layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        catalog_snapshot: Option<serde_json::Value>,
     },
     /// Content identity, displayed file name and the exact reviewed choices.
     /// Local paths stay out of provenance and no source is reopened on load.

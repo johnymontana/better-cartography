@@ -51,12 +51,37 @@ pub(crate) struct Delivered {
     pub completeness: Completeness,
 }
 
+/// A non-journalled operation still enforces the same per-hop ceilings.
+/// Reserves are made before sending, including on redirects and retries.
+#[derive(Clone, Copy)]
+pub(super) struct LocalBudget {
+    requests: u64,
+    body: u64,
+    buffer: u64,
+    metadata: u64,
+}
+
+impl LocalBudget {
+    pub(super) fn new(limits: &AcquisitionLimits, download_cap: Option<u64>) -> Self {
+        let budget = super::transfer::limits(limits);
+        Self {
+            requests: budget.requests,
+            body: budget.body_bytes.min(download_cap.unwrap_or(u64::MAX)),
+            buffer: budget.buffer_bytes,
+            metadata: budget.metadata_bytes,
+        }
+    }
+}
+
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
+    pub(super) local_budget: std::cell::Cell<Option<LocalBudget>>,
     pub(super) provider_id: &'a str,
     pub(super) checkpoint: Option<&'a std::cell::RefCell<super::checkpoint::Checkpoint>>,
     pub(super) job: &'a JobHandle,
+    #[cfg(test)]
+    pub(super) natural_earth_cache: Option<&'a Path>,
     /// Shared, so a provider connection can interrupt DuckDB with it (#340).
     pub(super) cancel: &'a Arc<AtomicBool>,
     pub(super) staging: &'a Path,
@@ -65,13 +90,13 @@ pub(crate) struct StageContext<'a> {
     pub(super) hook: Option<&'a (dyn Fn(Stage) + Send + Sync)>,
     pub(super) stage: Stage,
     pub(super) reached: Vec<Stage>,
-    /// The plan's profile's secret (#338), resolved at begin; reached only
-    /// through [`bearer_for`](Self::bearer_for).
+    /// Resolved at begin. AWS credentials are only used for signed requests.
     pub(super) credential: Option<&'a crate::Secret>,
     /// The descriptor's `network.destination_host`: the one authority the
     /// credential is sent to.
-    pub(super) aws: Option<super::requester_pays::Allowance>,
     pub(super) credential_host: &'a str,
+    /// Per-Add approval. Never set on offline, recipe or refresh operations.
+    pub(super) aws: Option<super::requester_pays::Allowance>,
     /// Added to every later `done` (#353): cumulative progress across
     /// several files. Reset when a stage is entered.
     pub(super) progress_offset: u64,
@@ -140,6 +165,23 @@ impl StageContext<'_> {
         self.progress_total = Some(total);
     }
 
+    /// The bytes of a metadata response also count against its own ceiling.
+    pub(super) fn metadata_payload(&self, bytes: u64) -> Result<(), SessionError> {
+        if let Some(cache) = self.checkpoint {
+            return cache
+                .borrow_mut()
+                .metadata_payload(bytes)
+                .map_err(super::transfer::failure);
+        }
+        if let Some(mut left) = self.local_budget.get() {
+            left.metadata = left.metadata.checked_sub(bytes).ok_or_else(|| {
+                super::transfer::failure(std::io::Error::other("metadata budget exhausted"))
+            })?;
+            self.local_budget.set(Some(left));
+        }
+        Ok(())
+    }
+
     /// Persist the reservation before dispatch. A transport interruption or
     /// process death leaves that reservation charged, without reporting an
     /// invented measurement. One count per HTTP client call, not TCP frames.
@@ -150,6 +192,48 @@ impl StageContext<'_> {
     ) -> Result<HttpResponse, SessionError> {
         self.check()?;
         let Some(cache) = self.checkpoint else {
+            if let Some(mut left) = self.local_budget.get() {
+                if left.requests == 0 || left.metadata == 0 {
+                    return Err(super::transfer::failure(std::io::Error::other(
+                        "request or metadata budget exhausted",
+                    )));
+                }
+                // Never truncate a requested interval to fit a remaining allowance.
+                if request.limit > 0 && request.range.is_none() {
+                    request.limit = (request.limit as u64).min(left.body).min(left.buffer) as usize;
+                    if request.limit == 0 {
+                        return Err(super::transfer::failure(std::io::Error::other(
+                            "download budget exhausted",
+                        )));
+                    }
+                }
+                let reserved = request.limit as u64;
+                if reserved > left.body {
+                    return Err(AcquisitionFailure::SizeCap {
+                        bytes: self
+                            .limits
+                            .max_download_bytes
+                            .saturating_sub(left.body)
+                            .saturating_add(reserved),
+                        cap: self.limits.max_download_bytes,
+                    }
+                    .into());
+                }
+                if reserved > left.buffer {
+                    return Err(super::transfer::failure(std::io::Error::other(
+                        "response buffer budget exhausted",
+                    )));
+                }
+                left.requests -= 1;
+                left.body -= reserved;
+                self.local_budget.set(Some(left));
+                let reply =
+                    fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
+                left.body += reserved.saturating_sub(reply.bytes.len() as u64);
+                self.local_budget.set(Some(left));
+                self.metadata_payload(reply.header_bytes)?;
+                return Ok(reply);
+            }
             return fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e));
         };
         let url = url::Url::parse(request.url)
@@ -193,7 +277,11 @@ impl StageContext<'_> {
     // a journal (including authenticated sessions). Apply the same rule
     // to HEAD and to the one-byte fallback as to the later range GETs.
     fn same_origin_only(&self) -> bool {
-        self.checkpoint.is_some()
+        self.local_budget.get().is_some()
+            || self.checkpoint.is_some()
+            || self.provider_id == carto_catalog::USGS_PROVIDER_ID
+            || self.provider_id == carto_catalog::hydrosheds::PROVIDER
+            || self.provider_id == "osm"
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
@@ -207,18 +295,46 @@ impl StageContext<'_> {
         self.bounded(request, carto_data::http::fetch)
     }
 
+    /// One anonymous request to the exact reviewed URL. ArcGIS operations
+    /// share an origin, so a redirect could switch layers or operations.
+    pub(super) fn fetch_public_once(
+        &self,
+        url: &str,
+        limit: usize,
+    ) -> Result<HttpResponse, SessionError> {
+        self.bounded(
+            HttpRequest {
+                url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit,
+                timeout: self.limits.request_timeout,
+            },
+            carto_data::http::fetch_one,
+        )
+    }
+
     /// Follow redirects only on the request's own origin (#349).
     pub(crate) fn fetch_same_origin(
         &self,
         request: HttpRequest<'_>,
     ) -> Result<HttpResponse, SessionError> {
-        self.follow_same_origin(request, false)
+        self.follow_same_origin(request, false, false)
+    }
+
+    pub(super) fn fetch_partial(
+        &self,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.follow_same_origin(request, false, true)
     }
 
     fn follow_same_origin(
         &self,
         request: HttpRequest<'_>,
         head_only: bool,
+        strict: bool,
     ) -> Result<HttpResponse, SessionError> {
         // Only reviewed paid imagery hosts may sign a request. In particular,
         // the public STAC search and item re-check never receive a key.
@@ -248,6 +364,8 @@ impl StageContext<'_> {
                     },
                     if head_only {
                         carto_data::http::head
+                    } else if strict {
+                        carto_data::http::partial_hop
                     } else {
                         carto_data::http::fetch_one
                     },
@@ -284,7 +402,16 @@ impl StageContext<'_> {
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
-            |hop, send| self.bounded(hop, send),
+            |hop, send| {
+                self.bounded(
+                    hop,
+                    if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        send
+                    },
+                )
+            },
             |error| self.http_error(&request, error),
         )
     }
@@ -308,7 +435,7 @@ impl StageContext<'_> {
 
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
         if self.same_origin_only() {
-            return self.follow_same_origin(request, true);
+            return self.follow_same_origin(request, true, false);
         }
         self.bounded(request, carto_data::http::head)
     }

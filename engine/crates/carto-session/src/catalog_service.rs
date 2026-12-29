@@ -34,6 +34,8 @@
 //! read, or plain http to this Mac. A service that asks for sign-in is
 //! refused: user-entered services carry no credential in this build.
 
+pub(crate) mod arcgis;
+pub use arcgis::inspect as inspect_arcgis;
 pub(crate) mod intake;
 pub use intake::inspect_service;
 use std::sync::Arc;
@@ -425,9 +427,16 @@ impl ServiceFault {
 /// `{code, description}`. Read before any body is used as data.
 pub(crate) fn service_exception(bytes: &[u8]) -> Option<(String, String)> {
     let (code, text) = parse_service_exception(bytes)?;
-    let private =
-        |value: &str| private_text(value) || value.to_ascii_lowercase().contains("bearer ");
-    if private(&code) || private(&text) {
+    // Providers sometimes echo the whole request in exception details.
+    // Those details reach both diagnostics and kept partial snapshots.
+    let public = |value: &str| {
+        value.len() <= 1024
+            && !private_text(value)
+            && intake::public_path(value)
+            && !value.contains(['?', '@', '='])
+            && !value.contains("://")
+    };
+    if !public(&code) || !public(&text) {
         return Some((
             "ServiceException".into(),
             "The provider refused this request.".into(),
@@ -1079,6 +1088,7 @@ pub(crate) fn is_json_format(format: &str) -> bool {
 /// The schema of one feature type, from DescribeFeatureType.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WfsSchema {
+    pub optional: std::collections::BTreeSet<String>,
     pub columns: Vec<Column>,
     pub geometry: Option<Geometry>,
 }
@@ -1130,6 +1140,7 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
         })
         .ok_or_else(|| format!("no complex type for {type_name}"))?;
     let mut columns = Vec::new();
+    let mut optional = std::collections::BTreeSet::new();
     let mut geometry = None;
     for e in complex
         .descendants()
@@ -1149,6 +1160,9 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             }
             continue;
         }
+        if e.attribute("minOccurs") == Some("0") {
+            optional.insert(name.to_owned());
+        }
         let data_type = if namespace == Some(XSD_NS) {
             format!("xsd:{ty_local}")
         } else {
@@ -1160,7 +1174,11 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             doc: None,
         });
     }
-    Ok(WfsSchema { columns, geometry })
+    Ok(WfsSchema {
+        columns,
+        geometry,
+        optional,
+    })
 }
 
 /// `numberMatched` of a WFS 2.0 FeatureCollection root (`unknown` is
@@ -1292,6 +1310,8 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
         }
     };
     DatasetDescriptor {
+        natural_earth: None,
+        boundary: None,
         id: format!("{provider_id}.{product}"),
         provider_id: provider_id.into(),
         provider_name: match service.title {
@@ -1352,9 +1372,11 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: service.kind,
             service_url: service.url.into(),
             version: match service.kind {
+                ServiceKind::Arcgis => "REST".into(),
                 ServiceKind::OgcFeatures => "1.0".into(),
                 ServiceKind::Wfs => "2.0.0".into(),
                 ServiceKind::Stac => unreachable!("a STAC descriptor is made by describe_stac"),
@@ -1388,6 +1410,9 @@ pub fn describe_service(
     limits: &AcquisitionLimits,
     cancel: &AtomicBool,
 ) -> Result<ServiceDescription, SessionError> {
+    if arcgis::looks_like_layer(url) {
+        return arcgis::describe_url(url, limits, cancel);
+    }
     let (canonical, only) = service_target(url)?;
     // A pasted WMS/WMTS GetCapabilities URL (#348) keeps its kind and
     // version, which the canonical URL drops.
@@ -1438,16 +1463,15 @@ pub(crate) fn describe_imagery_with(
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
-    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch).map_err(
-        |fault| match fault {
+    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch, None)
+        .map_err(|fault| match fault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
                 format!("{location} is not a {} 1.x service: {what}", kind.title()),
             ),
             other => other.into_describe_error(),
-        },
-    )
+        })
 }
 
 /// [`describe_service`] with the requests made by `fetch` and the date

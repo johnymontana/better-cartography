@@ -5,6 +5,11 @@ import SwiftUI
 /// The signed mirror is shown only to distinguish matching surveys. The
 /// review does not contain temporary credentials or a delivery switch.
 struct CatalogAerialSurvey: Decodable, Sendable {
+    static let providerProfile = "naip-aws"
+    static let survey2023 = "naip.co-2023-30cm"
+    static let survey2021 = "naip.co-2021-60cm"
+    static let editions = [survey2023, survey2021]
+
     struct Tile: Decodable, Sendable, Identifiable {
         let earthId, computerId, date: String
         let bbox: [Double]
@@ -32,9 +37,9 @@ struct CatalogAerialReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Aerial imagery · Boulder", systemImage: "airplane").font(.headline)
-            Picker("Survey", selection: Binding(get: { datasetID }, set: { model.select($0) })) {
-                Text("2023 · 30 cm").tag("naip.co-2023-30cm")
-                Text("2021 · 60 cm").tag("naip.co-2021-60cm")
+            Picker("Survey", selection: Binding(get: { datasetID }, set: { model.reviewAlternative($0) })) {
+                Text("2023 · 30 cm").tag(CatalogAerialSurvey.survey2023)
+                Text("2021 · 60 cm").tag(CatalogAerialSurvey.survey2021)
             }.pickerStyle(.segmented)
             if let review = survey, review.datasetId == datasetID {
                 Text("Red, green, blue and near infrared").bold()
@@ -45,9 +50,11 @@ struct CatalogAerialReview: View {
                         Text("\(item.date) · \(item.gsdCm) cm · EPSG:\(item.epsg)")
                             .font(.subheadline.weight(.medium))
                         Text(item.earthId).font(.caption.monospaced()).textSelection(.enabled)
-                        Text(item.bbox.map { $0.formatted(.number.precision(.fractionLength(5))) }
-                            .joined(separator: " · ")).font(.caption)
+                        let coordinates = item.bbox.map { $0.formatted(.number.precision(.fractionLength(5))) }
+                            .joined(separator: " · ")
+                        Text(coordinates).font(.caption)
                             .accessibilityLabel("West, south, east and north bounds")
+                            .accessibilityValue(coordinates)
                     }
                 }
                 if !model.isPlanning, let detail = model.plan?.requestedDetail { Text(detail).font(.callout) }

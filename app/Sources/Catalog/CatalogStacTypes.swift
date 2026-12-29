@@ -97,9 +97,12 @@ struct CatalogImageryRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// Provider-specific plan options; a STAC dataset's imagery.
+/// Provider-specific options, bound to the reviewed plan.
 struct CatalogServiceOptions: Codable, Equatable, Sendable {
+    var water: CatalogWaterSelection?
     var imagery: CatalogImageryRequest?
+    var survey: CatalogSwissSurvey?
+    var overture: CatalogOvertureOptions?
 }
 
 /// One band asset of a scene, as read (hrefs never carry a query).

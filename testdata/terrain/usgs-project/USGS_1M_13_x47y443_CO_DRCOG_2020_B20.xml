@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!DOCTYPE metadata SYSTEM "https://www.fgdc.gov/schemas/metadata/fgdc-std-001-1998.dtd">
+<metadata>
+  <idinfo>
+    <citation><citeinfo>
+      <pubdate>20220210</pubdate>
+      <title>USGS 1 Meter 13 x47y443 CO_DRCOG_2020_B20</title>
+    </citeinfo></citation>
+    <descript><abstract>All bare earth elevation values are in meters and are referenced to the North American Vertical Datum of 1988 (NAVD88).</abstract></descript>
+    <timeperd>
+      <timeinfo><rngdates><begdate>20200526</begdate><enddate>20210313</enddate></rngdates></timeinfo>
+      <current>publication date</current>
+    </timeperd>
+  </idinfo>
+  <spref><horizsys><planar><gridsys>
+    <gridsysn>NAD83 / UTM zone 13N</gridsysn>
+    <utm><utmzone>13</utmzone></utm>
+  </gridsys></planar></horizsys></spref>
+</metadata>

@@ -140,6 +140,14 @@ fn naip_payer_precedes_range_reads_and_reopen_retains_nir_and_survey() {
         aws_payer: Some(profile.into()),
         ..Default::default()
     };
+    let mut stale = plan.clone();
+    stale.requested_detail = None;
+    let err = s
+        .run_acquisition(stale, JobRequest::default(), options("aerial"))
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("survey coverage"), "{err}");
+    assert!(s.job_list().is_empty());
     for denied in [AcquisitionOptions::default(), options("other")] {
         let err = s
             .run_acquisition(plan.clone(), JobRequest::default(), denied)

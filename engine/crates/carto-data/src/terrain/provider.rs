@@ -155,7 +155,7 @@ pub fn prepare_elevation_sources(
             .source
             .geo_transform
             .ok_or_else(|| invalid("source lacks affine georeferencing"))?;
-        let operation = projection::resolve(&request.grid, &horizontal, control)?;
+        let operation = projection::resolve_raster(&request.grid, &horizontal, affine, control)?;
         let transform = Projection::open(&operation, affine, control)?;
         for y in [
             0,

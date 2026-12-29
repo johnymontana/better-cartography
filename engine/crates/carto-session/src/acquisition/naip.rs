@@ -4,7 +4,7 @@ use super::AcquisitionFailure;
 use super::pinned_files::Client;
 use super::raster_commit::{RasterDelivered, RasterRunner};
 use super::runner::StageContext;
-use super::stac_imagery::{envelope, pinned_window};
+use super::stac_imagery::envelope;
 use crate::{SessionError, terrain::TerrainReadControl};
 use carto_catalog::{
     AcquisitionPlan, AssetItem, Blocker, Completeness, DatasetDescriptor, Estimate,
@@ -258,23 +258,18 @@ impl RasterRunner for Naip {
             }
             let source = Rect::of(tile);
             let expected = [tile.shape[1], tile.shape[0]];
-            let (bands, mut asset, _) = pinned_window(
-                cx,
-                &client,
-                &tile.url(),
-                None,
-                &control,
-                &mut read,
-                |path| {
+            let url = tile.url();
+            let probe = client.probe_capped(cx, &url, None)?;
+            let (bands, mut asset, _) =
+                super::cog::read_window(cx, &client, &url, probe, &control, &mut read, |cog| {
                     Ok(carto_data::naip::read(
-                        path,
+                        std::path::Path::new(&cog.vsi_path),
                         expected,
                         source.transform(step),
                         part.offset(source),
                         part.size(),
                     )?)
-                },
-            )?;
+                })?;
             if cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }
@@ -283,6 +278,8 @@ impl RasterRunner for Naip {
             asset.bbox = Some(tile.bounds());
             asset.item = Some(AssetItem {
                 id: tile.earth_id.clone(),
+                survey: None,
+                seamless: None,
                 title: Some(format!(
                     "USDA NAIP {} · {} cm RGBIR · {} · {}",
                     tile.date,

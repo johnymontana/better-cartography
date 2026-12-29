@@ -53,7 +53,9 @@ use carto_catalog::{
 
 use crate::catalog_service::{
     CAPABILITIES_LIMIT, Fetch, ServiceFault, authority_of, check_response, document_asset,
-    fee_notice, invalid, parse_xml, without_query,
+    fee_notice,
+    intake::{licence_href, public_path},
+    invalid, parse_xml, without_query,
 };
 use crate::{Session, SessionError};
 
@@ -302,7 +304,10 @@ fn wms_layer(
         styles.push(ImageryStyle {
             name,
             title: text(kid(s, "Title")),
-            legend_url: kid(s, "LegendURL").and_then(|l| href(kid(l, "OnlineResource"))),
+            legend_url: kid(s, "LegendURL")
+                .and_then(|l| href(kid(l, "OnlineResource")))
+                .as_deref()
+                .and_then(licence_href),
             is_default: false,
         });
     }
@@ -343,8 +348,13 @@ fn wms_layer(
     let dimensions = wms_dimensions(node, v13);
     let attribution = kid(node, "Attribution").map(|a| ImageryAttribution {
         title: text(kid(a, "Title")),
-        url: href(kid(a, "OnlineResource")),
-        logo_url: kid(a, "LogoURL").and_then(|l| href(kid(l, "OnlineResource"))),
+        url: href(kid(a, "OnlineResource"))
+            .as_deref()
+            .and_then(licence_href),
+        logo_url: kid(a, "LogoURL")
+            .and_then(|l| href(kid(l, "OnlineResource")))
+            .as_deref()
+            .and_then(licence_href),
     });
     let scale = |v13_name: &'static str| {
         if v13 {
@@ -521,7 +531,8 @@ pub(crate) fn parse_wmts_capabilities(bytes: &[u8]) -> Result<WmtsCapabilities, 
                     name: text(kid(s, "Identifier"))?,
                     title: text(kid(s, "Title")),
                     legend_url: kid(s, "LegendURL")
-                        .and_then(|u| u.attribute("href").map(str::to_owned)),
+                        .and_then(|u| u.attribute("href"))
+                        .and_then(licence_href),
                     is_default: flag(s.attribute("isDefault")),
                 })
             })
@@ -653,7 +664,7 @@ fn xy(order: ImageryAxisOrder, a: f64, b: f64) -> [f64; 2] {
 }
 
 /// `url` (an OnlineResource, a template, a GetTile href) on the service's
-/// own authority, without its query; http on the same host is upgraded to
+/// own authority. Templates can include non-secret query dimensions; http on the same host is upgraded to
 /// https (unless the service itself is plain http to this Mac). `None`
 /// when it names another authority.
 pub(crate) fn same_authority(service: &str, url: &str) -> Option<String> {
@@ -663,7 +674,33 @@ pub(crate) fn same_authority(service: &str, url: &str) -> Option<String> {
     if authority.contains('@') || authority != authority_of(service) {
         return None;
     }
-    let path_and_more = &rest[rest.find('/').unwrap_or(rest.len())..];
+    let path_and_more = &rest[authority.len()..];
+    if !public_path(path_and_more) || path_and_more.contains('#') {
+        return None;
+    }
+    // ResourceURL templates are retained for later requests. Only public
+    // protocol fields may survive in a query, including percent-encoded keys.
+    if let Some((_, query)) = path_and_more.split_once('?')
+        && url::form_urlencoded::parse(query.as_bytes()).any(|(name, value)| {
+            !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "service"
+                    | "version"
+                    | "request"
+                    | "layer"
+                    | "style"
+                    | "format"
+                    | "tilematrixset"
+                    | "tilematrix"
+                    | "tilerow"
+                    | "tilecol"
+                    | "time"
+                    | "elevation"
+            ) || value.contains(['?', '#', '&', '=', ';'])
+        })
+    {
+        return None;
+    }
     let scheme = match (scheme.to_ascii_lowercase().as_str(), service_scheme) {
         ("https", _) => "https",
         ("http", "http") => "http",
@@ -743,6 +780,8 @@ fn imagery_descriptor(service: &ServiceFacts<'_>, f: LayerFacts) -> DatasetDescr
     keywords.extend(f.keywords.iter().cloned());
     keywords.dedup();
     DatasetDescriptor {
+        natural_earth: None,
+        boundary: None,
         id: format!("{provider_id}.{product}"),
         provider_id: provider_id.into(),
         provider_name: match service.title {
@@ -818,6 +857,7 @@ fn imagery_descriptor(service: &ServiceFacts<'_>, f: LayerFacts) -> DatasetDescr
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: service.kind,
             service_url: service.url.into(),
             version: service.version.into(),
@@ -902,6 +942,7 @@ pub(crate) fn describe_imagery(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
+    index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let url = imagery_capabilities_url(canonical, kind, version);
     let response = fetch(&url, CAPABILITIES_LIMIT)?;
@@ -918,16 +959,44 @@ pub(crate) fn describe_imagery(
             malformed(e)
         }
     };
-    match kind {
+    let mut indexed = false;
+    let mut description = match kind {
         ServiceKind::Wmts => {
-            let caps = parse_wmts_capabilities(&response.bytes).map_err(unsupported_version)?;
-            Ok(describe_wmts(canonical, only, today, &capabilities, caps))
+            let mut caps = parse_wmts_capabilities(&response.bytes).map_err(unsupported_version)?;
+            // Add Source is a bounded index, not permission to expand the
+            // CRS/matrix trees of hundreds of layers into descriptors.
+            if let Some(index) = index
+                && only.is_none()
+                && caps.layers.len() > 64
+            {
+                for layer in caps.layers.drain(..) {
+                    indexed = true;
+                    index.list(layer.identifier, layer.title);
+                }
+            }
+            describe_wmts(canonical, only, today, &capabilities, caps)
         }
         _ => {
-            let caps = parse_wms_capabilities(&response.bytes).map_err(unsupported_version)?;
-            Ok(describe_wms(canonical, only, today, &capabilities, caps))
+            let mut caps = parse_wms_capabilities(&response.bytes).map_err(unsupported_version)?;
+            if let Some(index) = index
+                && only.is_none()
+                && caps.layers.iter().filter(|l| l.name.is_some()).count() > 64
+            {
+                for layer in caps.layers.drain(..) {
+                    if let Some(name) = layer.name {
+                        indexed = true;
+                        index.list(name, layer.title);
+                    }
+                }
+            }
+            describe_wms(canonical, only, today, &capabilities, caps)
         }
+    };
+    if indexed {
+        // The capabilities had layers, but descriptor expansion was deferred.
+        description.unsupported.clear();
     }
+    Ok(description)
 }
 
 fn split_crs(
@@ -1016,7 +1085,7 @@ fn describe_wms(
             Some((given, None)) => {
                 unsupported.push(skip(format!(
                     "its GetMap address {} is on another host than {}; it is not followed",
-                    without_query(given),
+                    licence_href(given).unwrap_or_else(|| "withheld".into()),
                     authority_of(base)
                 )));
                 continue;
@@ -1192,8 +1261,8 @@ fn describe_wmts(
         };
         if let Some(other) = foreign {
             unsupported.push(skip(format!(
-                "its tile address {} is on another host than {}; it is not followed",
-                without_query(&other),
+                "its tile address {} is on another host than {} or contains private parameters; it is not followed",
+                licence_href(&other).unwrap_or_else(|| "withheld".into()),
                 authority_of(base)
             )));
             continue;
@@ -1692,6 +1761,27 @@ impl Session {
             )));
         };
         let long = (extent[2] - extent[0]).max(extent[3] - extent[1]);
+        let chosen = if let Some(id) = &asked.tile_matrix {
+            let set = set.ok_or_else(|| {
+                field_problem("tile_matrix", "Only WMTS layers offer tile matrices")
+            })?;
+            let mut matches = set.matrices.iter().filter(|m| &m.identifier == id);
+            let matrix = matches.next().ok_or_else(|| {
+                field_problem(
+                    "tile_matrix",
+                    "Choose an advertised matrix in the selected set.",
+                )
+            })?;
+            if matches.next().is_some() {
+                return Err(field_problem(
+                    "tile_matrix",
+                    "This matrix identifier is ambiguous.",
+                ));
+            }
+            Some(matrix)
+        } else {
+            None
+        };
         let requested_resolution = match asked.resolution {
             Some(r) if r.is_finite() && r > 0.0 => r,
             Some(r) => {
@@ -1700,11 +1790,11 @@ impl Session {
                     format!("{r} is not a positive number of CRS units per pixel"),
                 ));
             }
-            None => long / f64::from(DEFAULT_LONG_SIDE),
+            None => chosen.map_or(long / f64::from(DEFAULT_LONG_SIDE), |m| m.cell_size),
         };
         let (pixel_size, tile_matrix, out_extent, width, height, data_requests) = match set {
             Some(set) => {
-                let m = select_tile_matrix(set, requested_resolution);
+                let m = chosen.unwrap_or_else(|| select_tile_matrix(set, requested_resolution));
                 let limits = set.limits.iter().find(|l| l.tile_matrix == m.identifier);
                 let range = tile_range(m, extent, limits);
                 let Some((c0, r0, c1, r1)) = range else {
@@ -1874,9 +1964,7 @@ impl Session {
             }
         });
         plan.estimates.disk_bytes = if live {
-            Estimate::unknown(
-                "a live link stores no image; visited tiles stay in the package cache",
-            )
+            Estimate::unknown("a live link uses the network and stores no image or tile cache")
         } else {
             Estimate::known_with(
                 u64::from(width) * u64::from(height) * 4,

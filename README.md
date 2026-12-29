@@ -42,6 +42,15 @@ are unverified. The separate USGS dataset is available to add.
 
 ![The Catalog outlines the requested area on the project map and explains why the Forest Fire Lookout Association inventory cannot be added](docs/images/lookout-blocked-source.jpg)
 
+For US states and territories, choose **Administrative Boundaries → United
+States → ADM1 · Compare**. The gbOpen files represent 2018 and were built on
+6 November 2026. Choose full or simplified geometry, review the Census Bureau
+viewpoint, then keep whole units or cut them to your area. **Add to Map**
+downloads the pinned file. Place the displayed geoBoundaries credit on a
+printed map. GADM stays visible for comparison. Its terms require prior
+permission for commercial use or redistribution, and the app has no verified
+permission for this edition.
+
 ### Shape the terrain and style the map
 
 In **View → Geoprocessing**, choose **Build Terrain Surface** to set the light direction,

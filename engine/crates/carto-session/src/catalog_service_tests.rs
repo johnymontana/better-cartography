@@ -965,6 +965,36 @@ fn intake_never_replaces_a_bundled_descriptor_or_a_different_protocol() {
 }
 
 #[test]
+fn intake_preserves_public_relative_licence_paths_only() {
+    for path in [
+        "/terms/v1",
+        "../terms",
+        "./legal/terms%20of%20use",
+        "license",
+    ] {
+        let signed = format!("{path}?signature=never-echo#private");
+        assert_eq!(super::intake::licence_href(&signed).as_deref(), Some(path));
+    }
+    for invalid in [
+        "//other.example/terms",
+        "/%2Fother.example/terms",
+        r"/\other.example/terms",
+        "%5C%5Cother.example/terms",
+        "https:/other.example/terms",
+        "https:///other.example/terms",
+        "mailto:help@example.org",
+        "user%40other.example/terms",
+        "file%3A/terms",
+        "/legal/%00terms",
+        " terms",
+        "#terms",
+        "?terms",
+    ] {
+        assert!(super::intake::licence_href(invalid).is_none(), "{invalid}");
+    }
+}
+
+#[test]
 fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
     let server = FaultServer::start();
     let base = serve_ogc(&server);
@@ -985,6 +1015,7 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
         "%FF/never-echo",
     ] {
         assert!(super::intake::licence_href(&format!("{base}/{key}")).is_none());
+        assert!(super::intake::licence_href(&format!("../{key}")).is_none());
         for (url, collection) in [(format!("{base}/{key}"), None), (base.clone(), Some(key))] {
             let error = super::intake::inspect_service(
                 &url,

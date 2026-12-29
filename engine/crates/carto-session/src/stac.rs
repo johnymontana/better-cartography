@@ -384,6 +384,17 @@ impl<'a> StacClient<'a> {
     /// Item Search (API: GET `/search`; static: the collection's items,
     /// filtered here).
     pub fn search(&mut self, q: &ItemSearch) -> Result<SearchTraversal, ServiceFault> {
+        self.search_pages(q, false)
+    }
+
+    /// Only the interactive picker may recover earlier candidates on
+    /// page failure. An automatic selection must retain the original
+    /// failure (including sign-in, cancellation and budget errors).
+    fn search_pages(
+        &mut self,
+        q: &ItemSearch,
+        keep_earlier: bool,
+    ) -> Result<SearchTraversal, ServiceFault> {
         if let Some(datetime) = &q.datetime {
             validate_datetime(datetime).map_err(ServiceFault::Unsupported)?;
         }
@@ -396,7 +407,7 @@ impl<'a> StacClient<'a> {
         let max_items = q.max_items.clamp(1, MAX_SEARCH_ITEMS) as usize;
         let max_pages = q.max_pages.clamp(1, MAX_SEARCH_PAGES) as usize;
         match self.mode {
-            StacMode::Api => self.search_api(q, limit, max_items, max_pages),
+            StacMode::Api => self.search_api(q, limit, max_items, max_pages, keep_earlier),
             StacMode::Static => self.search_static(q, max_items),
         }
     }
@@ -407,6 +418,7 @@ impl<'a> StacClient<'a> {
         limit: u32,
         max_items: usize,
         max_pages: usize,
+        keep_earlier: bool,
     ) -> Result<SearchTraversal, ServiceFault> {
         let b = q.bbox;
         let mut url = format!(
@@ -450,7 +462,7 @@ impl<'a> StacClient<'a> {
                 Err(ServiceFault::Session(SessionError::Cancelled)) => {
                     return Err(ServiceFault::Session(SessionError::Cancelled));
                 }
-                Err(_) if !out.pages.is_empty() => {
+                Err(_) if keep_earlier && !out.pages.is_empty() => {
                     out.truncated = Some(format!(
                         "Page {} could not be read. Earlier scenes are incomplete. Retry Find Scenes or narrow the dates.",
                         out.pages.len() + 1
@@ -1743,6 +1755,8 @@ fn describe_collection(
     keywords.dedup();
     let title = text(doc.get("title")).unwrap_or_else(|| id.clone());
     let descriptor = DatasetDescriptor {
+        natural_earth: None,
+        boundary: None,
         id: format!("{}.{product}", ServiceKind::Stac.provider_id()),
         provider_id: ServiceKind::Stac.provider_id().into(),
         provider_name: match &landing.title {
@@ -1811,6 +1825,7 @@ fn describe_collection(
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: ServiceKind::Stac,
             service_url,
             version: stac.stac_version.clone(),
@@ -1930,7 +1945,7 @@ pub(crate) fn stac_search_with(
     search.limit = limit;
     let mut client = StacClient::new(&endpoint.service_url, collection.mode, fetch);
     let traversal = client
-        .search(&search)
+        .search_pages(&search, true)
         .map_err(ServiceFault::into_describe_error)?;
     let mut candidates = Vec::with_capacity(traversal.items.len());
     let mut seen = BTreeSet::new();
