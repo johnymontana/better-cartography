@@ -505,6 +505,7 @@ mod tests {
     use carto_session::{AcquisitionPlan, CatalogSearchPage, DatasetDescriptor};
     use serde_json::json;
 
+    use super::CatalogReplayIndex;
     use crate::Engine;
 
     #[test]
