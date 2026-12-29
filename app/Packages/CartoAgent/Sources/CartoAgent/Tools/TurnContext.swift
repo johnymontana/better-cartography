@@ -32,6 +32,8 @@ public final class TurnContext: Sendable {
         var catalogTransfer = false
         var catalogSurvey = false
         var catalogPlanRequired = false
+        var catalogNamedArea = false
+        var catalogMapConfirmed = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
     }
@@ -62,6 +64,7 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
@@ -77,12 +80,30 @@ public final class TurnContext: Sendable {
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
+    /// Only an answer from the human question UI can bind an ambiguous
+    /// named-place goal to this map. Provider text cannot call this.
+    func acceptCatalogAreaAnswer(_ text: String) {
+        let answer = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        state.withLock {
+            guard $0.catalogNamedArea else { return }
+            $0.catalogMapConfirmed = ["map extent", "use map extent", "use the map extent"].contains(answer)
+        }
+    }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
         if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer, survey: catalogSurvey).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
+        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.elevation_products.query"].contains(row.id),
+           state.withLock({ $0.catalogNamedArea }) {
+            let args = try? JSONValue.parse(argumentsJSON)
+            guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {
+                return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
+                    diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
+            }
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
