@@ -2,6 +2,7 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import socketserver
 import sys
 from urllib.parse import parse_qs, urlsplit
 
@@ -71,8 +72,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class LoopbackServer(HTTPServer):
+    def server_bind(self):
+        # This test host only serves a numeric loopback address. Never wait
+        # for reverse DNS before publishing it to the smoke harness.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with LoopbackServer(("127.0.0.1", 0), Handler) as server:
         address = f"http://127.0.0.1:{server.server_port}/ogc"
         server.documents = documents(address)
         Path(sys.argv[1]).write_text(address)

@@ -1,0 +1,1 @@
+- Ask Assistant to fit the current map on A4, confirm the setup, and open the verified frame in Layout. Repeating a request reuses a suitable frame (#1099).

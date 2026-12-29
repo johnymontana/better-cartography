@@ -63,6 +63,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     tests: &[
         "catalog_proposal_get_matches_session",
         "map_service_get_editable_trails_excludes_raster_even_by_id",
+        "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",

@@ -1365,6 +1365,24 @@ fn ogc_service_exception_in_a_page_is_reported() {
 }
 
 #[test]
+fn wfs_licence_cannot_authorize_new_fees_after_preview() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let before = server.requests().len();
+    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+        .unwrap()
+        .replace("<ows:Fees>none", "<ows:Fees>Per request");
+    server.set_resource(
+        &route(&crate::catalog_service::wfs_capabilities_url(&base)),
+        Resource::new(caps.into_bytes(), "\"v2\"", "application/xml"),
+    );
+    refused_and_nothing_added(&mut s, plan, "cannot authorize charges");
+    assert_eq!(server.requests().len() - before, 1, "capabilities only");
+}
+
+#[test]
 fn a_stale_service_asset_cannot_choose_a_new_destination() {
     let server = FaultServer::start();
     let other = FaultServer::start();
@@ -1394,24 +1412,6 @@ fn a_replaced_ogc_collection_with_the_same_schema_is_changed_before_download() {
     );
     refused_and_nothing_added(&mut s, plan, "the collection ID changed");
     assert!(server.requests_for(&first).is_empty());
-}
-
-#[test]
-fn wfs_licence_cannot_authorize_new_fees_after_preview() {
-    let server = FaultServer::start();
-    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
-    let (mut s, _dir) = session();
-    let plan = describe_and_plan(&mut s, &base);
-    let before = server.requests().len();
-    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
-        .unwrap()
-        .replace("<ows:Fees>none", "<ows:Fees>Per request");
-    server.set_resource(
-        &route(&crate::catalog_service::wfs_capabilities_url(&base)),
-        Resource::new(caps.into_bytes(), "\"v2\"", "application/xml"),
-    );
-    refused_and_nothing_added(&mut s, plan, "cannot authorize charges");
-    assert_eq!(server.requests().len() - before, 1, "capabilities only");
 }
 
 /// The service's feature type disappeared after describe: Changed, before
@@ -2171,88 +2171,6 @@ fn live_wfs_import() {
 }
 
 #[test]
-fn publication_evidence_is_edition_bound_and_separate_from_access() {
-    let server = FaultServer::start();
-    let base = serve_ogc(&server);
-    let (mut s, dir) = session();
-    let original = describe_and_plan(&mut s, &base);
-    let id = original.dataset_id.clone();
-    assert_eq!(original.rights.printing, crate::UseDecision::Unknown);
-    assert_eq!(original.rights.caching, crate::UseDecision::Unknown);
-    let evidence = |release: &str| ServiceLicence {
-        publication: Some(crate::PublicationReview {
-            release_id: release.to_owned(),
-            printing: Some(false),
-            embedding: Some(false),
-            redistribution: None,
-        }),
-        name: "Fixture terms".into(),
-        attribution: "Fixture service".into(),
-        url: Some("https://example.org/terms".into()),
-        note: None,
-        permits_storage: false,
-    };
-    assert!(
-        s.set_service_licence(&id, evidence("different-edition"))
-            .is_err()
-    );
-    s.set_service_licence(&id, evidence(&original.release.id))
-        .unwrap();
-    let before = server.requests().len();
-    assert!(
-        run(&mut s, original).is_err(),
-        "stale approval must not be replayed"
-    );
-    let reviewed = plan(&s, &id);
-    assert_eq!(server.requests().len(), before);
-    assert_eq!(reviewed.rights.printing, crate::UseDecision::Blocked);
-    serve_items(&server, &ogc_first_route(&reviewed, &s));
-    let outcome = run(&mut s, reviewed).unwrap();
-    let source = s.layer_source(&outcome.layer.id).unwrap().unwrap();
-    assert_eq!(source.rights.printing, crate::UseDecision::Blocked);
-    assert_eq!(source.rights.viewing, crate::UseDecision::Allowed);
-    assert_eq!(source.rights.redistribution, crate::UseDecision::Unknown);
-    let export = s.prepare_svg_export(64, 64, &crate::SvgExportOptions::default());
-    assert!(matches!(export, Err(SessionError::Validation(ref errors))
-        if errors.iter().any(|e| e.message.contains("printing is blocked"))));
-    assert!(
-        s.snapshot_portable_package(&s.document_id().to_string(), s.revision())
-            .is_err()
-    );
-    let path = dir.path().join("local.bcarto");
-    s.save_package(&path).unwrap();
-    let reopened = Session::open_package(&path).unwrap();
-    let old = reopened.layer_source(&outcome.layer.id).unwrap().unwrap();
-    assert_eq!(old.snapshot.licence, source.snapshot.licence);
-    assert_eq!(old.rights.viewing, crate::UseDecision::Allowed);
-    assert_ne!(old.rights.printing, crate::UseDecision::Allowed);
-    assert!(!reopened.render_png(64, 64).unwrap().is_empty());
-    let forbidden = dir.path().join("preview.png");
-    assert!(
-        reopened
-            .prepare_render_png(64, 64)
-            .unwrap()
-            .run(&forbidden, &mut |_| true)
-            .is_err()
-    );
-    assert!(!forbidden.exists());
-
-    // Changing restrictions or distribution consent under the same release
-    // cannot retroactively upgrade the layer's stored rights.
-    let mut changed = evidence(&source.snapshot.release.id);
-    changed.permits_storage = true;
-    changed.publication.as_mut().unwrap().redistribution = Some(true);
-    s.set_service_licence(&id, changed).unwrap();
-    let stale = s.layer_source(&outcome.layer.id).unwrap().unwrap();
-    assert_eq!(stale.rights.redistribution, crate::UseDecision::Unknown);
-    assert_eq!(stale.rights.caching, crate::UseDecision::Unknown);
-}
-
-// Reuse the same session, reviewed licence, area and no-publication assertions.
-#[path = "arcgis_tests.rs"]
-mod arcgis_tests;
-
-#[test]
 fn map_service_sparse_pages_keep_late_attributes_and_nulls() {
     for wfs in [false, true] {
         let server = FaultServer::start();
@@ -2411,3 +2329,85 @@ fn map_service_get_editable_trails_excludes_raster_even_by_id() {
     );
     assert_eq!(server.requests().len(), count);
 }
+
+#[test]
+fn publication_evidence_is_edition_bound_and_separate_from_access() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, dir) = session();
+    let original = describe_and_plan(&mut s, &base);
+    let id = original.dataset_id.clone();
+    assert_eq!(original.rights.printing, crate::UseDecision::Unknown);
+    assert_eq!(original.rights.caching, crate::UseDecision::Unknown);
+    let evidence = |release: &str| ServiceLicence {
+        publication: Some(crate::PublicationReview {
+            release_id: release.to_owned(),
+            printing: Some(false),
+            embedding: Some(false),
+            redistribution: None,
+        }),
+        name: "Fixture terms".into(),
+        attribution: "Fixture service".into(),
+        url: Some("https://example.org/terms".into()),
+        note: None,
+        permits_storage: false,
+    };
+    assert!(
+        s.set_service_licence(&id, evidence("different-edition"))
+            .is_err()
+    );
+    s.set_service_licence(&id, evidence(&original.release.id))
+        .unwrap();
+    let before = server.requests().len();
+    assert!(
+        run(&mut s, original).is_err(),
+        "stale approval must not be replayed"
+    );
+    let reviewed = plan(&s, &id);
+    assert_eq!(server.requests().len(), before);
+    assert_eq!(reviewed.rights.printing, crate::UseDecision::Blocked);
+    serve_items(&server, &ogc_first_route(&reviewed, &s));
+    let outcome = run(&mut s, reviewed).unwrap();
+    let source = s.layer_source(&outcome.layer.id).unwrap().unwrap();
+    assert_eq!(source.rights.printing, crate::UseDecision::Blocked);
+    assert_eq!(source.rights.viewing, crate::UseDecision::Allowed);
+    assert_eq!(source.rights.redistribution, crate::UseDecision::Unknown);
+    let export = s.prepare_svg_export(64, 64, &crate::SvgExportOptions::default());
+    assert!(matches!(export, Err(SessionError::Validation(ref errors))
+        if errors.iter().any(|e| e.message.contains("printing is blocked"))));
+    assert!(
+        s.snapshot_portable_package(&s.document_id().to_string(), s.revision())
+            .is_err()
+    );
+    let path = dir.path().join("local.bcarto");
+    s.save_package(&path).unwrap();
+    let reopened = Session::open_package(&path).unwrap();
+    let old = reopened.layer_source(&outcome.layer.id).unwrap().unwrap();
+    assert_eq!(old.snapshot.licence, source.snapshot.licence);
+    assert_eq!(old.rights.viewing, crate::UseDecision::Allowed);
+    assert_ne!(old.rights.printing, crate::UseDecision::Allowed);
+    assert!(!reopened.render_png(64, 64).unwrap().is_empty());
+    let forbidden = dir.path().join("preview.png");
+    assert!(
+        reopened
+            .prepare_render_png(64, 64)
+            .unwrap()
+            .run(&forbidden, &mut |_| true)
+            .is_err()
+    );
+    assert!(!forbidden.exists());
+
+    // Changing restrictions or distribution consent under the same release
+    // cannot retroactively upgrade the layer's stored rights.
+    let mut changed = evidence(&source.snapshot.release.id);
+    changed.permits_storage = true;
+    changed.publication.as_mut().unwrap().redistribution = Some(true);
+    s.set_service_licence(&id, changed).unwrap();
+    let stale = s.layer_source(&outcome.layer.id).unwrap().unwrap();
+    assert_eq!(stale.rights.redistribution, crate::UseDecision::Unknown);
+    assert_eq!(stale.rights.caching, crate::UseDecision::Unknown);
+}
+
+// Reuse the same session, reviewed licence, area and no-publication assertions.
+#[path = "arcgis_tests.rs"]
+mod arcgis_tests;

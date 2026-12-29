@@ -432,7 +432,6 @@ pub(crate) fn service_exception(bytes: &[u8]) -> Option<(String, String)> {
     let public = |value: &str| {
         value.len() <= 1024
             && !private_text(value)
-            && !value.to_ascii_lowercase().contains("bearer ")
             && intake::public_path(value)
             && !value.contains(['?', '@', '='])
             && !value.contains("://")

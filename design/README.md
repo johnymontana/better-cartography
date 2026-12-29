@@ -2,7 +2,13 @@
 
 Specifications and review status live in [docs/design](../docs/design/README.md). Store future editable visual sources and prototypes here by package/revision. Do not put production app behavior in a throwaway prototype.
 
-## Current design basis
+## Studio UI · full replacement target
+
+[Studio v1](studio-v1/README.md) contains the combined SwiftUI study, 19 visual states, the offline interactive study and design review. Run `./design/studio-v1/run.sh`. See the [adoption contract](../docs/design/studio.md), [execution map](../docs/design/studio-roadmap.md) and [route inventory](../docs/design/studio-routes.md).
+
+[Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) remains unscheduled. It targets one interface for all workflows. Existing in-flight work keeps its current reference. Marketing concepts and release screenshots below retain their original provenance.
+
+## Existing implementation reference
 
 [native-v0.2](native-v0.2/README.md) is the owner-adopted design basis (2026-10-16): a runnable SwiftUI concept with annotated boards. It supersedes the v0.1 HTML fixtures below as the visual reference. The fixtures remain for history and their specifications keep their requirement IDs.
 

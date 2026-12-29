@@ -1,10 +1,54 @@
 //! `required_skill_reads` (#510): the runner's host-transport skill-read
 //! receipts (`metadata.skill_reads`), never model text or engine capability
 //! completions.
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use carto_core::eval::RequiredSkillRead;
+use carto_core::eval::{EvalTask, PromptCheck, RequiredSkillRead, Turn};
 use serde_json::{Value, json};
+
+use super::{BUNDLED_SKILL_IDS, ValidationReport};
+
+pub(super) fn validate_checks(task: &EvalTask, report: &mut ValidationReport) {
+    let checks = &task.expected.prompt_checks;
+    if checks.len() > 128 {
+        report.push(
+            "/expected/prompt_checks",
+            "prompt_check_invalid",
+            "at most 128 prompt checks",
+        );
+    }
+    let mut turns = BTreeSet::new();
+    for (index, check) in checks.iter().enumerate() {
+        let turn = check.turn_index;
+        let mut skills = BTreeSet::new();
+        let mut operations = BTreeSet::new();
+        if !matches!(task.turns.get(turn as usize), Some(Turn::Prompt { .. }))
+            || !turns.insert(turn)
+            || (check.forbidden_skill_ids.is_empty()
+                && check.forbidden_operations.is_empty()
+                && !check.exact_skill_reads
+                && !check.inspect_only)
+            || check.forbidden_skill_ids.len() > BUNDLED_SKILL_IDS.len()
+            || check.forbidden_operations.len() > 128
+            || check.forbidden_skill_ids.iter().any(|id| {
+                !BUNDLED_SKILL_IDS.contains(&id.as_str())
+                    || !skills.insert(id)
+                    || task
+                        .expected
+                        .required_skill_reads
+                        .iter()
+                        .any(|read| read.turn_index == turn && read.identity.id == *id)
+            })
+            || check
+                .forbidden_operations
+                .iter()
+                .any(|id| crate::capabilities::find(id).is_none() || !operations.insert(id))
+        {
+            report.push(format!("/expected/prompt_checks/{index}"), "prompt_check_invalid",
+                "each prompt needs a unique, nonempty check with distinct, known IDs and no required skill forbidden");
+        }
+    }
+}
 
 fn hash(value: &Value) -> bool {
     value.as_str().is_some_and(|text| {
@@ -87,6 +131,67 @@ fn shape(read: &Value) -> bool {
         && hash(&read["result_delivery"]["presented_sha256"])
 }
 
+fn receipt_error(reads: &[Value]) -> Option<&'static str> {
+    if reads.len() > 128 || reads.iter().any(|read| !shape(read)) {
+        return Some("skill_read_invalid");
+    }
+    let mut keys = BTreeSet::new();
+    if reads.iter().any(|read| !keys.insert(read["key"].as_str())) {
+        return Some("skill_read_conflict");
+    }
+    None
+}
+
+/// Negative evidence requires an explicit array, including for zero reads.
+/// Reject a bad origin even if it would otherwise hide a read outside the checked turn.
+pub(super) fn check_prompt(task: &EvalTask, check: &PromptCheck, metadata: &Value) -> &'static str {
+    if !check.exact_skill_reads && check.forbidden_skill_ids.is_empty() {
+        return "passed";
+    }
+    let Some(reads) = metadata["skill_reads"].as_array() else {
+        return "skill_read_invalid";
+    };
+    let mut matched = BTreeSet::new();
+    if let Some(error) = receipt_error(reads) {
+        return error;
+    }
+    for read in reads {
+        if !read["turn_index"].as_u64().is_some_and(|index| {
+            matches!(task.turns.get(index as usize), Some(Turn::Prompt { .. }))
+        }) {
+            return "skill_read_invalid";
+        }
+        if read["turn_index"] != check.turn_index {
+            continue;
+        }
+        let identity = &read["identity"];
+        if check
+            .forbidden_skill_ids
+            .iter()
+            .any(|id| identity["id"] == id.as_str())
+        {
+            return "skill_read_forbidden";
+        }
+        // Presence and observed delivery are scored separately by evaluate_skill_reads.
+        if check.exact_skill_reads {
+            let requirement = task
+                .expected
+                .required_skill_reads
+                .iter()
+                .position(|required| {
+                    required.turn_index == check.turn_index
+                        && identity["id"] == required.identity.id.as_str()
+                        && identity["version"] == required.identity.version.as_str()
+                        && identity["sha256"] == required.identity.sha256.as_str()
+                });
+            if !requirement.is_some_and(|index| matched.insert(index)) {
+                return "skill_read_unnecessary";
+            }
+        }
+    }
+    "passed"
+}
+
 /// One check per requirement: `passed`, `skill_read_missing`,
 /// `skill_read_invalid` (a malformed or oversized receipt list),
 /// `skill_read_conflict` (two receipts with one key) or
@@ -96,24 +201,17 @@ pub fn evaluate_skill_reads(required: &[RequiredSkillRead], metadata: &Value) ->
         return Vec::new();
     }
     let reads = metadata.get("skill_reads").and_then(Value::as_array);
-    let invalid =
-        reads.is_some_and(|reads| reads.len() > 128 || reads.iter().any(|read| !shape(read)));
-    let mut keys = BTreeMap::new();
-    let conflict = reads.is_some_and(|reads| {
-        reads.iter().any(|read| {
-            let Some(key) = read["key"].as_str() else {
-                return false;
-            };
-            keys.insert(key, read).is_some()
-        })
-    });
+    let invalid = match reads {
+        Some(reads) => receipt_error(reads),
+        None if metadata.get("skill_reads").is_some() => Some("skill_read_invalid"),
+        None => None,
+    };
     required.iter().enumerate().map(|(index, requirement)| {
         let identity = serde_json::to_value(&requirement.identity).expect("skill identity serializes");
         let found = reads.and_then(|reads| reads.iter().find(|read| {
             read["identity"] == identity && read["turn_index"] == requirement.turn_index
         }));
-        let code = if invalid || (metadata.get("skill_reads").is_some() && reads.is_none()) { "skill_read_invalid" }
-        else if conflict { "skill_read_conflict" }
+        let code = if let Some(error) = invalid { error }
         else if let Some(read) = found {
             if requirement.require_delivery && read["observed_by_model"] != true { "skill_read_delivery_incomplete" }
             else { "passed" }
