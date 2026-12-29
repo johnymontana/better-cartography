@@ -54,6 +54,23 @@ pub(crate) enum CatalogAction {
         #[arg(long, requires = "refresh")]
         package: Option<PathBuf>,
     },
+    /// Search public distribution metadata. The JSON query contains terms,
+    /// portals and optional WGS84 bounds. Offline unless --online is given.
+    Directory {
+        query: String,
+        #[arg(long, conflicts_with = "saved")]
+        online: bool,
+        #[arg(long)]
+        saved: bool,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Pin or remove one returned distribution ID in the local public directory.
+    DirectorySave {
+        id: String,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Inspect cached registry metadata, sample and export evidence as JSON.
     Health { dataset: String },
     /// Preview a signed local update. Repeat with --apply REVIEW_ID after review.
@@ -1501,6 +1518,29 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Directory {
+            query,
+            online,
+            saved,
+            offset,
+        } => {
+            let query = serde_json::from_str(&query)
+                .map_err(|_| anyhow::anyhow!("Invalid public catalog query."))?;
+            let page = if online {
+                carto_session::catalog_directory::search_online(
+                    &query,
+                    offset,
+                    &std::sync::atomic::AtomicBool::new(false),
+                )?
+            } else {
+                carto_session::catalog_directory::lookup(&query, offset, saved)?
+            };
+            Ok(vec![serde_json::to_string(&page)?])
+        }
+        CatalogAction::DirectorySave { id, remove } => {
+            carto_session::catalog_directory::save_distribution(&id, !remove)?;
+            Ok(vec![serde_json::json!({"saved":!remove}).to_string()])
+        }
         CatalogAction::Health { dataset } => Ok(vec![serde_json::to_string(
             &Session::new("Source health").catalog_registry_status(&dataset)?,
         )?]),
@@ -3067,6 +3107,26 @@ mod tests {
         let outside: serde_json::Value =
             serde_json::from_str(&run_lines(&["swiss", "--bounds", "1,1,2,2"])[0]).unwrap();
         assert_eq!(outside["acquirable"], false);
+    }
+
+    #[test]
+    fn catalog_cli_directory_offline_and_refusal() {
+        let query = json!({"terms":"trails","portals":["arcgis"]});
+        let invalid = json!({"terms":"https://secret.invalid/","portals":["arcgis"]});
+        let expected = carto_session::catalog_directory::lookup(
+            &serde_json::from_value(query.clone()).unwrap(),
+            0,
+            false,
+        )
+        .unwrap();
+        let invoke =
+            |v: serde_json::Value| lines(action(&["directory", &v.to_string()]), |_| panic!());
+        let text = invoke(query).unwrap()[0].clone();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(!invoke(invalid).unwrap_err().to_string().contains("secret"));
     }
 
     #[test]

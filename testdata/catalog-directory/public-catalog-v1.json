@@ -1,0 +1,49 @@
+{
+  "records": [
+    {
+      "id": "f6a35ef61846e6f31423c250fe71b10da7ecb078c1252a10080a9fc9d4b2655f",
+      "portal": "canada",
+      "publisher_id": "2ee0fda2-c38b-48d3-9159-dc5b8605383f",
+      "publisher": "Alberta",
+      "title": "Trails in Alberta",
+      "edition": "2026-09-16T13:31:07.266662",
+      "terms": "Open Government Licence - Alberta",
+      "distributions": [
+        {
+          "id": "dff99a83fcd4366afbc47617b17ec318cba3c99ac9e779385fbfd55f0495a307",
+          "kind": "service",
+          "format": "MapServer",
+          "hosts": [
+            "example.ca"
+          ],
+          "saved": false
+        }
+      ],
+      "retrieved_at": 1789718400,
+      "stale": false
+    },
+    {
+      "id": "26a07685a9768f37930d1f7a4d7ebc00120436402773054a35a3cd5f7986efcd",
+      "portal": "arcgis",
+      "publisher_id": "0969eb1cbb2f4a1d861ee58fff587cc2",
+      "publisher": "USFSEnterpriseContent",
+      "title": "National Forest System Trails",
+      "edition": "1661465423000",
+      "terms": "Review publisher terms",
+      "distributions": [
+        {
+          "id": "162596f3d0222ab5876e6382d75c6497eca4f7a6a0369493e1cc03523925f7b4",
+          "kind": "service",
+          "format": "MapServer",
+          "hosts": [
+            "apps.fs.usda.gov"
+          ],
+          "saved": false
+        }
+      ],
+      "retrieved_at": 1789718400,
+      "stale": false
+    }
+  ],
+  "pages": []
+}

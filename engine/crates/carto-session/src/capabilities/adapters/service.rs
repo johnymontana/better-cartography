@@ -22,7 +22,74 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&description)?, summary))
 }
 
-pub(super) const HANDLERS: &[(&str, Handler)] = &[("catalog.service_url.describe", describe)];
+fn directory(_s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let query = a.get("query")?;
+    let offset = a.opt::<u32>("offset")?.unwrap_or(0);
+    let mut result = crate::catalog_directory::lookup(&query, offset, false)?;
+    bound_directory_reply(&mut result, offset)?;
+    let n: usize = result.pages.iter().map(|p| p.records.len()).sum();
+    Ok(Reply::value(
+        result_json(&result)?,
+        format!(
+            "{n} cached results. Review the portals and search terms in Catalog before going online."
+        ),
+    ))
+}
+
+/// Leave room below the 8 KiB Assistant delivery limit for escaping.
+/// Each portal can be resumed independently. Keep complete records where
+/// possible, and label any shortened list of distributions explicitly.
+fn bound_directory_reply(
+    result: &mut carto_catalog::directory::DirectoryPage,
+    offset: u32,
+) -> Result<(), SessionError> {
+    use carto_catalog::directory::DirectoryState;
+    const LIMIT: usize = 7500;
+    let size =
+        |row: &carto_catalog::directory::PublicRecord| serde_json::to_vec(row).map(|v| v.len() + 1);
+    let too_large = || {
+        SessionError::Other(
+        "A catalog record is too large for the Assistant. Inspect it in Search Public Catalogs.".into()
+    )
+    };
+    let overhead = serde_json::to_vec(&result.query)?.len() + 128;
+    let budget = LIMIT.saturating_sub(overhead) / result.pages.len().max(1);
+    for page in &mut result.pages {
+        let rows = std::mem::take(&mut page.records);
+        let mut remaining = budget.saturating_sub(serde_json::to_vec(&page)?.len() + 128);
+        for mut record in rows {
+            let mut bytes = size(&record)?;
+            if bytes > remaining && !page.records.is_empty() {
+                page.next = Some(offset + page.records.len() as u32);
+                break;
+            }
+            if bytes > remaining {
+                // Preserve the publisher ID and at least one exact choice.
+                record.distributions.truncate(1);
+                bytes = size(&record)?;
+                if bytes > remaining {
+                    return Err(too_large());
+                }
+                page.state = DirectoryState::Partial;
+                page.message = Some(
+                    "Only the first distribution fits. Review all formats and bounds in Catalog."
+                        .into(),
+                );
+            }
+            remaining -= bytes;
+            page.records.push(record);
+        }
+    }
+    if serde_json::to_vec(result)?.len() > LIMIT {
+        return Err(too_large());
+    }
+    Ok(())
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.service_url.describe", describe),
+    ("catalog.directory.query", directory),
+];
 
 #[cfg(test)]
 mod tests {
@@ -126,6 +193,90 @@ mod tests {
         let outcome = s.invoke(InvokeRequest::new(id, json!({"url":server.url("/ogc")})));
         assert!(matches!(outcome,Outcome::Unavailable { ref state, .. } if state=="host-only"));
         assert!(server.requests().is_empty());
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn directory_assistant_pages_fit_delivery_and_keep_resumable_ids() {
+        use carto_catalog::directory::*;
+        let cache: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../testdata/catalog-directory/public-catalog-v1.json"
+        ))
+        .unwrap();
+        let sample: PublicRecord = serde_json::from_value(cache["records"][0].clone()).unwrap();
+        let query = DirectoryQuery {
+            terms: "trails".into(),
+            portals: vec![Portal::Canada, Portal::Arcgis, Portal::EarthSearch],
+            bounds: None,
+        };
+        let pages = query
+            .portals
+            .iter()
+            .map(|&portal| {
+                let records = (0..12)
+                    .map(|i| {
+                        let mut row = sample.clone();
+                        row.portal = portal;
+                        row.id = format!("product-{i}");
+                        row.distributions = (0..if portal == Portal::Canada { 64 } else { 4 })
+                            .map(|j| {
+                                let mut d = sample.distributions[0].clone();
+                                d.id = format!("exact-{i}-{j}");
+                                d
+                            })
+                            .collect();
+                        row
+                    })
+                    .collect();
+                PortalPage {
+                    portal,
+                    host: portal.host().into(),
+                    state: DirectoryState::Cached,
+                    records,
+                    total: Some(24),
+                    next: None,
+                    message: None,
+                }
+            })
+            .collect();
+        let mut result = DirectoryPage { query, pages };
+        super::bound_directory_reply(&mut result, 12).unwrap();
+        assert!(serde_json::to_vec(&result).unwrap().len() < 8192);
+        for page in &result.pages {
+            assert_eq!(page.next, Some(12 + page.records.len() as u32));
+            assert_eq!(page.records[0].distributions[0].id, "exact-0-0");
+        }
+        assert_eq!(result.pages[0].state, DirectoryState::Partial);
+        assert_eq!(result.pages[0].records[0].distributions.len(), 1);
+        assert_eq!(result.pages[1].records[0].distributions.len(), 4);
+    }
+
+    #[test]
+    fn directory_lookup_is_offline_and_contact_is_host_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Public metadata");
+        let args = json!({"query":{"terms":"trails","portals":["arcgis"]},"offset":0});
+        let query = serde_json::from_value(args["query"].clone()).unwrap();
+        let expected = crate::catalog_directory::lookup(&query, 0, false).unwrap();
+        let id = "catalog.directory.query";
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&expected).unwrap());
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.directory.list",args)),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
+        for (operation, arguments) in [
+            (
+                "catalog.directory.save",
+                json!({"distribution_id":"selected","saved":true}),
+            ),
+            (
+                "catalog.directory.get_bounds",
+                json!({"extent":{"min_x":-1.0,"min_y":-1.0,"max_x":1.0,"max_y":1.0}}),
+            ),
+        ] {
+            assert!(matches!(s.invoke(InvokeRequest::new(operation, arguments)),
+                Outcome::Unavailable{ref state,..} if state == "host-only"));
+        }
         assert!(!s.can_undo());
     }
 }

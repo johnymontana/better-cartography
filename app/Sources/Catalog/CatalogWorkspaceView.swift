@@ -445,6 +445,12 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
+                    Button { model.openDirectory(terms: model.query) } label: {
+                        Label("Search Public Catalogs…", systemImage: "globe")
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                    .accessibilityHint("Search cached records or review an online search")
                     Button { model.sourceCandidate = ""; model.addingSource = true } label: {
                         Label("Add Source…", systemImage: "plus.circle")
                     }
@@ -468,6 +474,9 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
+        .sheet(isPresented: $model.showingDirectory) {
+            CatalogDirectorySheet(engine: model.document.engine, review: model.directory)
+        }
         .sheet(isPresented: $model.addingSource, onDismiss: {
             model.sourceCandidate = ""
             localSource?.inspect(in: model.document)
