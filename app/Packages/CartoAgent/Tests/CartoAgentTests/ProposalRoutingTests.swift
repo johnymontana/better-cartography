@@ -257,6 +257,27 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func terrainBudgetRequiresOfflineComparisonAndRespectsGround() throws {
+        for goal in ["Get the best terrain that fits this budget", "Compare Terrarium and Copernicus", "Get bare-earth terrain for this map"] {
+            let request = RoutingRequest(text: goal)
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(names.dropFirst(ControlToolName.all.count).first == "catalog_terrain_get")
+            #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_acquisition_run"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            let terrain = try #require(manifest.row(id: "catalog.terrain.get"))
+            let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") != nil)
+            #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: #"{"bare_earth":true}"#) == nil)
+            let denied = bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: #"{"bare_earth":false}"#) != nil
+            #expect(denied == goal.contains("bare-earth"))
+        }
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get trails for the valley named \"terrain budget\"")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)

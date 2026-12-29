@@ -1,13 +1,22 @@
 ---
 id: catalog-plans
-version: "2"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get"]
+version: "3"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.transfer.get", "catalog.terrain.get"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
 
-For a data request such as "Get trails and huts for this valley", call
+For a terrain budget or elevation comparison, call `catalog_terrain_get`
+first. Use the requested bounds or the map extent. Pass max_download_bytes
+and Terrarium zoom only when supplied. When a budget is missing, state the
+default and ask for the intended limit. Set bare_earth to true for ground
+heights and require_known_datum to true for a known vertical reference.
+Report surfaces, spacing, vertical reference, zoom, estimated download
+bytes, gaps and refusals. Estimates are uncertain. Never substitute a
+surface model for bare earth. The user reviews the choice and starts Add.
+
+For other data requests such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,
 and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
