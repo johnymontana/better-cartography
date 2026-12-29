@@ -50,7 +50,10 @@ impl Allowance {
     pub(super) fn reserve(&self, bytes: usize) -> Result<(), SessionError> {
         let (requests, used) = self.0.get();
         let reserved = used.saturating_add(bytes as u64);
-        if requests >= 4096 || reserved > carto_catalog::DEFAULT_TRANSFER_CAP {
+        // A change to the general transfer budget cannot increase the
+        // ceiling disclosed when the user approved the payer.
+        let cap = carto_catalog::DEFAULT_TRANSFER_CAP.min(256 * 1024 * 1024);
+        if requests >= 4096 || reserved > cap {
             return Err(SessionError::Other("Landsat reached the approved limit of 4,096 S3 requests or 256 MiB. Review a smaller area.".into()));
         }
         self.0.set((requests + 1, reserved));
@@ -75,4 +78,26 @@ pub(super) fn fixture(url: &str) -> Option<String> {
             format!("{base}{path}")
         })
     })
+}
+
+#[test]
+fn requester_pays_counts_zero_payload_probes_before_dispatch() {
+    let allowance = Allowance::default();
+    for _ in 0..4096 {
+        allowance.reserve(0).unwrap();
+    }
+    assert!(allowance.reserve(0).is_err());
+    assert!(allowance.reserve(1).is_err());
+}
+
+#[test]
+fn requester_pays_reservations_cannot_exceed_disclosed_payload() {
+    let allowance = Allowance::default();
+    allowance.reserve(1).unwrap();
+    assert!(allowance.reserve(usize::MAX).is_err());
+    // An over-budget request is never dispatched. The remainder is
+    // still available for a smaller window in this same attempt.
+    allowance.reserve(256 * 1024 * 1024 - 1).unwrap();
+    assert!(allowance.reserve(1).is_err());
+    Allowance::default().reserve(1).unwrap();
 }

@@ -150,6 +150,10 @@ fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
     if profile.provider_profile == carto_catalog::LANDSAT_PROFILE {
         return destination == carto_catalog::LANDSAT_HOST;
     }
+    // U.S. Census ACS is free, with a separate HTTPS origin.
+    if profile.provider_profile == carto_catalog::acs::PROFILE {
+        return destination == carto_catalog::acs::HOST;
+    }
     matches!(
         profile.provider_profile.as_str(),
         "fixture" | "fixture-stac"
@@ -656,6 +660,40 @@ mod tests {
             profile_id: id.into(),
             provider_profile: provider.into(),
         }
+    }
+
+    #[test]
+    fn landsat_and_acs_credentials_cannot_cross_origins() {
+        use carto_catalog::{LANDSAT_HOST, LANDSAT_PROFILE, acs};
+        let store = MemoryCredentialStore::default();
+        let aws = profile("satellite", LANDSAT_PROFILE);
+        let census = profile("statistics", acs::PROFILE);
+        let key = || Secret::new(format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40))).unwrap();
+        assert!(
+            store
+                .set_scoped(aws.clone(), key(), Some(acs::HOST.into()))
+                .is_err()
+        );
+        store
+            .set_scoped(aws.clone(), key(), Some(LANDSAT_HOST.into()))
+            .unwrap();
+        store
+            .set_scoped(
+                census.clone(),
+                Secret::new(KEY.into()).unwrap(),
+                Some(acs::HOST.into()),
+            )
+            .unwrap();
+        assert!(store.resolve_for(&aws, LANDSAT_HOST).is_ok());
+        assert!(store.resolve_for(&census, acs::HOST).is_ok());
+        assert!(store.resolve_for(&aws, acs::HOST).is_err());
+        assert!(store.resolve_for(&census, LANDSAT_HOST).is_err());
+        assert!(store.resolve_for(&aws, "127.0.0.1:8000").is_err());
+        assert!(
+            store
+                .resolve_for(&profile("satellite", acs::PROFILE), acs::HOST)
+                .is_err()
+        );
     }
 
     #[test]

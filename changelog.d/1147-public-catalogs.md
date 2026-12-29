@@ -1,0 +1,1 @@
+- Search public catalogs from the Catalog sidebar. Review the portals, terms and optional coarse area before going online. Inspect formats, save references on this Mac and search cached results offline.

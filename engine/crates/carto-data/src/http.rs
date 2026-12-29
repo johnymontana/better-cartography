@@ -162,6 +162,7 @@ unsafe extern "C" {
         follow: c_int,
         sent: *mut std::ffi::c_long,
         received: *mut std::ffi::c_long,
+        require_partial: c_int,
         aws_userpwd: *const c_char,
         aws_scope: *const c_char,
     ) -> *mut HttpResult;
@@ -271,6 +272,14 @@ fn header_value_ok(value: &str) -> bool {
 /// GET `request.url`; see the module documentation.
 pub fn fetch(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpResponse, HttpError> {
     perform(request, cancel, false, true, true)
+}
+
+/// One request with no redirects. Use for API keys bound to an exact endpoint.
+pub fn fetch_once(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false, false, true)
 }
 
 /// [`fetch`] without `Cache-Control: no-cache`: a map tile (#272) may come
@@ -392,6 +401,18 @@ pub fn head(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpRespon
     )
 }
 
+/// A single no-redirect hop for a bounded range reader. An ignored
+/// Range returns status 200 and headers only, with no body accepted.
+pub fn partial_hop(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    if request.range.is_none() {
+        return Err(HttpError::InvalidUrl("a byte interval is required".into()));
+    }
+    perform_with_auth(request, cancel, false, false, true, true, None)
+}
+
 fn perform(
     request: &HttpRequest<'_>,
     cancel: &AtomicBool,
@@ -399,7 +420,7 @@ fn perform(
     follow: bool,
     no_cache: bool,
 ) -> Result<HttpResponse, HttpError> {
-    perform_with_auth(request, cancel, head, follow, no_cache, None)
+    perform_with_auth(request, cancel, head, follow, no_cache, false, None)
 }
 
 /// A closed list of reviewed USGS buckets. Neither host nor signing
@@ -497,6 +518,7 @@ pub fn requester_pays_fetch(
         head,
         false,
         true,
+        !head,
         Some(signing_key(secret, distribution)?),
     )
 }
@@ -507,6 +529,7 @@ fn perform_with_auth(
     head: bool,
     follow: bool,
     no_cache: bool,
+    require_partial: bool,
     aws: Option<SigningKey<'_>>,
 ) -> Result<HttpResponse, HttpError> {
     if cancel.load(Ordering::Acquire) {
@@ -578,6 +601,7 @@ fn perform_with_auth(
             c_int::from(follow),
             &mut sent,
             &mut received,
+            c_int::from(require_partial),
             aws.as_ref()
                 .map_or(std::ptr::null(), |key| key.pair.as_ptr()),
             aws.as_ref()
@@ -1159,6 +1183,7 @@ mod tests {
             false,
             false,
             true,
+            true,
             Some(signing_key(&pair, S3Distribution::Landsat).unwrap()),
         )
         .unwrap();
@@ -1171,6 +1196,38 @@ mod tests {
         assert!(request.contains("range: bytes=5-7"));
         assert!(!request.contains(&"z".repeat(40)));
         assert!(!request.contains("bearer"));
+    }
+
+    #[test]
+    fn landsat_signed_range_rejects_a_full_body_at_the_headers() {
+        let (server, url) = served();
+        server.script(
+            "/a.bin",
+            vec![Fault::Malformed {
+                mime: "application/octet-stream",
+                body: BODY.to_vec(),
+            }],
+        );
+        let pair = format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40));
+        let req = HttpRequest {
+            range: Some((5, 7)),
+            limit: 3,
+            if_match: Some("\"rev-1\""),
+            ..get(&url)
+        };
+        let reply = perform_with_auth(
+            &req,
+            &AtomicBool::new(false),
+            false,
+            false,
+            true,
+            true,
+            Some(signing_key(&pair, S3Distribution::Landsat).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(reply.bytes.is_empty());
+        assert_eq!(server.requests_for("/a.bin").len(), 1);
     }
 
     #[test]

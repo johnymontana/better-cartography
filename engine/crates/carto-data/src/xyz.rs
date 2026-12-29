@@ -103,7 +103,7 @@ pub fn raster_source_path(
         return Ok(format!("PMTiles:{path_or_url}").into());
     }
     if let RasterSource::OgcService { ogc_service, .. } = source {
-        return Ok(ogc_service_dataset(ogc_service, package_dir).into());
+        return Ok(ogc_service_dataset(ogc_service).into());
     }
     let RasterSource::Xyz {
         url,
@@ -150,15 +150,6 @@ pub fn raster_source_path(
     Ok(format!("<GDAL_WMS><Service name=\"TMS\"><ServerUrl>{}</ServerUrl></Service><DataWindow><UpperLeftX>-{half}</UpperLeftX><UpperLeftY>{half}</UpperLeftY><LowerRightX>{half}</LowerRightX><LowerRightY>-{half}</LowerRightY><TileLevel>{max_zoom}</TileLevel><TileCountX>1</TileCountX><TileCountY>1</TileCountY><YOrigin>{}</YOrigin></DataWindow><Projection>EPSG:3857</Projection><BlockSizeX>{tile_size}</BlockSizeX><BlockSizeY>{tile_size}</BlockSizeY><OverviewCount>{}</OverviewCount><BandsCount>4</BandsCount><ZeroBlockHttpCodes>204,404,403</ZeroBlockHttpCodes><ZeroBlockOnServerException>true</ZeroBlockOnServerException><MaxConnections>8</MaxConnections><Timeout>30</Timeout><UserAgent>BetterCartography/{}</UserAgent>{cache}</GDAL_WMS>", xml(&url), if bottom {"bottom"} else {"top"}, max_zoom-min_zoom, env!("CARGO_PKG_VERSION")).into())
 }
 
-/// The package cache directory of a live WMS/WMTS link (#348):
-/// `cache/ogc/<cache_key>`, so another layer, style, CRS, dimension,
-/// version or account never shares its tiles.
-pub fn ogc_cache_path(package_dir: &Path, cache_key: &str) -> PathBuf {
-    package_dir.join("cache").join("ogc").join(cache_key)
-}
-
-/// The most a live link's disk cache holds (64 MiB).
-const OGC_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The live WMS link's raster size on its long side: the finest the map
 /// reads it at (GDAL makes the overviews).
 const OGC_LIVE_LONG_SIDE: f64 = 16_384.0;
@@ -174,24 +165,16 @@ const OGC_LIVE_LONG_SIDE: f64 = 16_384.0;
 /// - WMTS: the capabilities URL, layer, style, tile matrix set, format and
 ///   dimension values; GDAL reads the matrices from the capabilities.
 ///
-/// Both use the package cache `cache/ogc/<cache_key>` (at most 64 MiB) and
-/// treat a 204 or 404 tile as empty.
-fn ogc_service_dataset(link: &carto_core::OgcServiceLink, package_dir: Option<&Path>) -> String {
-    let cache = package_dir
-        .map(|dir| {
-            format!(
-                "<Cache><Path>{}</Path><MaxSize>{OGC_CACHE_MAX_BYTES}</MaxSize></Cache>",
-                xml(&ogc_cache_path(dir, &link.cache_key).to_string_lossy())
-            )
-        })
-        .unwrap_or_default();
+/// A live display link carries no persistent cache grant. Omit the GDAL
+/// disk cache for both drivers, including after reopening a saved package.
+fn ogc_service_dataset(link: &carto_core::OgcServiceLink) -> String {
     let agent = format!(
         "<UserAgent>BetterCartography/{}</UserAgent>",
         env!("CARGO_PKG_VERSION")
     );
     let common = format!(
         "<BandsCount>4</BandsCount><ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes>\
-         <MaxConnections>4</MaxConnections><Timeout>30</Timeout>{agent}{cache}"
+         <MaxConnections>4</MaxConnections><Timeout>30</Timeout>{agent}"
     );
     if link.kind == "wmts" {
         let capabilities = if link.url.to_ascii_lowercase().ends_with(".xml") {
@@ -333,11 +316,8 @@ mod tests {
                  <Projection>EPSG:2056</Projection><BlockSizeX>256</BlockSizeX>\
                  <BlockSizeY>256</BlockSizeY><BandsCount>4</BandsCount>\
                  <ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes><MaxConnections>4</MaxConnections>\
-                 <Timeout>30</Timeout><UserAgent>BetterCartography/{}</UserAgent><Cache>\
-                 <Path>/tmp/map.bcarto/cache/ogc/{}</Path><MaxSize>67108864</MaxSize></Cache>\
-                 </GDAL_WMS>",
-                env!("CARGO_PKG_VERSION"),
-                "ab".repeat(32)
+                 <Timeout>30</Timeout><UserAgent>BetterCartography/{}</UserAgent></GDAL_WMS>",
+                env!("CARGO_PKG_VERSION")
             )
         );
         // 1.3.0 in a north-first CRS: y,x; CRS84 is sent as CRS:84, x,y.
@@ -378,15 +358,9 @@ mod tests {
                  <DimensionValue name=\"Time\">2026-01-01</DimensionValue><Format>image/png</Format>\
                  <BandsCount>4</BandsCount><ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes>\
                  <MaxConnections>4</MaxConnections><Timeout>30</Timeout>\
-                 <UserAgent>BetterCartography/{}</UserAgent><Cache><Path>/p/cache/ogc/{}</Path>\
-                 <MaxSize>67108864</MaxSize></Cache></GDAL_WMTS>",
-                env!("CARGO_PKG_VERSION"),
-                "ab".repeat(32)
+                 <UserAgent>BetterCartography/{}</UserAgent></GDAL_WMTS>",
+                env!("CARGO_PKG_VERSION")
             )
-        );
-        assert_eq!(
-            ogc_cache_path(Path::new("p"), "k"),
-            Path::new("p/cache/ogc/k")
         );
     }
     fn source(url: &str) -> RasterSource {

@@ -69,10 +69,10 @@ struct TileLayerSheet: View {
             }
             .disabled(loading)
             Text(kind == .pmtiles
-                 ? "Read a local or remote PMTiles archive to choose its layers. The map fetches tiles as needed for the view."
+                 ? "Choose an authorized local subset for offline display within its extent. Read Archive contacts the provider for remote URLs."
                  : kind == .raster
-                 ? "Use {z}, {x} and {y}; use {-y} for TMS tiles. Tiles are drawn under your data and cached in saved maps."
-                 : "Choose a named source layer in the MVT tile set. Style its attributes with SQL such as properties->>'class'. Visited tiles are cached in saved maps.")
+                 ? "Display only. Use {z}, {x}, {y} or {-y} for TMS. Use an authorized provider. Visited tiles are cached in saved maps. No bulk download or offline guarantee."
+                 : "Display only. Choose a named source layer in an authorized MVT tile set. Visited tiles are cached in saved maps. Offline coverage is unknown.")
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {

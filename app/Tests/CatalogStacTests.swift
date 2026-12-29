@@ -210,6 +210,99 @@ struct CatalogStacTests {
         #expect(CatalogSceneRow.accessibilityText(candidate, position: nil).contains("processed 2026-12-28"))
     }
 
+    @Test func landsatRequiresApprovalOfTheExactPayerScenesAndAreaForEachAdd() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let reply = #"""
+        {"dataset_id":"stac.landsat-c2-l2-4f81f7d4","requests":1,
+         "candidates":[{"item_id":"LC09_L2SP_033032_20261227_02_T1"}]}
+        """#
+        let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply, planProfile: "survey")
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select(CatalogStac.landsatID)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.3, south: 40, east: -105.28, north: 40.02)))
+        await model.settle()
+        #expect(!model.canAdd && model.sceneSearch == nil)
+        model.findScenes()
+        await model.settle()
+        let scene = try #require(model.sceneSearch?.candidates.first?.itemId)
+        model.toggleScene(scene)
+        await model.settle()
+        let reviewed = try #require(model.plan)
+        #expect(model.canAdd && reviewed.connectionScope?.cost == "aws_requester_pays")
+        #expect(reviewed.transfer?.checkpointBudget == nil)
+        #expect(model.add() == nil)
+        var wrongPayer = reviewed
+        wrongPayer.connectionScope?.profileId = "different"
+        #expect(model.add(approvedPlan: wrongPayer) == nil)
+        var wrongScenes = reviewed
+        wrongScenes.serviceOptions?.imagery?.scenes = []
+        #expect(model.add(approvedPlan: wrongScenes) == nil)
+        #expect(launcher.planIds.isEmpty)
+
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.3, south: 40, east: -105.29, north: 40.01)))
+        #expect(model.add(approvedPlan: reviewed) == nil)
+        await model.settle()
+        model.findScenes()
+        await model.settle()
+        model.toggleScene(scene)
+        await model.settle()
+        let current = try #require(model.plan)
+        let json = try #require(model.planJSON)
+        #expect(model.canAdd && current.planId != reviewed.planId)
+        #expect(model.add(approvedPlan: reviewed) == nil)
+        #expect(model.add(approvedPlan: current) == "paid-job")
+        #expect(model.add() == nil)
+        #expect(launcher.approvedPayers == ["survey"] && launcher.planIds == [current.planId])
+        #expect(launcher.planJSONs == [json])
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        #expect(document.engine.jobList().isEmpty && document.engine.revision() == revision)
+    }
+
+    @Test func sceneReviewRejectsLateSearchesAndStalePixelApprovals() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let reply = #"""
+        {"search_id":"summer","dataset_id":"stac.sentinel-2-c1-l2a-a7f9cdcd","requests":1,
+         "candidates":[{"item_id":"S2B_12TWP_20260605_0_L2A","thumbnail":"https://example.invalid/thumb.jpg"}]}
+        """#
+        let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply)
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select("stac.sentinel-2-c1-l2a-a7f9cdcd")
+        model.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.7, east: -110.75, north: 43.8)))
+        await model.settle()
+        #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
+        model.findScenes()
+        await model.settle()
+        let scene = try #require(model.sceneSearch?.candidates.first)
+        #expect(model.sceneSearch?.searchId == "summer")
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        model.readScene(.init(searchId: "retired", itemId: scene.itemId, purpose: .preview, area: model.areaKind))
+        #expect(model.sceneRead == nil)
+        model.toggleScene(scene.itemId)
+        await model.settle()
+        #expect(model.canAdd)
+
+        // Invalidate the search before its main-actor callback can run.
+        model.findScenes()
+        #expect(model.isSearchingScenes && !model.canAdd && model.add() == nil)
+        model.setSceneDates("2026-07-01T00:00:00Z/2026-07-31T23:59:59Z")
+        #expect(!model.isSearchingScenes && model.imagery.scenes.isEmpty)
+        await model.settle()
+        #expect(model.sceneSearch == nil && !model.canAdd)
+        model.findScenes()
+        model.chooseCurrentView()
+        await model.settle()
+        #expect(model.sceneSearch == nil && model.sceneSearchError == nil)
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        let searches = client.calls.filter { if case .stac = $0 { true } else { false } }
+        #expect(searches.count == 3)
+        #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
+    }
+
     /// Selecting a STAC dataset searches nothing; a cancelled search keeps
     /// nothing (the engine refuses before sending).
     @Test func aCancelledSceneSearchSendsNothing() throws {
@@ -220,5 +313,23 @@ struct CatalogStacTests {
                 requestJson: #"{"dataset_id":"stac.none-00000000","area":{"kind":"map_extent"}}"#,
                 control: control)
         }
+    }
+}
+
+@MainActor
+struct CatalogCoverTests {
+    @Test func worldCoverKeepsEditionAndPublishedCodes() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let text = try engine.catalogLandCover(datasetId: "worldcover.map-2021-v200", compareWith: "worldcover.map-2020-v100")
+        let result = try CatalogJSON.decode(CatalogCoverReview.self, from: text)
+        #expect(result.legend.classes.count == 11)
+        #expect(result.legend.classes.first?.id == 10)
+        #expect(result.legend.classes.first?.rgb == 0x006400)
+        #expect(result.comparable == false)
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogLandCover(datasetId: "unknown", compareWith: nil)
+        }
+        #expect(engine.revision() == before)
     }
 }

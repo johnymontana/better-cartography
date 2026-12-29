@@ -23,6 +23,11 @@ struct LayerInspectorView: View {
                     .id(id)
                     .padding(12)
             }
+        } else if state.selectedLayerIDs.count > 1 {
+            StudioLayerSelection(layers: state.layers.filter { state.selectedLayerIDs.contains($0.id) }, state: state)
+        } else {
+            ContentUnavailableView("No layer selected", systemImage: "square.3.layers.3d",
+                                   description: Text("Choose a layer in Layers to see its style."))
         }
     }
 }
@@ -67,8 +72,8 @@ private struct LayerPropertiesEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Layer").font(.headline)
-                Spacer()
+                StudioHeading(layer.name, isTarget: true)
+                Spacer(minLength: 2)
                 Toggle(isOn: lockedBinding) {
                     Label(layer.locked ? "Locked" : "Lock", systemImage: layer.locked ? "lock.fill" : "lock.open")
                 }
@@ -81,6 +86,10 @@ private struct LayerPropertiesEditor: View {
                     protectionToggle.labelStyle(.iconOnly)
                 }
             }
+            if locked {
+                Label(layer.locked ? "Locked for editing" : "Locked by its group", systemImage: "lock.fill")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             // Outside the locked group: protection is a permission, not an
             // edit, and Allow works on a locked layer too.
             if protectedFromAssistant {
@@ -88,8 +97,8 @@ private struct LayerPropertiesEditor: View {
                     Image(systemName: "hand.raised.fill").foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(layer.assistantProtected
-                         ? "Protected. You can edit it; the assistant asks first."
-                         : "Protected by its group. You can edit it; the assistant asks first.")
+                         ? "Protected. The assistant asks before making changes."
+                         : "Protected by its group. The assistant asks before making changes.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)

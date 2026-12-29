@@ -30,6 +30,7 @@ struct LayerListView: View {
         List(nodes, children: \.children, selection: $state.selectedLayerIDs) { node in
             LayerRow(
                 node: node,
+                isSelected: state.selectedLayerIDs.contains(node.id),
                 isRenaming: renamingID == node.id,
                 outOfScale: outOfScaleHelp(node.id),
                 toggleVisibility: { toggle(node.layer) },
@@ -67,6 +68,7 @@ struct LayerListView: View {
             LayerSourcesList(state: state, document: document)
                 .background(.bar)
         }
+        .modifier(StudioPanel())
         .navigationTitle("Layers")
         .id(presentation?.incarnation)
         .onChange(of: presentation?.incarnation) { _, _ in renamingID = nil }
@@ -302,6 +304,7 @@ enum DropPlacement: Sendable {
 
 private struct LayerRow: View {
     let node: LayerNode
+    let isSelected: Bool
     let isRenaming: Bool
     /// The help tag of a row whose layer the current view leaves out by
     /// scale range, which dims it; `nil` when the layer is in range.
@@ -326,10 +329,10 @@ private struct LayerRow: View {
                     commitRename(name); return true
                 }
             } else {
-                CartoLayerRow(title: layer.name, subtitle: layer.kind, systemImage: "map",
+                CartoLayerRow(title: layer.name, subtitle: layer.kind.capitalized, systemImage: layer.kind == "terrain" ? "mountain.2" : "map",
                     isVisible: Binding(get: { layer.visible }, set: { _ in toggleVisibility() }),
                     isLocked: Binding(get: { node.isLocked }, set: setLocked),
-                    isSelected: false, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
+                    isSelected: isSelected, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
                     isAssistantProtected: node.isAssistantProtected)
                     .modifier(OutOfScale(help: outOfScale))
             }
@@ -368,7 +371,7 @@ private struct LayerRow: View {
                 .help("Blend mode: \(BlendModes.title(layer.blend))")
         }
         if layer.minScale != nil || layer.maxScale != nil {
-            Image(systemName: "plusminus.magnifyingglass")
+            Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .help("Drawn only within a scale range")
         }

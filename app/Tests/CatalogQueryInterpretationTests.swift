@@ -24,11 +24,12 @@ struct StubCatalogInterpreter: CatalogQueryInterpreting {
 
 @MainActor
 struct CatalogQueryInterpretationTests {
-    /// One fixed phrase: the canned model reply and the chips both paths give.
+    /// Keywords can tie across collections when the model supplies a more specific data term.
     struct Phrase: Sendable {
         let text: String
         let modelJSON: String
         let collection: CatalogCollection
+        var keywordCollection: CatalogCollection? = nil
         let categoryWords: String
         let areaTitle: String
         let release: String?
@@ -38,11 +39,12 @@ struct CatalogQueryInterpretationTests {
     nonisolated static let phrases: [Phrase] = [
         Phrase(text: "huts, viewpoints and water sources along the route",
                modelJSON: #"{"dataTerms":["places"],"categories":["huts","viewpoints","water"],"area":"route_corridor","placeName":null,"corridorM":500,"release":null}"#,
-               collection: .overture(product: "places"), categoryWords: "huts viewpoints water",
+               collection: .overture(product: "places"), keywordCollection: .suggested, categoryWords: "huts viewpoints water",
                areaTitle: "Map extent", release: nil, unresolved: true),
         Phrase(text: "rivers and lakes in the current view",
                modelJSON: #"{"dataTerms":["hydrography"],"categories":["rivers","lakes"],"area":"current_view","placeName":null,"corridorM":null,"release":null}"#,
-               collection: .naturalEarth, categoryWords: "rivers lakes", areaTitle: "Current view", release: nil, unresolved: false),
+               collection: .naturalEarth, keywordCollection: .suggested, categoryWords: "rivers lakes",
+               areaTitle: "Current view", release: nil, unresolved: false),
         Phrase(text: "elevation for this map",
                modelJSON: #"{"dataTerms":["elevation"],"categories":[],"area":"map_extent","placeName":null,"corridorM":null,"release":null}"#,
                collection: .elevation, categoryWords: "", areaTitle: "Map extent", release: nil, unresolved: false),
@@ -51,7 +53,8 @@ struct CatalogQueryInterpretationTests {
                collection: .overture(product: "buildings"), categoryWords: "footprints", areaTitle: "Map extent", release: nil, unresolved: false),
         Phrase(text: "roads and trails, latest release",
                modelJSON: #"{"dataTerms":["transportation"],"categories":["roads","trails"],"area":"none","placeName":null,"corridorM":null,"release":"latest"}"#,
-               collection: .overture(product: "transportation"), categoryWords: "roads trails", areaTitle: "Map extent",
+               collection: .overture(product: "transportation"), keywordCollection: .suggested,
+               categoryWords: "roads trails", areaTitle: "Map extent",
                release: "latest", unresolved: false),
     ]
 
@@ -66,7 +69,8 @@ struct CatalogQueryInterpretationTests {
     private func expectChips(_ model: CatalogSearchModel, _ phrase: Phrase, source: CatalogInterpretationSource,
                              sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(model.interpretation?.source == source, "\(phrase.text)", sourceLocation: sourceLocation)
-        #expect(model.collection == phrase.collection, "\(phrase.text): \(model.collection)", sourceLocation: sourceLocation)
+        let expected = source == .keywords ? (phrase.keywordCollection ?? phrase.collection) : phrase.collection
+        #expect(model.collection == expected, "\(phrase.text): \(model.collection)", sourceLocation: sourceLocation)
         #expect(model.categoryWords == phrase.categoryWords, "\(phrase.text)", sourceLocation: sourceLocation)
         #expect(model.areaKind.title == phrase.areaTitle, "\(phrase.text)", sourceLocation: sourceLocation)
         #expect(model.interpretation?.releaseHint == phrase.release, "\(phrase.text)", sourceLocation: sourceLocation)
@@ -193,7 +197,11 @@ struct CatalogQueryInterpretationTests {
         #expect(model.interpretationState.isInterpreting)
         await model.settleInterpretation()
         #expect(!model.interpretationState.isInterpreting)
-        #expect(model.interpretation?.source == .keywords && model.collection == .overture(product: "transportation"))
+        // The regional OSM presets and Overture Transportation both match
+        // these words. A timeout supplies no explicit collection name.
+        #expect(model.interpretation?.source == .keywords && model.collection == .suggested)
+        #expect(model.visibleHits.contains { $0.datasetId == "overture.transportation" })
+        #expect(model.visibleHits.contains { $0.datasetId == "osm.liechtenstein-trails" })
         #expect(model.searchError == nil)
     }
 
@@ -251,6 +259,9 @@ struct CatalogQueryInterpretationTests {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
+        // Other providers also match both words. Keep the collection fixed to test category removal.
+        model.chooseCollection(.naturalEarth)
+        await model.settle()
         model.submitQuery("rivers and lakes in the current view")
         await model.settleInterpretation()
         #expect(model.collection == .naturalEarth && model.categoryWords == "rivers lakes")
@@ -281,6 +292,9 @@ struct CatalogQueryInterpretationTests {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
+        // Natural Earth matches "viewpoint" and "water" across its editions.
+        model.chooseCollection(.overture(product: "places"))
+        await model.settle()
         model.submitQuery("huts, viewpoints and water sources along the route")
         await model.settleInterpretation()
         let before = model.visibleHits.map(\.datasetId)
@@ -409,7 +423,31 @@ struct CatalogQueryInterpretationTests {
     @Test func composerRouteMatchesFindAndAddData() {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
+            ("Find editable trails here", nil),
+            ("Add data: editable trails", nil),
+            ("Find an OSM PBF within my budget", nil),
+            ("Find OpenStreetMap trails", "OpenStreetMap trails"),
+            ("Find “editable trails”", "“editable trails”"),
+            ("Find OpenTopography quota", nil),
+            ("Find 1 m DEM via OpenTopography", nil),
+            ("Add data: USGS 1m via Open Topography", nil),
+            ("Find OpenTopography", "OpenTopography"),
+            ("Find “OpenTopography quota”", "“OpenTopography quota”"),
+            ("Find Overture Buildings", "Overture Buildings"),
+            ("Find my saved Overture Buildings dataset", nil),
+            ("Get building outlines for this district", nil),
             ("Find my saved station collection", nil),
+            ("Find my saved 1m DEM", nil),
+            ("Find my paused 1 m survey", nil),
+            ("Find 1m DEM", "1m DEM"),
+            ("Find my saved S1M", nil),
+            ("Find my paused S1M", nil),
+            ("Find S1M", "S1M"),
+            ("Find “my paused S1M”", "“my paused S1M”"),
+            ("Find GEBCO source types", "GEBCO source types"),
+            ("Find which depths here are measured", nil),
+            ("Find “which depths here are measured”", "“which depths here are measured”"),
+            ("Find “my saved 1m DEM”", "“my saved 1m DEM”"),
             ("Find My Sources…", nil),
             ("FIND my paused download", nil),
             ("Find “My Sources”", "“My Sources”"),
