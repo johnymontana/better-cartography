@@ -1906,6 +1906,9 @@ fn offline_lines(r: &carto_session::OfflineReadinessReport) -> Vec<String> {
 /// `carto catalog prepare-offline`'s lines.
 fn prepare_offline_lines(o: &carto_session::OfflineOutcome) -> Vec<String> {
     let mut out = vec![format!("job {}", o.job_id)];
+    if let Some(hash) = &o.verified_image_sha256 {
+        out.push(format!("verified local display image {hash}"));
+    }
     out.extend(
         o.pinned
             .iter()

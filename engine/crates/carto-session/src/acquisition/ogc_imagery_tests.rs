@@ -804,6 +804,20 @@ fn keep_partial_publishes_partial_named() {
     );
     assert!(report.layers[0].covered_area.is_none());
     assert_eq!(outcome.layer.kind, "raster");
+    let requests = server.requests().len();
+    let mut reopened = reopened;
+    let outcome = reopened
+        .run_offline_preparation(
+            &outcome.layer.id,
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        )
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(outcome.verified_image_sha256.unwrap().len(), 64);
+    assert!(outcome.covered_area.is_none());
+    assert_eq!(server.requests().len(), requests);
 }
 
 #[test]
@@ -1511,4 +1525,66 @@ fn map_service_exception_redacts_credential_echoes_from_partial_receipts() {
         assert_eq!(code, "ServiceException");
         assert!(!text.contains("private"));
     }
+}
+
+#[test]
+fn map_service_restart_keeps_empty_denied_and_stale_distinct_without_layers() {
+    let server = FaultServer::start();
+    let (base, d) = serve_wms(&server, "1.3.0");
+    let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", true);
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = tmp.path().join("display.bcarto");
+    let journal = tmp.path().join("jobs");
+    s.save_package(&saved).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let plan = plan_with(
+        &s,
+        &id,
+        OgcImageryRequest {
+            resolution: Some(8.0),
+            keep_partial: true,
+            ..Default::default()
+        },
+    );
+    let image = plan.ogc_imagery.as_ref().unwrap();
+    let tile = route(&get_map_url(
+        &base,
+        image,
+        image.extent,
+        image.width,
+        image.height,
+    ));
+    let mut cases = Vec::new();
+    for (code, reason) in [
+        (404, "the service returned no image"),
+        (403, "sign-in required"),
+    ] {
+        server.script(
+            &tile,
+            vec![Fault::Status {
+                code,
+                body: Vec::new(),
+                headers: Vec::new(),
+            }],
+        );
+        fails(&mut s, plan.clone(), reason);
+        cases.push((last_job(&s).id, reason));
+    }
+    let caps = imagery_capabilities_url(&base, ServiceKind::Wms, Some("1.3.0"));
+    let mut changed = service_document("ogc-imagery/wms-1.3.0-capabilities.xml", &base);
+    changed.push(b'\n');
+    server.set_resource(&route(&caps), xml(changed));
+    fails(&mut s, plan, "capabilities changed");
+    cases.push((last_job(&s).id, "capabilities changed"));
+    let requests = server.requests().len();
+    drop(s);
+    let mut reopened = Session::open_package(&saved).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    assert!(reopened.project.layers.is_empty());
+    for (id, reason) in cases {
+        let record = reopened.job_record(&id.to_string()).unwrap();
+        assert_eq!(record.state, JobState::Failed);
+        assert!(record.diagnostic.unwrap_or_default().contains(reason));
+    }
+    assert_eq!(server.requests().len(), requests);
 }
