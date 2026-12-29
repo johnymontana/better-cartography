@@ -1168,7 +1168,9 @@ mod project {
         let a = fx::route(443, fx::PROJECT, false);
         let b = fx::route(444, fx::PROJECT, false);
         server.set_resource(&a, fx::tile(443));
-        server.script(&b, vec![Fault::Ok(fx::tile(444)), Fault::Reset]);
+        // HEAD peeks at a script without advancing it. Interrupt the next
+        // tile after all ranges of the first tile have been checkpointed.
+        server.script(&b, vec![Fault::Reset]);
         assert!(
             s.run_acquisition(p.clone(), Default::default(), Default::default())
                 .is_err()
@@ -1225,13 +1227,12 @@ mod project {
         let a = fx::route(443, fx::PROJECT, false);
         server.script(
             &a,
-            vec![
-                Fault::Ok(fx::tile(443)),
-                Fault::Truncate {
-                    resource: fx::tile(443),
-                    after_bytes: 4096,
-                },
-            ],
+            // The HEAD exposes the normal size and validator. The very
+            // first GET must ignore Range, even for a single-block COG.
+            vec![Fault::Truncate {
+                resource: fx::tile(443),
+                after_bytes: 4096,
+            }],
         );
         let mut options = AcquisitionOptions::default();
         options.limits.max_download_bytes = 1024 * 1024;
