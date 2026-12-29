@@ -1061,6 +1061,8 @@ mod project {
         let plan = plan_named(&s, fx::DATASET, None);
         let path = fx::route(443, fx::PROJECT, false);
         server.set_resource(&path, fx::tile(443));
+        let dir = tempfile::tempdir().unwrap();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
         let delivered = s
             .run_acquisition(plan, Default::default(), Default::default())
             .unwrap()
@@ -1080,7 +1082,14 @@ mod project {
                 .all(|r| r.headers.contains_key("range")
                     && r.headers["if-match"] == "\"survey-443\"")
         );
-        let dir = tempfile::tempdir().unwrap();
+        let status = s
+            .catalog_transfer_status(&delivered.snapshot.plan_id)
+            .unwrap();
+        let receipt = status
+            .delivery
+            .expect("the near window has no missing cells");
+        assert_eq!(receipt.layer_id, delivered.layer.id);
+        assert_eq!(receipt.job_id, delivered.job_id.to_string());
         let package = dir.path().join("Boulder.bcarto");
         s.save_package(&package).unwrap();
         drop(server);
@@ -1182,19 +1191,32 @@ mod project {
         assert!(prior.usage.checkpoint_bytes > 0);
         server.set_resource(&b, fx::tile(444));
         let before = server.requests_for(&a).len();
-        s.resume_acquisition(p.clone(), &prior.job_id, Default::default())
+        let outcome = s
+            .resume_acquisition(p.clone(), &prior.job_id, Default::default())
             .unwrap();
         let done = s.catalog_transfer_status(&p.plan_id).unwrap();
+        let attempt = done.attempt.unwrap();
+        assert_eq!(attempt.usage.reused_bytes, prior.usage.checkpoint_bytes);
+        assert_eq!(attempt.state, carto_catalog::TransferState::Committed);
+        assert_eq!(attempt.job_id, outcome.job_id.to_string());
+        // The seam fixture intentionally puts one NoData pixel beside a
+        // valid zero. A committed partial layer can be inspected, but cannot
+        // satisfy a complete-delivery role (#1143).
         assert_eq!(
-            done.attempt.unwrap().usage.reused_bytes,
-            prior.usage.checkpoint_bytes
+            outcome.snapshot.completeness,
+            Completeness::Partial {
+                missing: format!("1 NoData cell in {}", fx::PROJECT),
+            }
         );
+        assert!(done.delivery.is_none() && !done.can_resume);
+        let source = s.layer_source(&outcome.layer.id).unwrap().unwrap();
+        assert_eq!(source.snapshot, outcome.snapshot);
         assert!(
             server.requests_for(&a)[before..]
                 .iter()
                 .all(|r| r.method == "HEAD")
         );
-        let resumed = mosaic(&s, &done.delivery.unwrap().layer_id);
+        let resumed = mosaic(&s, &outcome.layer.id);
         let (mut clean, plan) = prepared(&server, fx::SEAM, false);
         let layer = clean
             .run_acquisition(plan, Default::default(), Default::default())
