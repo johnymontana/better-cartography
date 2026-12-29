@@ -77,8 +77,7 @@ fn date(s: &str) -> Option<String> {
         return None;
     }
     let value = format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..]);
-    carto_catalog::validate_datetime(&format!("{value}T00:00:00Z")).ok()?;
-    Some(value)
+    carto_catalog::valid_survey_date(&value).then_some(value)
 }
 
 fn parse_record(
@@ -162,6 +161,16 @@ pub(super) fn choices(
             "More than 16 project tiles. Choose a smaller area or usgs.3dep-13as",
         ));
     }
+    // A candidate is joined to its survey by TNM source ID, including in
+    // the native review. Ambiguous joins must fail before any sidecar read.
+    let mut seen = BTreeSet::new();
+    if candidates.iter().any(|c| !seen.insert(&c.source_id)) {
+        return Err(invalid(
+            "/source_id",
+            "conflict",
+            "The National Map repeated a project source ID. Inspect the area again.",
+        ));
+    }
     let mut groups = BTreeMap::<(String, u8), Vec<usize>>::new();
     for (i, candidate) in candidates.iter_mut().enumerate() {
         let Some(tile) = candidate
@@ -197,14 +206,13 @@ pub(super) fn choices(
         let mut blocker = None;
         for i in indices {
             let c = &candidates[i];
-            let unique = ids.insert(c.source_id.clone());
+            ids.insert(c.source_id.clone());
             let Some(tile) = c.survey.as_ref() else {
                 blocker = Some("Unverified tile metadata. A matching survey, vintage and NAVD88 elevations in metres are required.".to_string());
                 continue;
             };
-            if !cells.insert((tile.footprint.x, tile.footprint.y)) || !unique {
-                blocker =
-                    Some("Duplicate survey footprint or source ID. Choose another project.".into());
+            if !cells.insert((tile.footprint.x, tile.footprint.y)) {
+                blocker = Some("Duplicate survey footprint. Choose another project.".into());
             }
             dates.push(tile);
         }

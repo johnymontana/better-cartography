@@ -23,6 +23,33 @@ pub fn valid_project_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+/// An ISO calendar date in a USGS survey record. Reject impossible
+/// publication or acquisition days before ordering records by string.
+pub fn valid_survey_date(s: &str) -> bool {
+    if s.len() != 10 || !s.is_ascii() || &s[4..5] != "-" || &s[7..8] != "-" {
+        return false;
+    }
+    let numeric = |part: &str| {
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) =
+        (numeric(&s[..4]), numeric(&s[5..7]), numeric(&s[8..]))
+    else {
+        return false;
+    };
+    let leap = year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100));
+    let last = match month {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    year > 0 && (1..=last).contains(&day)
+}
+
 /// The tile's nominal north-west corner in 10 km units of its native grid.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -150,11 +177,13 @@ pub fn selected_project<'a>(
             || survey.vertical_unit != "metres"
             || survey.vertical_reference != "NAVD88"
             || survey.acquired_from > survey.acquired_through
-            || [&survey.acquired_from, &survey.acquired_through]
-                .iter()
-                .any(|s| {
-                    s.len() != 10 || crate::validate_datetime(&format!("{s}T00:00:00Z")).is_err()
-                })
+            || !valid_survey_date(&survey.acquired_from)
+            || !valid_survey_date(&survey.acquired_through)
+            || item
+                .published
+                .as_ref()
+                .is_none_or(|date| !valid_survey_date(date) || date < &survey.acquired_through)
+            || item.title.as_deref() != Some(tile.title().as_str())
             || survey.object_bytes == 0
             || Some(survey.object_bytes) != file.bytes
             || !ids.insert(&item.id)
@@ -175,6 +204,23 @@ pub fn selected_project<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn survey_dates_are_calendar_days() {
+        for good in ["2020-02-29", "2000-02-29", "2023-07-26", "2023-10-30"] {
+            assert!(valid_survey_date(good));
+        }
+        for bad in [
+            "1900-02-29",
+            "2023-02-29",
+            "2024-06-31",
+            "2024-12-00",
+            "2023-+1-15",
+            "€23-11-12",
+        ] {
+            assert!(!valid_survey_date(bad));
+        }
+    }
 
     #[test]
     fn project_footprint_binds_project_zone_and_grid() {

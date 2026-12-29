@@ -712,3 +712,23 @@ fn tnm_same_survey_adjacent_utm_zones_need_an_explicit_grid() {
         );
     }
 }
+
+#[test]
+fn tnm_refuses_one_source_id_shared_by_two_projects_before_fetching_metadata() {
+    use carto_testkit::catalog::usgs_project as fx;
+    let server = FaultServer::start();
+    let mut body = fx::products(&server);
+    body["items"][1]["sourceId"] = body["items"][0]["sourceId"].clone();
+    serve_pages(
+        &server,
+        "3dep-1m",
+        fx::NEAR,
+        &[serde_json::to_vec(&body).unwrap()],
+    );
+    let mut session = session_at(&server, fx::NEAR);
+    let error = session
+        .catalog_query_elevation_products(query(fx::DATASET, &[]))
+        .unwrap_err();
+    assert_eq!(problem_of(error).0, "conflict");
+    assert_eq!(server.requests().len(), 1);
+}
