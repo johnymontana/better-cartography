@@ -8,16 +8,11 @@ import SwiftUI
 /// its paging/filter state for as long as it remains selected.
 struct AttributeTableView: View {
     let document: MapDocument
-    @State private var model: AttributeTableModel
+    @Bindable var model: AttributeTableModel
     @State private var calculator: CalculatorRequest?
     @State private var deletingColumn: String?
     @State private var joining: JoinRequest?
     @State private var representation: RepresentationSelection?
-
-    init(document: MapDocument) {
-        self.document = document
-        _model = State(initialValue: AttributeTableModel(reader: .init(engine: document.engine)))
-    }
 
     private var layer: LayerSummary? {
         document.state.layers.first { $0.id == document.state.selectedLayerID && $0.kind == "vector" }
@@ -104,40 +99,50 @@ struct AttributeTableView: View {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
-            Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(editsDisabled)
-                .help(editHelp("Copy columns from a table file by a key"))
-            Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }
-                .disabled(editsDisabled)
-                .help(editHelp("Add a column calculated with SQL"))
-            // Also accessible from a header's context menu. Keeping this
-            // menu makes column operations discoverable to keyboard users.
-            Menu("Columns") {
-                ForEach(model.columns, id: \.name) { column in
-                    Menu(column.name) {
-                        Button("Recalculate…") {
-                            calculator = CalculatorRequest(layerID: layer.id, column: column)
-                        }
-                        Button("Delete Column…", role: .destructive) { deletingColumn = column.name }
-                    }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack { tableActions(layer: layer) }.fixedSize()
+                Menu("Table Actions") { tableActions(layer: layer) }
+                    .fixedSize()
             }
-            .disabled(editsDisabled || model.columns.isEmpty)
-            .help(editHelp("Recalculate or delete a column"))
-            Button("Edit Representation…") {
-                guard model.layerID == layer.id, let row = model.hostSelection.first,
-                      let scope = model.rows.first(where: { $0.id == row })?.readScope else { return }
-                representation = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: row,
-                    revision: scope.revision, history: scope.history)
-            }
-            .disabled(model.isTileLayer || model.hostSelection.count != 1)
-            .help("Inspect and edit the source-linked nodes of one selected row")
-            Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
-                zoomToSelection(layerID: layer.id)
-            }
-            .disabled(model.hostSelection.isEmpty)
+            .layoutPriority(1)
         }
         .controlSize(.small)
         .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private func tableActions(layer: LayerSummary) -> some View {
+        Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(editsDisabled)
+            .help(editHelp("Copy columns from a table file by a key"))
+        Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }
+            .disabled(editsDisabled)
+            .help(editHelp("Add a column calculated with SQL"))
+        // Also accessible from a header's context menu. Keeping this
+        // menu makes column operations discoverable to keyboard users.
+        Menu("Columns") {
+            ForEach(model.columns, id: \.name) { column in
+                Menu(column.name) {
+                    Button("Recalculate…") {
+                        calculator = CalculatorRequest(layerID: layer.id, column: column)
+                    }
+                    Button("Delete Column…", role: .destructive) { deletingColumn = column.name }
+                }
+            }
+        }
+        .disabled(editsDisabled || model.columns.isEmpty)
+        .help(editHelp("Recalculate or delete a column"))
+        Button("Edit Representation…") {
+            guard model.layerID == layer.id, let row = model.hostSelection.first,
+                  let scope = model.rows.first(where: { $0.id == row })?.readScope else { return }
+            representation = RepresentationSelection(layerID: layer.id, layerName: layer.name, rowid: row,
+                revision: scope.revision, history: scope.history)
+        }
+        .disabled(model.isTileLayer || model.hostSelection.count != 1)
+        .help("Inspect and edit the source-linked nodes of one selected row")
+        Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
+            zoomToSelection(layerID: layer.id)
+        }
+        .disabled(model.hostSelection.isEmpty)
     }
 
     /// Frame the selected rows, as one Undo step. A tile layer's rows are
@@ -198,7 +203,7 @@ struct AttributeTableView: View {
             if let error = model.filterError {
                 Text(error).font(.caption).foregroundStyle(.red).lineLimit(2).help(error)
                     .textSelection(.enabled).accessibilityLabel("Filter error: \(error)")
-            } else if model.filterText.trimmingCharacters(in: .whitespacesAndNewlines) != (model.appliedFilter ?? "") {
+            } else if model.hasPendingFilter {
                 Text("Press Return to apply the filter.").font(.caption).foregroundStyle(.secondary)
             }
         }
