@@ -49,6 +49,12 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {
+        guard let state = document?.state else { return nil }
+        let request = StyleRequest(goal)
+        return request.targets(layers: state.layers.filter { $0.kind == "vector" }.map { ($0.id, $0.name) },
+                               selection: attachSelection ? Set(state.selectedLayerIDs) : nil)
+    }
     var skillFocus: Set<SkillFocus> {
         guard let state = document?.state else { return [] }
         var focus: Set<SkillFocus> = []
@@ -206,6 +212,25 @@ final class NativeAgentChatBackend: AgentChatBackend {
 }
 
 extension NativeAgentChatBackend: MapBriefProviding {
+    func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format {
+        func checkOwner() throws {
+            try Task.checkCancellation()
+            guard let document, acceptedIdentity?.incarnation == brief.incarnation,
+                  documentID == brief.context.documentId,
+                  UInt64(clamping: document.state.revision) == brief.context.revision else {
+                throw AgentMapBrief.BriefError.changed
+            }
+        }
+        try checkOwner()
+        let profile: ModelProfile
+        if let prepareProfile { profile = try await prepareProfile(coordinator) }
+        else { profile = try await management().prepareSelectedProviders(on: coordinator) }
+        try checkOwner()
+        let suggestion = try await MapFormatAdvisor.suggest(brief.request, profile: profile, coordinator: coordinator)
+        try checkOwner()
+        return suggestion
+    }
+
     func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
         async throws -> (AgentMapBrief, ConversationStore) {
         guard let document, let owner = acceptedIdentity,
@@ -218,8 +243,10 @@ extension NativeAgentChatBackend: MapBriefProviding {
         let engine = document.engine
         let session = session
         let path = document.fileURL?.path
+        let scope = capabilityScope
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
+            let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
             let info = engine.documentInfo()
             let current = engine.documentLifecycleControl()
             guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
@@ -231,7 +258,7 @@ extension NativeAgentChatBackend: MapBriefProviding {
             let original = try store.record(.init(conversationID: id, kind: .userPrompt,
                                                   revision: context.revision, text: request.original))
             let brief = AgentMapBrief(incarnation: owner.incarnation, conversationID: id, originalEventID: original,
-                                      context: context, labels: labels, request: request)
+                                      context: context, labels: labels, evidence: evidence, request: request)
             return (brief, store)
         }
         guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }

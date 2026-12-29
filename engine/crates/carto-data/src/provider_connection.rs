@@ -1,29 +1,18 @@
-//! An isolated DuckDB connection for a catalog provider's reads (#340).
+//! Local processing of catalog GeoParquet (#340, #1143).
 //!
-//! Overture publishes GeoParquet on S3; its footers and the row groups an
-//! area needs are read with DuckDB's `httpfs`. That extension never reaches
-//! a project, user or agent connection: [`ProviderConnection::open`] opens a
-//! fresh in-memory database instance (never a [`crate::Database::try_clone`];
-//! DuckDB loads extensions per instance, so a separate instance is the
-//! isolation), loads spatial and the bundled signed httpfs into it, and
-//! takes no SQL from its caller. Its methods take URLs, table names and
-//! bounds, check them, and build every statement themselves with
-//! [`quote_literal`]/[`quote_ident`]; the selection and predicate texts are
-//! engine constants and [`bbox_predicate`]'s output, never a user's SQL.
+//! The acquisition runner validates and budgets every HTTP range. DuckDB
+//! receives only private staging paths. Its separate in-memory instance
+//! loads spatial, disables extension autoloading, and permits file access
+//! only inside that directory. A sparse part initially contains just its
+//! metadata. After selection, the runner writes the approved row groups at
+//! their original offsets. The file cache is off across this transition.
 //!
-//! The extension is the bundle's (`Contents/Resources/duckdb/<version>/
-//! <platform>/httpfs.duckdb_extension`, loaded by absolute path with
-//! unsigned extensions refused) or, in development and CI, DuckDB's per-user
-//! install. Opening never installs anything: a development build without
-//! the per-user extensions is refused with the remedy (`make
-//! duckdb-extensions`), so an acquisition contacts only the host its plan
-//! discloses. Tests that need httpfs use [`for_test`], which skips without
-//! it unless `CARTO_REQUIRE_HTTPFS=1` (`make test` and CI set it).
+//! The bundle still ships signed httpfs. Only the isolated extension probe
+//! in [`for_test`] loads it, with no staged file access.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use duckdb::Connection;
 
@@ -114,6 +103,7 @@ pub struct ProviderConnection {
     _interrupt: InterruptGuard,
     cancel: Arc<AtomicBool>,
     conn: Connection,
+    staging: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for ProviderConnection {
@@ -132,7 +122,7 @@ pub const REQUIRE_HTTPFS: &str = "CARTO_REQUIRE_HTTPFS";
 /// skip is never counted as a pass where the extension is expected.
 #[doc(hidden)]
 pub fn for_test(name: &str, cancel: Arc<AtomicBool>) -> Option<ProviderConnection> {
-    match ProviderConnection::open(cancel, Duration::from_secs(10)) {
+    match ProviderConnection::build(cancel, None) {
         Ok(c) => Some(c),
         Err(e) => {
             if std::env::var_os(REQUIRE_HTTPFS).is_some_and(|v| v == "1") {
@@ -161,52 +151,62 @@ pub fn httpfs_loaded(conn: &Connection) -> bool {
 }
 
 impl ProviderConnection {
-    /// A fresh database instance with spatial and httpfs, HTTP requests
-    /// bounded by `timeout`, interrupted whenever `cancel` is set.
-    pub fn open(cancel: Arc<AtomicBool>, timeout: Duration) -> Result<Self, DataError> {
+    /// Process private local files only. No URL is passed to DuckDB.
+    pub fn open(cancel: Arc<AtomicBool>, staging: &Path) -> Result<Self, DataError> {
+        let directory = staging
+            .canonicalize()
+            .map_err(|e| DataError::Other(e.to_string()))?;
+        if !directory.is_dir() || directory.parent().is_none() {
+            return Err(DataError::Other("invalid staging directory".into()));
+        }
+        Self::build(cancel, Some(directory))
+    }
+
+    fn build(cancel: Arc<AtomicBool>, staging: Option<PathBuf>) -> Result<Self, DataError> {
         let resources = crate::runtime::resources();
         let config = match &resources {
             Some(resources) => resources.config()?,
             None => crate::runtime::offline_config()?,
         }
-        // A user's stored DuckDB secrets (~/.duckdb/stored_secrets) must
-        // never reach a provider: an unscoped `http` secret would add its
-        // bearer token or headers to every request, against the plan's
-        // "credentials: none" disclosure.
         .with("allow_persistent_secrets", "false")?;
         let conn = Connection::open_in_memory_with_flags(config)?;
-        match &resources {
-            Some(resources) => {
-                resources.load_spatial(&conn)?;
-                resources.load_httpfs(&conn)?;
-            }
-            None => {
-                // Development and CI: DuckDB's per-user install, loaded but
-                // never installed here (no request to extensions.duckdb.org
-                // on an acquisition's path).
-                for extension in ["spatial", "httpfs"] {
-                    conn.execute_batch(&format!("LOAD {extension};"))
-                        .map_err(|e| {
-                            DataError::Other(format!(
-                                "the DuckDB {extension} extension is not installed for this \
-                                 development build; run `make duckdb-extensions` once: {e}"
-                            ))
-                        })?;
-                }
-            }
+        let load = |extension: &str| {
+            conn.execute_batch(&format!("LOAD {extension};"))
+                .map_err(|e| {
+                    DataError::Other(format!(
+                        "the DuckDB {extension} extension is not installed for this \
+                     development build; run `make duckdb-extensions` once: {e}"
+                    ))
+                })
+        };
+        if let Some(resources) = &resources {
+            resources.load_spatial(&conn)?;
+        } else {
+            load("spatial")?;
         }
-        let seconds = timeout.as_secs().max(1);
-        conn.execute_batch(&format!(
-            "SET parquet_metadata_cache = true; SET http_timeout = {seconds}; \
-             SET http_retries = 1; SET http_keep_alive = false; \
-             SET autoinstall_known_extensions = false; SET autoload_known_extensions = false;"
-        ))?;
+        if let Some(directory) = staging.as_deref() {
+            let directory = directory
+                .to_str()
+                .filter(|p| !p.contains(['*', '?', '[', ']', '\\']))
+                .ok_or_else(|| DataError::Other("unsupported staging path".into()))?;
+            conn.execute_batch(&format!(
+                "SET allowed_directories = [{}]; SET enable_external_access = false; \
+                 SET enable_external_file_cache = false; SET max_temp_directory_size = '0B'; \
+                 SET memory_limit = '512MB'; SET threads = 2;",
+                quote_literal(&format!("{directory}/"))
+            ))?;
+        } else if let Some(resources) = &resources {
+            resources.load_httpfs(&conn)?;
+        } else {
+            load("httpfs")?;
+        }
         let interrupt = InterruptGuard::new(&conn, cancel.clone(), "carto-provider-cancel")
             .map_err(|e| DataError::Other(format!("could not watch for cancel: {e}")))?;
         Ok(Self {
             _interrupt: interrupt,
             cancel,
             conn,
+            staging,
         })
     }
 
@@ -217,11 +217,38 @@ impl ProviderConnection {
         Ok(())
     }
 
-    /// `url`'s footer: row groups, byte spans, bbox statistics, leaf
-    /// columns and the `geo` metadata.
-    pub fn parquet_footer(&self, url: &str) -> Result<ParquetFooter, DataError> {
+    // Rebuild from the canonical staging root, even on macOS where
+    // /var is normally a symlink. Only simple, regular child paths may
+    // reach DuckDB, which otherwise interprets globs and URI schemes.
+    fn local_path(&self, path: &Path, create: bool) -> Result<String, DataError> {
         self.check()?;
-        let u = quote_literal(checked_url(url)?);
+        let invalid = || DataError::Other("expected a private staged Parquet file".into());
+        let root = self.staging.as_ref().ok_or_else(invalid)?;
+        let name = path
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or_else(invalid)?;
+        if !name.ends_with(".parquet")
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || path.parent().and_then(|p| p.canonicalize().ok()).as_ref() != Some(root)
+        {
+            return Err(invalid());
+        }
+        let path = root.join(name);
+        match path.symlink_metadata() {
+            Ok(m) if !create && m.is_file() => {}
+            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(invalid()),
+        }
+        Ok(path.to_str().ok_or_else(invalid)?.to_owned())
+    }
+
+    /// Row groups, byte spans, bbox statistics, leaf columns and GeoParquet metadata.
+    pub fn parquet_footer(&self, path: &Path) -> Result<ParquetFooter, DataError> {
+        let file = self.local_path(path, false)?;
+        let u = quote_literal(&file);
         let mut stmt = self.conn.prepare(&format!(
             "SELECT row_group_id, row_group_num_rows, path_in_schema, \
              dictionary_page_offset, data_page_offset, total_compressed_size, \
@@ -260,7 +287,7 @@ impl ProviderConnection {
             // DuckDB formats a nested path as "bbox, xmin".
             let path = path.split(", ").collect::<Vec<_>>().join(".");
             let index = u32::try_from(group)
-                .map_err(|_| DataError::Other(format!("{url}: a negative row group id")))?;
+                .map_err(|_| DataError::Other(format!("{file}: a negative row group id")))?;
             if index == 0 {
                 columns.push(path.clone());
             }
@@ -270,18 +297,21 @@ impl ProviderConnection {
                 (Some(d), None) => d,
                 (None, None) => {
                     return Err(DataError::Other(format!(
-                        "{url}: row group {index} has a column chunk without an offset"
+                        "{file}: row group {index} has a column chunk without an offset"
                     )));
                 }
             };
             let (start, size) = (
-                non_negative(url, start)?,
-                non_negative(url, size.unwrap_or(0))?,
+                non_negative(&file, start)?,
+                non_negative(&file, size.unwrap_or(0))?,
             );
+            if size == 0 {
+                return Err(DataError::Other("missing Parquet column chunk size".into()));
+            }
             if row_groups.last().is_none_or(|g| g.index != index) {
                 row_groups.push(ParquetRowGroup {
                     index,
-                    rows: non_negative(url, num_rows)?,
+                    rows: non_negative(&file, num_rows)?,
                     offset: start,
                     bytes: 0,
                     bbox: None,
@@ -301,8 +331,13 @@ impl ProviderConnection {
             };
             if let Some((i, value)) = slot {
                 extremes.last_mut().expect("pushed above")[i] = value
-                    .and_then(|v| v.parse::<f64>().ok())
-                    .filter(|v| v.is_finite());
+                    // DuckDB formats the FLOAT extrema as shortest
+                    // round-trip decimals. Parse back to FLOAT first:
+                    // parsing directly to f64 can incorrectly skip a
+                    // group that touches the exact predicate boundary.
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .filter(|v| v.is_finite())
+                    .map(f64::from);
             }
         }
         for (group, [xmin, xmax, ymin, ymax]) in row_groups.iter_mut().zip(extremes) {
@@ -335,19 +370,22 @@ impl ProviderConnection {
         let geo = geo
             .map(|text| {
                 serde_json::from_str(&text).map_err(|e| {
-                    DataError::Other(format!("{url}: the GeoParquet metadata is not JSON: {e}"))
+                    DataError::Other(format!("{file}: the GeoParquet metadata is not JSON: {e}"))
                 })
             })
             .transpose()?;
         Ok(ParquetFooter {
-            num_rows: row_groups.iter().map(|g| g.rows).sum(),
+            num_rows: row_groups
+                .iter()
+                .try_fold(0_u64, |n, g| n.checked_add(g.rows))
+                .ok_or_else(|| DataError::Other("Parquet row count overflow".into()))?,
             columns,
             geo,
             row_groups,
         })
     }
 
-    /// Append the rows of `url` that satisfy `predicate`, projected by
+    /// Append the rows of `path` that satisfy `predicate`, projected by
     /// `select`, to `table` (made by the first call); the rows added.
     /// `select` and `predicate` are engine constants and
     /// [`bbox_predicate`]'s output, never caller SQL. FLOAT statistics
@@ -355,13 +393,12 @@ impl ProviderConnection {
     /// and without it DuckDB cannot prune on the `xmax`/`ymax` maxima.
     pub fn copy_rows_into(
         &self,
-        url: &str,
+        path: &Path,
         select: &str,
         predicate: &str,
         table: &str,
     ) -> Result<u64, DataError> {
-        self.check()?;
-        let u = quote_literal(checked_url(url)?);
+        let u = quote_literal(&self.local_path(path, false)?);
         let t = quote_ident(table);
         let source = format!(
             "SELECT {select} FROM read_parquet({u}, can_have_nan = false) WHERE {predicate}"
@@ -397,14 +434,11 @@ impl ProviderConnection {
     /// Write `table` to `path` as GeoParquet (the geometry column keeps
     /// its CRS in the file's `geo` metadata).
     pub fn export_parquet(&self, table: &str, path: &Path) -> Result<(), DataError> {
-        self.check()?;
-        let p = path
-            .to_str()
-            .ok_or_else(|| DataError::Other(format!("{} is not UTF-8", path.display())))?;
+        let p = self.local_path(path, true)?;
         self.conn.execute_batch(&format!(
             "COPY {} TO {} (FORMAT parquet);",
             quote_ident(table),
-            quote_literal(p)
+            quote_literal(&p)
         ))?;
         Ok(())
     }
@@ -427,10 +461,7 @@ impl ProviderConnection {
     /// The columns and row count of a local Parquet file, read through
     /// this connection (Verify reads the staged file back).
     pub fn describe_file(&self, path: &Path) -> Result<(Vec<ColumnInfo>, u64), DataError> {
-        let p = quote_literal(
-            path.to_str()
-                .ok_or_else(|| DataError::Other(format!("{} is not UTF-8", path.display())))?,
-        );
+        let p = quote_literal(&self.local_path(path, false)?);
         let mut stmt = self
             .conn
             .prepare(&format!("DESCRIBE SELECT * FROM read_parquet({p})"))?;
@@ -450,8 +481,7 @@ impl ProviderConnection {
         Ok((columns, rows.max(0) as u64))
     }
 
-    /// Whether this connection's database has httpfs loaded (it always
-    /// does; tests compare it with project connections).
+    /// Only the isolated extension probe has httpfs loaded.
     pub fn has_httpfs(&self) -> bool {
         httpfs_loaded(&self.conn)
     }
@@ -471,26 +501,10 @@ fn non_negative(url: &str, value: i64) -> Result<u64, DataError> {
     u64::try_from(value).map_err(|_| DataError::Other(format!("{url}: a negative size or offset")))
 }
 
-/// Only `http(s)://` URLs without a query reach `read_parquet`: never a
-/// local path, `s3://` or a glob.
-fn checked_url(url: &str) -> Result<&str, DataError> {
-    let ok = (url.starts_with("https://") || url.starts_with("http://"))
-        && !url.contains(['?', '#', '*', '\0', '\'', '\\'])
-        && url.len() < 2048;
-    if ok {
-        Ok(url)
-    } else {
-        Err(DataError::Other(format!(
-            "a provider read takes an http(s) URL without a query or glob, not {url:?}"
-        )))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use carto_testkit::catalog::fixtures;
-    use carto_testkit::catalog::server::{FaultServer, Resource};
 
     /// The provider connection, or `None` where httpfs is not installed
     /// ([`for_test`]: a failure with `CARTO_REQUIRE_HTTPFS=1`).
@@ -498,10 +512,8 @@ mod tests {
         for_test("provider_connection", Arc::new(AtomicBool::new(false)))
     }
 
-    const ROUTE0: &str = "/release/2026-09-23.1/theme=places/type=place/part-0.parquet";
-
     #[test]
-    fn provider_connection_loads_httpfs_but_project_connections_do_not() {
+    fn only_the_isolated_extension_probe_loads_httpfs() {
         let Some(provider) = open() else { return };
         assert!(provider.has_httpfs());
         // No stored secret can attach headers to a provider request.
@@ -519,17 +531,34 @@ mod tests {
         assert!(!httpfs_loaded(db.conn()));
         // A clone of the project database is the same instance: still none.
         assert!(!httpfs_loaded(db.try_clone().unwrap().conn()));
-        // The provider connection takes no local paths, globs or queries.
+        let dir = tempfile::tempdir().unwrap();
+        let provider =
+            ProviderConnection::open(Arc::new(AtomicBool::new(false)), dir.path()).unwrap();
+        assert!(!provider.has_httpfs());
+        assert_eq!(provider.setting("enable_external_access"), "false");
+        // The production provider accepts only direct private children.
+        let outside = tempfile::tempdir().unwrap();
+        let escaped = outside.path().join("other.parquet");
+        std::fs::write(&escaped, fixtures::read("vector/overture/part-0.parquet")).unwrap();
+        let link = dir.path().join("escape.parquet");
+        std::os::unix::fs::symlink(&escaped, &link).unwrap();
+        for path in [&link, &escaped] {
+            assert!(provider.parquet_footer(path).is_err());
+            assert!(provider.describe_file(path).is_err());
+        }
         for url in [
             "/etc/passwd",
+            "https://example.com/x.parquet",
             "file:///etc/passwd",
             "s3://overturemaps-us-west-2/release/x/*.parquet",
             "https://h/x.parquet?X-Amz-Signature=s",
             "https://h/x'); SELECT 1; --",
         ] {
-            assert!(provider.parquet_footer(url).is_err(), "{url}");
+            assert!(provider.parquet_footer(Path::new(url)).is_err(), "{url}");
             assert!(
-                provider.copy_rows_into(url, "*", "true", "t").is_err(),
+                provider
+                    .copy_rows_into(Path::new(url), "*", "true", "t")
+                    .is_err(),
                 "{url}"
             );
         }
@@ -537,24 +566,24 @@ mod tests {
 
     #[test]
     fn provider_connection_reads_only_the_row_groups_whose_bbox_statistics_intersect() {
-        let Some(provider) = open() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let provider =
+            ProviderConnection::open(Arc::new(AtomicBool::new(false)), dir.path()).unwrap();
         let manifest = fixtures::manifest();
         let entry = &manifest.outputs["vector/overture/part-0.parquet"];
         let groups = entry.expected.other["row_groups"]
             .as_array()
             .unwrap()
             .clone();
-        let server = FaultServer::start();
-        server.set_resource(
-            ROUTE0,
-            Resource::new(
-                fixtures::read("vector/overture/part-0.parquet"),
-                "\"part-0\"",
-                "application/vnd.apache.parquet",
-            ),
-        );
-        let url = server.url(ROUTE0);
-        let footer = provider.parquet_footer(&url).unwrap();
+        let path = dir.path().join("part-0.parquet");
+        let bytes = fixtures::read("vector/overture/part-0.parquet");
+        let footer_start =
+            bytes.len() - entry.expected.other["footer_bytes"].as_u64().unwrap() as usize - 8;
+        let mut staged = vec![0; bytes.len()];
+        staged[..4].copy_from_slice(&bytes[..4]);
+        staged[footer_start..].copy_from_slice(&bytes[footer_start..]);
+        std::fs::write(&path, &staged).unwrap();
+        let footer = provider.parquet_footer(&path).unwrap();
         assert_eq!(footer.num_rows, 8);
         assert_eq!(
             footer.columns,
@@ -586,38 +615,32 @@ mod tests {
                 assert!((g - w).abs() < 1e-5, "{bbox:?} vs {w:?}");
             }
         }
+        let edge = footer.row_groups[0].bbox.unwrap();
+        assert_eq!(edge.xmax_max, f64::from(edge.xmax_max as f32));
+        assert_eq!(edge.ymin_min, f64::from(edge.ymin_min as f32));
         let area = [10.0, 50.0, 10.1, 50.08];
         assert!(footer.row_groups[0].bbox.unwrap().intersects(area));
         assert!(!footer.row_groups[1].bbox.unwrap().intersects(area));
 
-        let before = server.requests().len();
+        // A sparse hole stands in for the second group. Trying to decode
+        // its zero-filled pages would fail.
+        let g = &footer.row_groups[0];
+        let end = (g.offset + g.bytes) as usize;
+        staged[g.offset as usize..end].copy_from_slice(&bytes[g.offset as usize..end]);
+        std::fs::write(&path, staged).unwrap();
         let rows = provider
             .copy_rows_into(
-                &url,
+                &path,
                 "id, names.primary AS \"names.primary\", geometry",
                 &bbox_predicate(area).unwrap(),
                 "staged",
             )
             .unwrap();
         assert_eq!(rows, 5);
-        let skipped = &footer.row_groups[1];
-        let (lo, hi) = (skipped.offset, skipped.offset + skipped.bytes - 1);
-        for request in &server.requests()[before..] {
-            let Some(range) = request.headers.get("range") else {
-                continue;
-            };
-            let (a, b) = range
-                .strip_prefix("bytes=")
-                .and_then(|r| r.split_once('-'))
-                .map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap()))
-                .unwrap();
-            assert!(b < lo || a > hi, "{range} reads row group 1 ({lo}-{hi})");
-        }
         let columns = provider.describe("staged").unwrap();
         let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["id", "names.primary", "geometry"]);
         assert!(columns[2].data_type.starts_with("GEOMETRY"), "{columns:?}");
-        let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("places.parquet");
         provider.export_parquet("staged", &out).unwrap();
         let (file_columns, count) = provider.describe_file(&out).unwrap();
@@ -644,14 +667,12 @@ mod tests {
     #[test]
     fn cancel_stops_provider_reads() {
         let cancel = Arc::new(AtomicBool::new(false));
-        let Some(provider) = for_test("cancel_stops_provider_reads", cancel.clone()) else {
-            return;
-        };
+        let dir = tempfile::tempdir().unwrap();
+        let provider = ProviderConnection::open(cancel.clone(), dir.path()).unwrap();
         cancel.store(true, Ordering::Release);
-        assert!(
-            provider
-                .parquet_footer("http://127.0.0.1:1/x.parquet")
-                .is_err()
-        );
+        let error = provider
+            .parquet_footer(&dir.path().join("x.parquet"))
+            .unwrap_err();
+        assert!(error.to_string().contains("cancelled"));
     }
 }
