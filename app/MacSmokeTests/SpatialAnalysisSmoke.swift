@@ -53,12 +53,19 @@ extension Journey {
                              styleMask: .borderless, backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
-        panel.contentView = NSHostingView(rootView: AgentChatPanel(model: chat, document: document).padding())
+        // Mount the already-running conversation as a returning inspector.
+        // A first presentation reloads history and retires live spatial offers.
+        let presentation = InspectorPresentationContext(document: document)
+        _ = presentation.claimInitialLoad()
+        panel.contentView = NSHostingView(rootView: AgentChatPanel(model: chat, document: document)
+            .environment(\.inspectorPresentationContext, presentation)
+            .padding().background(Color(nsColor: .windowBackgroundColor)))
         panel.orderFront(nil)
         try await Task.sleep(for: .milliseconds(300))
         try capture(panel, captureName)
-        if open { XCTAssertTrue(offer.open()) }
-        return review
+        let live = try XCTUnwrap(offer.current ? chat.spatialReview : nil, "\(skill) lost its live review during presentation")
+        guard open else { return live }
+        return try XCTUnwrap(offer.open() ? live : nil, "Could not open the \(skill) review in Geoprocessing")
     }
 
     func measureFeatures() async throws {
