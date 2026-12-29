@@ -85,6 +85,8 @@ mod tests {
         s.set_crs("EPSG:4326").unwrap();
         s.set_view_extent(carto_catalog::swiss::ALPS.to_bbox())
             .unwrap();
+        // Drain setup events before checking that the inspection emits none.
+        s.take_change_events();
         let denied = carto_data::http::NetworkDenied::enter();
         let text = "half-metre Alpine terrain";
         let proposal = s
