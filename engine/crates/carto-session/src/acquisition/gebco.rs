@@ -372,6 +372,7 @@ impl GebcoRunner {
         Ok(TerrainDelivered {
             tiles: vec![StagedTerrainTile {
                 path,
+                cropped: true,
                 cell_bounds: w.bounds(),
                 location: d.pinned_assets[0].location.clone(),
             }],

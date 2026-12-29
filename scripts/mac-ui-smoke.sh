@@ -89,15 +89,17 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 6
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly six passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections", "catalog-terrain",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
              "visitor-plan", "visitor-plan-needs-elevation",
-             "workflow-catalog", "workflow-review", "workflow-continued", "catalog-gebco-plan", "catalog-gebco"):
+             "workflow-catalog", "workflow-review", "workflow-continued",
+             "catalog-gebco-plan", "catalog-gebco",
+             "catalog-3dep-surveys", "catalog-3dep-review"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

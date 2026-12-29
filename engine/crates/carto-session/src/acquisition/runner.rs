@@ -62,11 +62,11 @@ pub(super) struct LocalBudget {
 }
 
 impl LocalBudget {
-    pub(super) fn new(limits: &AcquisitionLimits) -> Self {
+    pub(super) fn new(limits: &AcquisitionLimits, download_cap: Option<u64>) -> Self {
         let budget = super::transfer::limits(limits);
         Self {
             requests: budget.requests,
-            body: budget.body_bytes,
+            body: budget.body_bytes.min(download_cap.unwrap_or(u64::MAX)),
             buffer: budget.buffer_bytes,
             metadata: budget.metadata_bytes,
         }
@@ -276,6 +276,7 @@ impl StageContext<'_> {
     fn same_origin_only(&self) -> bool {
         self.local_budget.get().is_some()
             || self.checkpoint.is_some()
+            || self.provider_id == carto_catalog::USGS_PROVIDER_ID
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup

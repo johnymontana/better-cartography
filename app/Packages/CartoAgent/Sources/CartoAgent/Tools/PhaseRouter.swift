@@ -395,12 +395,41 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForTerrain(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return (!terms.isDisjoint(with: ["terrain", "elevation", "copernicus", "terrarium", "dem", "dtm", "dsm"])
+                || (terms.contains("bare") && terms.contains("earth")))
+            && (!terms.isDisjoint(with: ["budget", "limit", "bytes", "mb", "mib", "zoom", "compare", "terrarium", "copernicus"])
+                || asksForBareEarth(words))
+    }
+
+    static func asksForBareEarth(_ words: [String]) -> Bool {
+        words.contains("dtm") || words.contains("ground") || words.joined(separator: " ").contains("bare earth")
+    }
+
     static func asksForTransfer(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "png", "svg", "pdf", "tiff", "geotiff", "jpeg", "jpg", "upload"]) else { return false }
+        if mentionsSurvey(words), !terms.isDisjoint(with: ["paused", "stopped", "interrupted", "resume", "retry", "checkpoint"]) {
+            return true
+        }
         return !terms.isDisjoint(with: ["transfer", "transfers", "download", "downloads"])
             && !terms.isDisjoint(with: ["catalog", "status", "paused", "stopped", "interrupted", "resume", "retry",
                                         "checkpoint", "delivery", "progress", "budget", "remaining", "eligible", "eligibility"])
+    }
+
+    private static func mentionsSurvey(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        let metre = terms.contains("1m") ||
+            zip(words, words.dropFirst()).contains { number, unit in
+                ["1", "one"].contains(number) && ["m", "meter", "metre"].contains(unit)
+            }
+        return metre && (terms.isSuperset(of: ["bare", "earth"]) ||
+            !terms.isDisjoint(with: ["3dep", "dem", "dtm", "elevation", "lidar", "survey", "surveys"]))
+    }
+
+    static func asksForSurvey(_ words: [String]) -> Bool {
+        mentionsSurvey(words) && !asksForLibrary(words) && !asksForTransfer(words)
     }
 
     static func catalogRequestText(_ request: RoutingRequest) -> String {
@@ -415,25 +444,34 @@ extension PhaseRouter {
     static func asksForGebcoEvidence(_ words: [String]) -> Bool {
         guard let first = words.first, !["get", "fetch", "add", "download", "export"].contains(first) else { return false }
         let terms = Set(words)
+        // “Find GEBCO source types” searches for data. A question about
+        // measurements here or the selected grid needs local evidence.
+        if first == "find", terms.isDisjoint(with: ["here", "selected", "this", "these", "measured", "interpolated"]) {
+            return false
+        }
         return !terms.isDisjoint(with: ["gebco", "depth", "depths", "bathymetry", "seafloor"])
             && !terms.isDisjoint(with: ["measured", "measurements", "source", "sources", "tid", "navigation",
                                         "navigate", "safe", "coastline", "shoreline", "interpolated"])
-            && !asksForTransfer(words)
+            && !asksForTransfer(words) && !asksForLibrary(words)
     }
 
-    /// A data request (#362): "Get trails and huts for this valley", "Fetch
-    /// buildings for this map", "Add data: rivers". The trusted goal starts with a
-    /// request verb and names data, not a layer edit; the run then presents the
-    /// catalog inspections, proposes plans and never adds data itself. "Find …"
-    /// is not one: the ⌘K composer opens the catalog for it (#777) and the
-    /// assistant reads it as a question. Quoted names and code spans are
-    /// arguments, not intent.
     static func asksForLibrary(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.isSuperset(of: ["my", "sources"])
-            || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
+            || (terms.contains("saved") && (mentionsSurvey(words)
+                || !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"])))
     }
 
+    /// A normal Find request opens descriptor search. The saved-source
+    /// library, transfer journal and selected grid need offline inspections.
+    public static func prefersCatalogAssistant(_ draft: String) -> Bool {
+        let text = catalogRequestText(RoutingRequest(text: draft))
+        let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words)
+    }
+
+    /// The trusted goal names data or asks for local Catalog evidence.
+    /// Quoted names and code spans are arguments. Only the host can start Add.
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
@@ -442,17 +480,22 @@ extension PhaseRouter {
         if asksForLibrary(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
-        guard verbs.contains(first) || addData else { return false }
+        let terrain = asksForTerrain(words)
+        guard verbs.contains(first) || addData || (first == "compare" && terrain) else { return false }
         // "Get the stroke width", "Download the map as a PNG", "Get the feature
         // count of Countries": a word naming a layer, style, output, table or
         // document operation keeps the goal on its existing route. A word with
         // a routing hint (export, png, svg, reproject, hide, …) names a
         // non-catalog row, so it is one too.
         // "visible" and "show" are area phrases too ("in the visible area").
-        if words.contains(where: { ($0 != "visible" && $0 != "show" && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0) }) {
+        if words.contains(where: {
+            let areaOrZoom = $0 == "visible" || $0 == "show" || (terrain && $0 == "zoom")
+            return (!areaOrZoom && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0)
+        }) {
             return false
         }
-        if !nonCatalogWords.isDisjoint(with: words) { return false }
+        let excluded = asksForSurvey(words) ? nonCatalogWords.subtracting(["project"]) : nonCatalogWords
+        if !excluded.isDisjoint(with: words) { return false }
         // "Get the extent of Countries" reads the document; "Get roads for the
         // map extent" names an area.
         if text.contains("extent of") { return false }
@@ -491,21 +534,25 @@ extension PhaseRouter {
 }
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
-    /// offline inspections. Give the requested transfer status priority
-    /// within the domain tool limit, including for a lookout transfer.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, gebco: Bool = false) -> [String] {
+    /// offline inspections. Prioritize requested status tools within the
+    /// same five slots used by the bridge and its phase-switch guard.
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false) -> [String] {
         if gebco { return ["catalog.gebco.describe"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
+        if terrain && !survey {
+            ids = ["catalog.terrain.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+        }
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
+        if survey && !transfer && !library { ids.insert("catalog.elevation_products.query", at: 0) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, gebco: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, gebco: gebco)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

@@ -18,7 +18,13 @@ struct CatalogDetailView: View {
                     if let choice = CatalogGebco(id: d.id) {
                         CatalogGebcoOptions(model: model, choice: choice, descriptor: d)
                     }
+                    if CatalogTerrainOptions.includes(d.id) {
+                        CatalogTerrainReview(model: model)
+                    }
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    if d.id == CatalogSurveyChoice.dataset {
+                        CatalogSurveySection(model: model, descriptor: d)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
@@ -34,7 +40,7 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty, d.id != CatalogSurveyChoice.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }
