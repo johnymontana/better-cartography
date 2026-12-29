@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "export"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "projection.crs.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "projection_crs_get",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Checked the project CRS without creating a page or exporting a file.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}
