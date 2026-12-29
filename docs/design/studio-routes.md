@@ -2,7 +2,7 @@
 
 [Contract](studio.md) · [Issue order](studio-roadmap.md) · [Owner acceptance](https://github.com/johnymontana/better-cartography/issues/1218)
 
-This is the parity baseline at [43ad539b](https://github.com/johnymontana/better-cartography/blob/43ad539b8f7cde3782e29ffa69e5d6fc607b237d/app/Sources/App/MainMenu.swift). Each of the 85 menu declarations has a destination and owner. The preset declaration expands to Web Mercator, Equal Earth, WGS 84 and Robinson. Current keys are recorded for migration. Retain native system actions and scope shortcuts to the correct responder, especially ⇧⌘P on Map versus Layout and ⇧⌘G on Map versus grouped page items.
+This is the parity baseline at [43ad539b](https://github.com/johnymontana/better-cartography/blob/43ad539b8f7cde3782e29ffa69e5d6fc607b237d/app/Sources/App/MainMenu.swift). Each of the 85 original menu declarations has a destination and owner. S01 adds three View commands for the current document. These commands are available from the Studio selector as well. A mode choice in Catalog or Geoprocessing returns to the previous editor. The preset declaration expands to Web Mercator, Equal Earth, WGS 84 and Robinson. Current keys are recorded for migration. Retain native system actions and scope shortcuts to the correct responder, especially ⇧⌘P on Map versus Layout and ⇧⌘G on Map versus grouped page items.
 
 **Verification rule.** Exercise the menu, its keyboard equivalent and its toolbar or context counterpart wherever available. Check no selection, valid selection, locked selection, pending text and another document. Record any rename or new route with its owner and native verification in the PR. Preserve capability and disablement reasons. Update this inventory for additions after the baseline. Q05 must also enumerate dynamic, contextual and non-menu paths on the candidate. A static count alone cannot establish parity.
 
@@ -50,6 +50,9 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | Edit → Paste in Place | ⌘V | `pasteArtworkInPlace` | Page artwork clipboard | [L08](https://github.com/johnymontana/better-cartography/issues/1261) |
 | Edit → Delete | — | `delete` | Active editor or selected items | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
 | Edit → Select All | ⌘A | `selectAll` | Active editor or selected items | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
+| View → Workbench | ⌘1 | `chooseStudioMode` | Active map or page with remembered docks | [S01](https://github.com/johnymontana/better-cartography/issues/1220) |
+| View → Drawing Board | ⌘2 | `chooseStudioMode` | Same editor with docks parked | [S01](https://github.com/johnymontana/better-cartography/issues/1220) |
+| View → Proof Room | ⌘3 | `chooseStudioMode` | Review current map or active page | [S01](https://github.com/johnymontana/better-cartography/issues/1220) |
 | View → Zoom to Fit | ⌘0 | `zoomToFit` | Active view navigation | [W02](https://github.com/johnymontana/better-cartography/issues/1230) [P01](https://github.com/johnymontana/better-cartography/issues/1282) |
 | View → Zoom In | ⌘+ | `zoomIn` | Active view navigation | [W02](https://github.com/johnymontana/better-cartography/issues/1230) [P01](https://github.com/johnymontana/better-cartography/issues/1282) |
 | View → Zoom Out | ⌘- | `zoomOut` | Active view navigation | [W02](https://github.com/johnymontana/better-cartography/issues/1230) [P01](https://github.com/johnymontana/better-cartography/issues/1282) |
