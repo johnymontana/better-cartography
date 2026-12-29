@@ -182,6 +182,7 @@ impl RasterRunner for WorldCover {
 /// authenticated from pixel values alone. Record the user's choice, the
 /// digest and checked value domain, without persisting the local path.
 pub struct LocalCover {
+    print_terms: Option<carto_catalog::Licence>,
     id: String,
     digest: String,
     raster: super::raster_commit::PreparedRasterAcquisition,
@@ -189,6 +190,15 @@ pub struct LocalCover {
     revision: u64,
 }
 impl LocalCover {
+    /// Host-only, bound to this prepared chip. Import alone grants no print use.
+    pub fn confirm_print_terms(mut self) -> Result<Self, SessionError> {
+        let terms = land_cover::legend(&self.id)
+            .and_then(|entry| entry.local_print_licence(&super::utc_today()))
+            .ok_or_else(|| invalid("No reviewed local print policy for this edition."))?;
+        self.print_terms = Some(terms);
+        Ok(self)
+    }
+
     pub fn prepare(
         path: &std::path::Path,
         id: &str,
@@ -262,6 +272,7 @@ impl LocalCover {
             }
         };
         Ok(Self {
+            print_terms: None,
             id: id.into(),
             digest: hash,
             raster: PreparedRasterAcquisition {
@@ -319,6 +330,12 @@ impl crate::Session {
             restrictions: vec![],
             note: Some("Verify the selected local edition and its terms before publishing.".into()),
         };
+        let licence = selected.print_terms.unwrap_or(licence);
+        let retrieved_on = licence
+            .checked_on
+            .clone()
+            .filter(|_| licence.publication.is_some())
+            .unwrap_or_else(super::utc_today);
         let snapshot = SourceSnapshot {
             class_legend: (l.kind == land_cover::Kind::Classes).then(|| {
                 carto_core::raster_style::ClassLegend {
@@ -350,7 +367,7 @@ impl crate::Session {
             feature_key: None,
             licence,
             attribution: credit,
-            retrieved_on: super::utc_today(),
+            retrieved_on,
             credential: CredentialRef::None,
             imagery: None,
             ogc_imagery: None,
@@ -381,6 +398,21 @@ fn land_cover_local_chip_pins_raw_values_and_declared_edition_without_path() {
     let edition = "annual-nlcd.conus-2023";
     let local = prepare(edition).unwrap();
     let stale = prepare(edition).unwrap();
+    // Observation counts have no installed local print policy. Zero is valid.
+    let other = dir.path().join("observations.tif");
+    let mut ds = gdal::DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<u16, _>(&other, 2, 2, 1)
+        .unwrap();
+    ds.set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(4326).unwrap())
+        .unwrap();
+    ds.set_geo_transform(&[-105.3, 0.001, 0., 40.02, 0., -0.001])
+        .unwrap();
+    ds.close().unwrap();
+    let chip =
+        LocalCover::prepare(&other, "jrc.observations", revision, Default::default()).unwrap();
+    assert_eq!(chip.stats.zero, 4);
+    assert!(chip.confirm_print_terms().is_err());
     let relative = local.raster.file.path.clone();
     assert_eq!((local.stats.valid, local.stats.missing), (3, 1));
     let id = s.add_local_cover(local).unwrap().id.parse().unwrap();
@@ -395,6 +427,19 @@ fn land_cover_local_chip_pins_raw_values_and_declared_edition_without_path() {
     let layer = reopened.project().layer(id).unwrap();
     let saved = serde_json::to_string(layer).unwrap();
     assert!(!saved.contains("private-location"));
+    let unreviewed = reopened
+        .layer_source(&id.to_string())
+        .unwrap()
+        .unwrap()
+        .snapshot;
+    assert_eq!(
+        unreviewed.licence.status,
+        carto_catalog::LicenceStatus::Check
+    );
+    assert_eq!(
+        unreviewed.edition_rights(reopened.catalog()).printing,
+        carto_catalog::UseDecision::Unknown
+    );
     assert!(saved.contains("USGS Annual NLCD Collection 1.0, 2023"));
     assert_eq!(
         carto_core::raster_style::class_legend(layer)

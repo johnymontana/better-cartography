@@ -41,6 +41,44 @@ pub fn legend(id: &str) -> Option<&'static Legend> {
     legends().iter().find(|l| l.id == id)
 }
 impl Legend {
+    /// Only these local class editions have an installed page-print policy.
+    /// The host must separately confirm the selected file and these terms.
+    pub fn local_print_licence(&self, date: &str) -> Option<crate::Licence> {
+        let (name, url) = match self.id.as_str() {
+            "worldcover.map-2020-v100" | "worldcover.map-2021-v200" => {
+                ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")
+            }
+            "annual-nlcd.conus-2023" => (
+                "USGS Annual NLCD Collection 1",
+                "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+            ),
+            "corine.clc-2018" => (
+                "Copernicus Land Monitoring Service",
+                "https://land.copernicus.eu/en/data-policy",
+            ),
+            _ => return None,
+        };
+        if date.len() != 10 || crate::stac::validate_datetime(&format!("{date}T00:00:00Z")).is_err()
+        {
+            return None;
+        }
+        Some(crate::Licence {
+            status: crate::LicenceStatus::Known,
+            name: Some(name.into()),
+            url: Some(url.into()),
+            attribution: Some(self.credit.clone()),
+            checked_on: Some(date.into()),
+            restrictions: vec![],
+            note: Some("The user confirmed this local edition and its print terms. Print only with the visible edition credit. Describe modifications. The publisher of the selected file was not independently verified.".into()),
+            publication: Some(crate::PublicationReview {
+                release_id: self.method.clone(),
+                printing: Some(true),
+                embedding: None,
+                redistribution: None,
+            }),
+        })
+    }
+
     pub fn accepts(&self, raw: u16) -> bool {
         match self.kind {
             Kind::Classes => self.classes.iter().any(|c| c.0 == raw),
@@ -51,6 +89,51 @@ impl Legend {
     pub fn comparable(&self, other: &Self) -> bool {
         self.kind == other.kind && self.method == other.method && self.classes == other.classes
     }
+}
+
+/// Recheck the exact local import, approved terms and installed palette on
+/// every export. An edition name, a saved credit or a matching code is not
+/// sufficient to authorize a print. Other uses receive no publication grant.
+pub(crate) fn local_print_rights(source: &crate::SourceSnapshot) -> Option<crate::EditionRights> {
+    use crate::UseDecision::{Allowed, Conditional};
+    use sha2::{Digest, Sha256};
+    let edition = legend(&source.dataset_id)?;
+    let licence = edition.local_print_licence(&source.retrieved_on)?;
+    let saved = source.class_legend.as_ref()?;
+    let digest = source
+        .transformations
+        .first()?
+        .strip_prefix("Local source SHA-256 ")?;
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || source.plan_id != format!("{:x}", Sha256::digest(format!("{}:{digest}", edition.id)))
+        || source.provider_id != edition.id.split_once('.')?.0
+        || source.licence != licence
+        || source.attribution != licence.attribution
+        || !source.release.pinned
+        || source.release.id != edition.method
+        || source.requested_detail.as_ref() != Some(&edition.method)
+        || source.delivered_detail.as_ref() != Some(&edition.method)
+        || source.completeness != crate::Completeness::Complete
+        || source.credential != crate::CredentialRef::None
+        || !source.resolved_assets.is_empty()
+        || !source.requested_area.is_canonical()
+        || source.delivered_area.as_ref() != Some(&source.requested_area.bounds)
+        || saved.dataset_id != edition.id
+        || saved.classes != edition.classes
+    {
+        return None;
+    }
+    Some(crate::EditionRights {
+        viewing: Allowed,
+        processing: Allowed,
+        caching: Allowed,
+        printing: Conditional,
+        notice: Some("Print the page with the visible land cover credit. The local print review does not authorize embedding or redistribution.".into()),
+        ..Default::default()
+    })
 }
 
 /// Pixel coordinates increase east and south from (0°,0°). Bounds are half-open.

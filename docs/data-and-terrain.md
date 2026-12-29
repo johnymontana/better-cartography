@@ -346,6 +346,7 @@ against the original source before publishing.
 
 | Local profile | What the raw band means |
 | --- | --- |
+| `worldcover.map-2020-v100` and `worldcover.map-2021-v200` | ESA WorldCover class codes for the selected edition |
 | `annual-nlcd.conus-2023` | USGS Annual NLCD Collection 1.0 land cover for 2023 |
 | `corine.clc-2018` | CORINE 2018 three-digit codes, such as 311 for broad-leaved forest |
 | `jrc.history-2021` | JRC 1.4 yearly class. 0 is unobserved, 1 is dry, 2 is seasonal water and 3 is permanent water |
@@ -370,8 +371,23 @@ CLI, close the document in the app and run, for example,
 carto catalog import-cover Map.bcarto corine.clc-2018 forest.tif
 ```
 
+You can add a local grid without confirming print terms. To print a local
+WorldCover, Annual NLCD 2023 or CORINE 2018 chip, choose the file and select **Review source terms**. Verify
+the edition, credit and permission to print before checking the optional box
+and adding the grid. Choosing a file again or changing the edition clears
+the box. The CLI equivalent is to append `--confirm-print-terms` to the
+import command after reviewing the [WorldCover licence](https://creativecommons.org/licenses/by/4.0/),
+[USGS terms](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits)
+or [Copernicus terms](https://land.copernicus.eu/en/data-policy).
+Confirmation applies only to that import. It grants no permission to embed
+or redistribute the underlying data.
+
 Use nearest sampling and preserve the raw values when reprojecting classes.
-Add a legend and an attribution block to the page to export class names,
-display colours and source credits. Export the prepared GeoTIFF for raw
-cell values in another GIS. Use a type that holds every code, such as
-Int16 for CORINE. The raw file does not include the page legend or credit.
+The prepared layer keeps the original source credit and print conditions,
+even if you hide or remove the input layer. Describe modifications in the
+publication and cite the edition and study for WorldCover.
+Add a legend for class names and display colours. Printing requires the
+source credit in a visible page attribution block. Export the prepared
+GeoTIFF for raw cell values in another GIS. Use a type that holds every
+code, such as Int16 for CORINE. The raw file does not include the page
+legend or credit.

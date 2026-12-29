@@ -686,6 +686,17 @@ fn check_class_swatch(doc: &roxmltree::Document<'_>, label: &str, hex: &str) {
 fn land_cover_local_editions_keep_codes_swatches_and_credits_across_save_and_export() {
     let _offline = carto_data::http::NetworkDenied::enter();
     check_local_cover(
+        "worldcover.map-2021-v200",
+        [-105., 40.],
+        "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+        [
+            (10, "#006400", "Tree cover"),
+            (30, "#ffff4c", "Grassland"),
+            (50, "#fa0000", "Built-up"),
+            (80, "#0064c8", "Permanent water bodies"),
+        ],
+    );
+    check_local_cover(
         "annual-nlcd.conus-2023",
         [-105., 40.],
         "USGS Annual NLCD Collection 1.0, 2023 (CONUS). https://doi.org/10.5066/P94UXNTS",
@@ -752,7 +763,10 @@ fn check_local_cover(
     let mut s = Session::new("Class maps");
     s.set_crs("EPSG:4326").unwrap();
     let chip = crate::LocalCover::prepare(&src, edition, s.revision(), Default::default()).unwrap();
-    let layer = s.add_local_cover(chip).unwrap().id;
+    let layer = s
+        .add_local_cover(chip.confirm_print_terms().unwrap())
+        .unwrap()
+        .id;
     let id = layer.parse().unwrap();
     std::fs::remove_file(src).unwrap();
     let page = page(&mut s);
@@ -771,6 +785,11 @@ fn check_local_cover(
         )
         .unwrap();
     let art = legend.record.node.id.to_string();
+    assert!(
+        s.require_print_rights(s.project(), &s.project().pages[0])
+            .is_err(),
+        "print still requires a visible credit"
+    );
     let mut attribution = crate::art::attribution_tests::spec();
     attribution.font = carto_core::art::FontSpec::new("Helvetica", 6.);
     s.add_attribution(&page, attribution).unwrap();
@@ -780,10 +799,22 @@ fn check_local_cover(
         let source = session.layer_source(&id.to_string()).unwrap().unwrap();
         assert_eq!(source.snapshot.dataset_id, edition);
         assert_eq!(source.attribution_text.as_deref(), Some(credit));
+        use carto_catalog::UseDecision::{Conditional, Unknown};
+        let rights = source.snapshot.edition_rights(session.catalog());
+        assert_eq!(rights.printing, Conditional);
         assert_eq!(
-            source.snapshot.licence.status,
-            carto_catalog::LicenceStatus::Check
+            (rights.embedding, rights.redistribution),
+            (Unknown, Unknown)
         );
+        let mut changed = source.snapshot.clone();
+        changed.class_legend.as_mut().unwrap().classes[0].1 = "#ffffff".into();
+        assert_eq!(changed.edition_rights(session.catalog()).printing, Unknown);
+        let mut changed = source.snapshot.clone();
+        changed.licence.publication = None;
+        assert_eq!(changed.edition_rights(session.catalog()).printing, Unknown);
+        let mut changed = source.snapshot.clone();
+        changed.plan_id = "0".repeat(64);
+        assert_eq!(changed.edition_rights(session.catalog()).printing, Unknown);
         let legend = carto_core::raster_style::class_legend(layer).unwrap();
         assert_eq!(legend.dataset_id, edition);
         let carto_core::LayerKind::Raster { source, style } = &layer.kind else {
@@ -805,6 +836,24 @@ fn check_local_cover(
     drop(s);
     let mut reopened = Session::open_package(&package).unwrap();
     verify(&reopened);
+    let preflight = reopened
+        .preflight_run(&crate::PreflightRequest {
+            profile: crate::PreflightProfile::Proof,
+            scope: crate::PreflightScope::Document,
+            output_intent: None,
+            effect_dpi: None,
+            include_bleed: false,
+        })
+        .unwrap();
+    assert!(
+        !preflight
+            .findings
+            .iter()
+            .any(|f| f.code == crate::FindingCode::Attribution
+                && f.severity == crate::FindingSeverity::Error),
+        "{:?}",
+        preflight.findings
+    );
 
     let svg = dir.path().join("edition.svg");
     export(&reopened, &page, &svg, PageExportFormat::Svg);

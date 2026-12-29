@@ -116,6 +116,10 @@ pub(crate) enum CatalogAction {
         package: std::path::PathBuf,
         dataset_id: String,
         file: std::path::PathBuf,
+        /// Confirm you verified this file's edition and permission to print
+        /// with attribution. Only for Annual NLCD 2023 and CORINE 2018.
+        #[arg(long)]
+        confirm_print_terms: bool,
     },
     /// Inspect a versioned land cover or water legend offline.
     Legend {
@@ -1547,6 +1551,7 @@ pub(crate) fn lines(
             package,
             dataset_id,
             file,
+            confirm_print_terms,
         } => {
             let mut session = open(&package)?;
             let path = std::path::absolute(&file)?;
@@ -1556,6 +1561,11 @@ pub(crate) fn lines(
                 session.revision(),
                 Default::default(),
             )?;
+            let chip = if confirm_print_terms {
+                chip.confirm_print_terms()?
+            } else {
+                chip
+            };
             let added = session.add_local_cover(chip)?;
             crate::save_cli_session(&mut session, &package, false)?;
             Ok(vec![serde_json::to_string(&added)?])
@@ -2923,6 +2933,43 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_cli_import_cover_print_terms_are_opt_in_for_each_file() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("map.bcarto");
+        Session::new("Grid").save_package(&package).unwrap();
+        for (confirm, code) in [(true, 41), (false, 95)] {
+            let file = dir.path().join(format!("{code}.tif"));
+            carto_data::raster_crop::write_worldcover(
+                &file,
+                [-105., 40.],
+                [2, 2],
+                vec![11, 31, 41, code],
+            )
+            .unwrap();
+            let mut args = vec![
+                "import-cover",
+                package.to_str().unwrap(),
+                "annual-nlcd.conus-2023",
+                file.to_str().unwrap(),
+            ];
+            if confirm {
+                args.push("--confirm-print-terms");
+            }
+            let added: serde_json::Value = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+            let session = Session::open_package(&package).unwrap();
+            let report = session
+                .layer_source(added["id"].as_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                report.rights.printing.as_str(),
+                if confirm { "conditional" } else { "unknown" }
+            );
+        }
     }
 
     #[test]
