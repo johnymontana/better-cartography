@@ -74,5 +74,6 @@ pub mod bench;
 pub mod clock;
 pub mod conformance;
 pub mod fixtures;
+pub mod gazetteer;
 pub mod redact;
 pub mod server;

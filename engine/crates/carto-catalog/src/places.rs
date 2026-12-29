@@ -126,6 +126,9 @@ pub struct PlaceHit {
     pub longitude: f64,
     pub datum: String,
     pub manual_label: Option<String>,
+    /// Approximate search window, never an administrative boundary. Present
+    /// to the user before passing it into any dataset plan.
+    pub review_area: crate::AreaKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -175,6 +178,34 @@ struct Record {
     latitude: f64,
     longitude: f64,
     names: Vec<PlaceSpelling>,
+}
+
+impl Record {
+    fn review_area(&self) -> crate::AreaKind {
+        // Keep the stable identifier in every frozen plan. The local
+        // override never leaks into a layer, a plan or its provenance.
+        let id = &self.candidate.source_id;
+        let title = format!("{} · {id}", self.names[0].text);
+        crate::AreaKind::Place {
+            name: if title.chars().count() <= 200 {
+                title
+            } else {
+                id.clone()
+            },
+            provider: if self.format == PlaceFormat::Gnis {
+                "gnis"
+            } else {
+                "geonames"
+            }
+            .into(),
+            bounds: crate::GeographicBounds {
+                west: (self.longitude - 0.01).max(-180.0),
+                east: (self.longitude + 0.01).min(180.0),
+                south: (self.latitude - 0.01).max(-90.0),
+                north: (self.latitude + 0.01).min(90.0),
+            },
+        }
+    }
 }
 
 struct Posting {
@@ -385,6 +416,7 @@ impl PlaceIndex {
                     }
                     .into(),
                     manual_label: labels.get(&r.candidate.source_id).cloned(),
+                    review_area: r.review_area(),
                 }
             })
             .collect();
