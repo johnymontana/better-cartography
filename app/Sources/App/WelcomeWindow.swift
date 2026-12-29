@@ -21,7 +21,16 @@ enum WelcomeLaunchPolicy {
 @MainActor @Observable
 final class WelcomeModel {
     private(set) var isOpeningSample = false
-    private(set) var problem: String?
+    @ObservationIgnored var announce: ((String) -> Void)?
+    private(set) var failureCount = 0
+    private(set) var problem: String? {
+        didSet {
+            guard let problem else { return }
+            failureCount &+= 1
+            announce?(problem)
+        }
+    }
+    @ObservationIgnored private var recentTask: Task<Void, Never>?
     private(set) var recentMaps: [URL] = []
     private(set) var openingRecent: URL?
     private(set) var failedRecent: URL?
@@ -43,13 +52,15 @@ final class WelcomeModel {
         problem = nil
         failedRecent = nil
         let task = Task { [self] in
-            defer { openingRecent = nil }
+            defer { openingRecent = nil; recentTask = nil }
             do {
+                try Task.checkCancellation()
                 try await loadRecent(url)
+                try Task.checkCancellation()
                 sampleOpened()
             } catch {
                 let failure = error as NSError
-                guard !(error is CancellationError),
+                guard !Task.isCancelled, !(error is CancellationError),
                       !(failure.domain == NSCocoaErrorDomain && failure.code == NSUserCancelledError) else { return }
                 failedRecent = url
                 problem = failure.localizedDescription.contains(url.lastPathComponent)
@@ -57,6 +68,7 @@ final class WelcomeModel {
                     : "Couldn’t open \(url.lastPathComponent). \(failure.localizedDescription)"
             }
         }
+        recentTask = task
         return task
     }
 
@@ -124,7 +136,11 @@ final class WelcomeModel {
         return task
     }
 
-    func cancelSampleOpening() { sampleTask?.cancel() }
+    func cancelOpening() {
+        sampleTask?.cancel()
+        // AppKit owns an in-flight file open. Withdraw only the Welcome response.
+        recentTask?.cancel()
+    }
     func newMap() { if !isOpening { createMap() } }
     func openMap() { if !isOpening { chooseMap() } }
     func models() { if !isOpening { chooseModels() } }
@@ -149,8 +165,13 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate {
                              createMap: createMap, chooseMap: chooseMap, chooseModels: chooseModels, recentURLs: recentURLs)
         super.init(window: window)
         window.delegate = self
+        model.announce = { [weak window] message in
+            guard let window, window.isVisible else { return }
+            NSAccessibility.post(element: window, notification: .announcementRequested,
+                userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         let host = NSHostingController(rootView: StudioWelcome(model: model, reference: BundledSampleLoader.preview(),
-            setup: WelcomeSetup.summary(at: AgentResources.modelStore.setupURL),
+            setup: WelcomeSetup.current,
             showHelp: { NSApp.sendAction(#selector(AppDelegate.showStudioHelp(_:)), to: nil, from: nil) }))
         host.sizingOptions = [.minSize]
         window.contentViewController = host
@@ -167,22 +188,31 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         model.refreshRecents()
         if let host = window?.contentViewController as? NSHostingController<StudioWelcome> {
-            host.rootView.setup = WelcomeSetup.summary(at: AgentResources.modelStore.setupURL)
+            host.rootView.setup = WelcomeSetup.current
         }
     }
-    func windowWillClose(_ notification: Notification) { model.cancelSampleOpening() }
+    func windowWillClose(_ notification: Notification) { model.cancelOpening() }
 }
 
-/// Only read the saved setup choice. Do not create a provider or claim that a
+/// Read saved preferences only. Do not create a provider or claim that a
 /// recorded choice implies a verified installation or runtime availability.
 enum WelcomeSetup {
-    static func summary(at url: URL) -> String {
+    @MainActor static var current: String {
+        let store = AgentResources.modelStore
+        return summary(at: store.setupURL, profileURL: store.profileURL)
+    }
+
+    static func summary(at url: URL, profileURL: URL? = nil) -> String {
         do {
+            // Models updates profile.json independently of the first-run answer.
+            if let profileURL, let profile = try ProfileStore(url: profileURL).load() {
+                return "Selected profile · \(profile.name)"
+            }
             guard let choice = try ModelSetupStore(url: url).load() else { return "No model choice recorded" }
             switch choice.kind {
             case .none: return "Manual editing selected"
-            case .system: return "System model selected"
-            case .profile(let id): return "Local profile selected · \(id)"
+            case .system: return "Setup choice · System model"
+            case .profile(let id): return "Setup choice · \(id)"
             }
         } catch { return "Model choice unavailable" }
     }
@@ -197,40 +227,46 @@ struct StudioWelcome: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Better Cartography").font(.system(.title, design: .rounded, weight: .semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Beta 0.5 · For invited testers").foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 10) {
-                        Button("New Map", systemImage: "doc.badge.plus") { model.newMap() }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("WelcomeNewMap")
-                            .help("New Map (⌘N)")
-                        Button("Open Map…", systemImage: "folder") { model.openMap() }
-                            .accessibilityIdentifier("WelcomeOpenMap")
-                            .help("Open Map (⌘O)")
-                    }
-                    .controlSize(.large)
-                    .disabled(model.isOpening)
-                    if let problem = model.problem {
-                        VStack(alignment: .leading, spacing: 8) {
-                            StudioNotice(text: problem, isError: true)
-                                .accessibilityIdentifier(model.failedRecent == nil ? "WelcomeSampleError" : "WelcomeRecentError")
-                            if let failed = model.failedRecent {
-                                HStack {
-                                    Button("Try Again") { model.openRecent(failed) }
-                                    Button("Locate Map…") { model.openMap() }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Better Cartography").font(.system(.title, design: .rounded, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Beta 0.5 · For invited testers").foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 10) {
+                            Button("New Map", systemImage: "doc.badge.plus") { model.newMap() }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("WelcomeNewMap")
+                                .help("New Map (⌘N)")
+                            Button("Open Map…", systemImage: "folder") { model.openMap() }
+                                .accessibilityIdentifier("WelcomeOpenMap")
+                                .help("Open Map (⌘O)")
+                        }
+                        .controlSize(.large)
+                        .disabled(model.isOpening)
+                        if let problem = model.problem {
+                            VStack(alignment: .leading, spacing: 8) {
+                                StudioNotice(text: problem, isError: true)
+                                    .accessibilityIdentifier(model.failedRecent == nil ? "WelcomeSampleError" : "WelcomeRecentError")
+                                if let failed = model.failedRecent {
+                                    HStack {
+                                        Button("Try Again") { model.openRecent(failed) }
+                                        Button("Locate Map…") { model.openMap() }
+                                    }
                                 }
                             }
+                            .id("WelcomeProblem")
                         }
+                        recent
                     }
-                    recent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(26)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(26)
+                .onChange(of: model.failureCount) {
+                    proxy.scrollTo("WelcomeProblem", anchor: .top)
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { footer }
             Divider()
@@ -268,7 +304,8 @@ struct StudioWelcome: View {
                 .buttonStyle(.plain).disabled(model.isOpening)
                 .help(url.path)
                 .accessibilityLabel("Open \(url.lastPathComponent)")
-                .accessibilityValue(model.failedRecent == url ? "Unavailable, \(url.path)" : url.path)
+                .accessibilityValue(model.openingRecent == url ? "Opening \(url.lastPathComponent)" :
+                                    model.failedRecent == url ? "Unavailable, \(url.path)" : url.path)
             }
         }
     }
@@ -286,7 +323,7 @@ struct StudioWelcome: View {
                 Button("Models…") { model.models() }.disabled(model.isOpening)
                     .accessibilityIdentifier("WelcomeModels")
                 Button("Help", systemImage: "questionmark.circle", action: showHelp)
-                    .labelStyle(.iconOnly).help("Better Cartography Help (⌘?)")
+                    .labelStyle(.iconOnly).help("Better Cartography Help (⌘/)")
             }
         }
         .padding(.horizontal, 26).padding(.bottom, 20)
@@ -328,9 +365,11 @@ struct StudioWelcome: View {
             HStack {
                 Button("Open Sample") { model.openSample() }
                     .controlSize(.large).accessibilityIdentifier("WelcomeOpenSample")
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityValue(model.isOpeningSample ? "Opening sample" : "Creates a new copy")
                     .disabled(model.isOpening)
                 if model.isOpeningSample {
-                    CartoBusyIndicator(progress: nil).accessibilityLabel("Opening sample")
+                    CartoBusyIndicator(progress: nil)
                 }
                 Spacer()
             }

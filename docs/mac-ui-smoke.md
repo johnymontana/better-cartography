@@ -36,8 +36,8 @@ Run this separately from other Xcode builds in the same worktree.
   Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
-- Open **Window → Welcome** through the responder chain and press the native **Open Sample**
-  button. Require an untitled Tetons document with its four layers, a current Final terrain
+- Open **Window → Welcome** through the responder chain and press Return for the default
+  **Open Sample** action. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
 - Use View to switch the same document through Workbench, Drawing Board and Proof Room.
   Require a rendered map preview, then restore the map, selection, revision and Undo name.
@@ -51,7 +51,7 @@ Run this separately from other Xcode builds in the same worktree.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
-- Save a new package through NSDocument, close it, reopen it through NSDocumentController
+- Save a new package through NSDocument, close it, reopen it through Welcome’s Recent maps and NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
 - Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.

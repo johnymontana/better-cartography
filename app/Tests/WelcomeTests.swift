@@ -69,7 +69,7 @@ struct WelcomeTests {
         model.openMap()
         model.models()
         #expect(loads == 1 && otherActions == 0)
-        model.cancelSampleOpening()
+        model.cancelOpening()
         gate.release()
         await opening.value
         #expect(completed == 0 && model.problem == nil && !model.isOpeningSample)
@@ -117,11 +117,14 @@ extension WelcomeTests {
             if requested.count == 1 { throw CocoaError(.fileReadNoSuchFile) }
         })
         model.refreshRecents()
+        var announcement: String?
+        model.announce = { announcement = $0 }
         #expect(model.recentMaps == [wanted, other])
         let first = try #require(model.openRecent(wanted))
         #expect(model.openRecent(other) == nil && model.openSample() == nil)
         await first.value
         #expect(model.failedRecent == wanted && model.problem?.contains("Map.bcarto") == true)
+        #expect(announcement == model.problem && model.failureCount == 1)
         #expect(opened == 0 && requested == [wanted])
         model.openMap()
         model.newMap()
@@ -130,6 +133,22 @@ extension WelcomeTests {
         await retry.value
         #expect(model.failedRecent == nil && model.problem == nil)
         #expect(opened == 1 && requested == [wanted, wanted])
+    }
+
+    @Test func closingWelcomeWithdrawsTheResponseToAnInFlightRecent() async throws {
+        let gate = SampleGate()
+        let file = URL(fileURLWithPath: "/tmp/Recent.bcarto")
+        var completed = 0
+        let model = WelcomeModel(loadSample: {}, sampleOpened: { completed += 1 },
+                                 createMap: {}, chooseMap: {}, chooseModels: {},
+                                 recentURLs: { [file] }, openRecent: { _ in await gate.hold() })
+        model.refreshRecents()
+        let task = try #require(model.openRecent(file))
+        await gate.waitUntilEntered()
+        model.cancelOpening()
+        gate.release()
+        await task.value
+        #expect(completed == 0 && !model.isOpening && model.problem == nil)
     }
 
     @Test func recentListAcceptsOnlyLocalMapPackages() {
@@ -143,7 +162,7 @@ extension WelcomeTests {
 }
 
 extension WelcomeTests {
-    @Test func welcomeReadsOnlyTheRecordedSetupChoice() throws {
+    @Test func welcomePrefersCurrentProfileOverTheFirstRunChoice() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -153,8 +172,12 @@ extension WelcomeTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
         try store.save(.init(kind: .none, appBuild: "test"))
         #expect(WelcomeSetup.summary(at: url) == "Manual editing selected")
+        let profileURL = root.appending(path: "profile.json")
+        let profile = ModelProfile(id: "second", name: "Updated profile", text: ModelProfile.system, vision: nil)
+        try ProfileStore(url: profileURL).save(profile)
+        #expect(WelcomeSetup.summary(at: url, profileURL: profileURL) == "Selected profile · Updated profile")
         try store.save(.init(kind: .profile(id: "example"), appBuild: "test"))
-        #expect(WelcomeSetup.summary(at: url) == "Local profile selected · example")
+        #expect(WelcomeSetup.summary(at: url) == "Setup choice · example")
         try "invalid".write(to: url, atomically: true, encoding: .utf8)
         #expect(WelcomeSetup.summary(at: url) == "Model choice unavailable")
     }

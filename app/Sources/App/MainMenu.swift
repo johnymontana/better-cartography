@@ -215,7 +215,7 @@ enum MainMenu {
     @MainActor
     private static func helpMenu() -> NSMenuItem {
         let m = NSMenu(title: "Help")
-        m.addItem(withTitle: "Better Cartography Help", action: #selector(AppDelegate.showStudioHelp(_:)), keyEquivalent: "?")
+        m.addItem(withTitle: "Better Cartography Help", action: #selector(AppDelegate.showStudioHelp(_:)), keyEquivalent: "/")
         NSApp.helpMenu = m
         return item("Help", m)
     }
