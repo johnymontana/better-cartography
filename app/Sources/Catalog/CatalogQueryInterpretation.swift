@@ -536,7 +536,7 @@ extension CatalogSearchModel {
     /// The resolved data chip, unless a newer interpretation or a user edit
     /// came first. The collection only filters the page: no new search.
     private func setInterpretedCollection(_ collection: CatalogCollection, for interpretation: CatalogQueryInterpretation) {
-        guard interpretationState.current?.query == interpretation.query,
+        guard query == interpretation.query, interpretationState.current?.query == interpretation.query,
               interpretationState.current?.source == interpretation.source,
               interpretationState.current?.dataTerms == interpretation.dataTerms,
               !interpretationState.userEdited, chipFingerprint == interpretationRun.applied else { return }

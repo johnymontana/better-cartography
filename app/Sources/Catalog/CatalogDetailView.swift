@@ -15,7 +15,8 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
+                    CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
+                                           cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     // #347: a STAC dataset's scenes, searched on request;
                     // one this build cannot add (#835, Landsat) says why
@@ -85,22 +86,14 @@ struct CatalogDescriptorFacts: View {
             .accessibilityLabel(Text("\(d.title), \(d.providerName), \(d.id)"))
             .accessibilityAddTraits(.isHeader)
 
-            if let preview {
-                CatalogCoveragePreview(model: preview, areaKind: areaKind,
-                                       outline: plan.flatMap { CatalogAreaChoices.outline(of: $0, for: areaKind) })
-            }
-
-            Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-
-            let facts = Self.facts(d, plan: plan, cachedOn: cachedOn)
-            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
-                ForEach(Array(stride(from: 0, to: facts.count, by: 2)), id: \.self) { i in
-                    GridRow {
-                        fact(facts[i].title, facts[i].value)
-                        if i + 1 < facts.count { fact(facts[i + 1].title, facts[i + 1].value) }
+            let source = Self.sourceFacts(d)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Source specifications").font(.headline).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 14, alignment: .topLeading)],
+                          alignment: .leading, spacing: 10) {
+                    ForEach(source.indices, id: \.self) { index in
+                        fact(source[index].title, source[index].value)
                     }
-                }
-                GridRow {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Licence").font(.caption).foregroundStyle(.secondary)
                         CatalogLicenceBadge(d.licence)
@@ -108,19 +101,38 @@ struct CatalogDescriptorFacts: View {
                     fact("Checked", cachedOn.map { "Descriptor cached \(CatalogText.date($0))" } ?? "Descriptor cached · date unknown")
                 }
             }
-
-            GroupBox {
-                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
-                    ForEach(Array(d.columns.enumerated()), id: \.offset) { _, c in
-                        GridRow {
-                            Text(c.name).font(.callout.monospaced()).textSelection(.enabled)
-                            Text(c.dataType).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                        .help(c.doc ?? "")
-                    }
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Area and estimates").font(.headline).accessibilityAddTraits(.isHeader)
+                if let preview {
+                    CatalogCoveragePreview(model: preview, areaKind: areaKind,
+                                           outline: plan.flatMap { CatalogAreaChoices.outline(of: $0, for: areaKind) })
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
-            } label: { Label("Schema", systemImage: "tablecells") }
+                Text("The outline shows your request. Actual coverage depends on the source.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(Self.estimates(plan), id: \.title) { item in
+                    fact(item.title, item.value)
+                }
+                if !d.estimateBasis.isEmpty {
+                    Text(d.estimateBasis).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            Divider()
+            Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+            if !d.columns.isEmpty {
+                DisclosureGroup("Schema · \(d.columns.count) fields") {
+                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
+                        ForEach(Array(d.columns.enumerated()), id: \.offset) { _, c in
+                            GridRow {
+                                Text(c.name).font(.callout.monospaced()).textSelection(.enabled)
+                                Text(c.dataType).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                            .help(c.doc ?? "")
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+                }
+            }
 
             if !d.sampleRows.isEmpty {
                 let keys = Self.sampleKeys(d)
@@ -184,6 +196,11 @@ struct CatalogDescriptorFacts: View {
     /// The fact grid, in reading order (board 04 callout 6, board 14).
     static func facts(_ d: CatalogDatasetDescriptor, plan: CatalogAcquisitionPlan?, cachedOn: String?)
         -> [(title: String, value: String)] {
+        sourceFacts(d) + estimates(plan)
+    }
+
+    private static func sourceFacts(_ d: CatalogDatasetDescriptor)
+        -> [(title: String, value: String)] {
         var facts: [(title: String, value: String)] = [
             ("Geometry", d.geometry.title), ("Coverage", CatalogText.coverage(d.coverage)),
             ("Release", CatalogText.release(d.release)), ("Detail", d.detail ?? "Unknown · not in the descriptor"),
@@ -198,11 +215,14 @@ struct CatalogDescriptorFacts: View {
                 ("Nodata", e.nodata ?? "None declared"),
             ]
         }
-        facts += [
+        return facts
+    }
+
+    private static func estimates(_ plan: CatalogAcquisitionPlan?) -> [(title: String, value: String)] {
+        [
             ("In your area", plan.map { CatalogText.inArea($0.estimates) } ?? "Planning…"),
             ("Download", plan.map { CatalogText.estimate($0.estimates.downloadBytes, unit: CatalogText.bytes) } ?? "Planning…"),
         ]
-        return facts
     }
 
     static func sampleTitle(_ d: CatalogDatasetDescriptor) -> String {
@@ -251,7 +271,9 @@ struct CatalogActionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let reason = model.addError ?? model.addDisabledReason {
+            if model.isPlanning {
+                Label("Updating plan…", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+            } else if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

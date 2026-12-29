@@ -267,7 +267,9 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
-        guard collection != .projectFolder, let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        guard collection != .projectFolder, !document.isLocked,
+              let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
+              planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
     }
 
@@ -275,6 +277,8 @@ final class CatalogSearchModel {
     /// build's missing acquisition job; `nil` when Add is enabled or nothing
     /// is selected.
     var addDisabledReason: String? {
+        if document.isLocked { return "Unlock this map before adding data." }
+        if isPlanning { return "Updating the plan for your inputs…" }
         if let planError { return planError }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
@@ -309,15 +313,21 @@ final class CatalogSearchModel {
         self.collection = collection
         query = ""; categoryWords = ""
         resetInterpretation()
+        let selection = selectSequence
+        searchSequence &+= 1
+        let request = searchSequence
         track { [weak self] in
-            guard let self, await self.performSearch(), self.collection == collection,
+            guard let self, await self.performSearch(request), self.collection == collection,
+                  self.selectSequence == selection, self.searchError == nil,
                   let first = self.visibleHits.first else { return }
             self.select(first.datasetId)
         }
     }
 
     func search() {
-        track { [weak self] in _ = await self?.performSearch() }
+        searchSequence &+= 1
+        let sequence = searchSequence
+        track { [weak self] in _ = await self?.performSearch(sequence) }
     }
 
     /// Fill `index` from its own search with no words and no area, once.
@@ -346,9 +356,8 @@ final class CatalogSearchModel {
 
     /// Search with the current words and area; `true` when this search's
     /// reply was applied (no newer search started meanwhile).
-    private func performSearch() async -> Bool {
-        searchSequence &+= 1
-        let sequence = searchSequence
+    private func performSearch(_ sequence: UInt64) async -> Bool {
+        guard sequence == searchSequence else { return false }
         let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " ")
         let request = CatalogSearchRequest(text: words, area: areaKind, limit: 50, offset: 0)
@@ -398,8 +407,17 @@ final class CatalogSearchModel {
             } catch { reply = .failure(error) }
             guard let self, sequence == self.selectSequence else { return }
             switch reply {
-            case .success(let descriptor): self.descriptor = descriptor
-            case .failure(let error): self.describeError = CatalogText.message(error)
+            case .success(let descriptor):
+                guard descriptor.id == datasetId else {
+                    self.describeError = "The source details no longer match the selection. Choose the source again."
+                    self.planError = self.describeError
+                    return
+                }
+                self.descriptor = descriptor
+            case .failure(let error):
+                self.describeError = CatalogText.message(error)
+                self.planError = self.describeError
+                return
             }
             await self.performPlan()
         }
@@ -441,8 +459,17 @@ final class CatalogSearchModel {
     }
 
     func replan() {
-        guard !restoringInputs, selectedDatasetId != nil else { return }
-        track { [weak self] in await self?.performPlan() }
+        guard !restoringInputs, let selectedDatasetId, descriptor?.id == selectedDatasetId else { return }
+        // Invalidate authorization synchronously. A second click on Add
+        // must not dispatch the previous area's JSON before the task starts.
+        planSequence &+= 1
+        planJSON = nil
+        isPlanning = true
+        let sequence = planSequence
+        track { [weak self] in
+            guard let self, sequence == self.planSequence else { return }
+            await self.performPlan()
+        }
     }
 
     private func performPlan() async {
@@ -469,7 +496,16 @@ final class CatalogSearchModel {
         guard sequence == planSequence, datasetId == selectedDatasetId else { return }
         isPlanning = false
         switch reply {
-        case .success(let (text, plan)): self.plan = plan; planJSON = text; planError = nil
+        case .success(let (text, plan)):
+            guard plan.datasetId == datasetId else {
+                self.plan = nil
+                planJSON = nil
+                planError = "The plan describes a different source. Choose the source again."
+                return
+            }
+            self.plan = plan
+            planJSON = text
+            planError = nil
         case .failure(let error): plan = nil; planJSON = nil; planError = CatalogText.message(error)
         }
     }

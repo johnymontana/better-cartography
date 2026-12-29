@@ -36,6 +36,16 @@ struct CatalogCompareView: View {
         return fields.map { title, field in (title, c.entries.map(field)) }
     }
 
+    /// The descriptor's vertical reference accompanies the same pinned
+    /// release only. Other columns keep the engine's field order.
+    private func displayedRows(_ comparison: CatalogComparison) -> [(title: String, values: [String])] {
+        var fields = Self.rows(comparison)
+        if comparison.entries.contains(where: { $0.geometry.isRaster }) {
+            fields.insert(("Vertical reference", comparison.entries.map(model.verticalReference)), at: 1)
+        }
+        return fields
+    }
+
     /// The frozen area and that nothing was sent.
     static func footer(_ c: CatalogComparison) -> String {
         "\(CatalogText.area(c.area)) · Descriptors cached \(CatalogText.date(c.cachedOn)) · Nothing was requested."
@@ -51,7 +61,7 @@ struct CatalogCompareView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Compare Sources").font(.title3.weight(.semibold))
-                    Text("The same fields for each, planned for one area. Comparing sends nothing.")
+                    Text("Source specifications and estimates for one area. Comparing uses cached data.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -75,11 +85,12 @@ struct CatalogCompareView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(minWidth: 760, idealWidth: 900, minHeight: 520, idealHeight: 640)
+        .frame(minWidth: 560, idealWidth: 736, minHeight: 320, idealHeight: 432)
+        .onDisappear { if model.isComparing { model.invalidate() } }
     }
 
     @ViewBuilder private var content: some View {
-        if let c = model.comparison {
+        if let c = model.comparison, !model.isComparing {
             ScrollView([.vertical, .horizontal]) {
                 Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 10) {
                     GridRow {
@@ -89,7 +100,11 @@ struct CatalogCompareView: View {
                         }
                     }
                     Divider().gridCellUnsizedAxes(.horizontal)
-                    ForEach(Array(Self.rows(c).enumerated()), id: \.offset) { _, row in
+                    ForEach(Array(displayedRows(c).enumerated()), id: \.offset) { _, row in
+                        if row.title == "In your area" {
+                            Divider().gridCellUnsizedAxes(.horizontal)
+                            Text("Plan estimates").font(.headline).accessibilityAddTraits(.isHeader)
+                        }
                         GridRow(alignment: .firstTextBaseline) {
                             Text(row.title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                 .frame(width: 120, alignment: .leading)
@@ -173,16 +188,17 @@ struct CatalogCompareBar: View {
             }
             HStack(spacing: 8) {
                 Button("Add to Comparison") {
-                    if let id = search.selectedDatasetId { compare.add(id) }
+                    if let id = search.selectedDatasetId { compare.add(id, source: search.descriptor) }
                 }
                 .disabled(!compare.canAddMore || search.selectedDatasetId.map(compare.selection.contains) ?? true)
                 .help(addHelp)
-                Spacer()
+                Spacer(minLength: 2)
                 if !compare.selection.isEmpty {
-                    Button("Clear") { compare.clear() }
+                    Button("Clear comparison", systemImage: "trash") { compare.clear() }
+                        .labelStyle(.iconOnly)
                         .help("Remove every source from the comparison")
                 }
-                Button(compare.selection.count >= 2 ? "Compare \(compare.selection.count) Sources" : "Compare Sources") {
+                Button(compare.selection.count >= 2 ? "Compare \(compare.selection.count) Sources" : "Compare") {
                     compare.compare(area: search.areaKind)
                 }
                     .disabled(!compare.canCompare)
