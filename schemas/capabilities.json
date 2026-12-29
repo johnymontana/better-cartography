@@ -19083,7 +19083,8 @@
         ],
         "native": [
           "StyleEditor",
-          "StyleInspectorView"
+          "StyleInspectorView",
+          "StudioSymbolSample"
         ]
       }
     },

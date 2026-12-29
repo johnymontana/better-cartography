@@ -664,7 +664,7 @@ struct MapShellTests {
         try await settle(style.view)
         // The rule scale is owned by StyleEditor's actual deferred rules
         // binding; no symbol selection or fabricated lifecycle callback.
-        let old = try #require(texts(style.view).last { $0.accessibilityLabel() == "Zoomed in" })
+        let old = try #require(texts(style.view).last { $0.accessibilityLabel() == "Rule minimum scale" })
         let delegate = try #require(old.delegate)
         let revision = document.engine.revision()
         type("425", into: old)
@@ -683,7 +683,7 @@ struct MapShellTests {
         #expect(try document.engine.projectJson() == replacement)
         #expect(document.engine.revision() == replacedRevision && !document.engine.canUndo())
         #expect(!document.pendingEdits.hasPendingEdits && !document.inspectorEdits.hasPendingEdits)
-        let fresh = try #require(texts(style.view).last { $0.accessibilityLabel() == "Zoomed in" })
+        let fresh = try #require(texts(style.view).last { $0.accessibilityLabel() == "Rule minimum scale" })
         #expect(fresh !== old && fresh.string != "425")
         #expect(controller.window?.isVisible == false)
     }
@@ -1182,6 +1182,55 @@ extension MapShellTests {
         #expect(host.overlay == .inspector && shell.overlay.isHidden == false)
         host.dismissOverlay()
         #expect(host.overlay == nil)
+    }
+
+    @Test func studioScalePairAndFilterHaveIndependentHistoryAndValidation() async throws {
+        let (doc, layer, root) = try fixture()
+        let suite = "studio-range-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let manager = try #require(doc.undoManager)
+        var expected = try doc.engine.styleRules(layerId: layer)
+        expected.rules[0].minScale = 100
+        expected.rules[0].maxScale = 200
+        manager.beginUndoGrouping()
+        #expect(doc.performEngineEdit("Set range") { try $0.setStyleRules(layerId: layer, rules: expected) })
+        manager.endUndoGrouping()
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let content = try #require(window.contentView)
+        window.setFrame(NSRect(x: 10, y: 10, width: 1320, height: 900), display: false)
+        host.applyShellLayout()
+        try await settle(content)
+        func enter(_ title: String, _ value: String) async throws {
+            let text = try #require(texts(content).first { $0.accessibilityLabel() == title })
+            manager.beginUndoGrouping()
+            #expect(window.makeFirstResponder(text))
+            type(value, into: text)
+            _ = text.delegate?.textView?(text, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            // Settle the scheduled style inside this explicit test event.
+            doc.pendingEdits.flush()
+            manager.endUndoGrouping()
+            try await settle(content)
+        }
+        try await enter("Filter", "missing_column =")
+        try await enter("Rule minimum scale", "300")
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        try await enter("Rule maximum scale", "400")
+        expected.rules[0].minScale = 300
+        expected.rules[0].maxScale = 400
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        #expect(manager.undoActionName == "Change Rule Scales")
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        try await enter("Filter", "1=1")
+        #expect(manager.undoActionName == "Change Rule Filter")
+        manager.undo()
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        try await enter("Rule maximum scale", "200")
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
     }
 
     @Test func studioRejectsInvalidRuleSQLAndKeepsCasingOnRepair() async throws {

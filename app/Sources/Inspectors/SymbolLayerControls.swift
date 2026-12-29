@@ -7,6 +7,7 @@ import SwiftUI
 /// rotation and placement) is carried through the edit untouched. A label
 /// layer's editor is `LabelLayerEditor`.
 struct SymbolLayerControls: View {
+    @Environment(\.inspectorPresentationContext) private var presentation
     @Binding var layer: SymbolLayerSpec
     let defaults: SymbolDefaults
     let swatches: [Swatch]
@@ -31,6 +32,7 @@ struct SymbolLayerControls: View {
                 Stepper("Angle: \(hatchAngle.wrappedValue.formatted())°", value: hatchAngle, in: -360...360, step: 5)
                 Toggle("Cross hatch", isOn: hatchCross)
                 Toggle("Background", isOn: hatchHasBackground)
+                    .disabled(presentation?.hasPendingFields == true)
                 if background != nil {
                     ColorProperty(title: "Background", value: hatchBackground, defaultColor: defaults.fillColor, swatches: swatches)
                 }
@@ -64,6 +66,7 @@ struct SymbolLayerControls: View {
                     range: 0...500, step: 0.5)
                 ColorProperty(title: "Fill", value: markerFill, defaultColor: defaults.markerFill, swatches: swatches)
                 Toggle("Outline", isOn: markerHasOutline)
+                    .disabled(presentation?.hasPendingFields == true)
                 if outline != nil {
                     StrokeControls(
                         stroke: markerOutline, defaults: defaults.markerOutline, swatches: swatches, isLine: false)
@@ -741,8 +744,11 @@ struct StyleSQLField: View {
     private func send() {
         guard presentation?.suppressesImplicitCommit != true else { return }
         do {
-            if presentation != nil { try rawDraft.flush() }
-            else {
+            if presentation != nil {
+                guard rawDraft.isPending else { return }
+                try rawDraft.submitField()
+                context?.finishField()
+            } else {
                 pendingSave.cancel()
                 guard draft != sql else { return }
                 try validateDraft()
@@ -765,6 +771,7 @@ private struct StyleExpressionError: LocalizedError {
 
 /// Existing field/value owners retain text and typing Undo while the shell changes tabs.
 struct CommitTextField: View {
+    @Environment(\.styleSQLContext) private var style
     let title: String
     let text: String
     var prompt: String?
@@ -816,8 +823,14 @@ struct CommitTextField: View {
         guard presentation?.suppressesImplicitCommit != true else { return }
         if draft.value == text, let onDismiss { onDismiss(); return }
         if presentation != nil {
-            do { try rawDraft.flush(); error = nil }
-            catch { self.error = invalidMessage ?? error.localizedDescription }
+            do {
+                guard rawDraft.isPending else { return }
+                if let style {
+                    try rawDraft.submitField()
+                    style.finishField()
+                } else { try rawDraft.flush() }
+                error = nil
+            } catch { self.error = validate(draft.value) ? error.localizedDescription : invalidMessage ?? error.localizedDescription }
         } else {
             pendingSave.cancel()
             guard draft.value != text else { return }

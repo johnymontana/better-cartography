@@ -13,9 +13,17 @@ extension StudioSmokeTests {
         try await sample.resize(1380, 920)
         sample.controller.showStyle(nil)
         try await sample.settle()
+        // XCTest injects the field delegate calls without separate AppKit
+        // mouse/key events. Group each submission as its own event.
+        let history = try XCTUnwrap(document.undoManager)
+        XCTAssertEqual(history.groupingLevel, 0)
+        history.groupsByEvent = false
+        defer { history.groupsByEvent = true }
+        history.beginUndoGrouping()
         XCTAssertTrue(document.performEngineEdit("Apply Roads") {
             try $0.applyStylePreset(layerId: sample.rivers, presetId: "roads")
         })
+        history.endUndoGrouping()
         try await sample.settle()
         let initial = try document.engine.styleRules(layerId: sample.rivers)
         let first = try XCTUnwrap(initial.rules.first)
@@ -25,6 +33,8 @@ extension StudioSmokeTests {
             let field = try await sample.field(name)
             try await sample.reveal(field)
             let editor = try XCTUnwrap(field.delegate as? SQLTextView.Coordinator)
+            history.beginUndoGrouping()
+            defer { history.endUndoGrouping() }
             field.insertText(value, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
             XCTAssertTrue(editor.textView(field, doCommandBy: #selector(NSResponder.insertNewline(_:))))
             try await sample.settle()
@@ -75,8 +85,9 @@ extension StudioSmokeTests {
             try reopened.renderSvg(width: 720, height: 500, options: .init(
                 precision: 3, unit: .px, illustrator: true, linkPrefix: nil, outlineText: false, extent: nil)).svg
         }.value
-        let casing = try XCTUnwrap(svg.lowercased().range(of: "#a9a29a"))
-        XCTAssertTrue(svg.lowercased()[casing.upperBound...].contains("#ffffff"))
+        let output = svg.lowercased()
+        let casing = try XCTUnwrap(output.range(of: "#a9a29a"))
+        XCTAssertTrue(output[casing.upperBound...].contains("#ffffff"))
         XCTAssertTrue(svg.contains("stroke-dasharray"))
     }
 }

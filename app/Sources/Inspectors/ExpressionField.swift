@@ -11,6 +11,7 @@ struct StyleSQLContext {
     let layerID: String
     let engine: Engine
     let schemas: LayerSchemaCache
+    var finishField: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {

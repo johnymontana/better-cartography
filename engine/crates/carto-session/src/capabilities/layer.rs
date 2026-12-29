@@ -484,7 +484,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.symbol_sample_png",
             ],
             cli: &["style get"],
-            native: &["StyleEditor", "StyleInspectorView"],
+            native: &["StyleEditor", "StyleInspectorView", "StudioSymbolSample"],
         },
     },
     Capability {

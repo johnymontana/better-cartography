@@ -42,7 +42,7 @@ struct StudioSymbolSample: View {
                         .font(.caption).foregroundStyle(Color.black.opacity(0.72)).lineLimit(1)
                 }
             }.frame(height: 36)
-            Text("Legend sample · SQL uses defaults")
+            Text("Fitted sample · SQL uses defaults")
                 .font(.caption).foregroundStyle(.secondary)
                 .help("The engine draws a sample shape on paper. Check data-driven values, label placement, filters and scale on the map.")
         }
@@ -85,6 +85,9 @@ enum StudioStyleHistory {
             return sameElements(previous.rules, next.rules) ? "Reorder Style Rules" : "Change Style"
         }
         if before.layers == after.layers {
+            let scales = before.minScale != after.minScale || before.maxScale != after.maxScale
+            let properties = [before.name != after.name, before.filter != after.filter, scales]
+            guard properties.filter({ $0 }).count == 1 else { return "Change Style Rule" }
             if before.name != after.name { return "Rename Style Rule" }
             if before.filter != after.filter { return "Change Rule Filter" }
             return "Change Rule Scales"
