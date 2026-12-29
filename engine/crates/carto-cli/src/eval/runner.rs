@@ -149,7 +149,9 @@ fn run_in_directory(
         process.wait_for("ready", None, deadline)?;
         for (index, turn) in task.turns.iter().enumerate() {
             process.send(json!({"protocol":1,"type":"turn","index":index,"turn":turn}))?;
+            process.pending_turn = Some(index);
             process.wait_for("turn_ready", Some(index), deadline)?;
+            process.pending_turn = None;
         }
         process.finish(deadline)
     })();
@@ -160,7 +162,11 @@ fn run_in_directory(
             // answer if supplied during cleanup; a killed process stays unqualified.
             let _ = process.send(json!({"protocol":1,"type":"stop"}));
             process.ignore_interrupts = true;
-            let cleanup = Instant::now() + Duration::from_secs(1);
+            // A signal can arrive during generation. Allow the stopped host to
+            // settle callbacks and save the actual snapshot under load. This
+            // cannot extend a task or turn a failed run into a qualified one.
+            let grace = if interrupted() { 3 } else { 1 };
+            let cleanup = Instant::now() + Duration::from_secs(grace);
             let partial = process.wait_for("done", None, cleanup).ok();
             if let Some(partial) = partial {
                 private_json(&output.join("partial.json"), &partial)?;
@@ -294,6 +300,7 @@ struct RunnerProcess {
     messages: usize,
     reaped: bool,
     ignore_interrupts: bool,
+    pending_turn: Option<usize>,
 }
 
 impl RunnerProcess {
@@ -342,6 +349,7 @@ impl RunnerProcess {
             messages: 0,
             reaped: false,
             ignore_interrupts: false,
+            pending_turn: None,
         };
         let writer_events = send.clone();
         let writer = std::thread::Builder::new()
@@ -383,6 +391,11 @@ impl RunnerProcess {
     }
 
     fn send(&self, value: Value) -> Result<()> {
+        // The previous acknowledgement may have raced the signal while
+        // next() was waiting. Do not issue a subsequent turn or Finish.
+        if interrupted() && value["type"] != "stop" {
+            bail!("runner invocation interrupted");
+        }
         let mut bytes = serde_json::to_vec(&value)?;
         if bytes.len() > MAX_LINE {
             bail!("request exceeds the protocol line limit");
@@ -438,6 +451,19 @@ impl RunnerProcess {
                             bail!("runner turn acknowledgement is out of order");
                         }
                         return Ok(value);
+                    }
+                    // The stdin reader cancels generation before the actor
+                    // processes Stop. That turn can still acknowledge once.
+                    // Only drain its exact index on the unqualified path.
+                    if self.ignore_interrupts
+                        && kind == "done"
+                        && value["type"] == "turn_ready"
+                        && self
+                            .pending_turn
+                            .is_some_and(|i| value["index"] == i as u64)
+                    {
+                        self.pending_turn = None;
+                        continue;
                     }
                     if value["type"] != "event" {
                         bail!("unexpected runner protocol message while waiting for {kind}");

@@ -368,6 +368,29 @@ public struct PhaseRouter: Sendable {
     }
 }
 
+extension PhaseRouter {
+    /// Rights questions concern an existing source. Keep selection and the
+    /// edition report available even when the goal also names GNIS lookouts.
+    /// A quoted layer name or URL cannot turn an edit into a rights inquiry.
+    static func catalogRightsInspections(_ request: RoutingRequest) -> [String]? {
+        let text = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
+        let words = literalIntentWords(text)
+        let terms = Set(words)
+        let lookouts = !terms.isDisjoint(with: ["gnis", "lookout", "lookouts"])
+        let reads = ["can", "may", "am", "are", "is", "do", "does", "what", "which", "how",
+                     "check", "inspect", "explain", "get", "show", "describe"]
+        guard let first = words.first, reads.contains(first),
+              lookouts || !terms.isDisjoint(with: ["selected", "selection", "layer", "layers", "source", "dataset", "edition"]),
+              !terms.isDisjoint(with: ["rights", "licence", "license", "terms", "credit", "attribution", "permission",
+                                      "permissions", "permitted", "allowed", "licensed", "restrictions", "redistribute", "redistribution", "reuse",
+                                      "embed", "embedding", "share", "sharing", "publish", "print", "printing", "cache", "caching"])
+        else { return nil }
+        return ["host.selection.get", "catalog.source.describe"]
+    }
+}
+
 /// A collaboration path is selected from the trusted human goal, separately from
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
@@ -405,11 +428,18 @@ extension PhaseRouter {
     /// is not one: the ⌘K composer opens the catalog for it (#777) and the
     /// assistant reads it as a question. Quoted names and code spans are
     /// arguments, not intent.
+    static func asksForLibrary(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        return terms.isSuperset(of: ["my", "sources"])
+            || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
+    }
+
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForTransfer(words) { return true }
+        if asksForLibrary(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -462,18 +492,21 @@ extension PhaseRouter {
 }
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
-    /// offline inspections. Give the requested transfer status priority
-    /// within the domain tool limit, including for a lookout transfer.
-    static func catalogInspectionIDs(lookouts: Bool, transfer: Bool = false, survey: Bool = false) -> [String] {
-        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get"]
+    /// offline inspections. Prioritize requested status tools within the
+    /// same five slots used by the bridge and its phase-switch guard.
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false) -> [String] {
+        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
+                   "catalog.comparison.get", "host.selection.get"]
+        if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
+        if library { ids.insert("catalog.library.query", at: 1) }
         if survey && !transfer { ids.insert("catalog.elevation_products.query", at: 0) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, transfer: Bool = false, survey: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, transfer: transfer, survey: survey)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
