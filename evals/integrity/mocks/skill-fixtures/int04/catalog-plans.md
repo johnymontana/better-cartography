@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "6"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.source.describe", "catalog.census.describe"]
+version: "7"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.source.describe", "catalog.census.describe", "catalog.acs.describe"]
 ---
 # Catalog plans
 
@@ -18,7 +18,21 @@ expired access direct the user to Catalog → Connections. Never accept charges,
 request keys or signed links, record terms or reuse consent. Finish the
 answer without proposing new data.
 
-For “county population map”, first inspect `catalog_census_describe` with
+For “Map county population with uncertainty” or ACS, call
+catalog_acs_describe with request
+{"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}.
+Use census.state-2024-20m only for states. Report the 2020–2024 period,
+the estimate, 90% margin and both annotation IDs, geography and 2024
+boundary vintage. Explain GEOID text including leading zeros. Distinguish
+true zero, suppressed, missing and unmatched. Include the Census notice.
+Report the reviewed join counts or state that no join has been previewed.
+Never invent counts. Stop for ambiguous layers or keys, a missing connection,
+an incompatible year, duplicates or a needed crosswalk. Only the user
+chooses a layer, connects, authorizes retrieval, previews the join and
+applies the choropleth in Catalog → ACS five-year. Send nothing.
+Do not apply styles or suggest a different vintage for this workflow.
+
+For “county population map” without uncertainty, first inspect `catalog_census_describe` with
 request {"level":"county","vintage":2025,"product":"500k"} unless another
 year or product is requested. Respect that choice. Detailed TIGER/Line
 supports statistical geography. Generalized boundaries are for display at

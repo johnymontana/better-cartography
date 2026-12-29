@@ -9,6 +9,7 @@ enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
     case census
+    case acs
     case naturalEarth
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
@@ -23,6 +24,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .census: "US Census"
+        case .acs: "ACS five-year"
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
@@ -37,6 +39,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .acs: hit.datasetId.hasPrefix("census.") && hit.datasetId.contains("-2024-") && !hit.datasetId.hasSuffix("-tiger")
         case .census: hit.datasetId.hasPrefix("census.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
@@ -101,7 +104,11 @@ final class CatalogSearchModel {
     var query = ""
     /// Extra words from the category chip, appended to the search text.
     var categoryWords = ""
-    var collection: CatalogCollection = .suggested
+    var collection: CatalogCollection = .suggested {
+        didSet { if oldValue == .acs && collection != .acs { acs.cancel() } }
+    }
+    let acs = CatalogACSModel()
+    var choosingACS: Bool { collection == .acs && query.isEmpty && categoryWords.isEmpty }
     var selectedDatasetId: String?
     private(set) var censusRequest = CatalogCensusRequest(level: "county", vintage: 2025, product: "tiger")
     private(set) var censusReview: CatalogCensusReview?
@@ -261,11 +268,11 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .census, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .census, .acs, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { collection = .suggested }
-            else if match == .census { browse(.census) }
+            else if let match, match == .census || match == .acs { browse(match) }
             else if let match { collection = match }
         case .category:
             guard value != categoryWords else { return }
@@ -281,6 +288,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
+        if choosingACS, selectedDatasetId != acs.request.boundaryId || acs.loading || acs.preview != nil { return false }
         if comparingCensus, censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
             return false
         }
@@ -308,6 +316,10 @@ final class CatalogSearchModel {
         self.collection = collection
         query = ""; categoryWords = ""
         resetInterpretation()
+        if collection == .acs {
+            chooseACS(acs.request)
+            return
+        }
         if collection == .census {
             reviewCensus(level: censusRequest.level, year: censusRequest.vintage)
             return
@@ -316,6 +328,16 @@ final class CatalogSearchModel {
             guard let self, await self.performSearch(), self.collection == collection,
                   let first = self.visibleHits.first else { return }
             self.select(first.datasetId)
+        }
+    }
+
+    func chooseACS(_ request: CatalogACSRequest) {
+        guard choosingACS else { return }
+        acs.choose(request)
+        select(request.boundaryId)
+        track { [weak self] in
+            guard let self, self.choosingACS, self.acs.request == request else { return }
+            await self.acs.inspect(self.document)
         }
     }
 
@@ -349,6 +371,7 @@ final class CatalogSearchModel {
     }
 
     func search() {
+        if choosingACS, selectedDatasetId != acs.request.boundaryId { chooseACS(acs.request) }
         if comparingCensus, censusError == nil,
            censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
             reviewCensus(level: censusRequest.level, year: censusRequest.vintage)
@@ -470,6 +493,7 @@ final class CatalogSearchModel {
         // Hidden behind the map, the catalog does no work; `activate()`
         // catches up when it is shown again.
         guard isActive else { return }
+        if choosingACS { chooseACS(acs.request) }
         let revision = UInt64(clamping: document.state.revision)
         if let plan, plan.area.frozenAtRevision == revision { return }
         if page != nil { search() }

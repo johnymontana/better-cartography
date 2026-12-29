@@ -257,6 +257,21 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func acsPopulationInspectCannotApplyOrFetch() throws {
+        for text in ["Map county population with uncertainty", "Describe ACS population estimates", "State population margin of error"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: text)).map(\.name)
+            #expect(names.contains("catalog_acs_describe"))
+            #expect(names.count <= PhaseRouter.maximumTools)
+            #expect(bridge.turn.catalogACS && bridge.turn.requiresCatalogPlan)
+            for name in ["data.join.apply", "catalog.acquisition.run"] {
+                let action = try #require(bridge.router.ranking.catalog.manifest.row(id: name))
+                #expect(bridge.turn.collaborationRefusal(row: action, argumentsJSON: "{}") != nil)
+            }
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export county population map with uncertainty to PNG")))
+    }
+
     @Test func countyPopulationMapOnlyProposesCompatibleGeography() throws {
         for text in ["county population map", "Get US Census boundaries for states", "Compare 2025 county GEOID vintage"] {
             let request = RoutingRequest(text: text)

@@ -62,6 +62,7 @@ impl Engine {
         layer_id: String,
         example: bool,
         authorize: bool,
+        control: Arc<ServiceDescribeControl>,
     ) -> Result<String, EngineError> {
         let request = serde_json::from_str(&request_json)
             .map_err(|_| EngineError::Failed("Choose ACS fields without credentials.".into()))?;
@@ -71,14 +72,25 @@ impl Engine {
             carto_session::acs::Source::Api
         };
         let fetch = self.with(|s| s.prepare_acs_fetch(request, &layer_id, source, authorize))?;
-        let response = fetch.run().map_err(EngineError::from)?;
-        let review = self.with(|s| s.preview_acs(response))?;
+        let response = fetch
+            .run_cancellable(&control.cancelled)
+            .map_err(EngineError::from)?;
+        let review = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.preview_acs(response)
+        })?;
         encoded(serde_json::to_string(&review))
     }
 
     /// The review identifier can only apply the retained in-memory preview.
-    pub fn catalog_acs_apply(&self, review_id: String) -> Result<String, EngineError> {
-        let result = self.with(|s| s.apply_acs(&review_id))?;
+    pub fn catalog_acs_apply(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        review_id: String,
+    ) -> Result<String, EngineError> {
+        let result = self.with_native_edit(&admission, |s| s.apply_acs(&review_id))?;
         encoded(serde_json::to_string(&result))
     }
 
@@ -551,19 +563,39 @@ mod tests {
         let id = engine.with(|s| Ok(s.list_layers()[0].id.clone())).unwrap();
         assert!(
             engine
-                .catalog_acs_preview(input.clone(), id.clone(), false, false)
+                .catalog_acs_preview(
+                    input.clone(),
+                    id.clone(),
+                    false,
+                    false,
+                    super::ServiceDescribeControl::new()
+                )
                 .is_err()
         );
-        let reply = engine.catalog_acs_preview(input, id, true, false).unwrap();
+        let cancelled = super::ServiceDescribeControl::new();
+        cancelled.cancel();
+        assert!(
+            engine
+                .catalog_acs_preview(input.clone(), id.clone(), true, false, cancelled)
+                .is_err()
+        );
+        let reply = engine
+            .catalog_acs_preview(input, id, true, false, super::ServiceDescribeControl::new())
+            .unwrap();
+        let admission = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
         let preview: serde_json::Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(preview["counts"]["matched"], 9);
         assert_eq!(preview["counts"]["suppressed"], 1);
         assert_eq!(
             engine
-                .catalog_acs_apply(preview["id"].as_str().unwrap().into())
+                .catalog_acs_apply(admission.clone(), preview["id"].as_str().unwrap().into())
                 .unwrap(),
             reply
         );
+        admission.finish();
     }
 
     #[test]

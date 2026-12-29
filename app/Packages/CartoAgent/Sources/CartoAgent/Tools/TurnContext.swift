@@ -31,6 +31,7 @@ public final class TurnContext: Sendable {
         var catalogRightsIDs: [String]?
         var catalogLookouts = false
         var catalogTransfer = false
+        var catalogACS = false
         var catalogCensus = false
         var catalogPlanRequired = false
         var index = 0
@@ -53,6 +54,7 @@ public final class TurnContext: Sendable {
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogACS: Bool { state.withLock { $0.catalogACS } }
     var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
@@ -64,6 +66,7 @@ public final class TurnContext: Sendable {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogACS = $0.catalogACS || PhaseRouter.asksForACS(words)
                 $0.catalogCensus = $0.catalogCensus || PhaseRouter.asksForCensus(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
@@ -106,7 +109,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.selection_required", scope: row.id,
                 diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer, census: catalogCensus).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer, census: catalogCensus, acs: catalogACS).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

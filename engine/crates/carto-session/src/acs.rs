@@ -81,6 +81,13 @@ pub struct Response {
 impl Fetch {
     /// Called only after the host's explicit network consent, outside its lock.
     pub fn run(self) -> Result<Response, SessionError> {
+        self.run_cancellable(&AtomicBool::new(false))
+    }
+
+    pub fn run_cancellable(self, cancel: &AtomicBool) -> Result<Response, SessionError> {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
         let plan = &self.binding.plan;
         let bytes = if let Some(secret) = self.key {
             // No caller-supplied host, path or query fragment. Census requires
@@ -108,7 +115,7 @@ impl Fetch {
                 limit: acs::LIMIT,
                 timeout: Duration::from_secs(20),
             };
-            let response = http::fetch_once(&request, &AtomicBool::new(false)).map_err(|_| {
+            let response = http::fetch_once(&request, cancel).map_err(|_| {
                 fail("ACS retrieval failed or exceeded the 2 MiB limit. Check your connection.")
             })?;
             if response.status != 200 {
@@ -151,7 +158,7 @@ impl Session {
                     && snapshot["release"]["id"] == descriptor.release.id)
                     .then_some(Target {
                         layer_id: summary.id,
-                        name: summary.name,
+                        name: descriptor.title.clone(),
                     })
             })
             .collect();

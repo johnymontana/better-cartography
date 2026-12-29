@@ -25,14 +25,22 @@ struct CatalogWorkspaceView: View {
             header
             Divider()
             HStack(spacing: 0) {
-                if model.comparingCensus {
+                if model.choosingACS {
+                    CatalogACSSection(model: model).frame(width: 320)
+                } else if model.comparingCensus {
                     CatalogCensusSection(model: model).frame(width: 320)
                 } else {
                     results.frame(width: 320)
                 }
                 Divider()
-                CatalogDetailView(model: model, preview: preview)
-                    .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                Group {
+                    if model.choosingACS, let review = model.acs.preview {
+                        CatalogACSReviewView(model: model, preview: review)
+                    } else {
+                        CatalogDetailView(model: model, preview: preview)
+                    }
+                }
+                .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
             }
         }
         .onAppear {
@@ -46,7 +54,10 @@ struct CatalogWorkspaceView: View {
         }
         .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
-        .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
+        .sheet(isPresented: $showingConnections, onDismiss: {
+            if model.choosingACS { model.chooseACS(model.acs.request) }
+            model.replan()
+        }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
@@ -165,13 +176,14 @@ private struct CatalogChipView: View {
         switch chip.kind {
         case .data:
             Picker("Data", selection: Binding(get: { model.collection }, set: { collection in
-                if collection == .census { model.browse(collection) } else { model.collection = collection }
+                if collection == .census || collection == .acs { model.browse(collection) } else { model.collection = collection }
                 editing = false
             })) {
                 Text(CatalogCollection.suggested.title).tag(CatalogCollection.suggested)
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.acs.title).tag(CatalogCollection.acs)
                 Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
@@ -350,6 +362,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.acs.title, systemImage: "chart.bar").tag(CatalogCollection.acs)
                     Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {

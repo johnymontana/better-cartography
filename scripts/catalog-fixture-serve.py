@@ -36,7 +36,10 @@ KEYED = "/keyed/"
 OVERTURE = re.compile(r"/release/[0-9.-]+/theme=places/type=place/(part-\d+\.parquet)")
 
 
-CENSUS_ROUTE = "/cb_2025_us_county_20m.zip"
+CENSUS_ROUTES = {
+    "/cb_2025_us_county_20m.zip": (907162, "745a193ddcb63337befa83a55c031c0fdd0c16a66fd12b56e2f274829624bb65"),
+    "/cb_2024_us_county_20m.zip": (900230, "c9a54fd95422436b8822e0b070a45a9bc3de08eb13f943cdba66e7a9c2a135ff"),
+}
 
 
 def handler(rate: int, key, census=None):
@@ -45,9 +48,9 @@ def handler(rate: int, key, census=None):
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
-            self.census = census is not None and route == CENSUS_ROUTE
+            self.census = census is not None and route in census
             if self.census:
-                return census
+                return census[route]
             if route.startswith(KEYED):
                 sent = self.headers.get("Authorization", "")
                 if key is None or not hmac.compare_digest(sent.encode(), f"Bearer {key}".encode()):
@@ -123,16 +126,18 @@ def main():
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
-    parser.add_argument("--census", action="store_true", help="also serve the pinned 2025 county ZIP")
+    parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
     census = None
     if args.census:
-        path = PACK.parent / "downloads" / "census" / CENSUS_ROUTE[1:]
-        if path.is_symlink() or path.stat().st_size != 907162:
-            parser.error("run testdata/fetch.sh --census to verify the ZIP")
-        census = path.read_bytes()
-        if hashlib.sha256(census).hexdigest() != "745a193ddcb63337befa83a55c031c0fdd0c16a66fd12b56e2f274829624bb65":
-            parser.error("unexpected Census ZIP contents")
+        census = {}
+        for route, (size, sha) in CENSUS_ROUTES.items():
+            path = PACK.parent / "downloads" / "census" / route[1:]
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+                parser.error("run testdata/fetch.sh --census to verify the ZIPs")
+            census[route] = path.read_bytes()
+            if hashlib.sha256(census[route]).hexdigest() != sha:
+                parser.error("unexpected Census ZIP contents")
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key, census))
     if args.port_file:
