@@ -11339,6 +11339,7 @@
         "session": [
           "Session.add_column",
           "Session.review_calculation",
+          "Session.capture_calculation",
           "Session.apply_calculation"
         ],
         "ffi": [
@@ -11525,6 +11526,7 @@
         "session": [
           "Session.set_column",
           "Session.review_calculation",
+          "Session.capture_calculation",
           "Session.apply_calculation"
         ],
         "ffi": [
@@ -13565,13 +13567,11 @@
         "session": [
           "Session.apply_sheet_join",
           "Session.capture_sheet_join",
-          "Session.publish_sheet_join",
-          "Session.detach_workbook"
+          "Session.publish_sheet_join"
         ],
         "ffi": [
           "Engine.prepare_sheet_join",
-          "Engine.apply_sheet_join_native",
-          "Engine.detach_workbook_native"
+          "Engine.apply_sheet_join_native"
         ],
         "cli": [
           "capability invoke"
@@ -13644,6 +13644,62 @@
         ],
         "native": [
           "LocalIntakeModel.reviewJoin"
+        ]
+      }
+    },
+    {
+      "id": "data.sheet.remove_binding",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Detach the saved spreadsheet refresh mapping and keep the copied values as ordinary editable columns.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Layer with a saved mapping."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Current document revision reviewed before detaching."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1234",
+      "tests": [
+        "sheet_review_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.detach_workbook"
+        ],
+        "ffi": [
+          "Engine.detach_workbook_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "AttributeTableView"
         ]
       }
     },

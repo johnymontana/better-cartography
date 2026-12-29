@@ -185,15 +185,19 @@ struct AttributeTableView: View {
 
     /// Join, Add Column, Columns, Recalculate and Delete: off for a locked
     /// layer and for cached vector tiles, which are read-only.
+    private let unlockHelp = "Unlock this layer or its parent group in Layers to edit the table."
     private var editsDisabled: Bool { locked || model.isTileLayer }
     private func editHelp(_ action: String) -> String {
-        model.isTileLayer ? Self.tileReadOnlyHelp : locked ? "The layer is locked" : action
+        model.isTileLayer ? Self.tileReadOnlyHelp : locked ? unlockHelp : action
     }
 
     private func toolbar(layer: LayerSummary) -> some View {
         HStack {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
-            if locked { Image(systemName: "lock.fill").help("The layer is locked") }
+            if locked {
+                Label("Locked", systemImage: "lock.fill").font(.caption)
+                    .help(unlockHelp).accessibilityHint(unlockHelp)
+            }
             Spacer()
             if !model.isTileLayer {
                 Button("Refresh Rows", systemImage: "arrow.clockwise") { model.reload(keepingSelection: true) }

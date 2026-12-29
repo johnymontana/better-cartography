@@ -45,9 +45,15 @@ extension StudioSmokeTests {
         table.validateFilter(apply: true)
         try await wait("Filter") { table.total == 2 && !table.loading && doc.state.tableSummary?.filtered == true }
         let before = doc.engine.revision()
+        // Each programmatic command represents a separate AppKit event.
+        let history = try XCTUnwrap(doc.undoManager)
+        XCTAssertEqual(history.groupingLevel, 0)
+        history.groupsByEvent = false
+        defer { history.groupsByEvent = true }
         let calc = CalculationEditor(document: doc, layerID: layer, column: nil)
         let calculator = show(FieldCalculatorSheet(editor: calc))
         calc.draft = .init(name: "stream_code", dataType: "VARCHAR", expression: "gnis_id")
+        await calc.review()
         try await wait("Review calculation") { calc.schema != nil && (calc.preview != nil || calc.issue != nil) }
         XCTAssertEqual(calc.preview?.rows, 24, calc.issue ?? "")
         try await capture(calculator, "calculate")
@@ -79,7 +85,9 @@ extension StudioSmokeTests {
                 XCTAssertNil(model.applyJoin())
                 XCTAssertEqual(doc.engine.revision(), before)
             } else {
+                history.beginUndoGrouping()
                 await model.applyJoin()?.value
+                history.endUndoGrouping()
                 XCTAssertTrue(model.joined, model.message ?? "")
             }
             if sample.window.attachedSheet === sheet { sample.window.endSheet(sheet) }
@@ -89,10 +97,12 @@ extension StudioSmokeTests {
         XCTAssertEqual(try doc.engine.queryTable(layerId: layer, query: joined).total, 2)
         XCTAssertEqual(doc.undoManager?.undoActionName, "Join Spreadsheet")
         let binding = try XCTUnwrap(doc.engine.workbookLink(layerId: layer))
+        history.beginUndoGrouping()
         XCTAssertTrue(doc.performScopedEngineEdit("Detach Join") { engine, admission in
             try engine.detachWorkbookNative(admission: admission, saved: binding.saved)
             return true
         })
+        history.endUndoGrouping()
         try await sample.settle()
         XCTAssertNil(try doc.engine.workbookLink(layerId: layer))
         XCTAssertEqual(try doc.engine.queryTable(layerId: layer, query: joined).total, 2)

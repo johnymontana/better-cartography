@@ -31,6 +31,10 @@ fn calculation_counts_the_full_layer_and_refuses_conversion_or_stale_review() {
         )
         .unwrap();
     assert_eq!(filtered.total, 2);
+    assert!(
+        s.review_calculation(&id, rev, " key", true, None, "'wrong'")
+            .is_err()
+    );
     let bad = s
         .review_calculation(&id, rev, "code", false, Some("BIGINT"), "nullif(key,'')")
         .unwrap();
@@ -63,6 +67,22 @@ fn calculation_counts_the_full_layer_and_refuses_conversion_or_stale_review() {
     assert_eq!(s.query_table(&id, &q).unwrap().total, 1);
     s.undo().unwrap();
     assert!(s.query_table(&id, &q).is_err());
+    // ALTER changes what the expression would return on a second
+    // evaluation. Even after Redo the original values must be used.
+    let sql = "CASE WHEN EXISTS (SELECT 1 FROM duckdb_columns() WHERE column_name = 'fresh_rate') THEN NULL ELSE 1 END";
+    let stable = s
+        .review_calculation(&id, s.revision(), "fresh_rate", false, None, sql)
+        .unwrap();
+    assert_eq!(stable.nulls, 0);
+    s.apply_calculation(&stable).unwrap();
+    let q = TableQuery {
+        filter: Some("fresh_rate = 1".into()),
+        ..Default::default()
+    };
+    assert_eq!(s.query_table(&id, &q).unwrap().total, 4);
+    s.undo().unwrap();
+    s.redo().unwrap();
+    assert_eq!(s.query_table(&id, &q).unwrap().total, 4);
 }
 
 #[test]

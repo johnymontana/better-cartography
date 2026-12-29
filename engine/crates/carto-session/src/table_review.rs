@@ -39,20 +39,128 @@ impl ReviewedLayer {
     }
 }
 
-#[derive(Debug)]
-pub struct CalculationReview {
+use crate::data_commands::{AddColumn, DataLink, ReviewedCalculation, SetColumn};
+use crate::prepared_data::PreparedDataPublication;
+use carto_core::command::Command;
+use carto_data::{Database, quote_ident};
+use std::sync::Mutex;
+
+pub struct CalculationInput {
     source: ReviewedLayer,
+    table: String,
     column: String,
     expression: String,
-    requested_type: Option<String>,
     recalculate: bool,
+    data_type: String,
+    live: Database,
+    destination: DataLink,
+}
+
+pub struct CalculationReview {
+    source: ReviewedLayer,
+    prepared: Mutex<Option<(PreparedDataPublication, ReviewedCalculation)>>,
     pub data_type: String,
     pub rows: i64,
     pub nulls: i64,
     pub failed: i64,
 }
 
+impl CalculationInput {
+    /// The expensive read and snapshot run off the session lock.
+    pub fn prepare(self) -> Result<CalculationReview, SessionError> {
+        let prepared = Session::stage_database(&self.live, self.destination, true)?;
+        let values = Session::fresh_undo_table();
+        let (rows, nulls, failed) = prepared.database.snapshot_column_values(
+            &self.table,
+            &self.expression,
+            &self.data_type,
+            &values,
+        )?;
+        let expr = format!(
+            "SELECT v FROM {} WHERE fid = {}.rowid",
+            quote_ident(&values),
+            quote_ident(&self.table)
+        );
+        let layer = Session::parse_id(&self.source.id)?;
+        let inner: Box<dyn Command> = if self.recalculate {
+            Box::new(SetColumn {
+                link: prepared.link.clone(),
+                layer,
+                table: self.table,
+                column: self.column,
+                expr,
+                backup: Session::fresh_undo_table(),
+            })
+        } else {
+            Box::new(AddColumn {
+                link: prepared.link.clone(),
+                layer,
+                table: self.table,
+                column: self.column,
+                expr,
+                data_type: self.data_type.clone(),
+            })
+        };
+        let command = ReviewedCalculation {
+            inner,
+            link: prepared.link.clone(),
+            values,
+        };
+        Ok(CalculationReview {
+            source: self.source,
+            prepared: Mutex::new(Some((prepared, command))),
+            data_type: self.data_type,
+            rows,
+            nulls,
+            failed,
+        })
+    }
+}
+
 impl Session {
+    pub fn capture_calculation(
+        &self,
+        id: &str,
+        revision: u64,
+        name: &str,
+        recalculate: bool,
+        data_type: Option<&str>,
+        expr: &str,
+    ) -> Result<CalculationInput, SessionError> {
+        let source = ReviewedLayer::capture(self, id, revision)?;
+        let (table, column, data_type) = if recalculate {
+            if name.trim() != name {
+                return Err(SessionError::Constraint(
+                    "Choose a column whose name has no leading or trailing spaces.".into(),
+                ));
+            }
+            let (table, column, ty) = self.editable_column(id, name)?;
+            if column != name {
+                return Err(SessionError::Constraint(
+                    "Choose the current column again.".into(),
+                ));
+            }
+            (table, column, ty)
+        } else {
+            let add = self.checked_add_column(id, name, data_type, expr)?;
+            (add.table, add.column, add.data_type)
+        };
+        let live = self
+            .database()
+            .ok_or(SessionError::NoDatabase)?
+            .try_clone()?;
+        Ok(CalculationInput {
+            source,
+            table,
+            column,
+            expression: expr.into(),
+            recalculate,
+            data_type,
+            live,
+            destination: self.data.clone(),
+        })
+    }
+
     pub fn review_calculation(
         &self,
         id: &str,
@@ -62,35 +170,8 @@ impl Session {
         data_type: Option<&str>,
         expr: &str,
     ) -> Result<CalculationReview, SessionError> {
-        let source = ReviewedLayer::capture(self, id, revision)?;
-        let column = name.trim();
-        let (table, _, _) = self.layer_table(id)?;
-        let db = self.database().ok_or(SessionError::NoDatabase)?;
-        let resolved = if recalculate {
-            self.editable_column(id, column)?.2
-        } else {
-            // Reuse the real preparer for identifier, collision and scalar
-            // type checks, without dispatching a command to History.
-            self.checked_add_column(id, column, data_type, expr)?
-                .data_type
-        };
-        let (rows, nulls, failed) = db.column_counts(table, expr, &resolved)?;
-        if rows != db.row_count(table)? {
-            return Err(SessionError::Constraint(
-                "Use an expression with one result for each feature.".into(),
-            ));
-        }
-        Ok(CalculationReview {
-            source,
-            column: column.into(),
-            expression: expr.into(),
-            requested_type: data_type.map(str::to_owned),
-            recalculate,
-            data_type: resolved,
-            rows,
-            nulls,
-            failed,
-        })
+        self.capture_calculation(id, revision, name, recalculate, data_type, expr)?
+            .prepare()
     }
 
     pub fn apply_calculation(&mut self, review: &CalculationReview) -> Result<(), SessionError> {
@@ -100,15 +181,12 @@ impl Session {
                 "Resolve the conversion failures before calculating.".into(),
             ));
         }
-        if review.recalculate {
-            self.set_column(&review.source.id, &review.column, &review.expression)
-        } else {
-            self.add_column(
-                &review.source.id,
-                &review.column,
-                review.requested_type.as_deref(),
-                &review.expression,
-            )
-        }
+        let (prepared, command) = review
+            .prepared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| SessionError::Constraint("Review the calculation again.".into()))?;
+        self.commit_prepared_data(prepared, command.label(), None, vec![Box::new(command)])
     }
 }

@@ -29,22 +29,23 @@ impl Engine {
         data_type: Option<String>,
         expression: String,
     ) -> Result<CalculationPreview, EngineError> {
-        self.with(|s| {
-            let review = s.review_calculation(
+        let captured = self.with(|s| {
+            s.capture_calculation(
                 &layer_id,
                 revision,
                 &name,
                 recalculate,
                 data_type.as_deref(),
                 &expression,
-            )?;
-            Ok(CalculationPreview {
-                rows: review.rows,
-                nulls: review.nulls,
-                failed: review.failed,
-                data_type: review.data_type.clone(),
-                checked: Arc::new(CheckedCalculation { review }),
-            })
+            )
+        })?;
+        let review = captured.prepare()?;
+        Ok(CalculationPreview {
+            rows: review.rows,
+            nulls: review.nulls,
+            failed: review.failed,
+            data_type: review.data_type.clone(),
+            checked: Arc::new(CheckedCalculation { review }),
         })
     }
 

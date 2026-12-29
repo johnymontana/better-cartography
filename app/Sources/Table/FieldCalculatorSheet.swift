@@ -45,7 +45,18 @@ final class CalculationEditor {
     let column: ColumnInfo?
     private let revision: UInt64
     private let history: DocumentLifecycleControl
-    var draft = Draft()
+    var draft = Draft() {
+        didSet {
+            guard oldValue != draft else { return }
+            result = nil
+            issue = nil
+        }
+    }
+    private(set) var checking = false
+    var canReview: Bool {
+        current && !checking && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !draft.expression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private(set) var schema: LayerSchema?
     private(set) var issue: String?
     private var result: (Draft, CalculationPreview)?
@@ -77,15 +88,18 @@ final class CalculationEditor {
     }
 
     func review() async {
+        guard canReview else { return }
+        checking = true
+        defer { checking = false }
         issue = nil
         result = nil
         let request = draft
-        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = column?.name ?? draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !draft.expression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let engine = document.engine
         let existing = column != nil
         do {
-            try await Task.sleep(for: .milliseconds(280))
+            try Task.checkCancellation()
             guard current, draft == request else { return }
             let preview = try await Task.detached(priority: .userInitiated) { [layerID, revision] in
                 try engine.reviewCalculation(layerId: layerID, revision: revision, name: name, recalculate: existing,
@@ -101,7 +115,7 @@ final class CalculationEditor {
 
     func apply() -> Bool {
         guard let preview, preview.failed == 0 else { return false }
-        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = column?.name ?? draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return document.performScopedEngineEdit("\(title) “\(name)”", changesSchema: true, expectedHistory: history,
             onError: { self.issue = tableErrorMessage($0); self.result = nil }) { engine, admission in
                 try engine.applyCalculationNative(admission: admission, checked: preview.checked)
@@ -112,6 +126,7 @@ final class CalculationEditor {
 
 struct FieldCalculatorSheet: View {
     @State private var editor: CalculationEditor
+    @State private var task: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
     private let types = ["Auto", "DOUBLE", "BIGINT", "VARCHAR", "BOOLEAN"]
     private let helpers = ["ST_Area", "ST_Length", "ST_Perimeter", "round", "coalesce", "nullif"]
@@ -131,6 +146,7 @@ struct FieldCalculatorSheet: View {
             TableOperationScope(document: editor.document, layerID: editor.layerID, rows: editor.schema?.rowCount)
             Divider()
             HStack {
+                Text("Name")
                 TextField("Name", text: $editor.draft.name).disabled(editor.column != nil)
                     .accessibilityIdentifier("field-calculator-name")
                 if let column = editor.column {
@@ -162,9 +178,10 @@ struct FieldCalculatorSheet: View {
                         if tally.failed > 0 {
                             Label("Choose a compatible type or correct the expression.", systemImage: "exclamationmark.triangle")
                         }
+                    } else if editor.checking {
+                        ProgressView("Checking all rows…").controlSize(.small)
                     } else {
-                        Text(editor.draft.name.isEmpty || editor.draft.expression.isEmpty
-                             ? "Enter a name and expression to review the result." : "Checking all rows…")
+                        Text(editor.canReview ? "Review the results before applying." : "Enter a name and expression to review the result.")
                             .foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, minHeight: 34, maxHeight: 56, alignment: .leading).padding(4)
@@ -172,12 +189,17 @@ struct FieldCalculatorSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(editor.title) { if editor.apply() { dismiss() } }
-                    .keyboardShortcut(.defaultAction).disabled(editor.preview?.failed != 0)
+                if editor.preview != nil {
+                    Button(editor.title) { if editor.apply() { dismiss() } }
+                        .keyboardShortcut(.defaultAction).disabled(editor.preview?.failed != 0)
+                } else {
+                    Button("Review Calculation") { task = Task { await editor.review() } }
+                        .keyboardShortcut(.defaultAction).disabled(!editor.canReview)
+                }
             }
         }
         .padding(20).frame(width: 500)
         .task { await editor.load() }
-        .task(id: editor.draft) { await editor.review() }
+        .onDisappear { task?.cancel() }
     }
 }

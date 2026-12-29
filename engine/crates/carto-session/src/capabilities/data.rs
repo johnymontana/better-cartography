@@ -315,6 +315,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.add_column",
                 "Session.review_calculation",
+                "Session.capture_calculation",
                 "Session.apply_calculation",
             ],
             ffi: &[
@@ -368,6 +369,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.set_column",
                 "Session.review_calculation",
+                "Session.capture_calculation",
                 "Session.apply_calculation",
             ],
             ffi: &[

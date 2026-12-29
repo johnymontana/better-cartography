@@ -8,6 +8,7 @@ struct JoinTableSheet: View {
     @State private var schema: LayerSchema?
     @State private var saved: WorkbookMapping?
     @State private var read = false
+    @State private var copying = false
     private let layerID: String
     @State private var revision: UInt64
 
@@ -28,7 +29,7 @@ struct JoinTableSheet: View {
     }
 
     var body: some View {
-        if model.isTable {
+        if model.isTable && !copying {
             workbook
         } else {
             TableCopySheet(document: model.document, layerID: layerID, file: model.path, owner: model.owner, revision: revision)
@@ -38,14 +39,20 @@ struct JoinTableSheet: View {
     private var workbook: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Join Table").font(.title2.weight(.semibold))
+            HStack {
+                Text("Join Table").font(.title2.weight(.semibold))
+                Spacer()
+                Button("One-Time Copy…") { copying = true }
+                    .disabled(model.request.isLoading || model.joinResult != nil)
+                    .help("Copy columns without changing the saved mapping. Uses automatic file type detection.")
+            }
             TableOperationScope(document: model.document, layerID: layerID, rows: schema?.rowCount)
             Divider()
             Label(model.path.lastPathComponent, systemImage: "tablecells")
                 .fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(model.path.path)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let report = model.report {
+                    if model.joinResult == nil, let report = model.report {
                         Text("Source · \(report.bytes) bytes · \(report.digest.prefix(12))")
                             .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                     }
@@ -55,7 +62,7 @@ struct JoinTableSheet: View {
                     } else if let saved {
                         Text("Refresh the mapping from “\(saved.fileName)” using this file.")
                         Text(saved.targets.joined(separator: ", ")).textSelection(.enabled)
-                        Text("To start a different join, cancel and choose Columns → Detach Join first.").foregroundStyle(.secondary)
+                        Text("Choose One-Time Copy for another table. To replace the mapping, use Columns → Detach Join first.").foregroundStyle(.secondary)
                     } else {
                         TableReadControls(model: model)
                         if let report = model.report, let sheet = report.sheet, let schema {
@@ -101,7 +108,7 @@ struct JoinTableSheet: View {
                     ProgressView().controlSize(.small)
                 } else if model.joinResult != nil {
                     Button("Back to Fields") { model.message = nil; model.joinResult = nil }
-                } else {
+                } else if saved == nil {
                     Button("Inspect Again") { model.inspect() }
                 }
                 Spacer()
@@ -112,8 +119,8 @@ struct JoinTableSheet: View {
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button(saved == nil ? "Review Join…" : "Review Refresh…") { model.reviewJoin(refresh: saved != nil) }
-                        .disabled(!read || !current || model.report == nil || model.request.isLoading ||
-                            (saved == nil && (model.table != model.inspectedForm || model.join.key.isEmpty || model.join.otherKey.isEmpty)))
+                        .disabled(!read || !current || model.request.isLoading ||
+                            (saved == nil && (model.report == nil || model.table != model.inspectedForm || model.join.key.isEmpty || model.join.otherKey.isEmpty)))
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -129,6 +136,9 @@ struct JoinTableSheet: View {
                 schema = layer
                 saved = mapping
                 read = true
+                // Refresh uses the authoritative worksheet, range, delimiter
+                // and encoding saved by the session, even for non-UTF8 files.
+                guard mapping == nil else { return }
                 await model.inspect().value
                 if let sheet = model.report?.sheet, model.join.key.isEmpty,
                    let common = layer.columns.first(where: { c in sheet.columns.contains { $0.name == c.name } }) {
@@ -213,7 +223,7 @@ private struct TableCopySheet: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
 
-                        Text("Select attributes to copy. File keys are checked against the type of the layer key.")
+                        Text("Automatic types can change numeric identifiers. For text IDs, cancel and use the spreadsheet reader when available.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).disabled(request.isLoading)

@@ -125,6 +125,7 @@ struct SheetJoinReview: Decodable {
                 let sheet: TableOptions?
             }
             let layers: [Choice]
+            let digest: String
         }
         let key, otherKey, prefix: String
         let selection: Selection
@@ -232,13 +233,44 @@ struct JoinDiagnostics: View {
 
     var body: some View {
         let d = review.diagnostics
-        let sheet = review.mapping.selection.layers.first?.sheet
+        let selection = review.mapping.selection
+        let sheet = selection.layers.first?.sheet
         VStack(alignment: .leading, spacing: 4) {
             Text("\(sheet?.worksheet ?? "Table") · \(sheet?.range ?? "whole range") · \(review.mapping.key) = \(review.mapping.otherKey)")
-            Text("Add \(review.targets.joined(separator: ", ")) · \(d.duplicateLayer > 0 ? "many to one" : "one to one")")
-            Text("\(d.matched) matched · \(d.unmatchedLayer) unmatched on layer · \(d.unmatchedSheet) unmatched in file")
-            Text("Null keys · \(d.nullLayer) layer, \(d.nullSheet) file. Duplicate groups · \(d.duplicateLayer) layer, \(d.duplicateSheet) file.")
-            Text("Key conversion failures · \(d.unconvertible)")
+            Text("Source · \(selection.digest.prefix(12)) · \(sheet?.encoding ?? "workbook") · header \(sheet?.headerRow ?? 1)")
+                .foregroundStyle(.secondary).help(selection.digest)
+            let cardinality = d.duplicateSheet > 0 ? "ambiguous file keys" : d.duplicateLayer > 0 ? "many to one" : "one to one"
+            Text("\(review.refresh ? "Replace" : "Add") \(review.targets.joined(separator: ", ")) · \(cardinality)")
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("\(d.matched) matched").fontWeight(.semibold)
+                        Spacer()
+                        Text("\(d.unconvertible) key conversion failures")
+                    }
+                    Divider()
+                    Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 4) {
+                        GridRow {
+                            Color.clear.frame(width: 1, height: 1)
+                            Text("Unmatched")
+                            Text("NULL keys")
+                            Text("Duplicate groups")
+                        }.foregroundStyle(.secondary)
+                        GridRow {
+                            Text("Layer").gridColumnAlignment(.leading)
+                            Text("\(d.unmatchedLayer)")
+                            Text("\(d.nullLayer)")
+                            Text("\(d.duplicateLayer)")
+                        }
+                        GridRow {
+                            Text("File")
+                            Text("\(d.unmatchedSheet)")
+                            Text("\(d.nullSheet)")
+                            Text("\(d.duplicateSheet)").fontWeight(d.duplicateSheet > 0 ? .bold : .regular)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.callout).monospacedDigit().padding(3)
+            }
             if review.refresh {
                 Text("File keys · \(d.addedKeys) added, \(d.removedKeys) removed. Changed types · \(review.changedTypes.joined(separator: ", "))")
             }
