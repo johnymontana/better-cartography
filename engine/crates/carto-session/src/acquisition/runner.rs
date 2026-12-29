@@ -54,6 +54,8 @@ pub(crate) struct Delivered {
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
+    pub(super) provider_id: &'a str,
+    pub(super) checkpoint: Option<&'a std::cell::RefCell<super::checkpoint::Checkpoint>>,
     pub(super) job: &'a JobHandle,
     #[cfg(test)]
     pub(super) natural_earth_cache: Option<&'a Path>,
@@ -139,30 +141,103 @@ impl StageContext<'_> {
         self.progress_total = Some(total);
     }
 
-    /// One bounded GET, cancelled with the job.
-    pub(crate) fn fetch(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
+    /// Persist the reservation before dispatch. A transport interruption or
+    /// process death leaves that reservation charged, without reporting an
+    /// invented measurement. One count per HTTP client call, not TCP frames.
+    fn bounded(
+        &self,
+        mut request: HttpRequest<'_>,
+        fetch: impl FnOnce(&HttpRequest<'_>, &AtomicBool) -> Result<HttpResponse, HttpError>,
+    ) -> Result<HttpResponse, SessionError> {
         self.check()?;
-        carto_data::http::fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))
+        let Some(cache) = self.checkpoint else {
+            return fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e));
+        };
+        let url = url::Url::parse(request.url)
+            .map_err(|_| SessionError::Other("invalid transfer address".into()))?;
+        let host = &url[url::Position::BeforeHost..url::Position::AfterPort];
+        if request.range.is_none() && request.limit != 0 {
+            request.limit = cache.borrow().request_limit(request.limit);
+            if request.limit == 0 {
+                return Err(super::transfer::failure(std::io::Error::other(
+                    "response body budget exhausted",
+                )));
+            }
+        }
+        let reserved = request.limit as u64;
+        cache
+            .borrow_mut()
+            .begin_request(host, reserved)
+            .map_err(super::transfer::failure)?;
+        let reply = fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
+        let retry = (reply.status == 429).then(|| {
+            reply
+                .header("retry-after")
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(60)
+        });
+        cache
+            .borrow_mut()
+            .response(
+                host,
+                reserved,
+                reply.bytes.len() as u64,
+                reply.header_bytes,
+                reply.request_bytes,
+                retry,
+            )
+            .map_err(super::transfer::failure)?;
+        Ok(reply)
     }
 
-    /// [`fetch`](Self::fetch), following redirects only on the request's
-    /// own origin (#349): a service's requests never reach another host.
+    // Window and row-group reads bind a specific origin even without
+    // a journal (including authenticated sessions). Apply the same rule
+    // to HEAD and to the one-byte fallback as to the later range GETs.
+    fn same_origin_only(&self) -> bool {
+        self.checkpoint.is_some()
+            || matches!(
+                carto_catalog::TransferUnit::for_provider(self.provider_id),
+                carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
+            )
+    }
+
+    pub(crate) fn fetch(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
+        if self.same_origin_only() {
+            return self.fetch_same_origin(request);
+        }
+        self.bounded(request, carto_data::http::fetch)
+    }
+
+    /// Follow redirects only on the request's own origin (#349).
     pub(crate) fn fetch_same_origin(
         &self,
         request: HttpRequest<'_>,
     ) -> Result<HttpResponse, SessionError> {
-        self.check()?;
-        carto_data::http::fetch_same_origin(&request, self.cancel)
-            .map_err(|e| self.http_error(&request, e))
+        self.follow_same_origin(request, false)
     }
 
-    /// [`fetch`](Self::fetch), but a body longer than `request.limit` is
-    /// `None` rather than a failure: a probe that asked for one byte from a
-    /// server that ignores Range.
+    fn follow_same_origin(
+        &self,
+        request: HttpRequest<'_>,
+        head_only: bool,
+    ) -> Result<HttpResponse, SessionError> {
+        carto_data::http::fetch_same_origin_with(
+            request,
+            head_only,
+            |hop, send| self.bounded(hop, send),
+            |error| self.http_error(&request, error),
+        )
+    }
+
+    /// A one-byte probe that ignored Range is inconclusive. Tracked
+    /// transfers fail closed instead of issuing a fallback full download.
     pub(crate) fn fetch_within(
         &self,
         request: HttpRequest<'_>,
     ) -> Result<Option<HttpResponse>, SessionError> {
+        if self.same_origin_only() {
+            return self.fetch_same_origin(request).map(Some);
+        }
         self.check()?;
         match carto_data::http::fetch(&request, self.cancel) {
             Ok(response) => Ok(Some(response)),
@@ -171,10 +246,11 @@ impl StageContext<'_> {
         }
     }
 
-    /// One HEAD, cancelled with the job.
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
-        self.check()?;
-        carto_data::http::head(&request, self.cancel).map_err(|e| self.http_error(&request, e))
+        if self.same_origin_only() {
+            return self.follow_same_origin(request, true);
+        }
+        self.bounded(request, carto_data::http::head)
     }
 
     fn http_error(&self, request: &HttpRequest<'_>, error: HttpError) -> SessionError {
@@ -282,5 +358,5 @@ pub(crate) fn authority_matches(url: &str, host: &str) -> bool {
 /// `url` without its query and fragment: what a snapshot records, so a
 /// signed query (a credential) never reaches it.
 pub(crate) fn without_query(url: &str) -> String {
-    url.split(['?', '#']).next().unwrap_or(url).to_string()
+    crate::catalog_service::without_query(url)
 }

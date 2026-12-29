@@ -130,6 +130,9 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
             },
             c.plan_id
         ));
+        if let Some(review) = &c.release_review {
+            out.push(format!("edition review  {}", review.message));
+        }
     }
     let b = &p.area.bounds;
     out.push(format!(
@@ -173,6 +176,20 @@ mod tests {
         session.save_package(&package).unwrap();
         let before = std::fs::read(package.join("project.json")).unwrap();
         let p = package.to_str().unwrap();
+        let old = "Get buildings from 2026-09-23.1 here";
+        let review = run(&["propose", p, old]).unwrap();
+        assert!(
+            review
+                .iter()
+                .any(|line| line.starts_with("edition review") && line.contains("Preview Refresh"))
+        );
+        let old_json = run(&["propose", p, old, "--json"]).unwrap();
+        let proposal: carto_session::CatalogProposal = serde_json::from_str(&old_json[0]).unwrap();
+        let candidate = &proposal.candidates[0];
+        assert_eq!(
+            candidate.release_review.as_ref().unwrap().replacement,
+            candidate.release_id
+        );
         let text = "Get trails and huts for this valley";
         let json = run(&["propose", p, text, "--json"]).unwrap();
         assert_eq!(json.len(), 1);

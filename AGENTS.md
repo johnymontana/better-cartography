@@ -93,7 +93,16 @@ apply. Permission to begin M5.2 does not extend to later milestones or releases.
 
 ## Product design and UX references
 
-For user-facing work, start with [native concept v0.2](design/native-v0.2/README.md) (the adopted design basis and its annotated boards), [the native adoption plan](docs/design/reviews/698-native-adoption-plan.md) and [the consolidated design baseline](docs/design/baseline.md)
+[Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
+is **unscheduled** by owner direction. Do not add it to the execution sequence or pick its
+`agent-ready` tasks until scheduled. It is separate from M5.1 Studio production.
+For milestone 20 use [the index #1218](https://github.com/johnymontana/better-cartography/issues/1218),
+[Studio v1](design/studio-v1/README.md), the [contract](docs/design/studio.md),
+[dependencies](docs/design/studio-roadmap.md) and [route inventory](docs/design/studio-routes.md).
+Use the Studio board for the PR comparison and the older domain board where applicable.
+Retain the existing behavioral contracts, one-document model and qualification gates.
+
+For other user-facing work, start with [native concept v0.2](design/native-v0.2/README.md) (the adopted design basis and its annotated boards), [the native adoption plan](docs/design/reviews/698-native-adoption-plan.md) and [the consolidated design baseline](docs/design/baseline.md)
 and [design index](docs/design/README.md). The [package registry](docs/design/package-registry.json)
 pins the reviewed specifications, prototypes and requirement IDs. For M3.1, prioritize
 the shell and collaboration/recovery packages and the

@@ -16,25 +16,53 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
   viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
   preverified cache and use Prepare Offline. Check the edition, credit and
-  retained digest. The captures are `natural-earth-scales.png` and
-  `natural-earth-offline.png`. No public endpoint is needed for this test.
+  retained digest. Compare the regional recommendation without changing
+  the chosen edition and verify river strokes in the fitted Metal canvas.
+  See `natural-earth-scales.png`, `natural-earth-inset.png`,
+  `natural-earth-offline.png` and `natural-earth-rivers.png`.
+  The test uses no public endpoints.
 
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- Start a transfer from the local Catalog fixture. Stop after the first verified range,
+  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
+  Resume the exact job, verify range reuse and measured storage, then prepare the layer
+  offline and reopen the saved copy.
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+- In the reopened map's Assistant, request an A4 visitor map, change its orientation
+  and pin a placed label in the brief. Capture `map-brief.png` and verify that the
+  document stays clean with the same revision and Undo availability.
+- Plan an A4 visitor PDF in that window and in a fresh sample copy with the
+  terrain layer removed. Capture `visitor-plan.png` and
+  `visitor-plan-needs-elevation.png`. Verify that only the copy needs
+  elevation and that neither plan edits the document.
+- Request places in a separate disposable map. Open the suggestion in Catalog
+  and use Add to Map against the committed GeoJSON on a temporary loopback
+  server. Compare the proposed design, Apply, and explicitly review the map.
+  Capture `workflow-catalog.png`, `workflow-review.png` and `workflow-continued.png`.
+  Check that the assistant made no export request.
 - Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector

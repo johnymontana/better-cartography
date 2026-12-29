@@ -105,6 +105,8 @@ enum CatalogServiceTarget {
         switch kind {
         case "ogc_features": return baseURL + "/collections/" + name
         case "wfs": return baseURL + "?typeNames=" + name
+        case "wms": return baseURL + "?SERVICE=WMS&REQUEST=GetCapabilities"
+        case "wmts": return baseURL + "?SERVICE=WMTS&REQUEST=GetCapabilities"
         default: return baseURL
         }
     }
@@ -115,6 +117,8 @@ struct CatalogSaveSources: View {
     let document: MapDocument
     let ids: [String]
     var service: CatalogServiceDescription?
+    var inspection: CatalogInspection?
+    var sourceBusy: Binding<Bool>?
     var endpoint: CatalogServiceImagery?
     @State private var message: String?
     @State private var saving = false
@@ -141,12 +145,30 @@ struct CatalogSaveSources: View {
         let owner = engine.documentId()
         let selection = ids
         saving = true
+        sourceBusy?.wrappedValue = true
         Task {
-            defer { saving = false }
+            defer { saving = false; sourceBusy?.wrappedValue = false }
             do {
                 let page = try await CatalogLibraryPage.read(engine: engine, scope: scope)
                 guard owner == engine.documentId() else { throw CancellationError() }
-                try await CatalogSourceEdit(operation: "save", datasetIds: selection).apply(to: document, page: page)
+                if let inspection {
+                    if page.scope == "user" {
+                        _ = try await Task.detached(priority: .utility) {
+                            try engine.catalogAcceptInspection(inspection: inspection, datasetIds: selection,
+                                                               scope: page.scope, version: page.version)
+                        }.value
+                    } else {
+                        let admission = try document.beginNativeEngineEdit()
+                        defer { admission.finish() }
+                        if try engine.catalogAcceptInspection(inspection: inspection, datasetIds: selection,
+                                                              scope: page.scope, version: page.version) {
+                            document.registerEngineUndo(actionName: "Save Selected Sources")
+                            document.changed()
+                        }
+                    }
+                } else {
+                    try await CatalogSourceEdit(operation: "save", datasetIds: selection).apply(to: document, page: page)
+                }
                 var targets: [String: String] = [:]
                 if let service {
                     for dataset in service.datasets where selection.contains(dataset.id) {
@@ -193,6 +215,7 @@ struct CatalogLibraryView: View {
     @State private var error: String?
     @State private var connecting = false
     @State private var initialURL = ""
+    @State private var localSource: CatalogLocalSource?
     @State private var reviewPage: CatalogLibraryPage?
     @State private var editing: CatalogLibraryPage.Item?
     @State private var removing: CatalogLibraryPage.Item?
@@ -210,7 +233,7 @@ struct CatalogLibraryView: View {
             HStack {
                 Text(title).font(.title2.weight(.semibold))
                 Spacer()
-                Button("Connect a Service…") { initialURL = ""; connecting = true }
+                Button("Add Source…") { initialURL = ""; connecting = true }
                 if scope == "project" {
                     Button("Project Folder…") { reviewPage = page; folder = nil; picking = true }.disabled(page == nil)
                         .buttonStyle(.borderedProminent)
@@ -230,7 +253,7 @@ struct CatalogLibraryView: View {
                 }
                 if page.items.isEmpty {
                     ContentUnavailableView("No Saved Sources", systemImage: "bookmark",
-                        description: Text("Choose collections in Connect a Service, or save a dataset from its details."))
+                        description: Text("Choose collections in Add Source, or save a dataset from its details."))
                 } else {
                     List(page.items) { item in
                         row(item)
@@ -250,9 +273,13 @@ struct CatalogLibraryView: View {
         .padding(20)
         .disabled(busy)
         .task(id: loadKey) { await load() }
-        .sheet(isPresented: $connecting, onDismiss: { refresh += 1 }) {
-            CatalogServiceSheet(client: model.engineClient, document: model.document, initialURL: initialURL) {
-                model.servicesDescribed(kind: $0.kind)
+        .sheet(isPresented: $connecting, onDismiss: {
+            refresh += 1
+            localSource?.inspect(in: model.document)
+            localSource = nil
+        }) {
+            CatalogServiceSheet(document: model.document, initialURL: initialURL, local: $localSource, review: model.sourceReview) {
+                model.servicesDescribed(kind: $0.kind, selected: $1)
             }
         }
         .sheet(item: $editing) { source in

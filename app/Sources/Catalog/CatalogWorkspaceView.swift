@@ -18,6 +18,7 @@ struct CatalogWorkspaceView: View {
     /// Compare up to three results (#779).
     @Bindable var compare: CatalogCompareModel
     @FocusState private var searchFocused: Bool
+    @State private var showingConnections = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,6 +47,9 @@ struct CatalogWorkspaceView: View {
         }
         .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
+            CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
+        }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
     }
 
@@ -73,10 +77,13 @@ struct CatalogWorkspaceView: View {
             .background(.regularMaterial, in: .capsule)
             .overlay(Capsule().strokeBorder(.separator))
             chipRow
-            Label {
-                Text("Searches cached descriptions on this Mac. Footprints do not verify valid cells or gaps.")
-            } icon: { Image(systemName: "lock.shield") }
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Label("Searches cached descriptions on this Mac. Footprints do not verify valid cells or gaps.", systemImage: "lock.shield")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Connections…", systemImage: "key") { showingConnections = true }
+                    .accessibilityHint("Check a saved provider account, replace a key or revoke access on this Mac")
+            }
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
     }
@@ -240,6 +247,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
                     Text(CatalogCollection.services.title).tag(CatalogCollection.services)
@@ -413,7 +421,7 @@ struct CatalogResultRow: View {
 @MainActor
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
-    @State private var connectingService = false
+    @State private var localSource: CatalogLocalSource?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -434,12 +442,12 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
-                    Button { connectingService = true } label: {
-                        Label("Connect a Service…", systemImage: "plus.circle")
+                    Button { model.sourceCandidate = ""; model.addingSource = true } label: {
+                        Label("Add Source…", systemImage: "plus.circle")
                     }
                     .buttonStyle(.plain)
                     .selectionDisabled()
-                    .accessibilityHint("Describe a WFS or OGC API Features service by URL")
+                    .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
@@ -453,8 +461,12 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
-        .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
+        .sheet(isPresented: $model.addingSource, onDismiss: {
+            model.sourceCandidate = ""
+            localSource?.inspect(in: model.document)
+            localSource = nil
+        }) {
+            CatalogServiceSheet(document: model.document, initialURL: model.sourceCandidate, local: $localSource, review: model.sourceReview) { model.servicesDescribed(kind: $0.kind, selected: $1) }
         }
     }
 

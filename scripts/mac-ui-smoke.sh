@@ -17,10 +17,54 @@ name=ne_110m_rivers_lake_centerlines.geojson
 fixture="../testdata/natural-earth-examples/$name"
 digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
 grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
-mkdir -p "$root/config/natural-earth-cache-v1"
-cp "$fixture" "$root/config/natural-earth-cache-v1/$digest"
+mkdir -p "$root/source-test/natural-earth-cache-v1"
+cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
 
 xcodegen generate --spec project-smoke.yml
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
+source_server_pid=$!
+# Serve only the pinned fixture pack, slowly enough to stop between ranges.
+python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+fixture_pid=$!
+stop_catalog_fixtures() {
+  if [[ -n "${source_server_pid:-}" ]]; then
+    kill "$source_server_pid" 2>/dev/null || true
+    wait "$source_server_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${fixture_pid:-}" ]]; then
+    kill "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" 2>/dev/null || true
+  fi
+}
+trap stop_catalog_fixtures EXIT
+# Keep the private fixture log out of CI. Report only a bounded startup
+# phase, a known exception type and the child status, never a traceback.
+fixture_failed() {
+  local phase cause
+  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
+  echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
+  exit 1
+}
+for _ in {1..300}; do
+  if ! kill -0 "$fixture_pid" 2>/dev/null; then
+    fixture_status=0
+    wait "$fixture_pid" || fixture_status=$?
+    fixture_pid=""
+    fixture_failed "exit $fixture_status"
+  fi
+  if [[ -n "${source_server_pid:-}" ]] && ! kill -0 "$source_server_pid" 2>/dev/null; then
+    source_status=0
+    wait "$source_server_pid" || source_status=$?
+    source_server_pid=""
+    echo "Add Source fixture exited before launch (status $source_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  [[ -s "$root/fixture-port" && -s "$root/ogc-address" ]] && break
+  sleep 0.1
+done
+[[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
+[[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -67,11 +111,16 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 3
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly three passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "projection-skill", "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library",
+    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "iceland-advice", "compose-page", "compose-layout",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "visitor-plan", "visitor-plan-needs-elevation",
+             "workflow-catalog", "workflow-review", "workflow-continued",
+             "catalog-intake", "catalog-intake-cancel",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

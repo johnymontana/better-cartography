@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "cached_on": "2026-11-01",
+  "cached_on": "2026-12-28",
   "descriptors": [
     {
       "id": "ffla.montana-lookouts",
@@ -3876,22 +3876,23 @@
       "geometry": "polygons",
       "coverage": "global",
       "release": {
-        "id": "2026-09-23.1",
-        "date": "2026-09-23",
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
         "pinned": true,
-        "verified_on": "2026-10-21",
-        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
+        "verified_on": "2026-12-28",
+        "note": "Listed in the Overture release catalog and checked against S3 on 2026-12-28. Overture retired 2026-09-23.1. Saved layers keep their edition until you review and apply a refresh."
       },
       "licence": {
         "status": "known",
         "name": "ODbL-1.0",
         "url": "https://opendatacommons.org/licenses/odbl/1-0/",
         "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
-        "checked_on": "2026-10-21",
+        "checked_on": "2026-12-28",
         "restrictions": [
-          "Share-alike: a database derived from it must be offered under ODbL."
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#buildings."
         ],
-        "note": "docs.overturemaps.org/attribution, read 2026-10-21: “License for theme: ODbL © OpenStreetMap contributors”, with further sources credited per theme."
+        "note": "https://docs.overturemaps.org/attribution/#buildings lists OpenStreetMap contributors and Microsoft Global ML Building Footprints (ODbL), Esri Community Maps contributors, Google Open Buildings, Qian Shi et al. (doi:10.5281/zenodo.8174931) and BTN 2024 ign.es (CC BY 4.0), USGS 3DEP and the City of Vancouver (Open Government Licence – Vancouver)."
       },
       "attribution_required": true,
       "columns": [
@@ -3922,14 +3923,14 @@
         },
         {
           "name": "geometry",
-          "data_type": "GEOMETRY('EPSG:4326')",
+          "data_type": "GEOMETRY('OGC:CRS84')",
           "doc": null
         }
       ],
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=buildings/type=building/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=buildings/type=building/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -3962,11 +3963,11 @@
       "geometry": "polygons",
       "coverage": "global",
       "release": {
-        "id": "2026-09-23.1",
-        "date": "2026-09-23",
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
         "pinned": true,
-        "verified_on": "2026-10-21",
-        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
+        "verified_on": "2026-12-28",
+        "note": "Listed in the Overture release catalog and checked against S3 on 2026-12-28. Overture retired 2026-09-23.1. Saved layers keep their edition until you review and apply a refresh."
       },
       "licence": {
         "status": "check",
@@ -3998,7 +3999,7 @@
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=base/type=land_cover/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=base/type=land_cover/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -4027,20 +4028,22 @@
       "geometry": "points",
       "coverage": "global",
       "release": {
-        "id": "2026-09-23.1",
-        "date": "2026-09-23",
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
         "pinned": true,
-        "verified_on": "2026-10-21",
-        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
+        "verified_on": "2026-12-28",
+        "note": "Listed in the Overture release catalog and checked against S3 on 2026-12-28. Overture retired 2026-09-23.1. Saved layers keep their edition until you review and apply a refresh."
       },
       "licence": {
         "status": "known",
-        "name": "CDLA-Permissive-2.0",
-        "url": "https://cdla.dev/permissive-2-0/",
+        "name": "CDLA-Permissive-2.0, Apache-2.0 and CC0-1.0 by source",
+        "url": "https://docs.overturemaps.org/attribution/#places",
         "attribution": "© Overture Maps Foundation",
-        "checked_on": "2026-10-21",
-        "restrictions": [],
-        "note": "docs.overturemaps.org/attribution, read 2026-10-21: Places is per source: Meta, Microsoft, PinMeTo, Krick, RenderSEO, DAC and BrightQuery under CDLA Permissive 2.0, Foursquare under Apache 2.0 (with its NOTICE), AllThePlaces under CC0 1.0. Recorded as CDLA-Permissive-2.0, the terms of most sources."
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Include the applicable licence texts and preserve required notices on redistribution, including the Foursquare NOTICE at https://opensource.foursquare.com/places-notice-txt/."
+        ],
+        "note": "CDLA-Permissive-2.0 applies to Meta, Microsoft, PinMeTo, Krick, RenderSEO, DAC, BrightQuery, Birdeye, Uberall and OpenTravel Alliance. AllThePlaces is CC0-1.0. Foursquare is Apache-2.0, copyright 2024 Foursquare Labs, Inc., transformed to the Overture schema on 2026-03-18."
       },
       "attribution_required": true,
       "columns": [
@@ -4057,7 +4060,7 @@
         {
           "name": "taxonomy.primary",
           "data_type": "VARCHAR",
-          "doc": "The primary category (Overture's taxonomy; `categories` was retired before release 2026-09-23.1)."
+          "doc": "The primary category in the Overture taxonomy."
         },
         {
           "name": "confidence",
@@ -4066,14 +4069,14 @@
         },
         {
           "name": "geometry",
-          "data_type": "GEOMETRY('EPSG:4326')",
+          "data_type": "GEOMETRY('OGC:CRS84')",
           "doc": null
         }
       ],
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=places/type=place/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=places/type=place/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
@@ -4110,22 +4113,22 @@
       "geometry": "lines",
       "coverage": "global",
       "release": {
-        "id": "2026-09-23.1",
-        "date": "2026-09-23",
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
         "pinned": true,
-        "verified_on": "2026-10-21",
-        "note": "Checked live on 2026-10-21: the bucket lists releases 2026-09-23.0 and 2026-09-23.1 (2025-01-22.0 is gone). The parts below were listed and their footers read then. Overture keeps only recent releases on S3; when this one is retired, resolve_release fails and asks for a new plan."
+        "verified_on": "2026-12-28",
+        "note": "Listed in the Overture release catalog and checked against S3 on 2026-12-28. Overture retired 2026-09-23.1. Saved layers keep their edition until you review and apply a refresh."
       },
       "licence": {
         "status": "known",
         "name": "ODbL-1.0",
         "url": "https://opendatacommons.org/licenses/odbl/1-0/",
         "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
-        "checked_on": "2026-10-21",
+        "checked_on": "2026-12-28",
         "restrictions": [
           "Share-alike: a database derived from it must be offered under ODbL."
         ],
-        "note": "docs.overturemaps.org/attribution, read 2026-10-21: “License for theme: ODbL © OpenStreetMap contributors”, with further sources credited per theme."
+        "note": "https://docs.overturemaps.org/attribution/#transportation lists OpenStreetMap contributors and TomTom under the ODbL theme."
       },
       "attribution_required": true,
       "columns": [
@@ -4151,14 +4154,14 @@
         },
         {
           "name": "geometry",
-          "data_type": "GEOMETRY('EPSG:4326')",
+          "data_type": "GEOMETRY('OGC:CRS84')",
           "doc": null
         }
       ],
       "sample_rows": [],
       "elevation": null,
       "detail": "Source features as published; no generalization",
-      "source_location": "s3://overturemaps-us-west-2/release/2026-09-23.1/theme=transportation/type=segment/",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=transportation/type=segment/",
       "network": {
         "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
         "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
