@@ -1320,6 +1320,8 @@ fn menu_actions_have_rows() {
         // not grant model authority or invoke an engine capability.
         .filter(|s| {
             ![
+                // #1227: present job state only. Stop keeps its own routing.
+                "MapWindowController.showActivity",
                 "MapWindowController.showAssistant",
                 "MapWindowController.showData",
                 "MapWindowController.showHistory",
