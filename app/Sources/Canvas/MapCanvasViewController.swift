@@ -214,6 +214,7 @@ final class MapCanvasViewController: NSViewController {
         redraw()
     }
 
+    var hasActiveCanvasGesture: Bool { gestureActive || hasActiveLabelGesture }
     var hasActiveLabelGesture: Bool { labelEditor?.hasActiveGesture == true || anchorEditor.hasDrag }
     func cancelLabelGesture() -> Bool {
         if anchorEditor.hasDrag { return anchorEditor.cancel() }
