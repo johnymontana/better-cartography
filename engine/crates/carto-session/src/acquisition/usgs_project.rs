@@ -65,7 +65,7 @@ pub(super) fn run(
         let y0 = target.north.min(north + PROJECT_HALO);
         let x1 = target.east.min(east + PROJECT_HALO);
         let y1 = target.south.max(south - PROJECT_HALO);
-        if x0 >= x1 || y0 >= y1 {
+        if x0 >= x1 || y0 <= y1 {
             // A geographic envelope can meet a corner outside the UTM grid.
             continue;
         }
