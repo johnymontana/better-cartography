@@ -82,6 +82,21 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&page)?, summary))
 }
 
+fn registry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("dataset_id")?;
+    if carto_catalog::Catalog::bundled().describe(&id).is_none() {
+        return Ok(unknown_dataset(&id));
+    }
+    let report = s.catalog_registry_status(&id)?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!(
+            "Cached source health for {id}, registry version {}",
+            report.active.version
+        ),
+    ))
+}
+
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let layer_id = a.opt_str("layer_id")?;
     let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
@@ -351,6 +366,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
+    ("catalog.registry.get", registry),
     ("catalog.lookout.describe", lookouts),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
@@ -456,6 +472,36 @@ mod tests {
             }
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn catalog_registry_matches_offline_inspection() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Catalog");
+        let id = "overture.buildings";
+        let direct = result_json(&s.catalog_registry_status(id).unwrap()).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.registry.get",
+            json!({"dataset_id":id}),
+            direct,
+        );
+        assert_eq!(rule_for(find("catalog.registry.get").unwrap()), Rule::Allow);
+        let (path, code) = problem(s.invoke(InvokeRequest::new(
+            "catalog.registry.get",
+            json!({"dataset_id":"unknown.product"}),
+        )));
+        assert_eq!(
+            (path.as_str(), code.as_str()),
+            ("/dataset_id", "missing_target")
+        );
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new(
+                "catalog.registry.apply",
+                json!({"dataset_id":id})
+            )),
+            Outcome::Success { .. }
+        ));
     }
 
     #[test]
