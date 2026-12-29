@@ -173,6 +173,15 @@ enum CatalogReplaySmoke {
                 XCTAssertEqual(hits(), expected[i])
             }
         }
+        // Compare the model's top three against the direct engine call only
+        // after timing. Relevance changes are reported separately.
+        for (i, q) in questions.enumerated() {
+            let input = CatalogSearchRequest(text: q.text, area: .mapExtent, limit: 20)
+            let json = try client.catalogSearch(requestJson: CatalogJSON.encodeText(input))
+            let page = try CatalogJSON.decode(CatalogSearchPage.self, from: json)
+            let direct = page.hits.prefix(3).map { ["id": $0.datasetId, "listing": $0.listing ?? "unknown"] }
+            XCTAssertEqual(expected[i], direct)
+        }
         let rejected = try client.index.rejectedRequests()
         XCTAssertEqual(rejected, 0)
         var usage = rusage()

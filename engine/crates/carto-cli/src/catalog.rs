@@ -2829,9 +2829,22 @@ mod tests {
         let output = run_lines(&["replay", "--rows", "1000", "--repetitions", "1"]);
         let run: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
         let corpus = carto_catalog::replay::questions().unwrap();
-        assert_eq!(run["samples"].as_array().unwrap().len(), corpus.len());
-        assert_eq!(run["samples"][0]["id"], corpus[0].id);
-        assert_eq!(run["samples"][0]["times_ms"].as_array().unwrap().len(), 1);
+        let samples = run["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), corpus.len());
+        let index = carto_catalog::replay::index(1000).unwrap();
+        for (sample, q) in samples.iter().zip(corpus) {
+            let request = serde_json::from_value(json!({"text": q.text})).unwrap();
+            let page = index.search(&request, None).unwrap();
+            let expected: Vec<_> = page
+                .hits
+                .iter()
+                .take(3)
+                .map(|hit| json!({"id":hit.dataset_id,"listing":hit.listing}))
+                .collect();
+            assert_eq!(sample["id"], q.id);
+            assert_eq!(sample["hits"], json!(expected));
+            assert_eq!(sample["times_ms"].as_array().unwrap().len(), 1);
+        }
         assert!(lines(action(&["replay", "--rows", "1001"]), |_| unreachable!()).is_err());
     }
 

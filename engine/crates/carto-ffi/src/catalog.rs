@@ -554,7 +554,7 @@ mod tests {
         let replay = CatalogReplayIndex::new(1000).unwrap();
         let questions = carto_catalog::replay::questions().unwrap();
         assert_eq!(replay.questions_json(), carto_catalog::replay::QUESTIONS);
-        for q in questions.iter().take(3) {
+        for q in questions {
             let input = serde_json::json!({"text":q.text});
             let expected = session
                 .search(serde_json::from_value(input.clone()).unwrap())
