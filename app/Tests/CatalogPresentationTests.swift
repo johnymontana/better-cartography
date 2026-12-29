@@ -34,6 +34,27 @@ struct CatalogPresentationTests {
         return host
     }
 
+    @Test func areaAndTransferActionsWrapBesideTheInspector() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: launcher)
+        model.chooseArea(.typedBounds(bounds: .init(west: 13.39, south: 52.51, east: 13.40, north: 52.52)))
+        model.select("overture.buildings")
+        await model.settle()
+        let plan = try #require(model.plan)
+        // Minimum detail width, actual split from the Mac capture and a wide detail pane.
+        let minimum = try render(CatalogActionBar(model: model), width: 360, name: "actions-minimum")
+        let split = try render(CatalogActionBar(model: model), width: 554, name: "actions-split")
+        let wide = try render(CatalogActionBar(model: model), width: 1440, name: "actions-wide")
+        #expect(minimum.bounds.height >= split.bounds.height)
+        #expect(minimum.bounds.height > wide.bounds.height)
+        #expect(model.plan?.planId == plan.planId)
+        #expect(launcher.planIds.isEmpty)
+    }
+
     private func page(_ text: String) throws -> CatalogSearchPage {
         let engine = Engine()
         return try CatalogJSON.decode(CatalogSearchPage.self,
