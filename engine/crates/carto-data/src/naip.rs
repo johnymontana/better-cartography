@@ -6,6 +6,7 @@ use gdal::{DriverManager, spatial_ref::SpatialRef};
 use std::path::Path;
 
 pub type Channels = [Vec<u8>; 4];
+const RGBIR: [CI; 4] = [CI::RedBand, CI::GreenBand, CI::BlueBand, CI::Undefined];
 const MAX: usize = 4_194_304;
 
 pub fn read(
@@ -47,8 +48,7 @@ pub fn read(
             || band.offset().unwrap_or(0.) != 0.
             || band.no_data_value().is_some_and(|v| v != 0.)
             || !matches!(band.color_interpretation(), CI::Undefined)
-                && band.color_interpretation()
-                    != [CI::RedBand, CI::GreenBand, CI::BlueBand, CI::Undefined][index]
+                && band.color_interpretation() != RGBIR[index]
         {
             return Err(invalid());
         }
@@ -84,11 +84,9 @@ pub fn write(
     ds.set_geo_transform(&transform)?;
     ds.set_spatial_ref(&SpatialRef::from_epsg(26913)?)?;
     use gdal::Metadata;
-    for (i, pixels) in channels.into_iter().enumerate() {
+    for (i, (pixels, color)) in channels.into_iter().zip(RGBIR).enumerate() {
         let mut band = ds.rasterband(i + 1)?;
-        band.set_color_interpretation(
-            [CI::RedBand, CI::GreenBand, CI::BlueBand, CI::Undefined][i],
-        )?;
+        band.set_color_interpretation(color)?;
         band.set_description(["Red", "Green", "Blue", "Near infrared"][i])?;
         band.set_no_data_value(Some(0.))?;
         band.write((0, 0), (w, h), &mut Buffer::new((w, h), pixels))?;
