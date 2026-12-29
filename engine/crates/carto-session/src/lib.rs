@@ -11778,6 +11778,7 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // `catalog_describe` and `catalog_plan`, offline inspections over the
 // bundled descriptors of `carto-catalog`.
 mod catalog;
+mod catalog_library;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{

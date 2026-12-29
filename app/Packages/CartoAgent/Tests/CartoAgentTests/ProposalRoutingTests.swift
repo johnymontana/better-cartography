@@ -286,6 +286,24 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func savedSourceGoalOffersOnlyInspection() throws {
+        let request = RoutingRequest(text: "Find my saved station collection")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
+        #expect(!tools.contains("catalog_acquisition_run"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+        let manifest = bridge.router.ranking.catalog.manifest
+        let read = try #require(manifest.row(id: "catalog.library.query"))
+        let edit = try #require(manifest.row(id: "catalog.library.set"))
+        #expect(bridge.turn.collaborationRefusal(row: read, argumentsJSON: "{}") == nil)
+        #expect(bridge.turn.collaborationRefusal(row: edit, argumentsJSON: "{}") != nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "resume download")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+    }
+
     @Test func catalogAreaNeedsAHumanAnswerAndTheRouteRejectsOtherReads() throws {
         let engine = Engine()
         let bridge = try ToolBridge(invoker: engine, runID: UUID())

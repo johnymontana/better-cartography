@@ -360,6 +360,21 @@ pub(super) fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
 }
 
 /// `catalog.connection.list` (#338): profile names, never a secret.
+fn library(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let scope = a.str("scope")?;
+    let text = a.str("text")?;
+    let offset = a.opt::<u32>("offset")?.unwrap_or(0);
+    let page = s.catalog_library_query(&scope, &text, offset, false)?;
+    Ok(Reply::value(
+        result_json(&page)?,
+        format!(
+            "{} of {} saved references. These are not imported layers.",
+            page.items.len(),
+            page.total
+        ),
+    ))
+}
+
 fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     let listed = s.catalog_connections();
     let summary = match listed.profiles.len() {
@@ -378,6 +393,7 @@ fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.library.query", library),
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
@@ -480,6 +496,44 @@ mod tests {
         "catalog.acquisition.preview",
     ];
     const RUN: &str = "catalog.acquisition.run";
+
+    #[test]
+    fn catalog_library_query_is_an_offline_inspection() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Library");
+        let version = s
+            .catalog_library_query("project", "", 0, true)
+            .unwrap()
+            .version;
+        let edit = carto_catalog::library::LibraryEdit::Save {
+            dataset_ids: vec!["overture.places".into()],
+        };
+        assert!(s.catalog_library_edit("project", &version, edit).unwrap());
+        // Saving the project reference commits one undoable edit. Both
+        // inspections below must leave the event queue empty.
+        assert_eq!(s.take_change_events().len(), 1);
+        let page = s
+            .catalog_library_query("project", "places", 0, false)
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].dependencies, 0);
+        let op = "catalog.library.query";
+        assert_inspect_matches(
+            &mut s,
+            op,
+            json!({"scope":"project","text":"places","offset":0}),
+            result_json(&page).unwrap(),
+        );
+        assert_eq!(rule_for(find(op).unwrap()), Rule::Allow);
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new(op, json!({"scope":"another","text":""}))),
+            Outcome::Success { .. }
+        ));
+        assert!(!matches!(
+            s.invoke(InvokeRequest::new("catalog.library.set", json!({}))),
+            Outcome::Success { .. }
+        ));
+    }
 
     fn problem(outcome: Outcome) -> (String, String) {
         match outcome {

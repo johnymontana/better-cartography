@@ -58,6 +58,28 @@ pub(crate) enum CatalogAction {
         #[arg(long, requires = "package")]
         layer: Option<String>,
     },
+    /// Query saved references in this project or the current user library. Always offline.
+    Library {
+        package: PathBuf,
+        #[arg(long, default_value = "project")]
+        scope: String,
+        #[arg(long, default_value = "")]
+        text: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+        #[arg(long)]
+        include_disabled: bool,
+    },
+    /// Apply an explicit LibraryEdit using the version returned by library.
+    LibraryEdit {
+        package: PathBuf,
+        #[arg(long, default_value = "project")]
+        scope: String,
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        edit: String,
+    },
     /// Search the bundled descriptors, offline. One hit per line:
     /// `<dataset_id>  <title>  <provider>  <geometry>  licence <status[: name]>
     /// features <n|unknown[: reason]>  matched <field:term,...>`, then
@@ -1393,6 +1415,31 @@ pub(crate) fn lines(
         CatalogAction::Transfer { package, plan_id } => {
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
+        }
+        CatalogAction::Library {
+            package,
+            scope,
+            text,
+            offset,
+            include_disabled,
+        } => {
+            let page =
+                open(&package)?.catalog_library_query(&scope, &text, offset, include_disabled)?;
+            Ok(vec![serde_json::to_string(&page)?])
+        }
+        CatalogAction::LibraryEdit {
+            package,
+            scope,
+            version,
+            edit,
+        } => {
+            let mut session = open(&package)?;
+            let edit = serde_json::from_str(&edit).context("expected a LibraryEdit")?;
+            let changed = session.catalog_library_edit(&scope, &version, edit)?;
+            if changed && scope == "project" {
+                crate::save_cli_session(&mut session, &package, false)?;
+            }
+            Ok(vec![changed.to_string()])
         }
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
@@ -2957,6 +3004,45 @@ mod tests {
         assert_ne!(page.hits[0].dataset_id, first.hits[0].dataset_id);
         next[1] = "satellite";
         assert!(lines(action(&next), |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn catalog_cli_library_reads_project_references() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("library.bcarto");
+        Session::new("Project").save_package(&package).unwrap();
+        let path = package.to_str().unwrap();
+        let query = || {
+            serde_json::from_str::<carto_catalog::library::LibraryPage>(
+                &run_lines(&["library", path])[0],
+            )
+            .unwrap()
+        };
+        let before = query();
+        let edit = json!({"operation":"save","dataset_ids":["overture.places"]}).to_string();
+        assert_eq!(
+            run_lines(&[
+                "library-edit",
+                path,
+                "--version",
+                &before.version,
+                "--edit",
+                &edit
+            ]),
+            ["true"]
+        );
+        let after = query();
+        assert_eq!(
+            after.items[0].dataset_id.as_deref(),
+            Some("overture.places")
+        );
+        assert_eq!(after.items[0].dependencies, 0);
+        assert!(
+            lines(action(&["library", path, "--scope", "other"]), |p| {
+                crate::open_cli_session_in(p, None)
+            })
+            .is_err()
+        );
     }
 
     /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the

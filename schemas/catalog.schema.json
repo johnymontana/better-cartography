@@ -118,6 +118,12 @@
     "comparison": {
       "$ref": "#/$defs/Comparison"
     },
+    "library_page": {
+      "$ref": "#/$defs/LibraryPage"
+    },
+    "library_edit": {
+      "$ref": "#/$defs/LibraryEdit"
+    },
     "proposal_request": {
       "$ref": "#/$defs/ProposalRequest"
     },
@@ -164,6 +170,8 @@
     "area_outline",
     "compare_request",
     "comparison",
+    "library_page",
+    "library_edit",
     "proposal_request",
     "proposal"
   ],
@@ -5709,6 +5717,277 @@
         }
       },
       "additionalProperties": false
+    },
+    "LibraryPage": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/LibraryScope"
+        },
+        "version": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryItem"
+          }
+        },
+        "unreadable_sources": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "version",
+        "total",
+        "items",
+        "unreadable_sources"
+      ]
+    },
+    "LibraryScope": {
+      "type": "string",
+      "enum": [
+        "user",
+        "project"
+      ]
+    },
+    "LibraryItem": {
+      "description": "Safe projection. No file bookmark, service URL, credential, remote\ndescription or acquisition authority leaves through a library query.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "policy": {
+          "$ref": "#/$defs/UpdatePolicy"
+        },
+        "validated_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "touched_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "described": {
+          "type": "boolean"
+        },
+        "dependencies": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "offline_draw": {
+          "description": "Aggregate evidence applies only to matching imported layers.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "offline_export": {
+          "description": "Export needs an independent preflight.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sources_pinned": {
+          "description": "True only if all matching layers have checked source copies.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "group",
+        "tags",
+        "favorite",
+        "enabled",
+        "policy",
+        "validated_at",
+        "touched_at",
+        "described",
+        "dependencies"
+      ]
+    },
+    "UpdatePolicy": {
+      "type": "string",
+      "enum": [
+        "pinned",
+        "reviewed"
+      ]
+    },
+    "LibraryEdit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "dataset_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "operation": {
+              "type": "string",
+              "const": "save"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "dataset_ids"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bookmark": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "folder"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "bookmark",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "bookmark": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "relink"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "id",
+            "bookmark"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string"
+            },
+            "group": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "favorite": {
+              "type": "boolean"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "policy": {
+              "$ref": "#/$defs/UpdatePolicy"
+            },
+            "operation": {
+              "type": "string",
+              "const": "edit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "id",
+            "title",
+            "group",
+            "tags",
+            "favorite",
+            "enabled",
+            "policy"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "id"
+          ]
+        }
+      ]
     },
     "ProposalRequest": {
       "description": "What a proposal is asked for: the request in words, the area every\ncandidate is planned for, and optionally the datasets to plan.",
