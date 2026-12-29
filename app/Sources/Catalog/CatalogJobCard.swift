@@ -7,6 +7,7 @@ import SwiftUI
 /// in the catalog's detail view with the plan's `stages`.
 @MainActor
 struct CatalogJobCard: View {
+    @State private var completed: CatalogTransferStatus?
     let model: CatalogJobModel
     let stages: [String]
     /// The job operations this card shows: the acquisition under a
@@ -75,6 +76,9 @@ struct CatalogJobCard: View {
                     Text(job.detail).font(.caption)
                         .foregroundStyle(job.state == .completed ? Color.secondary : Color.red)
                 }
+                if let attempt = completed?.attempt, attempt.jobId == record.id {
+                    CatalogTransferMeasurements(usage: attempt.usage, providerId: completed?.delivery?.providerId)
+                }
                 HStack {
                     Text(job.isLive ? "Follow this job in Activity from any mode." : "Review the result in Activity.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -87,6 +91,52 @@ struct CatalogJobCard: View {
             }
             .padding(16)
             .frame(maxWidth: 340)
+            .task(id: job.state == .completed ? record.id : nil) {
+                completed = nil
+                guard job.state == .completed, record.operationId == NetworkJobPresentation.operationID else { return }
+                let status = await model.completedTransfer(record)
+                if !Task.isCancelled { completed = status }
+            }
         }
+    }
+}
+
+/// HTTP measurements and actual storage are different from plan estimates.
+/// A reservation without a response is not evidence that bytes arrived.
+@MainActor
+struct CatalogTransferMeasurements: View {
+    let usage: CatalogTransferStatus.Usage
+    let providerId: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("\(CatalogText.count(usage.requests)) requests · \(CatalogText.bytes(usage.observedBodyBytes)) received · \(CatalogText.bytes(usage.reusedBytes)) reused")
+            if usage.reservedBodyBytes > usage.observedBodyBytes {
+                Text("\(CatalogText.bytes(usage.reservedBodyBytes - usage.observedBodyBytes)) reserved for unfinished requests")
+            }
+            if let wire = usage.observedWireBytes {
+                Text("\(CatalogText.bytes(wire)) in completed HTTP exchanges · \(CatalogText.bytes(usage.metadataBytes)) metadata")
+            }
+            Text("\(CatalogText.bytes(usage.peakBufferBytes)) peak response · \(CatalogText.bytes(usage.stagedBytes)) staged")
+            if let peak = usage.processPeakBytes {
+                Text("Peak memory for the whole app · \(CatalogText.bytes(peak))")
+            }
+            if let bytes = usage.finalDiskBytes {
+                if providerId == "stac" {
+                    Text("Managed image · \(CatalogText.bytes(bytes))")
+                } else if ["aws", "copernicus", "usgs"].contains(providerId ?? "") {
+                    Text("Managed terrain files · \(CatalogText.bytes(bytes))")
+                } else {
+                    Text("Whole working database including journal · \(CatalogText.bytes(bytes))")
+                }
+            }
+            if let charge = usage.chargeCents {
+                Text("Provider charge · \(charge) cents")
+            } else {
+                Text("Provider charges unknown · no charges authorized")
+            }
+        }
+        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

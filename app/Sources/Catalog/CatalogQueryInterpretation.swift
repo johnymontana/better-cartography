@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import struct CartoAgent.PhaseRouter
 import Foundation
 import FoundationModels
 import Observation
@@ -213,7 +214,13 @@ enum CatalogKeywordInterpreter {
         while i < words.count {
             defer { i += 1 }
             let word = words[i]
-            guard !used.contains(i), !stopWords.contains(word), word.contains(where: \.isLetter) else { continue }
+            guard !used.contains(i), !stopWords.contains(word) else { continue }
+            if word.allSatisfy(\.isNumber), i + 1 < words.count,
+               ["m", "metre", "metres", "meter", "meters"].contains(words[i + 1]) {
+                categories.append(word + "m"); i += 1
+                continue
+            }
+            guard word.contains(where: \.isLetter) else { continue }
             if word == "natural", i + 1 < words.count, words[i + 1] == "earth" {
                 dataTerms.append("natural earth"); i += 1
             } else if collectionWords.contains(word) {
@@ -264,6 +271,9 @@ enum CatalogComposerRoute {
         }
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
+        // Descriptor search cannot answer questions about saved collections
+        // or transfer history. Keep the draft for the Assistant in those cases.
+        if lower.hasPrefix("find "), PhaseRouter.prefersCatalogAssistant(text) { return nil }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -384,9 +394,11 @@ extension CatalogSearchModel {
         // unless the user edited them since; the area stays as chosen.
         if trimmed.isEmpty, interpretationState.current != nil, !interpretationState.userEdited,
            chipFingerprint == interpretationRun.applied {
-            collection = .suggested; categoryWords = ""
+            if !manualCollection { collection = .suggested }
+            categoryWords = ""
         }
         query = text
+        filters.datasetIds = []
         interpretationState = CatalogInterpretationState()
         interpretationRun.applied = nil
         guard !trimmed.isEmpty else { search(); return }
@@ -398,12 +410,31 @@ extension CatalogSearchModel {
         func matchesTitle(in hits: [CatalogSearchHit]) -> Bool {
             titleWords.count >= 2 && hits.contains { CatalogKeywordInterpreter.tokens($0.title).starts(with: titleWords) }
         }
-        guard let interpreter, !matchesTitle(in: index) else { return }
+        let hasResolution = keywords.categories.contains {
+            $0.hasSuffix("m") && $0.count > 1 && $0.dropLast().allSatisfy(\.isNumber)
+        }
+        guard let interpreter, !hasResolution, !matchesTitle(in: index) else { return }
         let sequence = interpretationRun.sequence
-        let titles = Array(index.map(\.title).prefix(40))
+        let client = engineClient
         let timeout = interpretationRun.timeout
         interpretationState.isInterpreting = true
         interpretationRun.task = Task { @MainActor [weak self] in
+            // Ask the full local index about literal titles. Only bundled
+            // titles are ever included in the model's instruction context.
+            let candidates = await Self.candidates(words: trimmed, client: client)
+            guard self?.interpretationRun.sequence == sequence else { return }
+            if titleWords.count >= 2, candidates?.titleMatch == true {
+                self?.interpretationState.isInterpreting = false
+                self?.interpretationRun.task = nil
+                return
+            }
+            await self?.waitForIndex()
+            let trusted = self?.index ?? []
+            let ids = Set(candidates?.hits.map(\.datasetId) ?? [])
+            // A large service can fill the first page. Retain the rest of
+            // the trusted bundle even when that happens.
+            let titles = (trusted.filter { ids.contains($0.datasetId) }
+                          + trusted.filter { !ids.contains($0.datasetId) }).map(\.title)
             let reply = await Self.reply(from: interpreter, query: trimmed, titles: titles, timeout: timeout)
             guard let self, sequence == self.interpretationRun.sequence else { return }
             self.interpretationRun.task = nil
@@ -426,7 +457,7 @@ extension CatalogSearchModel {
     /// a model files as categories only ("rivers and lakes") still names its
     /// collection (the user removes the data chip to widen it). The release
     /// chip stays the engine's pinned release.
-    func applyInterpretation(_ interpretation: CatalogQueryInterpretation) {
+    func applyInterpretation(_ interpretation: CatalogQueryInterpretation, resolve: Bool = true) {
         cancelInterpretation()
         var i = interpretation
         i.unresolved = []
@@ -467,13 +498,18 @@ extension CatalogSearchModel {
         // A chooser already searched with these words.
         if areaKind == before { search() }
 
+        guard resolve, !manualCollection else { return }
         let words = (i.dataTerms + i.categories).joined(separator: " ")
         guard !words.isEmpty else { setInterpretedCollection(.suggested, for: i); return }
         let client = engineClient
         let named = Set(i.dataTerms)
+        let sequence = interpretationRun.sequence
+        let filters = filters
+        let area = areaKind
         interpretationRun.resolution = Task { @MainActor [weak self] in
-            let collection = await Self.resolveCollection(words: words, named: named, client: client)
-            self?.setInterpretedCollection(collection, for: i)
+            let page = await Self.candidates(words: words, client: client, filters: filters, area: area)
+            guard let self, sequence == self.interpretationRun.sequence, self.query == i.query else { return }
+            self.setInterpretedCollection(Self.resolveCollection(page?.collectionTerms ?? [:], named: named), for: i)
         }
     }
 
@@ -484,6 +520,7 @@ extension CatalogSearchModel {
     func removeChip(_ kind: CatalogFilterChip.Kind) {
         switch kind {
         case .data:
+            manualCollection = false
             collection = .suggested
             interpretationState.current?.dataTerms = []
         case .category:
@@ -528,20 +565,24 @@ extension CatalogSearchModel {
 
     private func cancelInterpretation() {
         interpretationRun.sequence &+= 1
+        interpretationRun.resolution?.cancel()
+        interpretationRun.resolution = nil
         interpretationRun.task?.cancel()
         interpretationRun.task = nil
         interpretationState.isInterpreting = false
     }
 
     /// The resolved data chip, unless a newer interpretation or a user edit
-    /// came first. The collection only filters the page: no new search.
+    /// came first. A changed collection starts a new filtered search.
     private func setInterpretedCollection(_ collection: CatalogCollection, for interpretation: CatalogQueryInterpretation) {
         guard query == interpretation.query, interpretationState.current?.query == interpretation.query,
               interpretationState.current?.source == interpretation.source,
               interpretationState.current?.dataTerms == interpretation.dataTerms,
               !interpretationState.userEdited, chipFingerprint == interpretationRun.applied else { return }
+        guard self.collection != collection else { return }
         self.collection = collection
         interpretationRun.applied = chipFingerprint
+        search()
     }
 
     /// The model's reply within `timeout`; `nil` on a throw, a timeout or
@@ -573,34 +614,27 @@ extension CatalogSearchModel {
     /// most of the words; on a tie, the one a data term names (`places` is
     /// Overture · Places, not Natural Earth's Populated Places). Otherwise
     /// Suggested.
-    nonisolated static func resolveCollection(words: String, named: Set<String>,
-                                              client: any CatalogEngineClient) async -> CatalogCollection {
-        let request = CatalogSearchRequest(text: words, area: nil, limit: 50, offset: 0)
-        guard let json = try? CatalogJSON.encodeText(request),
-              let text = try? await Task.detached(operation: { try client.catalogSearch(requestJson: json) }).value,
-              let page = try? CatalogJSON.decode(CatalogSearchPage.self, from: text) else { return .suggested }
-        return resolveCollection(page.hits, named: named)
+    nonisolated static func candidates(words: String, client: any CatalogEngineClient,
+                                       filters: CatalogSearchFilters? = nil,
+                                       area: CatalogAreaKind? = nil) async -> CatalogSearchPage? {
+        let request = CatalogSearchRequest(text: words, area: area, limit: 40, filters: filters)
+        return try? await Task.detached {
+            let text = try client.catalogSearch(requestJson: CatalogJSON.encodeText(request))
+            return try CatalogJSON.decode(CatalogSearchPage.self, from: text)
+        }.value
     }
 
-    nonisolated static func resolveCollection(_ hits: [CatalogSearchHit], named: Set<String>) -> CatalogCollection {
-        var covered: [CatalogCollection?: Set<String>] = [:]
-        for hit in hits { covered[collection(of: hit), default: []].formUnion(hit.matched.map(\.term)) }
-        guard let best = covered.values.map(\.count).max(), best > 0 else { return .suggested }
-        let leaders = covered.filter { $0.value.count == best }.map(\.key)
-        if leaders.count == 1, let only = leaders.first { return only ?? .suggested }
-        let namedLeaders = leaders.compactMap { $0 }.filter { names($0, named) }
+    nonisolated static func resolveCollection(_ groups: [String: [String]], named: Set<String>) -> CatalogCollection {
+        guard let best = groups.values.map(\.count).max(), best > 0 else { return .suggested }
+        let leaders = groups.filter { $0.value.count == best }.map { key, _ -> CatalogCollection in
+            if key.hasPrefix("overture.") { return .overture(product: String(key.dropFirst("overture.".count))) }
+            if key == "natural-earth" { return .naturalEarth }
+            if key == "elevation" { return .elevation }
+            return .suggested
+        }
+        if leaders.count == 1, let only = leaders.first { return only }
+        let namedLeaders = leaders.filter { names($0, named) }
         return namedLeaders.count == 1 ? namedLeaders[0] : .suggested
-    }
-
-    /// A hit's sidebar collection: an Overture product, Natural Earth or
-    /// Elevation; `nil` for anything else (services, STAC), which never
-    /// becomes the data chip.
-    nonisolated static func collection(of hit: CatalogSearchHit) -> CatalogCollection? {
-        if hit.datasetId.hasPrefix("overture.") { return .overture(product: String(hit.datasetId.dropFirst("overture.".count))) }
-        if hit.datasetId.hasPrefix("natural-earth.") { return .naturalEarth }
-        if CatalogCollection.services.contains(hit) || CatalogCollection.imagery.contains(hit) { return nil }
-        if hit.geometry.isRaster { return .elevation }
-        return nil
     }
 
     private nonisolated static func names(_ collection: CatalogCollection, _ terms: Set<String>) -> Bool {

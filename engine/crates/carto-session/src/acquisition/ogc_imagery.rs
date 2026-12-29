@@ -337,6 +337,9 @@ fn resolve(
         ServiceKind::Wmts => {
             let caps = parse_wmts_capabilities(&response.bytes)
                 .map_err(|e| verify_failure(format!("{base}: {e}")))?;
+            if let Some(notice) = caps.fee_notice {
+                return Err(changed(base, notice));
+            }
             let layer = caps
                 .layers
                 .iter()
@@ -395,6 +398,9 @@ fn resolve(
         _ => {
             let caps = parse_wms_capabilities(&response.bytes)
                 .map_err(|e| verify_failure(format!("{base}: {e}")))?;
+            if let Some(notice) = caps.fee_notice {
+                return Err(changed(base, notice));
+            }
             let layer = caps
                 .layers
                 .iter()
