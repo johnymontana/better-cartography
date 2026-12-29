@@ -991,6 +991,9 @@ impl Session {
                 ),
             ));
         }
+        if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
+            return Err(problem("/plan/release", "stale", reason));
+        }
         self.check_plan_matches_catalog(plan)?;
         let owner = pending_owner(&plan.provider_id, &plan.stages);
         if !RUNNABLE_PROVIDERS.contains(&plan.provider_id.as_str()) {
