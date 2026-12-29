@@ -276,8 +276,9 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
     }
 
-    @Test func clearestImageryGoalUsesCachedMasksOnly() throws {
-        let request = RoutingRequest(text: "Get the clearest image over my trail in July")
+    @Test(arguments: ["Get", "Find"])
+    func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
+        let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
         #expect(names.contains("catalog_scene_get"))

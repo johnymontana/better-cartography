@@ -630,21 +630,41 @@ pub(super) struct BandWindow {
     pub(super) length: u64,
 }
 
+// The query can contain credentials. Only the public asset identity and
+// the strong validator and length observed on the wire identify a preview.
+pub(super) fn preview_key(href: &str, etag: &str, length: u64) -> String {
+    crate::catalog_service::sha256_hex(
+        format!("{}\n{etag}\n{length}", without_query(href)).as_bytes(),
+    )
+}
+
+pub(super) struct BandSource<'a> {
+    pub(super) url: &'a str,
+    pub(super) band_index: u32,
+    pub(super) preview: Option<&'a str>,
+}
+
 /// All GDAL range requests pass the same ledger as the STAC search and HEAD.
 /// Read the source facts while the same pinned, bounded VSI lease is alive.
 pub(super) fn band_window(
     cx: &mut StageContext<'_>,
     client: &Client<'_>,
-    url: &str,
+    source: BandSource<'_>,
     grid: &Grid,
-    band_index: u32,
     control: &TerrainReadControl,
     read_bytes: &mut u64,
 ) -> Result<BandWindow, SessionError> {
+    let BandSource {
+        url,
+        band_index,
+        preview,
+    } = source;
     let location = without_query(url);
     let probe = client.probe_capped(cx, url, None)?;
     let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
-        if cx
+        if preview.is_some() {
+            AcquisitionFailure::PreviewChanged.into()
+        } else if cx
             .checkpoint
             .is_some_and(|cache| cache.borrow().recorded(url))
         {
@@ -662,6 +682,11 @@ pub(super) fn band_window(
         Some(n) => n,
         None => fetch_range(cx, client, url, etag, 0, 1, None)?.1,
     };
+    // Check before reusing a checkpoint or requesting any window. Every
+    // subsequent range must match this same strong validator.
+    if preview.is_some_and(|key| key != preview_key(url, etag, length)) {
+        return Err(AcquisitionFailure::PreviewChanged.into());
+    }
     let checkpoint = cx
         .checkpoint
         .map(|cache| {
@@ -840,20 +865,21 @@ impl RasterRunner for StacImageryRunner {
                     super::checkpoint::require_space(cx.staging(), (w * h) as u64 * 4)
                         .map_err(failure)?;
                 }
+                let source = BandSource {
+                    url: &href,
+                    band_index: band.band_index,
+                    preview: request
+                        .selection
+                        .as_ref()
+                        .and_then(|s| s.preview_keys.get(&scene.record.item_id))
+                        .map(|keys| keys[c].as_str()),
+                };
                 let BandWindow {
                     values,
                     facts,
                     mut asset,
                     length,
-                } = band_window(
-                    cx,
-                    &client,
-                    &href,
-                    &grid,
-                    band.band_index,
-                    &control,
-                    &mut read_bytes,
-                )?;
+                } = band_window(cx, &client, source, &grid, &control, &mut read_bytes)?;
                 full_bytes = full_bytes.and_then(|t| t.checked_add(length));
                 // Different channels can refer to different bands of one asset.
                 let path = dir.join(format!("{c}-{}.tif", safe(&band.asset_key)));

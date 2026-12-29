@@ -393,7 +393,18 @@ impl TerrainRunner for SwissRunner {
             let url = tile.url(now.choice.spacing);
             #[cfg(test)]
             let url = tests::route(&url);
-            let mut win = band_window(cx, &client, &url, &part, 1, &control, &mut read)?;
+            let mut win = band_window(
+                cx,
+                &client,
+                super::stac_imagery::BandSource {
+                    url: &url,
+                    band_index: 1,
+                    preview: None,
+                },
+                &part,
+                &control,
+                &mut read,
+            )?;
             let f = &win.facts;
             if f.epsg != Some(2056)
                 || f.bands != 1

@@ -3,6 +3,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import re
+import socketserver
 import sys
 
 FIXTURES = Path(__file__).resolve().parents[2] / "testdata/catalog-fixtures/stac"
@@ -70,9 +71,17 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_HEAD = respond
 
 
+class LoopbackServer(HTTPServer):
+    def server_bind(self):
+        # This test host only serves a numeric loopback address. Never wait
+        # for reverse DNS before publishing it to the smoke harness.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1])
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with LoopbackServer(("127.0.0.1", 0), Handler) as server:
         server.resources = resources(server.server_port)
         server.timeout = 0.25
         (root / "stac-port").write_text(str(server.server_port))
