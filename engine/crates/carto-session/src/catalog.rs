@@ -206,6 +206,7 @@ impl Session {
         if plan.provider_id == "naip" {
             crate::acquisition::naip::qualify(&mut plan);
         }
+        self.check_scene_previews(&plan)?;
         if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
             plan.acquirable = false;
             plan.blockers

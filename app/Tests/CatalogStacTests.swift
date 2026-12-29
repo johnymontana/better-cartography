@@ -25,6 +25,13 @@ struct CatalogStacTests {
         #expect(engine.revision() == before)
     }
 
+    @Test func onlyExplicitSceneQualityRequestsSkipDatasetSearch() {
+        #expect(CatalogComposerRoute.query(from: "Find the clearest image over my trail in July") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find Sentinel-2") == "Sentinel-2")
+        #expect(CatalogComposerRoute.query(from: "Find “clearest image”") == "“clearest image”")
+        #expect(CatalogComposerRoute.query(from: "Find cloud cover") == "cloud cover")
+    }
+
     @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
         let engine = Engine()
         let before = engine.revision()
@@ -154,6 +161,7 @@ struct CatalogStacTests {
         #expect(model.descriptor?.unavailable == nil)
         #expect(model.descriptor?.licence.attribution == "Contains modified Copernicus Sentinel data")
         #expect(model.plan?.blockers == [.scenesNotChosen])
+        #expect(CatalogImagerySection.scenesText(model.imagery, plan: model.plan) == "Choose in Find Scenes")
         #expect(model.addDisabledReason == "scenes not chosen: find this area's scenes and choose at least one")
         #expect(!model.canAdd)
         #expect(!model.canRecordServiceLicence, "its licence is the shipped one, not to be entered")

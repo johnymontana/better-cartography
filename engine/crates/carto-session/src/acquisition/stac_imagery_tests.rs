@@ -22,7 +22,7 @@ use crate::{AreaKind, Bbox, JobState, PlanRequest, ServiceLicence};
 
 /// A lon/lat map viewing the conformance area, empty (so the first layer
 /// sets the view).
-fn session() -> Session {
+pub(super) fn session() -> Session {
     let mut s = Session::new("STAC");
     s.set_crs("EPSG:4326").unwrap();
     s.set_view_extent(Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]))
@@ -32,7 +32,7 @@ fn session() -> Session {
 }
 
 /// Describe the fixture API and record a licence for its dataset.
-fn describe(s: &mut Session, base: &str) -> String {
+pub(super) fn describe(s: &mut Session, base: &str) -> String {
     describe_with_storage(s, base, false)
 }
 
@@ -54,7 +54,7 @@ fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> 
     id
 }
 
-fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
+pub(super) fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
     Some(ServiceOptions {
         imagery: Some(request),
     })
@@ -103,7 +103,10 @@ fn add(
     run(s, p)
 }
 
-fn run(s: &mut Session, plan: AcquisitionPlan) -> Result<AcquisitionOutcome, SessionError> {
+pub(super) fn run(
+    s: &mut Session,
+    plan: AcquisitionPlan,
+) -> Result<AcquisitionOutcome, SessionError> {
     s.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
         .map(|started| started.into_new().unwrap())
 }
@@ -152,7 +155,7 @@ fn pixel(path: &std::path::Path, col: usize, row: usize) -> [u8; 4] {
     out
 }
 
-fn composite_path(s: &Session, layer: &str) -> std::path::PathBuf {
+pub(super) fn composite_path(s: &Session, layer: &str) -> std::path::PathBuf {
     let l = s.project.layer(layer.parse().unwrap()).unwrap();
     let LayerKind::Raster { source, .. } = &l.kind else {
         panic!("a raster layer")
@@ -1128,6 +1131,153 @@ fn cog_refuses_a_server_ignoring_range_even_when_the_file_fits() {
     assert_eq!(requests[0].method, "HEAD");
     assert_eq!(requests[1].headers["range"], "bytes=0-699");
     assert!(s.list_layers().is_empty());
+}
+
+/// Seed only the session's private evidence for loopback. The real preview
+/// reader requires the approved Collection 1 HTTPS paths even under test.
+fn reviewed_scene(s: &mut Session, server: &FaultServer, id: &str) -> AcquisitionPlan {
+    s.catalog_stac_search(carto_catalog::SceneSearchRequest {
+        dataset_id: id.into(),
+        area: view(),
+        datetime: None,
+        max_cloud: None,
+        limit: None,
+    })
+    .unwrap();
+    let other = plan(s, id, scenes(&["s2-32633"]));
+    let keys = SUBJECT_BANDS.map(|route| {
+        let file = band(&route[1..]);
+        stac_imagery::preview_key(
+            &server.url(route),
+            file.etag.as_deref().unwrap(),
+            file.bytes.len() as u64,
+        )
+    });
+    s.scene_searches
+        .get_mut(id)
+        .unwrap()
+        .previews
+        .insert("s2-32632".into(), keys);
+    assert_eq!(plan(s, id, scenes(&["s2-32633"])), other);
+    assert!(
+        !serde_json::to_string(&other)
+            .unwrap()
+            .contains("preview_keys")
+    );
+    let reviewed = plan(s, id, scenes(&["s2-32632"]));
+    let json = serde_json::to_string(&reviewed).unwrap();
+    assert!(json.contains("preview_keys"));
+    let decoded: AcquisitionPlan = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.expected_id(), reviewed.plan_id);
+    decoded
+}
+
+#[test]
+fn stac_preview_refuses_replaced_rgb_at_the_same_url_before_reading_its_window() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let p = reviewed_scene(&mut s, &server, &id);
+    let route = SUBJECT_BANDS[0];
+    for change in ["size", "missing", "etag"] {
+        let mut replacement = band(&route[1..]);
+        match change {
+            "size" => Arc::make_mut(&mut replacement.bytes).push(0),
+            "missing" => replacement.etag = None,
+            "etag" => {
+                Arc::make_mut(&mut replacement.bytes)[650] ^= 1;
+                replacement.etag = Some("\"ab12\"".into());
+            }
+            _ => unreachable!(),
+        }
+        server.set_resource(route, replacement);
+        refused(&mut s, p.clone(), "changed", "preview the bands again");
+    }
+    let probes = server.requests_for(route);
+    assert_eq!(probes.len(), 3);
+    assert!(probes.iter().all(|r| r.method == "HEAD"));
+    assert!(server.requests_for(SUBJECT_BANDS[1]).is_empty());
+    server.set_resource(route, band(&route[1..]));
+    run(&mut s, p).unwrap();
+}
+
+#[test]
+fn stac_preview_is_session_evidence_rechecked_before_begin_and_publication() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let p = reviewed_scene(&mut s, &server, &id);
+    let count = server.requests().len();
+    for remove in [false, true] {
+        let mut edited = p.clone();
+        let imagery = edited
+            .service_options
+            .as_mut()
+            .unwrap()
+            .imagery
+            .as_mut()
+            .unwrap();
+        if remove {
+            imagery.selection = None;
+        } else {
+            let keys = &mut imagery.selection.as_mut().unwrap().preview_keys;
+            keys.get_mut("s2-32632").unwrap()[1] = "0".repeat(64);
+        }
+        edited.plan_id = edited.expected_id();
+        assert!(run(&mut s, edited).is_err());
+    }
+    assert_eq!(server.requests().len(), count);
+    let prepared = s
+        .begin_acquisition(p.clone(), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let identical = s.scene_searches[&id].search.clone();
+    s.catalog_add_scene_search(identical);
+    assert!(s.commit_acquisition(prepared).is_err());
+    assert!(s.list_layers().is_empty());
+    let count = server.requests().len();
+    assert!(run(&mut s, p).is_err());
+    assert_eq!(server.requests().len(), count);
+}
+
+#[test]
+fn stac_preview_resume_requires_matching_fresh_review_after_reopen() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("preview.bcarto");
+    let journal = dir.path().join("jobs");
+    let mut s = session();
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let id = describe_with_storage(&mut s, &base, true);
+    let p = reviewed_scene(&mut s, &server, &id);
+    let prior = pause_windows(&mut s, &p);
+    drop(s);
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    assert_eq!(describe_with_storage(&mut reopened, &base, true), id);
+    let count = server.requests().len();
+    assert!(
+        reopened
+            .begin_acquisition_resume(p.clone(), &prior, Default::default())
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), count);
+    assert_eq!(
+        reviewed_scene(&mut reopened, &server, &id).plan_id,
+        p.plan_id
+    );
+    reopened
+        .resume_acquisition(p.clone(), &prior, Default::default())
+        .unwrap();
+    let status = reopened.catalog_transfer_status(&p.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.reused_bytes, 3 * 700);
 }
 
 /// A band file whose ETag changes between the probe and the reads fails as
