@@ -59,7 +59,8 @@ struct StudioProductCoverage: View {
             Text("Checking layer sources…").foregroundStyle(.secondary)
         } else {
             if existing.isEmpty {
-                Text("No matching Catalog receipt in this map").foregroundStyle(.secondary)
+                Text(inventory.unavailable == 0 ? "No matching Catalog receipt in this map"
+                     : "Existing coverage could not be verified").foregroundStyle(.secondary)
             }
             ForEach(existing) { report in
                 let s = report.snapshot
@@ -85,14 +86,19 @@ struct StudioProductCoverage: View {
 struct StudioBasemapPlan: View {
     @Bindable var model: CatalogRecipeModel
     @Environment(\.dismiss) private var dismiss
+    @AccessibilityFocusState private var readingTitle: Bool
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 StudioHeading(model.plan?.groupName ?? "Basemap", isTarget: true)
+                    .focusable().focused($titleFocused)
+                    .accessibilityFocused($readingTitle)
                 Spacer()
                 if let total = model.totalDownload {
-                    Text("Download · \(total)").font(.caption).foregroundStyle(.secondary).lineLimit(2).help(total)
+                    Text(model.plan?.totalDownloadBytes.value == nil ? "Download size unknown" : "Download · \(total)")
+                        .font(.callout).foregroundStyle(.secondary).help(total)
                 }
             }.padding(16)
             Divider()
@@ -102,6 +108,9 @@ struct StudioBasemapPlan: View {
                         Text(CatalogText.area(plan.area)).font(.callout).foregroundStyle(.secondary)
                         Text("\(plan.roles.count) planned roles · \(plan.missingRoles.count) unavailable")
                             .fontWeight(.medium)
+                        Text(plan.roles.map(\.title).joined(separator: "  ·  "))
+                        Text("Adds working copies to this map. Sources only update when you request a refresh. Provider fees are unknown.")
+                            .font(.callout).foregroundStyle(.secondary)
                         ForEach(plan.roles, id: \.role) { role in
                             Divider()
                             VStack(alignment: .leading, spacing: 5) {
@@ -109,8 +118,25 @@ struct StudioBasemapPlan: View {
                                 if let request = role.plan {
                                     Text("\(request.layerName) · \(CatalogText.release(request.release))")
                                     Text("\(request.title) · \(CatalogText.licence(request.licence))")
-                                    Text("\(request.destination.destinationHost) · \(request.destination.sends)")
-                                    Text("Download · \(CatalogRecipeModel.line(role).download)")
+                                    let source = model.sources[role.datasetId]
+                                    if let detail = request.requestedDetail { Text("Requested · \(detail)") }
+                                    if let source {
+                                        Text(CatalogPlanForm.result(request, isRaster: source.geometry.isRaster))
+                                    } else {
+                                        Text("Output · \(request.result) · \(request.clip ? "limited to area" : "full copy")")
+                                    }
+                                    if let credit = request.attribution { Text("Credit · \(credit)") }
+                                    if source?.attributionRequired == true && request.attribution == nil {
+                                        Text("Credit required · consult provider terms")
+                                    }
+                                    ForEach(request.licence.restrictions, id: \.self) { Text($0) }
+                                    ForEach(CatalogPlanForm.networkRows(request), id: \.title) { row in
+                                        LabeledContent(row.title, value: row.value)
+                                    }
+                                    Text(CatalogPlanForm.networkNote(request)).foregroundStyle(.secondary)
+                                    ForEach(CatalogPlanForm.estimateRows(request), id: \.title) { row in
+                                        LabeledContent(row.title, value: row.value)
+                                    }
                                 }
                                 if let missing = role.missing {
                                     Label(missing, systemImage: "exclamationmark.triangle")
@@ -130,7 +156,7 @@ struct StudioBasemapPlan: View {
                     Text(message).font(.callout).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Toggle("Keep completed layers if a role fails", isOn: $model.keepCompleted)
+                    Toggle("Keep completed layers if roles fail or are missing", isOn: $model.keepCompleted)
                         .toggleStyle(.checkbox)
                     Spacer()
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -140,5 +166,6 @@ struct StudioBasemapPlan: View {
                 }
             }.padding(16)
         }.frame(width: 704, height: 416)
+        .onAppear { titleFocused = true; readingTitle = true }
     }
 }

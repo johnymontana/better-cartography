@@ -59,6 +59,7 @@ struct CatalogElevationProductsSection: View {
         .onAppear { restore() }
         .onChange(of: descriptor.id) { restore() }
         .onChange(of: model.areaVersion) { reset() }
+        .onChange(of: model.productSearch) { if !searching { restore() } }
         .onChange(of: model.document.state.revision) { cancel() }
         .onDisappear { cancel() }
     }
@@ -66,6 +67,8 @@ struct CatalogElevationProductsSection: View {
     @ViewBuilder
     private func results(_ s: CatalogElevationProductSearch) -> some View {
         Text(Self.summary(s)).font(.callout.weight(.medium))
+        Text("Original search · \(CatalogText.bounds(s.area.bounds))")
+            .font(.caption).foregroundStyle(.secondary)
         if !s.candidates.isEmpty {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
                 GridRow {
@@ -127,8 +130,9 @@ struct CatalogElevationProductsSection: View {
 
     private func restore() {
         reset()
-        found = model.products[descriptor.id]
-        accepted = Set(found?.selection?.accepted ?? [])
+        guard descriptor.id == model.selectedDatasetId else { return }
+        found = model.productSearch
+        accepted = found?.acceptedCodes ?? []
     }
 
     private func reset() {
@@ -140,6 +144,7 @@ struct CatalogElevationProductsSection: View {
     }
 
     private func search() {
+        model.beginProducts(descriptor.id)
         let client = client
         let query = CatalogElevationProductQuery(datasetId: descriptor.id, area: model.areaKind,
                                                  accept: accepted.sorted())
@@ -169,6 +174,7 @@ struct CatalogElevationProductsSection: View {
                     return
                 }
                 found = s
+                accepted = s.acceptedCodes
                 model.remember(s)
             case .failure(let e): error = CatalogText.message(e)
             }

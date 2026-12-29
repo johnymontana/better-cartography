@@ -129,16 +129,49 @@ final class CatalogSearchModel {
     private(set) var sceneNotice: String?
     private(set) var products: [String: CatalogElevationProductSearch] = [:]
 
+    private var productVersions: [String: UInt64] = [:]
+    private var needsSelection = Set<String>()
+
+    /// An engine may retain its previous selection when the new search
+    /// encounters a conflict. Never authorize that old release by accident.
+    func beginProducts(_ id: String) {
+        guard id == selectedDatasetId else { return }
+        needsSelection.insert(id)
+    }
+
     func remember(_ result: CatalogElevationProductSearch) {
-        guard result.datasetId == selectedDatasetId else { return }
-        products[result.datasetId] = result
-        if result.stored { reloadSource(result.datasetId) }
+        let id = result.datasetId
+        guard id == selectedDatasetId else { return }
+        products[id] = result
+        productVersions[id] = areaVersion
+        guard result.stored, result.selection?.datasetId == id else {
+            needsSelection.insert(id)
+            return
+        }
+        needsSelection.remove(id)
+        reloadSource(id)
+    }
+
+    var productSearch: CatalogElevationProductSearch? {
+        guard let id = selectedDatasetId, let search = products[id] else { return nil }
+        if productVersions[id] == areaVersion { return search }
+        // A smaller area may still use the pinned files. Let the engine
+        // decide whether that search still covers the requested region.
+        guard search.stored, !isPlanning, let plan, plan.acquirable,
+              plan.release == search.selection?.release else { return nil }
+        return search
+    }
+
+    private var needsProductReview: Bool {
+        guard let id = selectedDatasetId else { return false }
+        if needsSelection.contains(id) { return true }
+        guard let search = products[id], let plan else { return false }
+        return search.selection?.release != plan.release
     }
 
     private func invalidateAreaChoices() {
         areaVersion &+= 1
         invalidateScenes()
-        products = [:]
         if !imagery.scenes.isEmpty {
             imagery.scenes = []
             sceneNotice = "Area changed. Find scenes again to check coverage."
@@ -308,7 +341,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
-        guard collection != .projectFolder, !document.isLocked,
+        guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
@@ -321,6 +354,7 @@ final class CatalogSearchModel {
         if document.isLocked { return "Unlock this map before adding data." }
         if isPlanning { return "Updating the plan for your inputs…" }
         if let planError { return planError }
+        if needsProductReview { return "Find products and resolve conflicts before adding this release." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }

@@ -38,6 +38,7 @@ final class CatalogRecipeModel {
     @ObservationIgnored private let client: any CatalogRecipeClient
     @ObservationIgnored private let launcher: any CatalogRecipeLauncher
 
+    private(set) var sources: [String: CatalogDatasetDescriptor] = [:]
     private(set) var recipes: [CatalogRecipeSummary] = []
     /// The plan of `suggested`, as decoded.
     private(set) var plan: CatalogRecipePlan?
@@ -57,16 +58,14 @@ final class CatalogRecipeModel {
         }
     }
 
+    /// Match an actual previously delivered plan only. Approximate
+    /// matches are informative, never a substitute for an engine plan.
     private var existingLayer: String? {
         guard let plan else { return nil }
-        for role in plan.roles {
-            guard let request = role.plan else { continue }
+        for role in plan.roles where role.missing == nil {
+            guard let request = role.plan, request.acquirable else { continue }
             if let record = inventory.matching(role.datasetId).first(where: {
-                let snapshot = $0.snapshot
-                return snapshot.completeness == .complete && snapshot.providerId == request.providerId
-                    && snapshot.release == request.release && snapshot.requestedDetail == request.requestedDetail
-                    && snapshot.requestedArea.bounds == request.area.bounds
-                    && snapshot.requestedArea.footprint == request.area.footprint
+                $0.snapshot.completeness == .complete && $0.snapshot.planId == request.planId
             }) { return record.layerName }
         }
         return nil
@@ -105,6 +104,7 @@ final class CatalogRecipeModel {
         let sequence = sequence
         let area = area
         let keep = keepCompleted
+        let engine = document.engine
         let client = client
         isPlanning = true
         planJSON = nil
@@ -124,7 +124,22 @@ final class CatalogRecipeModel {
                     reply = .success((recipes, nil))
                 }
             } catch { reply = .failure(error) }
+            var descriptors: [String: CatalogDatasetDescriptor] = [:]
+            if case .success((_, let planned?)) = reply {
+                let roles = planned.1.roles
+                descriptors = await Task.detached {
+                    var result: [String: CatalogDatasetDescriptor] = [:]
+                    for role in roles {
+                        guard let json = try? engine.catalogDescribe(datasetId: role.datasetId),
+                              let source = try? CatalogJSON.decode(CatalogDatasetDescriptor.self, from: json),
+                              source.id == role.datasetId, source.release == role.plan?.release else { continue }
+                        result[role.datasetId] = source
+                    }
+                    return result
+                }.value
+            }
             guard let self, sequence == self.sequence else { return }
+            self.sources = descriptors
             self.isPlanning = false
             switch reply {
             case .success(let (recipes, planned)):
