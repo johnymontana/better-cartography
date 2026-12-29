@@ -1,6 +1,7 @@
 //! Strongly validated, checkpointed GDAL windows shared by STAC imagery and
 //! elevation posts. Never infer a source-file digest from a native window.
 use carto_catalog::ResolvedAsset;
+use carto_data::http::HttpResponse;
 use carto_data::terrain::RemoteCog;
 use carto_terrain::TerrainReadError;
 
@@ -18,17 +19,32 @@ fn verify(reason: impl Into<String>) -> SessionError {
     .into()
 }
 
-/// A single conditional range, including the one-byte length probe when
-/// HEAD omitted Content-Length. Never retry as an unbounded GET.
+/// Servers may reject HEAD even when GET is authorized. Resolve the
+/// validator and size via the same strict, bounded reader as the window.
+pub(super) fn probe_window(
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
+    url: &str,
+) -> Result<Probe, SessionError> {
+    let (response, length) = fetch_range(cx, client, url, None, 0, 1, None)?;
+    Ok(Probe {
+        length: Some(length),
+        etag: response.header("etag").map(str::to_owned),
+        last_modified: response.header("last-modified").map(str::to_owned),
+    })
+}
+
+/// A single interval. Only the initial size and validator probe may
+/// omit If-Match. Never retry as an unbounded GET.
 fn fetch_range(
     cx: &StageContext<'_>,
     client: &Client<'_>,
     url: &str,
-    etag: &str,
+    etag: Option<&str>,
     start: u64,
     len: usize,
     total: Option<u64>,
-) -> Result<(Vec<u8>, u64), SessionError> {
+) -> Result<(HttpResponse, u64), SessionError> {
     let end = start
         .checked_add(len as u64)
         .and_then(|n| n.checked_sub(1))
@@ -36,7 +52,7 @@ fn fetch_range(
         .ok_or_else(|| verify("invalid COG interval"))?;
     let request = carto_data::http::HttpRequest {
         range: Some((start, end)),
-        if_match: Some(etag),
+        if_match: etag,
         ..client.request(cx, url, len)
     };
     let response = client.send_partial(cx, request)?;
@@ -45,7 +61,7 @@ fn fetch_range(
     };
     match response.status {
         404 | 410 | 412 | 416 => return Err(changed().into()),
-        206 if response.header("etag") == Some(etag) => (),
+        206 if etag.is_none() || response.header("etag") == etag => (),
         206 => return Err(changed().into()),
         200 => {
             let full = response
@@ -83,7 +99,7 @@ fn fetch_range(
     {
         return Err(verify("the COG range has an invalid size or encoding"));
     }
-    Ok((response.bytes, length))
+    Ok((response, length))
 }
 
 /// The caller owns the HEAD, native-grid checks and window operation.
@@ -114,7 +130,7 @@ pub(super) fn read_window<T: Send>(
     })?;
     let length = match probe.length {
         Some(n) => n,
-        None => fetch_range(cx, client, url, etag, 0, 1, None)?.1,
+        None => fetch_range(cx, client, url, Some(etag), 0, 1, None)?.1,
     };
     let checkpoint = cx
         .checkpoint
@@ -149,7 +165,9 @@ pub(super) fn read_window<T: Send>(
             let bytes = if let Some(bytes) = reused {
                 bytes
             } else {
-                let (bytes, _) = fetch_range(cx, client, url, etag, start, len, Some(length))?;
+                let (response, _) =
+                    fetch_range(cx, client, url, Some(etag), start, len, Some(length))?;
+                let bytes = response.bytes;
                 if let Some((cache, key)) = &checkpoint {
                     cache
                         .borrow_mut()
