@@ -119,6 +119,7 @@ final class DerivedVectorRecipeModel {
         let history: DocumentLifecycleControl
         let revision: UInt64
         let input: DerivedVectorRequest
+        var inspecting = false
     }
     private var review: Review?
     @ObservationIgnored private var listingOwner: (history: DocumentLifecycleControl, revision: UInt64)?
@@ -130,6 +131,14 @@ final class DerivedVectorRecipeModel {
                 projection = nil
                 keyColumn = ""
                 keys = ""
+                useKeys = false
+                // Layer-specific fields must never migrate to another source.
+                spatial.filterField = ""
+                spatial.groups = []
+                spatial.aggregates = []
+                spatial.distance.field = ""
+                spatial.distance.expression = ""
+                if spatial.other == sourceID { spatial.other = "" }
                 inputsChanged()
             }
         }
@@ -183,7 +192,10 @@ final class DerivedVectorRecipeModel {
             $0 == "\n" || $0 == "\r" || $0 == "\r\n"
         }).map(String.init) : nil
         guard values?.isEmpty != true else { return nil }
-        if processMode, spatial.input == nil || (spatial.needsOther && spatial.other == sourceID) { return nil }
+        if processMode {
+            guard spatial.input != nil else { return nil }
+            if spatial.needsOther, spatial.other == sourceID || !sources.contains(where: { $0.id == spatial.other }) { return nil }
+        }
         if sampleMode, sampling.options == nil || !rasters.contains(where: { $0.id == sampling.raster }) { return nil }
         return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil,
                                     repair: repairMode ? true : nil, process: processMode ? spatial.input : nil,
@@ -272,17 +284,18 @@ final class DerivedVectorRecipeModel {
         let engine = document.engine
         return !document.isLocked && !document.terrainRequests.isClosed && !review.history.isClosed()
             && review.history.incarnationId() == engine.documentLifecycleControl().incarnationId()
-            && review.revision == engine.revision() && review.input == input
+            && review.revision == engine.revision()
+            && review.input == (review.inspecting ? inspectionInput : input)
     }
 
     var canEstimate: Bool {
-        !listing.isLoading && listingError == nil && !request.isLoading && input != nil
+        !listing.isLoading && listingError == nil && !request.isLoading && input != nil && studioBlocker == nil
             && !document.isLocked && !document.terrainRequests.isClosed
     }
 
     @discardableResult
     func checkGeometry() -> Task<Void, Never>? {
-        guard repairMode, canEstimate, let input, document.terrainRequests.register(request) else { return nil }
+        guard canInspect, let input = inspectionInput, document.terrainRequests.register(request) else { return nil }
         let width = Double(tolerance)
         if coverage, width?.isFinite != true || (width ?? -1) < 0 {
             discard("Enter a non-negative gap width in source coordinates.")
@@ -290,7 +303,7 @@ final class DerivedVectorRecipeModel {
         }
         discard()
         let engine = document.engine
-        let review = Review(history: engine.documentLifecycleControl(), revision: engine.revision(), input: input)
+        let review = Review(history: engine.documentLifecycleControl(), revision: engine.revision(), input: input, inspecting: true)
         self.review = review
         do {
             let settings = GeometryInspectionInput(source: input.source, keyColumn: input.keyColumn,
@@ -414,14 +427,17 @@ final class DerivedVectorRecipeModel {
     }
 
     var canApply: Bool {
-        !request.isLoading && preview?.conflicts.isEmpty == true && !document.isLocked
-            && !document.terrainRequests.isClosed
+        guard let preview, let review, !review.inspecting, !request.isLoading,
+              preview.conflicts.isEmpty, preview.revision == review.revision,
+              work?.job != nil, current(review) else { return false }
+        return preview.request.replace.map { !document.state.isLocked($0) } ?? true
     }
 
     @discardableResult
     func apply() -> Bool {
-        guard canApply, let review, let job = work?.job else { return false }
+        guard let review, let job = work?.job else { return false }
         guard current(review) else { mapChanged(); return false }
+        guard canApply else { return false }
         let replacing = review.input.replace != nil
         var layerID = ""
         let action = sampleMode ? "Sample Raster at Points" : processMode ? "Prepare Vector Layer" :

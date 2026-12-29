@@ -95,6 +95,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let processing = TerrainWorkspaceController(document: document)
         processingWorkspace = processing
         processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
+        processing.onReview = { [weak self] in
+            guard let self, self.isProcessingVisible, self.canPresentInspector() else { return }
+            if self.overlay == .layers { self.dismissOverlay() }
+            self.presentCatalogInspector()
+            self.processingWorkspace?.reviewFocus &+= 1
+        }
         processing.onClose = { [weak self] in
             guard let self, isProcessingVisible else { return }
             returnFromStudioTask()
