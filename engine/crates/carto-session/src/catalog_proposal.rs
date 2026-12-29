@@ -255,6 +255,9 @@ mod tests {
         assert!(s.catalog_propose(substituted).is_err());
         for t in [
             "1 m Alpine terrain",
+            "1m Alpine terrain",
+            "5m Alpine terrain",
+            "25 cm Alpine terrain",
             "SwissALTI3D 0.5 m accuracy",
             "2018 SwissALTI3D",
             "2 m or 0.5 m SwissALTI3D",

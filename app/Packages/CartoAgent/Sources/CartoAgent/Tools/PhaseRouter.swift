@@ -354,9 +354,14 @@ extension PhaseRouter {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename", "png", "pdf", "svg"]) else { return false }
         if terms.contains("swissalti3d") { return true }
+        // Keep compact spacings on the survey route, including unsupported requests like 1m.
+        let units: Set<String> = ["metre", "meter", "metres", "meters", "m", "cm"]
+        let hasSpacing = terms.contains { word in
+            units.contains(String(word.drop(while: { $0.isNumber })))
+        }
         return !terms.isDisjoint(with: ["terrain", "dtm", "elevation", "dem", "heights"])
             && !terms.isDisjoint(with: ["alpine", "alps", "switzerland", "swiss", "swisstopo", "matterhorn"])
-            && !terms.isDisjoint(with: ["half", "metre", "meter", "metres", "meters", "m", "5m", "2m", "50cm", "swisstopo"])
+            && (hasSpacing || !terms.isDisjoint(with: ["half", "swisstopo"]))
     }
 
     static func asksForScenes(_ words: [String]) -> Bool {

@@ -267,6 +267,12 @@ struct ProposalRoutingTests {
         let row = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.proposal.get"))
         #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"2 m Alpine terrain"}"#) != nil)
         #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"half-metre Alpine terrain"}"#) == nil)
+        for text in ["1m Alpine terrain", "5m Alpine terrain", "25 cm Alpine terrain"] {
+            let compact = try ToolBridge(invoker: Engine(), runID: UUID())
+            compact.turn.requireRoute(forGoal: .init(text: text), ranking: compact.router.ranking)
+            #expect(compact.turn.requiresCatalogPlan)
+            #expect(compact.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"2 m Alpine terrain"}"#) != nil)
+        }
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
     }
 
