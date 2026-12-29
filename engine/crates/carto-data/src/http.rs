@@ -456,7 +456,7 @@ fn signing_key(secret: &str, distribution: S3Distribution) -> Result<SigningKey<
     }
     Ok(SigningKey {
         scope: distribution.scope(),
-        pair: CString::new(&secret[..id.len() + 1 + key.len()]).map_err(|_| refusal)?,
+        pair: CString::new(&secret[..id.len() + 1 + key.len()]).map_err(|_| refusal())?,
         session,
     })
 }
