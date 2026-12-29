@@ -130,6 +130,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "DocumentNativeHostAdapter",
                 "NativeHostRouter",
                 "NSDocument.saveAs",
+                "NSDocument.duplicate",
                 "DocumentIdentitySaves",
                 "MapDocument",
             ],
