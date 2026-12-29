@@ -69,6 +69,8 @@ class MapDocument: DraftAwareDocument {
     /// Catalog acquisition jobs for the toolbar pill and job card (#336).
     @MainActor lazy var studioActivity = StudioActivity(document: self)
     @MainActor lazy var catalogJobs = CatalogJobModel(document: self)
+    /// Native job and review callbacks must never create a chat session.
+    @MainActor var activeChat: AgentChatModel? { agentChat }
     @MainActor var chatModel: AgentChatModel {
         if let agentChat { return agentChat }
         let chat = AgentChatModel(backend: NativeAgentChatBackend.product(document: self))
