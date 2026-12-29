@@ -406,18 +406,29 @@ fn perform(
 /// region is supplied by STAC, the user or the assistant.
 #[derive(Clone, Copy)]
 pub enum S3Distribution {
+    Naip,
     Landsat,
 }
 
 impl S3Distribution {
     fn scope(self) -> &'static CStr {
         match self {
-            Self::Landsat => c"aws:amz:us-west-2:s3",
+            Self::Naip | Self::Landsat => c"aws:amz:us-west-2:s3",
         }
     }
 
     fn permits(self, url: &str) -> bool {
         match self {
+            // Never sign a path derived from a catalog response, including
+            // another product or year in the same bucket.
+            Self::Naip => url
+                .strip_prefix("https://naip-analytic.s3.us-west-2.amazonaws.com/")
+                .is_some_and(|key| matches!(key,
+                    "co/2023/30cm/rgbir_cog/40105/m_4010562_se_13_030_20230925_20240104.tif"
+                    | "co/2023/30cm/rgbir_cog/39105/m_3910506_ne_13_030_20230925_20240104.tif"
+                    | "co/2021/60cm/rgbir_cog/39105/06/m_3910506_ne_13_060_20210727.tif"
+                    | "co/2021/60cm/rgbir_cog/40105/62/m_4010562_se_13_060_20210726.tif"
+                )),
             Self::Landsat=>url.strip_prefix("https://usgs-landsat.s3.us-west-2.amazonaws.com/collection02/level-2/standard/oli-tirs/")
                 .and_then(|path|path.strip_suffix(".TIF")).is_some_and(|p|
                     p.len() < 240 && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"_/".contains(&c)))

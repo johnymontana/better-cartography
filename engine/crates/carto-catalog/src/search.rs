@@ -63,7 +63,10 @@ fn listing(d: &DatasetDescriptor) -> ListingStatus {
             && crate::three_dep_product(&d.product).is_some_and(|p| !p.addable))
     {
         ListingStatus::Blocked
-    } else if d.licence.status != LicenceStatus::Known || d.id == crate::LANDSAT_DATASET {
+    } else if d.licence.status != LicenceStatus::Known
+        || d.id == crate::LANDSAT_DATASET
+        || d.provider_id == "naip"
+    {
         ListingStatus::Review
     } else {
         ListingStatus::Supported
@@ -123,7 +126,9 @@ impl SearchFilters {
     pub fn matches(&self, d: &DatasetDescriptor, area: Option<&Area>) -> bool {
         let role = match self.role {
             Some(SearchRole::Elevation) => d.elevation.is_some(),
-            Some(SearchRole::Imagery) => d.provider_id == crate::STAC_PROVIDER_ID,
+            Some(SearchRole::Imagery) => {
+                d.provider_id == crate::STAC_PROVIDER_ID || d.provider_id == "naip"
+            }
             Some(SearchRole::Services) => matches!(
                 d.provider_id.as_str(),
                 "wms" | "wmts" | "wfs" | "ogc-features"
@@ -330,12 +335,21 @@ impl Catalog {
         let imagery = words
             .iter()
             .any(|w| matches!(w.as_str(), "imagery" | "satellite"));
+        // A match on the generic word "imagery" must not turn a
+        // satellite-only query into an offer of aerial photography.
+        let satellite_only = words.iter().any(|w| w == "satellite")
+            && !words
+                .iter()
+                .any(|w| matches!(w.as_str(), "aerial" | "naip"));
         let mut rows = Vec::new();
         let all = self
             .providers
             .iter()
             .flat_map(|p| p.descriptors().iter().map(move |d| (p.as_ref(), d)));
         for ((provider, descriptor), fields) in all.zip(masks) {
+            if satellite_only && descriptor.provider_id == "naip" {
+                continue;
+            }
             let matched = fields.iter().fold(0, |acc, v| acc | v);
             if (!words.is_empty() && matched == 0) || !filters.matches(descriptor, area) {
                 continue;

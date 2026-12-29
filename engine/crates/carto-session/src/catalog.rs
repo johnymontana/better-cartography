@@ -134,6 +134,23 @@ impl Session {
             .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))
     }
 
+    /// Inspect one verified aerial survey without resolving credentials.
+    pub fn catalog_naip(
+        &self,
+        dataset_id: &str,
+        rendered: bool,
+        nir: bool,
+    ) -> Result<carto_catalog::naip::NaipSurvey, SessionError> {
+        use carto_catalog::naip::{self, NaipProduct};
+        let product = if rendered {
+            NaipProduct::RenderedRgb
+        } else {
+            NaipProduct::Analytic
+        };
+        naip::review(dataset_id, product, nir)
+            .map_err(|reason| invalid("/dataset_id", "missing_target", reason))
+    }
+
     /// The acquisition plan for `request`, its area frozen now. Licence,
     /// credential, coverage and area problems are blockers on the plan
     /// (`acquirable: false`), not errors: a map extent that is not one
@@ -186,6 +203,9 @@ impl Session {
         })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
+        if plan.provider_id == "naip" {
+            crate::acquisition::naip::qualify(&mut plan);
+        }
         if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
             plan.acquirable = false;
             plan.blockers

@@ -565,6 +565,16 @@ impl Engine {
         self.catalog_stac_search_cancellable(request_json, ServiceDescribeControl::new())
     }
 
+    pub fn catalog_naip(
+        &self,
+        dataset_id: String,
+        rendered: bool,
+        nir: bool,
+    ) -> Result<String, EngineError> {
+        let review = self.with_infallible(|s| s.catalog_naip(&dataset_id, rendered, nir))?;
+        encoded(serde_json::to_string(&review))
+    }
+
     pub fn catalog_scene_evidence(&self, offset: u32) -> Result<String, EngineError> {
         let page = self.with_infallible(|s| s.catalog_scene_evidence(offset));
         encoded(serde_json::to_string(&page))
@@ -1103,6 +1113,25 @@ mod tests {
             )
             .unwrap_err();
         assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn naip_ffi_analytic_and_preview_refusal_are_offline() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        let id = "naip.co-2023-30cm";
+        let result: serde_json::Value =
+            serde_json::from_str(&engine.catalog_naip(id.into(), false, true).unwrap()).unwrap();
+        assert_eq!(
+            result,
+            serde_json::to_value(
+                carto_session::Session::new("Survey")
+                    .catalog_naip(id, false, true)
+                    .unwrap()
+            )
+            .unwrap()
+        );
+        assert!(engine.catalog_naip(id.into(), true, true).is_err());
     }
 
     #[test]

@@ -437,6 +437,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.aerial.title, systemImage: "airplane").tag(CatalogCollection.aerial)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)

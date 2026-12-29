@@ -12,6 +12,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
     case imagery
+    case aerial
     case mySources
     case projectFolder
     /// Datasets of the services described in this window (#349).
@@ -24,6 +25,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
+        case .aerial: "Aerial Imagery"
         case .mySources: "My Sources"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
@@ -37,6 +39,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
+        case .aerial: result.datasetIds = ["naip.co-2023-30cm", "naip.co-2021-60cm"]
         case .imagery: result.role = "imagery"
         case .services: result.role = "services"
         }
@@ -51,8 +54,9 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
-        case .imagery: CatalogStac.isStac(hit.datasetId)
+        case .aerial: hit.datasetId.hasPrefix("naip.")
+        case .elevation: hit.geometry.isRaster && !Self.aerial.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .imagery: CatalogStac.isStac(hit.datasetId) || Self.aerial.contains(hit)
         case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
@@ -317,7 +321,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .aerial, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }

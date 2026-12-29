@@ -9,6 +9,22 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func naipReviewsBothEditionsAndRefusesRenderedNIR() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        for (id, cm) in [("naip.co-2023-30cm", 30), ("naip.co-2021-60cm", 60)] {
+            let survey = try CatalogAerialSurvey.read(engine, dataset: id)
+            #expect(survey.bands == ["red", "green", "blue", "nir"])
+            #expect(survey.priority.count == 2)
+            #expect(survey.priority.allSatisfy { $0.gsdCm == cm && $0.epsg == 26913 })
+            #expect(survey.deliveryHost != survey.alternateHost)
+            #expect(throws: (any Error).self) {
+                try engine.catalogNaip(datasetId: id, rendered: true, nir: true)
+            }
+        }
+        #expect(engine.revision() == before)
+    }
+
     @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
         let engine = Engine()
         let before = engine.revision()

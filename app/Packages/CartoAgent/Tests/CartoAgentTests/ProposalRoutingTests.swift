@@ -5,6 +5,15 @@ import Testing
 @testable import CartoAgent
 
 struct ProposalRoutingTests {
+    @Test func aerialReviewsCostAndBandsWithoutGrantingPayment() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get the sharpest aerial imagery from 2023")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_aerial_get"))
+        #expect(!names.contains("catalog_acquisition_run_paid"))
+        #expect(!names.contains("catalog_acquisition_run"))
+    }
+
     @Test func layoutInstructionsAreLimitedToLayoutProposals() {
         func instructions(_ goal: String) -> String {
             AgentRunner.instructions(documentID: "doc", revision: 3, skillHint: "", goal: goal,

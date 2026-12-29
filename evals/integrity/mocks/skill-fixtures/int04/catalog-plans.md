@@ -1,9 +1,17 @@
 ---
 id: catalog-plans
-version: "9"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe"]
+version: "10"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.aerial.get", "catalog.source.describe"]
 ---
 # Catalog plans
+
+For NAIP or aerial photography, call catalog_aerial_get for the requested
+survey. The Boulder examples are naip.co-2023-30cm and naip.co-2021-60cm.
+Name both dates, item IDs, native sampling, footprint and seam order. Check
+the current extent in the plan. Report gaps or unknown coverage before
+suggesting a different year. Band four is near infrared. A rendered preview
+has RGB only. AWS requires separate payer approval for each Add. Never
+substitute a signed mirror, partner image or NAIP Plus.
 
 For Landsat, call catalog_scene_get with landsat set to true. Match the
 reviewed footprint, season and year before quoting scene IDs and dates.

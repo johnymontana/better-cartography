@@ -22,7 +22,7 @@ struct CatalogConnectSheet: View {
     @State private var accessId = ""
     @State private var sessionToken = ""
     @State private var account = ""
-    private var paid: Bool { providerProfile == CatalogStac.landsatProfile }
+    private var paid: Bool { providerProfile == CatalogStac.landsatProfile || providerProfile == "naip-aws" }
 
     private var profileID: String {
         replacing?.profileId ?? (paid ? account : providerProfile)

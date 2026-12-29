@@ -2035,3 +2035,6 @@ fn live_earth_search_sentinel2_pinned_composite_is_reproducible() {
 
 #[path = "stac_imagery_tests_landsat.rs"]
 mod landsat;
+
+#[path = "stac_imagery_tests_naip.rs"]
+mod naip_tests;

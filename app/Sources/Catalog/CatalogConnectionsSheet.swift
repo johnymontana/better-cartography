@@ -115,7 +115,7 @@ struct CatalogConnectionsSheet: View {
                         notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
                     } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
                 }
-                if profile.destinationHost != nil && profile.providerProfile != CatalogStac.landsatProfile {
+                if profile.destinationHost != nil && profile.providerProfile != CatalogStac.landsatProfile && profile.providerProfile != "naip-aws" {
                     Button("Test Access…") { testing = profile }
                 }
                 Button("Replace Key…") {

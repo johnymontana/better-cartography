@@ -138,7 +138,9 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                     provider_profile: provider.clone(),
                     destination_host: descriptor.network.destination_host.clone(),
                     intended_use: crate::ConnectionUse::AcquireSnapshot,
-                    cost: if descriptor.id == crate::LANDSAT_DATASET {
+                    cost: if descriptor.id == crate::LANDSAT_DATASET
+                        || crate::naip::IDS.contains(&descriptor.id.as_str())
+                    {
                         crate::ConnectionCost::AwsRequesterPays
                     } else {
                         crate::ConnectionCost::NoCharge
@@ -278,6 +280,7 @@ pub(crate) enum Family {
     Copernicus,
     /// Terrarium PNG tiles by zoom (#352).
     AwsTerrain,
+    Naip,
 }
 
 impl Family {
@@ -287,6 +290,7 @@ impl Family {
             "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
             "aws" => Some(Family::AwsTerrain),
+            "naip" => Some(Family::Naip),
             _ => None,
         }
     }
@@ -367,7 +371,7 @@ impl Provider for BundledProvider {
                 AddLayer,
             ],
             Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
-            Family::Copernicus | Family::AwsTerrain => {
+            Family::Naip | Family::Copernicus | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
                     ListTiles,
@@ -385,6 +389,9 @@ impl Provider for BundledProvider {
             return Estimates::unknown(NO_AREA);
         };
         match self.family {
+            Family::Naip => Estimates::unknown(
+                "Compressed tile window bytes are measured only during a payer-approved Add.",
+            ),
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they
                 // bound which parts the job reads, not how much of them.
@@ -577,7 +584,9 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
-            Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
+            Family::Naip | Family::Overture | Family::PinnedVector | Family::AwsTerrain => {
+                Vec::new()
+            }
         }
     }
 }

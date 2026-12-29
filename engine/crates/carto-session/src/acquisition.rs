@@ -94,6 +94,7 @@ mod pinned_files;
 mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
+pub(crate) mod naip;
 mod requester_pays;
 mod stac_imagery;
 pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
@@ -136,6 +137,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "ogc-features",
     "wfs",
     "stac",
+    "naip",
     "usgs",
     "wms",
     "wmts",
@@ -425,6 +427,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "copernicus" => "#353",
         "aws" => "#352",
         "stac" => "#347",
+        "naip" => "#1156",
         "usgs" => "#354",
         "wms" | "wmts" => "#348",
         _ if stages.contains(&Stage::ReadFooters) => "#340",
@@ -469,6 +472,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
+        "naip" => Runner::Raster(&naip::Naip),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
         "wms" | "wmts" if stages == LIVE_STAGES => {
@@ -871,7 +875,9 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
-        if plan.dataset_id == carto_catalog::LANDSAT_DATASET {
+        if plan.dataset_id == carto_catalog::LANDSAT_DATASET
+            || carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str())
+        {
             requester_pays::check_consent(
                 &plan,
                 capture.credential.as_ref(),
@@ -1537,7 +1543,10 @@ pub(crate) fn prepare_role(
         reached: Vec::new(),
         credential: credential.as_ref(),
         credential_host: &descriptor.network.destination_host,
-        aws: if plan.dataset_id == carto_catalog::LANDSAT_DATASET && role.is_none() {
+        aws: if (plan.dataset_id == carto_catalog::LANDSAT_DATASET
+            || carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str()))
+            && role.is_none()
+        {
             requester_pays::check_consent(
                 &plan,
                 credential.as_ref(),

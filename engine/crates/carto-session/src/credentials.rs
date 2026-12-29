@@ -120,8 +120,10 @@ pub trait CredentialStore: Send + Sync {
 }
 
 fn check_connection(profile: &ConnectionProfile, secret: &Secret) -> Result<(), CredentialError> {
-    if profile.provider_profile == carto_catalog::LANDSAT_PROFILE
-        && !carto_data::http::valid_aws_key(secret.expose())
+    if matches!(
+        profile.provider_profile.as_str(),
+        carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE
+    ) && !carto_data::http::valid_aws_key(secret.expose())
     {
         return Err(CredentialError::InvalidSecret{reason:"Use AWS access key ID:secret access key with :session token for temporary credentials.".into()});
     }
@@ -148,6 +150,9 @@ type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 /// Legacy unscoped keys can only be exercised by a local fixture. A future
 /// provider must declare a reviewed origin and its own charging policy.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == carto_catalog::naip::PROFILE {
+        return destination == carto_catalog::naip::HOST;
+    }
     if profile.provider_profile == carto_catalog::LANDSAT_PROFILE {
         return destination == carto_catalog::LANDSAT_HOST;
     }

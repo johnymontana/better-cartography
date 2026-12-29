@@ -30,6 +30,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 pub mod lookout;
+pub mod naip;
 mod natural_earth;
 mod ogc_imagery;
 mod overture;
@@ -187,6 +188,7 @@ struct CatalogSchemas {
     service_options: ServiceOptions,
     scene_search: SceneSearch,
     scene_evidence_page: SceneEvidencePage,
+    naip_survey: naip::NaipSurvey,
     scene_read_request: SceneReadRequest,
     scene_read_result: SceneReadResult,
     scene_search_request: SceneSearchRequest,

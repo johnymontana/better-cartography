@@ -110,6 +110,16 @@ pub(crate) enum CatalogAction {
         #[arg(long)]
         json: bool,
     },
+    /// Review verified paired NAIP metadata without any data or billing request.
+    Aerial {
+        dataset_id: String,
+        /// Review the display preview instead of the analytic product.
+        #[arg(long)]
+        rendered: bool,
+        /// Require near infrared. A display preview cannot supply it.
+        #[arg(long)]
+        nir: bool,
+    },
     /// One bundled descriptor: provider, release, licence, columns, sample
     /// rows, elevation facts and what acquiring it would send where.
     Describe {
@@ -1547,6 +1557,14 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&page)?]);
             }
             Ok(search_lines(&page))
+        }
+        CatalogAction::Aerial {
+            dataset_id,
+            rendered,
+            nir,
+        } => {
+            let survey = Session::new("NAIP").catalog_naip(&dataset_id, rendered, nir)?;
+            Ok(vec![serde_json::to_string(&survey)?])
         }
         CatalogAction::Describe { dataset_id, json } => {
             let descriptor = Session::new("Catalog")
@@ -3131,6 +3149,27 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn naip_cli_verifies_analytic_and_refuses_nir_on_rendered() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let id = "naip.co-2023-30cm";
+        let got = run_lines(&["aerial", id, "--nir"]);
+        assert_eq!(
+            got,
+            [
+                serde_json::to_string(&Session::new("NAIP").catalog_naip(id, false, true).unwrap())
+                    .unwrap()
+            ]
+        );
+        assert!(
+            lines(
+                action(&["aerial", id, "--rendered", "--nir"]),
+                |_| unreachable!()
+            )
+            .is_err()
+        );
     }
 
     /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the

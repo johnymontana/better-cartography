@@ -121,6 +121,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == "naip" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-29"));
         } else if d.provider_id == STAC_PROVIDER_ID {
             // Collection 1 has its own recipe and verification date.
             let date = if d.id == SENTINEL_C1 || d.id == LANDSAT {
@@ -251,6 +254,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
             "usgs.3dep-1m",
+            "naip.co-2021-60cm",
+            "naip.co-2023-30cm",
             // The Earth Search imagery (#835) is raster, not elevation.
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-c1-l2a-a7f9cdcd",
@@ -775,7 +780,7 @@ fn every_family_declares_its_stage_table() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
             "natural-earth" | "gnis" | "ffla" => &pinned,
-            "copernicus" | "aws" | "usgs" => &tiles,
+            "copernicus" | "aws" | "usgs" | "naip" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
             other => panic!("no stage table for provider {other}"),
