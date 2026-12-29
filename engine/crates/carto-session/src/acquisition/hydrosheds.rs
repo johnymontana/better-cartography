@@ -21,12 +21,15 @@ pub(super) fn review(d: &DatasetDescriptor) -> Result<Archive, SessionError> {
     let installed = Catalog::bundled()
         .describe(&d.id)
         .ok_or_else(|| invalid("Unknown HydroSHEDS release"))?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if test_transport(d).is_some() {
         let mut local = installed.clone();
-        local.network = d.network.clone();
+        local
+            .network
+            .destination_host
+            .clone_from(&d.network.destination_host);
         if &local == d {
-            return Ok(tests::fixture(&d.product).0);
+            return Ok(fixture(&d.product).0);
         }
     }
     if installed != d || a.sha1.is_none() || a.location() != d.source_location {
@@ -221,15 +224,64 @@ pub(super) fn annotate(
     Ok(steps)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+fn fixture(product: &str) -> (Archive, Vec<u8>) {
+    use base64::Engine;
+    let json: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../testdata/hydrosheds/fixtures.json"
+    ))
+    .unwrap();
+    let record = &json[product];
+    let archive = serde_json::from_value(record["archive"].clone()).unwrap();
+    let zip = base64::engine::general_purpose::STANDARD
+        .decode(record["zip"].as_str().unwrap())
+        .unwrap();
+    (archive, zip)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl crate::Session {
+    /// Install one synthetic, pinned ZIP for cross-crate acquisition tests.
+    /// No path, replacement checksum or publisher URL comes from the caller.
+    #[doc(hidden)]
+    pub fn hydro_fixture_for_test(&mut self, product: &str, base_url: &str) -> Vec<u8> {
+        let address: std::net::SocketAddr =
+            base_url.strip_prefix("http://").unwrap().parse().unwrap();
+        assert!(address.ip().is_loopback() && address.port() != 0);
+        let (_, bytes) = fixture(product);
+        let mut d = self
+            .catalog_describe(&format!("hydrosheds.{product}"))
+            .unwrap();
+        d.network.destination_host = address.to_string();
+        assert!(test_transport(&d).is_some());
+        self.set_acquisition_catalog(std::sync::Arc::new(
+            Catalog::from_bundle(carto_catalog::DescriptorBundle {
+                include_hydrosheds: false,
+                schema_version: 1,
+                cached_on: "2026-12-29".into(),
+                descriptors: vec![d],
+            })
+            .unwrap(),
+        ));
+        bytes
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn test_transport(d: &DatasetDescriptor) -> Option<String> {
     let host = d
         .network
         .destination_host
         .parse::<std::net::SocketAddr>()
         .ok()?;
-    (host.ip().is_loopback() && d.provider_id == carto_catalog::hydrosheds::PROVIDER)
-        .then(|| format!("http://{host}/{}.zip", d.product))
+    (host.ip().is_loopback()
+        && host.port() != 0
+        && d.provider_id == carto_catalog::hydrosheds::PROVIDER
+        && matches!(
+            d.product.as_str(),
+            "rivers-na" | "basins-na-06" | "basins-na-12" | "lakes"
+        ))
+    .then(|| format!("http://{host}/{}.zip", d.product))
 }
 
 #[cfg(test)]

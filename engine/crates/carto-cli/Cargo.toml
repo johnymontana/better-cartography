@@ -26,6 +26,8 @@ tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# The same pinned loopback archives exercised by session and UniFFI tests.
+carto-session = { workspace = true, features = ["test-support"] }
 # Synthetic catalog source records in the attribution block test (#884).
 carto-catalog = { workspace = true }
 carto-terrain = { workspace = true }

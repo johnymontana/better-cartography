@@ -866,6 +866,79 @@ mod tests {
     }
 
     #[test]
+    fn ffi_hydrosheds_clips_pinned_products_and_refuses_a_changed_zip() {
+        use crate::jobs::JobState;
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+
+        for (product, damaged) in [("rivers-na", false), ("lakes", false), ("rivers-na", true)] {
+            let server = FaultServer::start();
+            let engine = Engine::new();
+            let mut bytes = engine
+                .with(|s| Ok(s.hydro_fixture_for_test(product, &server.base_url())))
+                .unwrap();
+            if damaged {
+                bytes[80] ^= 1;
+            }
+            server.set_resource(
+                &format!("/{product}.zip"),
+                Resource::new(bytes, "\"v1\"", "application/zip"),
+            );
+            let id = format!("hydrosheds.{product}");
+            let request = json!({
+                "dataset_id":id, "area_rule":"clip", "clip":true,
+                "area":{"kind":"typed_bounds","bounds":{
+                    "west":-110.9,"south":43.6,"east":-110.7,"north":43.8
+                }}
+            });
+            let plan = engine.catalog_plan(request.to_string()).unwrap();
+            let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+            assert!(reviewed.acquirable && server.requests().is_empty());
+            let before = engine.project_json().unwrap();
+            let revision = engine.revision();
+            let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+            let record = wait_for(&engine, &job);
+            assert!(!server.requests().is_empty());
+            if damaged {
+                assert_eq!(record.state, JobState::Failed, "{record:?}");
+                assert!(
+                    record
+                        .diagnostic
+                        .as_deref()
+                        .is_some_and(|s| s.contains("checksum")),
+                    "{record:?}"
+                );
+                assert!(engine.list_layers().is_empty());
+                assert_eq!(engine.revision(), revision);
+                assert_eq!(engine.project_json().unwrap(), before);
+                continue;
+            }
+            assert_eq!(record.state, JobState::Completed, "{record:?}");
+            let layers = engine.list_layers();
+            assert_eq!(layers.len(), 1);
+            let layer = &layers[0].id;
+            let source = engine.layer_source(layer.clone()).unwrap().unwrap();
+            let report: carto_session::LayerSourceReport = serde_json::from_str(&source).unwrap();
+            assert_eq!(report.snapshot.dataset_id, id);
+            assert_eq!(report.snapshot.plan_id, reviewed.plan_id);
+            assert_eq!(report.snapshot.release, reviewed.release);
+            assert_eq!(report.snapshot.licence, reviewed.licence);
+            assert_eq!(report.snapshot.delivered_count, Some(1));
+            let filter = match product {
+                "rivers-na" => "HYRIV_ID = 70000001 AND downstream_link = 'external'",
+                "lakes" => "Hylak_id = 1188 AND depth_basis = 'modelled volume'",
+                _ => unreachable!(),
+            };
+            let query = crate::table::TableQuery {
+                offset: 0,
+                limit: 1,
+                sort: None,
+                filter: Some(filter.into()),
+            };
+            assert_eq!(engine.query_table(layer.clone(), query).unwrap().total, 1);
+        }
+    }
+
+    #[test]
     fn ffi_transfer_rechecks_the_reviewed_job_before_reuse() {
         use carto_testkit::catalog::server::{Fault, FaultServer, Resource};
         let server = FaultServer::start();

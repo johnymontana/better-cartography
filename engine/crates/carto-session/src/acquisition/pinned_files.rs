@@ -95,9 +95,9 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .map(|host| format!("http://{host}/montana.txt"));
         #[cfg(test)]
         let transport = fixture.as_deref().unwrap_or(transport);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let local = super::hydrosheds::test_transport(descriptor);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let transport = local.as_deref().unwrap_or(transport);
         let client = Client {
             credential: &plan.credential,
