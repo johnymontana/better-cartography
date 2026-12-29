@@ -76,6 +76,7 @@ final class LocalIntakeModel {
     let path: URL
     let access: StudioFileAccess
     let owner: DocumentLifecycleControl
+    private let catalogAccess: CatalogFolderAccess?
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
     var message: String?
@@ -112,7 +113,8 @@ final class LocalIntakeModel {
     var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
     var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
-    init(document: MapDocument, path: URL, joinDestination: String? = nil) {
+    init(document: MapDocument, path: URL, joinDestination: String? = nil, catalogAccess: CatalogFolderAccess? = nil) {
+        self.catalogAccess = catalogAccess
         self.document = document
         self.path = path
         access = StudioFileAccess(path)
@@ -510,9 +512,9 @@ extension MapDocument {
         chooseLocalInput(inspect: true)
     }
 
-    func inspectLocalFile(_ file: URL) {
+    func inspectLocalFile(_ file: URL, catalogAccess: CatalogFolderAccess? = nil) {
         guard let presenter = windowForSheet?.contentViewController else { return }
-        let model = LocalIntakeModel(document: self, path: file)
+        let model = LocalIntakeModel(document: self, path: file, catalogAccess: catalogAccess)
         let sheet = NSHostingController(rootView: LocalIntakeView(model: model))
         sheet.sizingOptions = .preferredContentSize
         model.host = sheet

@@ -102,6 +102,17 @@ impl PreparedPackageContents {
         ids.into_iter().map(|id| id.to_string()).collect()
     }
 
+    /// Use only for native copy operations, from this exact package snapshot.
+    pub fn catalog_folder_bookmarks(&self) -> Vec<String> {
+        self.contents
+            .project()
+            .catalog_sources
+            .iter()
+            .filter_map(|s| s.folder_bookmark)
+            .map(|id| id.to_string())
+            .collect()
+    }
+
     /// The document id these contents write.
     pub fn document_id(&self) -> String {
         self.contents.project().document_id.to_string()
