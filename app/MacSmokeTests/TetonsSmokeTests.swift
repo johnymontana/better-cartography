@@ -324,6 +324,12 @@ private struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-sentinel-c1")
         try await inspectDirectory(sample, model: catalog, window: window)
+        catalog.showingRegions = true
+        try await wait("Open regional sources") { window.attachedSheet != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-regions")
+        catalog.showingRegions = false
+        try await wait("Close regional sources") { window.attachedSheet == nil }
 
 
         // Board 14. Review the cached production seam without sending a request.

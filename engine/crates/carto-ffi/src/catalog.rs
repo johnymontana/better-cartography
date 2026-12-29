@@ -543,6 +543,13 @@ impl Engine {
     }
 }
 
+/// A native-only, single-use vector import against the reviewed document.
+#[derive(uniffi::Object)]
+pub struct CatalogRegionImport {
+    prepared: std::sync::Mutex<Option<carto_session::PreparedRegion>>,
+    control: Arc<ServiceDescribeControl>,
+}
+
 /// A staged, immutable raster chip. Only its originating document can accept it.
 #[derive(uniffi::Object)]
 pub struct CatalogCoverChip {
@@ -674,6 +681,51 @@ impl Engine {
         })
     }
 
+    pub fn prepare_region(
+        &self,
+        dataset_id: String,
+        path: Option<String>,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<Arc<CatalogRegionImport>, EngineError> {
+        let file = carto_session::RegionalVector::stage(
+            &dataset_id,
+            path.as_deref().map(std::path::Path::new),
+        )?;
+        let staged = self.with(|s| s.review_region(file))?;
+        if control.is_cancelled() {
+            return Err(SessionError::Cancelled.into());
+        }
+        let prepared = staged.prepare()?;
+        Ok(Arc::new(CatalogRegionImport {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+            control,
+        }))
+    }
+    pub fn commit_region_native(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        review: Arc<CatalogRegionImport>,
+    ) -> Result<String, EngineError> {
+        let prepared = review
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("Review the file again.".into()))?
+            .take()
+            .ok_or_else(|| EngineError::Failed("This review has already been used.".into()))?;
+        self.with_native_edit(&admission, |s| {
+            if review.control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.add_region(prepared).map(|layer| layer.id)
+        })
+    }
+
+    /// Same bounded offline record as catalog region.
+    pub fn catalog_region(&self, terms: String) -> Result<String, EngineError> {
+        let row = self.with(|s| s.catalog_region(&terms))?;
+        encoded(serde_json::to_string(row))
+    }
+
     /// Offline class definitions and comparability for one edition.
     pub fn catalog_land_cover(
         &self,
@@ -770,6 +822,29 @@ mod tests {
 
     use crate::Engine;
 
+    #[test]
+    fn catalog_ffi_regional_review() {
+        let engine = Engine::new();
+        let s = carto_session::Session::new("Pilot");
+        for name in [
+            "hydrographie",
+            "Höhenmodell",
+            "awa",
+            "shorelines",
+            "maji",
+            "cobertura",
+        ] {
+            assert_eq!(
+                engine.catalog_region(name.into()).unwrap(),
+                serde_json::to_string(s.catalog_region(name).unwrap()).unwrap()
+            );
+        }
+        assert!(
+            engine
+                .catalog_region("https://untrusted.invalid/?sig=hidden".into())
+                .is_err()
+        );
+    }
     #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {
         let engine = Engine::new();

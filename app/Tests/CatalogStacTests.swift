@@ -9,6 +9,22 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func regionalPilotUsesOfflineNamesAndRefusesExternalURLs() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let names = ["Get hydrographie in Québec", "Höhenmodell", "awa", "shorelines", "eau Afrique", "cobertura"]
+        let ids = ["qc.bassins", "swisstopo.swissalti3d", "linz.rivers-50327", "dea.shorelines", "deafrica.clear-2023", "mapbiomas.cover-11"]
+        for (term, id) in zip(names, ids) {
+            let result = try CatalogRegionSource.lookup(term, in: engine)
+            #expect(result.datasetId == id)
+            #expect(!result.credit.isEmpty)
+        }
+        #expect(throws: (any Error).self) {
+            _ = try CatalogRegionSource.lookup("https://example.invalid?sig=secret", in: engine)
+        }
+        #expect(engine.revision() == before)
+    }
+
     @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
         let engine = Engine()
         let before = engine.revision()

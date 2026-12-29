@@ -95,7 +95,9 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod land_cover;
+mod regional;
 pub use land_cover::LocalCover;
+pub use regional::{PreparedRegion, RegionalFile, RegionalVector};
 mod stac_imagery;
 pub(crate) mod swiss;
 pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};

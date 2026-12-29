@@ -1,9 +1,14 @@
 ---
 id: catalog-plans
-version: "11"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.legend.get"]
+version: "12"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe", "catalog.directory.query", "catalog.legend.get", "catalog.region.get"]
 ---
 # Catalog plans
+
+For regional pilots such as hydrographie in Québec, use catalog_region_get
+with the original terms. Preserve the source title, language, publisher,
+edition, distribution and limits. Report file and service choices separately.
+A metadata record grants no rights. Only the user selects a file or starts Add.
 
 For half-metre Alpine terrain or swissALTI3D use catalog_proposal_get
 with the original request verbatim and swisstopo.swissalti3d only.

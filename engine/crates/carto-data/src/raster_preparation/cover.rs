@@ -19,6 +19,28 @@ pub fn import_cover(
     valid: &[bool],
     control: &TerrainReadControl,
 ) -> Result<CoverGrid> {
+    import_grid(src, dst, valid, control, false)
+}
+
+/// Digital Earth Africa count_clear uses signed Int16, with -999 as
+/// NoData. Preserve every valid count, including zero, in the managed
+/// unsigned chip and reserve 65535 exclusively for missing data.
+pub fn import_clear_observations(
+    src: &Path,
+    dst: &Path,
+    valid: &[bool],
+    control: &TerrainReadControl,
+) -> Result<CoverGrid> {
+    import_grid(src, dst, valid, control, true)
+}
+
+fn import_grid(
+    src: &Path,
+    dst: &Path,
+    valid: &[bool],
+    control: &TerrainReadControl,
+    clear: bool,
+) -> Result<CoverGrid> {
     let _hold = control.reserve_bytes(WORKING_BYTES).map_err(invalid)?;
     let ds = open(src)?;
     let (width, height) = ds.raster_size();
@@ -34,10 +56,18 @@ pub fn import_cover(
         || width.saturating_mul(height) > 16_777_216
         || !(1..=16384).contains(&width)
         || !(1..=16384).contains(&height)
-        || !matches!(
-            band.band_type().name().as_str(),
-            "Byte" | "UInt8" | "UInt16"
-        )
+        || if clear {
+            band.band_type().name() != "Int16"
+                || nodata != Some(-999.0)
+                || epsg != 6933
+                || (gt[1] - 30.).abs() > 1e-8
+                || (gt[5] + 30.).abs() > 1e-8
+        } else {
+            !matches!(
+                band.band_type().name().as_str(),
+                "Byte" | "UInt8" | "UInt16"
+            )
+        }
         || band.scale().unwrap_or(1.) != 1.
         || band.offset().unwrap_or(0.) != 0.
         || !gt.iter().all(|x| x.is_finite())
@@ -51,13 +81,19 @@ pub fn import_cover(
         || !(srs.is_projected() || srs.is_geographic())
         || (!mask.is_all_valid() && !mask.is_nodata())
         || bw.saturating_mul(bh) > 4_194_304
-        || nodata.is_some_and(|n| {
-            !n.is_finite() || n.fract() != 0. || !(0.0..=65535.).contains(&n) || valid[n as usize]
-        })
+        || !clear
+            && nodata.is_some_and(|n| {
+                !n.is_finite()
+                    || n.fract() != 0.
+                    || !(0.0..=65535.).contains(&n)
+                    || valid[n as usize]
+            })
     {
-        return Err(invalid(
-            "Select a north-up EPSG GeoTIFF with one raw unsigned band, up to 16 million cells and a NoData value outside the selected domain.",
-        ));
+        return Err(invalid(if clear {
+            "Select a 30 m EPSG:6933 Int16 count_clear chip with -999 NoData."
+        } else {
+            "Select a north-up EPSG GeoTIFF with one raw unsigned band, up to 16 million cells and a NoData value outside the selected domain."
+        }));
     }
     projection::reject_dynamic(&srs).map_err(invalid)?;
     let extent = Bbox::new(
@@ -103,12 +139,27 @@ pub fn import_cover(
     out.set_spatial_ref(&srs)?;
     out.set_geo_transform(&gt)?;
     let mut target = out.rasterband(1)?;
+    let nodata = if clear { Some(65535.) } else { nodata };
     target.set_no_data_value(nodata)?;
     for row in (0..height).step_by(64) {
         control.check_cancelled().map_err(invalid)?;
         let pos = (0, row as isize);
         let size = (width, (height - row).min(64));
-        let mut data = band.read_as::<u16>(pos, size, size, None)?;
+        let mut data = if clear {
+            let values = band.read_as::<i16>(pos, size, size, None)?;
+            let pixels = values
+                .data()
+                .iter()
+                .map(|&v| match v {
+                    -999 => Ok(u16::MAX),
+                    n if n >= 0 => Ok(n as u16),
+                    _ => Err(invalid("Unexpected negative clear observation count.")),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            gdal::raster::Buffer::new(size, pixels)
+        } else {
+            band.read_as::<u16>(pos, size, size, None)?
+        };
         for &v in data.data() {
             if Some(f64::from(v)) == nodata {
                 stats.missing += 1;

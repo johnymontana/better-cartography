@@ -373,6 +373,13 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForRegion(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename"]) else { return false }
+        return !terms.isDisjoint(with: ["hydrographie", "québec", "quebec", "linz", "aotearoa",
+                                      "shorelines", "mapbiomas", "cobertura", "wofs", "deafrica"])
+    }
+
     static func asksForSwissSurvey(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename", "png", "pdf", "svg"]) else { return false }
@@ -432,7 +439,7 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForLibrary(words) { return true }
-        if asksForTransfer(words) || asksForScenes(words) || asksForSwissSurvey(words) || asksForLandCover(words) { return true }
+        if asksForRegion(words) || asksForTransfer(words) || asksForScenes(words) || asksForSwissSurvey(words) || asksForLandCover(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -494,7 +501,7 @@ extension PhaseRanking {
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
         if cover { ids.insert("catalog.legend.get", at: 0) }
         if scenes { ids.insert("catalog.scene.get", at: 1) }
-        if directory { ids.insert("catalog.directory.query", at: 0) }
+        if directory { ids.insert(contentsOf: ["catalog.directory.query", "catalog.region.get"], at: 0) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 

@@ -32,6 +32,8 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Inspect a regional pilot and its permitted distribution offline.
+    Region { terms: String },
     /// Search public distribution metadata. The JSON query contains terms,
     /// portals and optional WGS84 bounds. Offline unless --online is given.
     Directory {
@@ -1498,6 +1500,10 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Region { terms } => {
+            let source = Session::new("Pilot").catalog_region(&terms)?;
+            Ok(vec![serde_json::to_string(source)?])
+        }
         CatalogAction::Directory {
             query,
             online,
@@ -3011,6 +3017,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn catalog_cli_regional_review() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let s = Session::new("Pilot");
+        for name in [
+            "hydrographie",
+            "Höhenmodell",
+            "awa",
+            "shorelines",
+            "maji",
+            "cobertura",
+        ] {
+            assert_eq!(
+                run_lines(&["region", name]),
+                [serde_json::to_string(s.catalog_region(name).unwrap()).unwrap()]
+            );
+        }
+        assert!(
+            lines(
+                action(&["region", "https://untrusted.invalid?sig=private"]),
+                |_| unreachable!()
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn catalog_cli_directory_offline_and_refusal() {
         let query = json!({"terms":"trails","portals":["arcgis"]});

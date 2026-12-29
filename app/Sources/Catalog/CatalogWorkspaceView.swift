@@ -443,6 +443,9 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
+                    Button { model.showingRegions = true } label: {
+                        Label("Regional Sources…", systemImage: "map")
+                    }.buttonStyle(.plain).selectionDisabled()
                     Button { model.openDirectory(terms: model.query) } label: {
                         Label("Search Public Catalogs…", systemImage: "globe")
                     }
@@ -471,6 +474,7 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
+        .sheet(isPresented: $model.showingRegions) { CatalogRegionSheet(model: model) }
         .sheet(isPresented: $model.showingDirectory) {
             CatalogDirectorySheet(engine: model.document.engine, review: model.directory)
         }

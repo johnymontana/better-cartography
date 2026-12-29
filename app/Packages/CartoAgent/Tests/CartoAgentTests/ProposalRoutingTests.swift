@@ -270,6 +270,16 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
     }
 
+    @Test func regionalHydrographyInspectsOnlyLocalRecords() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get hydrographie in Québec")
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_region_get"))
+        #expect(!names.contains("catalog_directory_list"))
+        #expect(!names.contains("catalog_acquisition_run"))
+    }
+
     @Test func forestChangeInspectsLegendsOffline() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Map forest change across these years")

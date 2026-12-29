@@ -523,5 +523,205 @@
       ]
     ],
     "source": "https://global-surface-water.appspot.com/download"
+  },
+  {
+    "id": "deafrica.clear-2023",
+    "title": "Water Observations from Space · count_clear",
+    "kind": "count",
+    "method": "WOfS annual summary · 2023",
+    "credit": "Digital Earth Africa Water Observations from Space, 2023 clear observations, CC BY 4.0",
+    "classes": [
+      [
+        0,
+        "#eeeeee",
+        "No clear observations"
+      ],
+      [
+        1,
+        "#99c9df",
+        "One clear observation"
+      ],
+      [
+        50,
+        "#145881",
+        "50 or more clear observations"
+      ]
+    ],
+    "source": "https://registry.opendata.aws/deafrica-wofs/"
+  },
+  {
+    "id": "mapbiomas.cover-11",
+    "title": "Cobertura e Uso da Terra",
+    "kind": "classes",
+    "method": "Coleção 11 · 2024",
+    "credit": "Projeto MapBiomas, Coleção 11 da Série Anual de Mapas de Cobertura e Uso da Terra do Brasil, 2024, CC BY 4.0",
+    "classes": [
+      [
+        3,
+        "#1f8d49",
+        "Formação Florestal"
+      ],
+      [
+        4,
+        "#7dc975",
+        "Formação Savânica"
+      ],
+      [
+        5,
+        "#04381d",
+        "Mangue"
+      ],
+      [
+        6,
+        "#007785",
+        "Floresta Alagável"
+      ],
+      [
+        7,
+        "#228c70",
+        "Savana Alagada (beta)"
+      ],
+      [
+        9,
+        "#7a5900",
+        "Silvicultura"
+      ],
+      [
+        11,
+        "#519799",
+        "Campo Alagado e Área Pantanosa"
+      ],
+      [
+        12,
+        "#d6bc74",
+        "Formação Campestre"
+      ],
+      [
+        15,
+        "#edde8e",
+        "Pastagem"
+      ],
+      [
+        20,
+        "#db7093",
+        "Cana"
+      ],
+      [
+        21,
+        "#ffefc3",
+        "Mosaico de usos"
+      ],
+      [
+        23,
+        "#ffa07a",
+        "Praia, Duna e Areal"
+      ],
+      [
+        24,
+        "#d4271e",
+        "Área Urbanizada"
+      ],
+      [
+        25,
+        "#db4d4f",
+        "Outras Área não Vegetadas"
+      ],
+      [
+        29,
+        "#ad5100",
+        "Afloramento Rochoso"
+      ],
+      [
+        30,
+        "#9c0027",
+        "Mineração"
+      ],
+      [
+        31,
+        "#091077",
+        "Aquicultura"
+      ],
+      [
+        32,
+        "#fc8114",
+        "Apicum"
+      ],
+      [
+        33,
+        "#2532e4",
+        "Rio, Lago e Oceano"
+      ],
+      [
+        35,
+        "#9065d0",
+        "Dendê"
+      ],
+      [
+        39,
+        "#f5b3c8",
+        "Soja"
+      ],
+      [
+        40,
+        "#c71585",
+        "Arroz"
+      ],
+      [
+        41,
+        "#f54ca9",
+        "Outras Lavouras Temporárias"
+      ],
+      [
+        46,
+        "#d68fe2",
+        "Café"
+      ],
+      [
+        47,
+        "#9932cc",
+        "Citrus"
+      ],
+      [
+        48,
+        "#e6ccff",
+        "Outras Lavouras Perenes"
+      ],
+      [
+        49,
+        "#02d659",
+        "Restinga Arbórea"
+      ],
+      [
+        50,
+        "#ffaa5f",
+        "Restinga Herbácea ou Arbustiva"
+      ],
+      [
+        62,
+        "#ff69b4",
+        "Algodão (beta)"
+      ],
+      [
+        75,
+        "#757272",
+        "Usina Fotovoltaica"
+      ],
+      [
+        77,
+        "#86b074",
+        "Formação Herbáceo Arbustiva"
+      ],
+      [
+        84,
+        "#81dbbf",
+        "Marismas (beta)"
+      ],
+      [
+        91,
+        "#403d3e",
+        "Parque eólico (beta)"
+      ]
+    ],
+    "source": "https://brasil.mapbiomas.org/wp-content/uploads/sites/3/2026/08/legend_code_mapbiomas_brazil_collection_11.csv"
   }
 ]

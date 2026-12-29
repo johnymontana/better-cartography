@@ -144,6 +144,15 @@ impl Session {
             .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))
     }
 
+    /// Resolve a bounded regional product offline. No path or URL is an argument.
+    pub fn catalog_region(
+        &self,
+        terms: &str,
+    ) -> Result<&'static carto_catalog::regional::RegionalSource, SessionError> {
+        carto_catalog::regional::lookup(terms)
+            .map_err(|reason| invalid("/terms", "missing_target", reason))
+    }
+
     /// The acquisition plan for `request`, its area frozen now. Licence,
     /// credential, coverage and area problems are blockers on the plan
     /// (`acquirable: false`), not errors: a map extent that is not one
