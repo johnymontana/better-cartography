@@ -27,7 +27,8 @@ struct CatalogPlaceNamesTests {
         await catalog.waitForIndex()
         #expect(catalog.canLoadNextPage)
         let calls = client.calls.count
-        catalog.browse(.placeNames)
+        catalog.apply(.init(kind: .data, value: " Place Names ", editable: true))
+        #expect(catalog.collection == .placeNames)
         #expect(!catalog.canLoadNextPage)
         catalog.nextPage()
         await catalog.settle()
