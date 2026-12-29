@@ -35,7 +35,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var canvas: MapCanvasViewController?
     let studio = StudioPresentation()
     private var toolControl: NSSegmentedControl?
-    private var activityHost: AgentActivityToolbarHost?
+    var activityHost: AgentActivityToolbarHost?
+    let activityPopover = NSPopover()
     let composerPresentation = AgentComposerPresentation()
     private weak var composerPreviousResponder: NSView?
     private var composerSelection: [NSValue]?
@@ -745,6 +746,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas?.presentPlaceSearch()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showActivity(_:)) { return window?.attachedSheet == nil }
         if let enabled = validateCanvasCommand(item) { return enabled }
         if item.action == #selector(chooseStudioMode(_:)), let choice = StudioMode(rawValue: item.tag) {
             item.state = !isCatalogVisible && !isProcessingVisible && choice == studio.mode ? .on : .off
@@ -837,7 +839,7 @@ extension MapWindowController: NSToolbarDelegate {
                     document?.chatModel.showPermissionQuestion()
                     self?.preparePanelFocusMove()
                     self?.showAssistant(nil)
-                }))
+                }, onActivity: { [weak self] in self?.showActivity(nil) }))
                 host.bind(to: document)
                 activityHost = host
             }

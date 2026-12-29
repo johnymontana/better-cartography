@@ -136,6 +136,7 @@ enum MainMenu {
         m.addItem(withTitle: "Style", action: #selector(MapWindowController.showStyle(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Data", action: #selector(MapWindowController.showData(_:)), keyEquivalent: "")
         m.addItem(withTitle: "History", action: #selector(MapWindowController.showHistory(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Show Activity", action: #selector(MapWindowController.showActivity(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Show Assistant", action: #selector(MapWindowController.showAssistant(_:)), keyEquivalent: "")
         return item("View", m)
     }

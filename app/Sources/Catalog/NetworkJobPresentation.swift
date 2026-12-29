@@ -71,7 +71,7 @@ struct NetworkJobPresentation: Equatable {
         case .running, .cancelling:
             let name = stage.map(Self.stageTitle) ?? "Starting"
             if record.state == .cancelling || record.cancelRequested {
-                detail = "Cancelling · nothing is added"
+                detail = "Stop requested · waiting for the result"
             } else if stage.map(Self.isDownload) == true, let progress = record.progress {
                 let total = progress.total.map(Self.bytes) ?? "an unknown size"
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
@@ -96,7 +96,11 @@ struct NetworkJobPresentation: Equatable {
             detail = "Cancelled · nothing was added"
             systemImage = "xmark.circle"
             progress = nil
-        case .failed, .unknownEffect:
+        case .unknownEffect:
+            detail = "Result unknown. Inspect the map and destination before retrying."
+            systemImage = "exclamationmark.triangle"
+            progress = nil
+        case .failed:
             detail = record.diagnostic ?? "Failed · nothing was added"
             systemImage = "exclamationmark.triangle"
             progress = nil

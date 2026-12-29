@@ -77,7 +77,7 @@ struct CatalogJobCard: View {
                     Text("Nothing is added to the map until every check passes.")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Cancel") { model.cancel() }
+                    Button("Cancel") { model.cancel(id: record.id) }
                         .disabled(!job.canCancel)
                         .accessibilityLabel("Cancel Download")
                 }

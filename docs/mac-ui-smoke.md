@@ -103,3 +103,10 @@ also contains the test package, exports, isolated QA stores and local Xcode resu
 bundle. Delete that temporary run directory after review. Each invocation uses a
 new bundle identifier and starts with no open documents. No Accessibility, Apple
 Events or screen-recording grants are needed.
+
+The Studio Activity checks use the sample terrain surface and a second
+disposable map. The acquisition test starts the committed Catalog fixture
+server on a dynamically assigned IPv4 loopback port. It stops the first
+request, retries the exact plan, and checks one layer after completion.
+No provider credentials or public network are used. The app and activity
+popover are captured as separate current-process windows.

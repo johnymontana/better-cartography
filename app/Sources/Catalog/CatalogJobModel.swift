@@ -1,9 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
-import CartoAgent
 import CartoEngine
 import Foundation
 import Observation
-import Synchronization
 
 /// The document's catalog acquisition jobs (#336), for the toolbar pill and
 /// the job card. It keeps the engine's records as they arrive; Cancel goes
@@ -15,8 +13,6 @@ final class CatalogJobModel {
     /// The last one that ended.
     private(set) var last: JobRecord?
     @ObservationIgnored private weak var document: MapDocument?
-    @ObservationIgnored private var subscription: UUID?
-    @ObservationIgnored private var relay: Relay?
     /// The newest event sequence applied per job id. Events reach the main
     /// actor through separate tasks, which need not run in order.
     @ObservationIgnored private var sequences: [String: UInt64] = [:]
@@ -27,29 +23,22 @@ final class CatalogJobModel {
         self.document = document
     }
 
-    /// Follow the engine's job events, then read its current jobs, so a job
-    /// that ends between the two is still seen. Called by the pill and the
-    /// card when they appear; idempotent.
-    func attach() {
-        guard let document, subscription == nil, let bridge = document.agentJobBridge else { return }
-        let relay = Relay { [weak self] sequence, record in
-            Task { @MainActor in self?.observe(record, sequence: sequence) }
-        }
-        self.relay = relay
-        subscription = bridge.add(observer: relay)
-        for record in document.engine.jobList() { observe(record) }
-    }
+    /// Activity owns the single document registration and updates the
+    /// catalog projection from that same journal-free snapshot.
+    func attach() { document?.studioActivity.attach() }
 
     func detach() {
-        if let subscription { document?.agentJobBridge?.removeObserver(subscription) }
-        subscription = nil
-        relay = nil
+        sequences.removeAll()
+        ended.removeAll()
+        live = nil
+        last = nil
     }
 
     /// Cancel the running acquisition through the engine's registry.
-    func cancel() {
-        guard let document, let live, live.state == .queued || live.state == .running else { return }
-        _ = try? document.engine.cancelJob(jobId: live.id)
+    func cancel(id: String) {
+        guard let document, let live, live.id == id, !live.cancelRequested,
+              live.state == .queued || live.state == .running else { return }
+        _ = try? document.agentJobBridge?.cancel(jobID: id)
     }
 
     /// Apply `record`. An event (`sequence` set) older than one already
@@ -73,18 +62,6 @@ final class CatalogJobModel {
             sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
             last = record
-        }
-    }
-
-    /// Hears the engine's job events on the engine's thread and hands them
-    /// to the main actor; it never calls the engine.
-    private final class Relay: JobObserver, Sendable {
-        let forward: @Sendable (UInt64, JobRecord) -> Void
-        init(_ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) { self.forward = forward }
-        func jobChanged(event: JobEvent) {
-            guard let operation = event.job.operationId,
-                  NetworkJobPresentation.operationIDs.contains(operation) else { return }
-            forward(event.sequence, event.job)
         }
     }
 }
