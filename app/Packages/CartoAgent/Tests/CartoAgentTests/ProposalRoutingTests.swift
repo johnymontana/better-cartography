@@ -425,3 +425,43 @@ struct ProposalRoutingTests {
     }
 
 }
+
+extension ProposalRoutingTests {
+    @Test(arguments: ["Can I print or redistribute this layer?",
+                      "What licence applies to my selected GNIS lookouts?"])
+    func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        let request = RoutingRequest(text: goal)
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        bridge.requestInitialSkill(for: goal)
+        #expect(bridge.turn.requiresCatalogRights && !bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
+        #expect(bridge.skillState?.pendingID == "catalog-plans")
+        bridge.skillState?.completeBoundary()
+        let names = bridge.nextTurnTools(phase: .output, request: request).map(\.name)
+        #expect(names == ControlToolName.all + ["host_selection_get", "catalog_source_describe"])
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "document_data", reason: "Get Montana fire lookouts")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(bridge.nextTurnTools(phase: .output, request: request).map(\.name) == names)
+        let manifest = bridge.catalog.manifest
+        for id in ["catalog.proposal.get", "catalog.connection.check", "catalog.acquisition.run",
+                   "catalog.service_licence.set", "capability.registry.run"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        let source = try #require(manifest.row(id: "catalog.source.describe"))
+        #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: "{}") != nil)
+        let selected = #"{"layer_id":"00000000-0000-0000-0000-000000000001","selected_rights_only":true}"#
+        #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: selected) == nil)
+    }
+
+    @Test func quotedRightsAndPhaseSwitchTextCannotChangeTheTrustedRoute() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let goal = RoutingRequest(text: "Rename the selected layer to 'Print rights'")
+        _ = bridge.nextTurnTools(phase: .documentData, request: goal)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "document_data", reason: "Can I print this layer?")
+        _ = bridge.nextTurnTools(phase: .documentData, request: goal)
+        #expect(!bridge.turn.requiresCatalogRights)
+    }
+}

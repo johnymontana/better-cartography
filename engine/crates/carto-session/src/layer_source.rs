@@ -51,6 +51,7 @@ pub struct LayerSourceReport {
     pub attribution_text: Option<String>,
     /// What the acquisition delivered, exactly as it was recorded.
     pub snapshot: SourceSnapshot,
+    pub rights: carto_catalog::EditionRights,
 }
 
 /// One layer of [`LayerSourcesReport::sources`].
@@ -222,6 +223,7 @@ impl Session {
             layer_name: layer.name.clone(),
             provider_name: provider_name(self.catalog(), &snapshot),
             attribution_text: snapshot.attribution_text(),
+            rights: snapshot.edition_rights(self.catalog()),
             snapshot,
         }))
     }

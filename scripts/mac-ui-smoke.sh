@@ -124,7 +124,7 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library",
              "catalog-intake", "catalog-transfer", "catalog-sentinel-c1", "catalog-connected-stac",
-             "catalog-connected-stac-export", "catalog-worldcover"):
+             "catalog-connected-stac-export", "catalog-connections", "catalog-worldcover"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

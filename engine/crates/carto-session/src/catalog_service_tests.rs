@@ -214,6 +214,7 @@ fn paid_wfs_preserves_metadata_without_schema_hits_or_sample_requests() {
     );
     assert!(s.catalog().describe(id).is_none(), "the old grant is stale");
     let licence = ServiceLicence {
+        publication: None,
         name: "CC0".into(),
         attribution: "Fixture".into(),
         url: None,
@@ -579,6 +580,7 @@ fn service_licence_is_user_evidence_not_a_checkbox() {
         .id
         .clone();
     let licence = |name: &str, attribution: &str| ServiceLicence {
+        publication: None,
         name: name.into(),
         attribution: attribution.into(),
         url: None,
@@ -943,4 +945,62 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
         licence_links(Some(&links)).as_deref(),
         Some("licence link: https://publisher.example/license")
     );
+}
+
+#[test]
+fn private_service_and_terms_urls_cannot_reach_saved_evidence_or_diagnostics() {
+    let server = FaultServer::start();
+    let mut s = Session::new("Review");
+    let wfs = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let id = s.catalog_describe_service(&wfs).unwrap().datasets[0]
+        .id
+        .clone();
+    const KEY: &str = "private-1144-canary";
+    for path in [
+        "?X-Amz-Signature=",
+        "/token/",
+        "/api_key/",
+        "/%61pi-key/",
+        "/key=",
+        "/v=1/token/",
+        "/api/token%3D",
+        "/v=1/api_key%3D",
+        "/api%2Fkey%2F",
+        "/api%252Fkey%252F",
+        "/api/%2574oken/",
+        "/v=1/access_token:",
+        "/service;api-key=",
+    ] {
+        let url = format!("https://example.org{path}{KEY}");
+        let refusal = canonical_service_url(&url).unwrap_err();
+        assert!(!format!("{refusal:?}").contains(KEY));
+        assert!(!without_query(&url).contains(KEY));
+        let evidence = ServiceLicence {
+            name: "Unknown".into(),
+            attribution: "Fixture".into(),
+            url: Some(url),
+            note: None,
+            permits_storage: false,
+            publication: None,
+        };
+        let refusal = s.set_service_licence(&id, evidence).unwrap_err();
+        assert!(!format!("{refusal:?}").contains(KEY));
+    }
+}
+
+#[test]
+fn service_exceptions_do_not_repeat_private_paths_headers_or_signed_links() {
+    let canary = "private-1144-canary";
+    for prefix in [
+        "https://example.org/api/token%3D",
+        "Request /api/key/",
+        "GET https://example.org/map?X-Amz-Signature=",
+        "Authorization: Bearer ",
+        "access_token=",
+    ] {
+        let value =
+            serde_json::json!({"code": "Unauthorized", "description": format!("{prefix}{canary}")});
+        let exception = service_exception(value.to_string().as_bytes()).unwrap();
+        assert!(!format!("{exception:?}").contains(canary));
+    }
 }

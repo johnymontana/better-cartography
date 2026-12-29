@@ -310,6 +310,7 @@ impl crate::Session {
             note: Some("User-selected edition. The source chip is pinned by its SHA-256. Publisher identity was not independently verified.".into()),
         };
         let licence = Licence {
+            publication: None,
             status: LicenceStatus::Check,
             name: None,
             url: Some(l.source.clone()),
