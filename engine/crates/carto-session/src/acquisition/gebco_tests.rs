@@ -159,7 +159,7 @@ fn gebco_cancellation_and_staging_failure_leave_no_layer() {
             .unwrap()
             .into_new()
             .unwrap();
-        job.set(snapshot.job_id().into()).unwrap();
+        job.set(snapshot.job_id().as_str().to_owned()).unwrap();
         let err = snapshot
             .prepare()
             .and_then(|p| s.commit_acquisition(p))
