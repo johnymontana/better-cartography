@@ -180,6 +180,12 @@ fn swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits() {
     let added = add(&mut s, plan);
     assert_eq!(server.requests_for(&search).len(), 2);
     assert_eq!(added.snapshot.resolved_assets.len(), 2);
+    assert!(added.snapshot.resolved_assets.iter().all(|asset| {
+        asset
+            .item
+            .as_ref()
+            .is_some_and(|item| item.published.is_none())
+    }));
     assert_eq!(added.snapshot.survey.as_ref().unwrap().choice, choice);
     assert!(
         added

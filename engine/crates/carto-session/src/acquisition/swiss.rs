@@ -393,7 +393,18 @@ impl TerrainRunner for SwissRunner {
             let url = tile.url(now.choice.spacing);
             #[cfg(test)]
             let url = tests::route(&url);
-            let mut win = band_window(cx, &client, &url, &part, 1, &control, &mut read)?;
+            let mut win = band_window(
+                cx,
+                &client,
+                super::stac_imagery::BandSource {
+                    url: &url,
+                    band_index: 1,
+                    preview: None,
+                },
+                &part,
+                &control,
+                &mut read,
+            )?;
             let f = &win.facts;
             if f.epsg != Some(2056)
                 || f.bands != 1
@@ -435,7 +446,8 @@ impl TerrainRunner for SwissRunner {
             win.asset.published_checksum = Some(tile.checksum.clone());
             win.asset.item = Some(AssetItem {
                 title: Some(tile.file(now.choice.spacing)),
-                published: Some(format!("{}-01-01", tile.year)),
+                // STAC datetime identifies the edition. No publication date is supplied.
+                published: None,
                 updated: None,
                 metadata_url: Some(format!(
                     "{}collections/{}/items/{item}",
@@ -523,13 +535,17 @@ pub(crate) fn proposal_choice(text: &str, ids: &[String]) -> Result<Option<Choic
         .filter(|s| !s.is_empty())
         .collect();
     let has = |list: &[&str]| terms.iter().any(|w| list.contains(w));
+    // Keep unsupported postings on the survey route so "1m" is refused just like "1 m".
+    let units = ["metres", "meters", "metre", "meter", "cm", "m"];
     let swiss = has(&["swissalti3d", "swisstopo"])
         || ids.iter().any(|id| id == swiss::ID)
         || (has(&["alpine", "alps", "switzerland", "swiss", "matterhorn"])
             && has(&["terrain", "dtm", "dem", "heights", "elevation"])
-            && has(&[
-                "half", "metre", "meter", "metres", "meters", "m", "0.5m", "2m", "50cm",
-            ]));
+            && (has(&["half"])
+                || terms.iter().any(|term| {
+                    let suffix = term.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+                    units.contains(&suffix)
+                })));
     if !swiss {
         return Ok(None);
     }
@@ -559,7 +575,6 @@ pub(crate) fn proposal_choice(text: &str, ids: &[String]) -> Result<Option<Choic
             }
             continue;
         }
-        let units = ["metres", "meters", "metre", "meter", "cm", "m"];
         let mut number = *word;
         let mut unit = terms.get(i + 1).copied();
         if word.starts_with(|c: char| c.is_ascii_digit())

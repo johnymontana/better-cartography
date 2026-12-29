@@ -384,9 +384,14 @@ extension PhaseRouter {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename", "png", "pdf", "svg"]) else { return false }
         if terms.contains("swissalti3d") { return true }
+        // Keep compact spacings on the survey route, including unsupported requests like 1m.
+        let units: Set<String> = ["metre", "meter", "metres", "meters", "m", "cm"]
+        let hasSpacing = terms.contains { word in
+            units.contains(String(word.drop(while: { $0.isNumber })))
+        }
         return !terms.isDisjoint(with: ["terrain", "dtm", "elevation", "dem", "heights"])
             && !terms.isDisjoint(with: ["alpine", "alps", "switzerland", "swiss", "swisstopo", "matterhorn"])
-            && !terms.isDisjoint(with: ["half", "metre", "meter", "metres", "meters", "m", "5m", "2m", "50cm", "swisstopo"])
+            && (hasSpacing || !terms.isDisjoint(with: ["half", "swisstopo"]))
     }
 
     static func asksForLandCover(_ words: [String]) -> Bool {
@@ -398,12 +403,21 @@ extension PhaseRouter {
             || (terms.contains("jrc") && terms.contains("water"))
     }
 
+    /// ⌘K keeps ordinary dataset names in Catalog. Only an explicit
+    /// request for scene quality needs the assistant’s cached evidence.
+    public static func asksForSceneQuality(_ request: RoutingRequest) -> Bool {
+        let words = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForScenes(words) && !qualityWords.isDisjoint(with: words)
+    }
+
+    private static let qualityWords: Set<String> = ["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]
+
     static func asksForScenes(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
               terms.isDisjoint(with: ["export", "png", "jpg", "jpeg", "svg", "pdf"]) else { return false }
         return !terms.isDisjoint(with: ["image", "images", "imagery", "scene", "scenes", "sentinel"])
-            && !terms.isDisjoint(with: ["clearest", "clear", "cloud", "clouds", "cloudless", "sentinel", "mask"])
+            && (terms.contains("sentinel") || !qualityWords.isDisjoint(with: terms))
     }
 
     static func asksForTransfer(_ words: [String]) -> Bool {

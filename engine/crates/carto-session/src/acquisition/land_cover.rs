@@ -108,7 +108,7 @@ impl RasterRunner for WorldCover {
             let b = tile.bounds();
             let (src, dst, size) = placement(grid, tile);
             let (values, mut asset, _) =
-                pinned_window(cx, &client, &url, &control, &mut bytes, |path| {
+                pinned_window(cx, &client, &url, None, &control, &mut bytes, |path| {
                     Ok(carto_data::raster_crop::worldcover_window(
                         path,
                         [b.west, b.north],
@@ -337,7 +337,6 @@ impl crate::Session {
             |r| r.licence(),
         );
         let snapshot = SourceSnapshot {
-            survey: None,
             class_legend: (l.kind == land_cover::Kind::Classes).then(|| {
                 carto_core::raster_style::ClassLegend {
                     dataset_id: l.id.clone(),

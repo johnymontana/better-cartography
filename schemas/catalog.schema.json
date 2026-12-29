@@ -2821,6 +2821,18 @@
           "items": {
             "$ref": "#/$defs/SceneRecord"
           }
+        },
+        "preview_keys": {
+          "description": "Reviewed Collection 1 band identities in red, green, blue order by item.\nAdd requires matching session evidence, including after a restart.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
         }
       },
       "additionalProperties": false,
