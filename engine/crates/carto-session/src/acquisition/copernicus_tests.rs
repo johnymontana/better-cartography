@@ -1066,33 +1066,45 @@ fn copernicus_resumes_verified_ranges_after_stop_and_reopen() {
 #[test]
 fn copernicus_rejects_an_ignored_range_at_the_headers() {
     use carto_testkit::catalog::server::Fault;
-    let server = FaultServer::start();
-    let (mut s, _) = small_session(&server);
-    server.script(
-        SMALL_ROUTE,
-        vec![Fault::Status {
+    for refuse_head in [false, true] {
+        let server = FaultServer::start();
+        let (mut s, _) = small_session(&server);
+        let full = Fault::Status {
             code: 200,
             headers: vec![("ETag".into(), SMALL_ETAG.into())],
             body: vec![0; 1024 * 1024],
-        }],
-    );
-    let err = s
-        .run_acquisition(
-            plan(&s),
-            JobRequest::default(),
-            AcquisitionOptions::default(),
-        )
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        err.contains("HTTP 200")
-            && err.contains("1048576 bytes")
-            && err.contains("262144-byte range"),
-        "{err}"
-    );
-    assert!(s.list_layers().is_empty());
-    assert_eq!(server.requests().len(), 2);
+        };
+        let response = if refuse_head {
+            Fault::RefuseHead {
+                status: 405,
+                then: Box::new(full),
+            }
+        } else {
+            full
+        };
+        server.script(SMALL_ROUTE, vec![response]);
+        let err = s
+            .run_acquisition(
+                plan(&s),
+                JobRequest::default(),
+                AcquisitionOptions::default(),
+            )
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("HTTP 200")
+                && err.contains("1048576 bytes")
+                && err.contains(if refuse_head {
+                    "1-byte range"
+                } else {
+                    "262144-byte range"
+                }),
+            "{err}"
+        );
+        assert!(s.list_layers().is_empty());
+        assert_eq!(server.requests().len(), 2);
+    }
 }
 
 /// A native point tile with deliberately separate blocks. The 50° seam

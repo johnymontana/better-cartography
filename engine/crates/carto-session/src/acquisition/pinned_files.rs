@@ -401,6 +401,9 @@ impl Client<'_> {
     ) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
         let (response, length) = if matches!(response.status, 403 | 405 | 501) {
+            if cap.is_none() {
+                return super::cog::probe_window(cx, self, location);
+            }
             self.range_probe(cx, location)?
         } else {
             let length = response
