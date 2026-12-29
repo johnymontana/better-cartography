@@ -210,6 +210,8 @@ extension MapWorkflowReviewTests {
         #expect(WorkflowData.Request("Rename the layer “Get trails for this map”") == nil)
         #expect(WorkflowData.Request("Explain where to get trails") == nil)
         #expect(WorkflowData.Request("In my sources, find trails") == nil)
+        #expect(WorkflowData.Request("Get trails in my sources") == nil)
+        #expect(WorkflowData.Request("Get elevation for the interrupted download status") == nil)
         #expect(WorkflowData.Request(request.confirmedGoal)?.roles == request.roles)
     }
 
