@@ -352,6 +352,15 @@ against the original source before publishing.
 | `jrc.occurrence` | JRC 1.4 occurrence in percent. 0 is a measured zero. The blue ramp is illustrative |
 | `jrc.observations` | JRC 1.4 valid observation count. 0 means no valid observations |
 
+Annual NLCD uses the class labels and RGB values in Table 2-2 of the
+[USGS Collection 1 Science Product User Guide](https://www.usgs.gov/centers/eros/science/annual-nlcd-science-product-user-guide).
+Code 250 is NoData and must be marked as such if present. CORINE uses the
+[CLC v20 100 m class table](https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_CORINE_V20_100m).
+If the file uses sequential palette indices, convert them to the matching
+three-digit codes before import.
+Follow the [Copernicus data policy](https://land.copernicus.eu/en/data-policy)
+when citing the raster and describe any modifications.
+
 For JRC, use the validity information supplied with the source. A file that
 uses a legitimate value as its NoData marker is ambiguous and will be refused.
 Keep the count and percentage as separate layers. To import a local file with the
@@ -362,5 +371,7 @@ carto catalog import-cover Map.bcarto corine.clc-2018 forest.tif
 ```
 
 Use nearest sampling and preserve the raw values when reprojecting classes.
-A page export uses the display colours and class names. Export the prepared
-GeoTIFF to read the cell values in another GIS.
+Add a legend and an attribution block to the page to export class names,
+display colours and source credits. Export the prepared GeoTIFF for raw
+cell values in another GIS. Use a type that holds every code, such as
+Int16 for CORINE. The raw file does not include the page legend or credit.

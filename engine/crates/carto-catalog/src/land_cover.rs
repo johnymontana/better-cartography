@@ -228,6 +228,13 @@ mod tests {
     fn land_cover_profiles_preserve_domain_and_method() {
         for l in legends() {
             assert!(l.classes.windows(2).all(|t| t[0].0 < t[1].0));
+            if l.kind == Kind::Classes {
+                let legend = carto_core::raster_style::ClassLegend {
+                    dataset_id: l.id.clone(),
+                    classes: l.classes.clone(),
+                };
+                assert!(legend.style().is_some(), "unusable class legend: {}", l.id);
+            }
             for (_, hex, label) in &l.classes {
                 assert!(carto_core::style::Color::from_hex(hex).is_ok() && !label.is_empty());
             }

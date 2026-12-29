@@ -2859,7 +2859,7 @@ mod tests {
         for (id, kind, code, label) in [
             ("worldcover.map-2020-v100", "classes", 10, "Tree cover"),
             ("worldcover.map-2021-v200", "classes", 10, "Tree cover"),
-            ("annual-nlcd.conus-2023", "classes", 11, "Open water"),
+            ("annual-nlcd.conus-2023", "classes", 11, "Open Water"),
             ("corine.clc-2018", "classes", 111, "Continuous urban fabric"),
             ("jrc.history-2021", "classes", 0, "Unobserved"),
             ("jrc.occurrence", "percent", 0, "0% · observed, never water"),
