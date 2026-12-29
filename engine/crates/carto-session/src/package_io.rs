@@ -272,6 +272,16 @@ impl Session {
         revision: u64,
     ) -> Result<PackageWriteSnapshot, SessionError> {
         self.check_link_document(document_id, revision)?;
+        self.require_layer_uses(
+            &self.project.layers,
+            None,
+            crate::catalog_rights::CatalogUse::Embedding,
+        )?;
+        self.require_layer_uses(
+            &self.project.layers,
+            None,
+            crate::catalog_rights::CatalogUse::Redistribution,
+        )?;
         let mut snapshot = self.snapshot_package_write_for_document(document_id, revision)?;
         let mut assets = self.assets.clone();
         let mut blocked = Vec::new();
