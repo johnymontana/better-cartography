@@ -216,6 +216,13 @@ impl MetalRenderer {
         Ok(context)
     }
 
+    fn poll_completed_work(&mut self) {
+        if let Some(mut context) = self.context.take().map(Sendable::into_inner) {
+            context.check_async_work_completion();
+            self.put_context(context);
+        }
+    }
+
     fn put_context(&mut self, context: DirectContext) {
         // Every surface of the frame is gone, so this is the only reference;
         // if something still held one, drop ours and build a new context on
@@ -306,6 +313,17 @@ const MSAA: usize = 4;
 /// The process-wide renderer. One context serves every window: they all draw
 /// on the main thread with the app's one device and queue.
 static SHARED: Mutex<Option<MetalRenderer>> = Mutex::new(None);
+
+/// Let Skia deliver completion callbacks even if entering a preview or an
+/// export sheet stopped the canvas drawing. Never wait on a frame, create a
+/// context, release a lease ourselves or change the process budget.
+pub fn poll_completed_canvas_work() {
+    if let Ok(mut shared) = SHARED.try_lock()
+        && let Some(renderer) = shared.as_mut()
+    {
+        renderer.poll_completed_work();
+    }
+}
 
 /// Run `f` with the shared renderer for `device` and `queue`, creating it on
 /// first use and replacing it when the app passes a different device or queue.

@@ -4,7 +4,7 @@ use super::AcquisitionFailure;
 use super::pinned_files::Client;
 use super::raster_commit::{RasterDelivered, RasterRunner};
 use super::runner::StageContext;
-use super::stac_imagery::pinned_window;
+use super::transfer::failure;
 use crate::{SessionError, terrain::TerrainReadControl};
 use carto_catalog::{
     AcquisitionPlan, Completeness, DatasetDescriptor, Stage,
@@ -107,8 +107,10 @@ impl RasterRunner for WorldCover {
                 .ok_or_else(|| invalid("Unknown WorldCover map."))?;
             let b = tile.bounds();
             let (src, dst, size) = placement(grid, tile);
+            let probe = client.probe_capped(cx, &url, None)?;
             let (values, mut asset, _) =
-                pinned_window(cx, &client, &url, None, &control, &mut bytes, |path| {
+                super::cog::read_window(cx, &client, &url, probe, &control, &mut bytes, |cog| {
+                    let path = std::path::Path::new(&cog.vsi_path);
                     Ok(carto_data::raster_crop::worldcover_window(
                         path,
                         [b.west, b.north],
@@ -150,6 +152,8 @@ impl RasterRunner for WorldCover {
             ));
         }
         cx.enter(Stage::ClipWrite)?;
+        // The staged crop and managed copy coexist until publication.
+        super::checkpoint::require_space(cx.staging(), 2 * codes.len() as u64).map_err(failure)?;
         let path = cx.staging().join("worldcover.tif");
         carto_data::raster_crop::write_worldcover(
             &path,
@@ -157,6 +161,12 @@ impl RasterRunner for WorldCover {
             [width, height],
             codes,
         )?;
+        if let Some(cache) = cx.checkpoint {
+            cache
+                .borrow_mut()
+                .staged(std::fs::metadata(&path).map_err(failure)?.len())
+                .map_err(failure)?;
+        }
         Ok(RasterDelivered {
             geotiff: path,
             bands: 1,
@@ -337,6 +347,8 @@ impl crate::Session {
             .filter(|_| licence.publication.is_some())
             .unwrap_or_else(super::utc_today);
         let snapshot = SourceSnapshot {
+            survey: None,
+            overture: None,
             class_legend: (l.kind == land_cover::Kind::Classes).then(|| {
                 carto_core::raster_style::ClassLegend {
                     dataset_id: l.id.clone(),

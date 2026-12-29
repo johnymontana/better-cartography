@@ -32,7 +32,7 @@ final class CatalogConnections {
 
     init(store: any CatalogSecretStore) { self.store = store }
 
-    /// Load every Keychain profile into the engine, once per process (the
+    /// Load enabled providers' profiles into the engine, once per process (the
     /// engine's store is process-wide, so one engine is enough). Reading a
     /// key may show the Keychain's own prompt, so it runs off the main
     /// actor. Later calls wait for the first.
@@ -44,6 +44,12 @@ final class CatalogConnections {
                 Result {
                     var loaded: [CatalogConnectionProfile] = []
                     for profile in try store.profiles() {
+                        // Metadata suffices to explain why even an existing
+                        // personal account cannot authorize this service.
+                        if profile.providerProfile == CatalogOpenTopographyReview.provider {
+                            loaded.append(profile)
+                            continue
+                        }
                         guard let secret = try store.secret(profileId: profile.profileId) else { continue }
                         try engine.setScopedCatalogCredential(profileId: profile.profileId,
                                                               providerProfile: profile.providerProfile,
@@ -68,9 +74,10 @@ final class CatalogConnections {
     }
 
     enum RepairError: LocalizedError {
-        case unavailable, differentAccount
+        case unavailable, differentAccount, disabled
         var errorDescription: String? {
             switch self {
+            case .disabled: "OpenTopography commercial access is disabled."
             case .unavailable: "Could not verify this profile. Check Keychain access or replace its key."
             case .differentAccount: "This account belongs to a different provider or destination. Revoke it before connecting a different one."
             }
@@ -80,6 +87,7 @@ final class CatalogConnections {
     /// Preserve the old credential if the replacement fails validation.
     func connect(providerProfile: String, profileId: String? = nil, destinationHost: String? = nil,
                  secret: String, engine: any CatalogConnectionEngine) throws {
+        guard providerProfile != CatalogOpenTopographyReview.provider else { throw RepairError.disabled }
         let profile = CatalogConnectionProfile(profileId: profileId ?? providerProfile,
                                                providerProfile: providerProfile, destinationHost: destinationHost)
         let previous = try store.profiles().first { $0.profileId == profile.profileId }
@@ -106,6 +114,7 @@ final class CatalogConnections {
     /// Test access to the local key and validate its scoped installation.
     /// Provider sign-in is checked by the next Add, never during planning.
     func test(_ profile: CatalogConnectionProfile, engine: any CatalogConnectionEngine) throws {
+        guard profile.providerProfile != CatalogOpenTopographyReview.provider else { throw RepairError.disabled }
         guard try store.profiles().contains(profile),
               let key = try store.secret(profileId: profile.profileId) else { throw RepairError.unavailable }
         try engine.setScopedCatalogCredential(profileId: profile.profileId, providerProfile: profile.providerProfile,
@@ -129,8 +138,9 @@ final class CatalogConnections {
         guard let text = try? engine.catalogConnections(),
               let list = try? CatalogJSON.decode(CatalogConnectionList.self, from: text) else { return }
         let saved = (try? store.profiles()) ?? []
-        profiles = list.profiles.map { item in
+        let enabled = list.profiles.filter { $0.providerProfile != CatalogOpenTopographyReview.provider }
+        profiles = enabled.map { item in
             saved.first { $0.profileId == item.profileId && $0.providerProfile == item.providerProfile } ?? item
-        }
+        } + saved.filter { $0.providerProfile == CatalogOpenTopographyReview.provider }
     }
 }

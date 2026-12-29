@@ -186,6 +186,8 @@ pub(crate) fn prepare_raster_working_copy(
                 dataset_id: l.id.clone(),
                 classes: l.classes.clone(),
             }),
+        survey: None,
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -371,6 +373,8 @@ pub(crate) fn prepare_raster_link(
     delivered.source.validate().map_err(verify)?;
     let snapshot = SourceSnapshot {
         class_legend: None,
+        survey: None,
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

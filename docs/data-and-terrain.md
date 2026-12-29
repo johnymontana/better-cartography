@@ -26,6 +26,129 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+### Inspect public directory feeds
+
+In **Catalog → Add Source → Public directories**, select the Dutch OGC API
+Records demo, Ireland’s DCAT feed or both. Type a topic or publisher and
+choose **Search Cache** for an offline search. **Search Online** requests
+one metadata page from each selected directory. Search words stay on this
+Mac and each page is filtered separately. Empty results on one page can
+still have a **Next Online Page**. Counts describe the complete feed.
+
+The Records demo serves JSON features. Ireland serves expanded DCAT JSON-LD.
+The app reads at most 4 MiB per page and stops at 32 pages. Each next page
+requires a separate click. The app refuses redirects, unexpected page links,
+unrecognized formats and external JSON-LD contexts. It never retrieves a
+linked service, distribution or web page during discovery. Legacy CSW and
+arbitrary directory addresses are unsupported.
+
+Inspect a download and a data service separately. Read the publisher,
+revision, languages, terms and proposed destination. A service can have
+different terms from the file. **Save Selected Source** bookmarks the
+metadata in **Saved References** on this Mac. A bookmark confers no
+download or publication rights. Review the actual host and terms before
+independently acquiring data. Refresh stale metadata before relying on it.
+
+The CLI also defaults to offline lookup. For example, run
+
+```sh
+carto catalog directory '{"terms":"trails","portals":["ogc_records","dcat"]}'
+```
+
+Append `--online` to approve one page. To continue, repeat with just the
+chosen portal and `--offset` set to its returned `next` value. Use
+`carto catalog directory-save <distribution-id>` to keep a returned
+reference, or append `--remove` to forget that bookmark.
+
+### HydroSHEDS vectors
+
+In **Catalog → HydroSHEDS**, select a region and basin level. Set the map area
+to keep and choose **Compare HydroSHEDS Products**. Return to the list, select
+one product and check its size, coverage, destination and licence. Planning is
+offline. **Add to Map** downloads the complete archive for local selection.
+The request reveals the archive name and region. Downloading HydroRIVERS or
+HydroBASINS accepts the [HydroSHEDS v1 licence (Appendix A)](https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf).
+Keep the WWF notice and product citation on derived maps. Do not redistribute
+standalone data.
+
+- [HydroRIVERS](https://www.hydrosheds.org/products/hydrorivers) v1.0 covers
+  reaches with catchments of at least 10 km² or mean flow of at least 0.1 m³/s.
+  Smaller streams may be absent. Keep `HYRIV_ID`, original orders and flow for
+  analysis. The display column `river_style_role` groups `ORD_FLOW` ranks
+  1–4 as large, 5–6 as medium and 7–10 as small.
+- [HydroBASINS](https://www.hydrosheds.org/products/hydrobasins) v1c offers
+  standard levels 06 and 12 without lake splits. Each polygon keeps its
+  `HYBAS_ID`, basin level and text `PFAF_ID`. Both river and basin products use
+  a 15 arc-second drainage grid with coarser source data north of 60°N.
+- [HydroLAKES](https://www.hydrosheds.org/products/hydrolakes) v1.0 provides
+  global pour points for lakes and reservoirs of at least 10 ha. A lake is
+  selected by its outlet. Shoreline geometry is unavailable. Credit Messager
+  et al. (2016) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  and indicate changes. Each `Hylak_id` retains its source attributes.
+  `depth_basis` identifies reported or modelled volume. Average depth in metres
+  is derived from volume and area. Never use it as a sounding or for navigation.
+
+Coverage boxes are approximate. Add requires a pinned archive and checks the
+publisher checksum before opening it. The receipt records the observed SHA-256.
+All three products are EPSG:4326 vectors. The collection supplies no terrain or
+other rasters. Clipping retains original measurements and `NEXT_DOWN`.
+For rivers and basins, `downstream_link` identifies downstream IDs inside or
+outside the retained set, or a terminal reach or basin. Networks are never
+repaired. Cross-product compatibility is unknown. Keep different releases
+separate and defer HydroATLAS joins.
+
+To inspect the same offline plan for a saved map, run
+
+```sh
+carto catalog plan map.bcarto hydrosheds.rivers-na --area typed-bounds \
+  --bounds=-110.85,43.65,-110.70,43.8 --area-rule clip --json > water.json
+```
+
+Review `water.json` and the licence. To authorize the download and add the
+layer, run `carto catalog add map.bcarto --plan water.json`.
+
+## Natural Earth
+
+Open **Catalog → Natural Earth → Compare scales**. Choose a theme and
+enter the width on the ground and the width on paper. A 40,075 km world
+sheet printed 350 mm wide calls for strongly generalized 1:110M geography.
+A 1,500 km inset on 150 mm of paper suggests 1:10M for finer detail.
+Zooming the canvas preserves the source you selected. In this collection
+`10m` means 1:10 million.
+
+Choose a **Boundary policy** for countries or pick a physical pack without
+political boundaries. De facto is available at all three scales. The pinned
+ISO and United Kingdom viewpoints are 1:10M only. The detail panel explains
+any missing variants. Each layer has its own edition. The 1:50M rivers are
+5.0.0 and the coastline is 4.1.0 according to the pinned layer version files.
+Roads and rail are offered at 1:10M. Shaded relief is the verified 1:50M
+2.0.0 grayscale image, useful as a backdrop. Its world file and GeoTIFF
+must agree on pixel centres. For numeric elevation choose **Elevation**.
+
+Choose a row and review **Add to Map**, or expand **Offline world pack**
+to review land or countries, lakes, rivers, coast and places together.
+**Add World Pack to Map** uses the whole world and adds one undoable
+group. A repeated Add in a different document can use the same files
+without contacting the provider. Prepare Offline in a layer's inspector
+also copies that source into the saved package for another Mac.
+
+The cache stores public files by SHA-256 under
+`natural-earth-cache-v1` in the app configuration directory. A failed
+digest check discards the damaged file and names the layer and expected
+digest. Review the same request again online to repair only that file.
+Other cached files remain usable. Deleting this cache while the app is
+closed only affects future reuse. Saved working copies stay in the map.
+
+The CLI can compare editions offline and preview a named pack before
+authorizing any downloads. For example, from a closed world map use
+
+```sh
+carto catalog natural-earth rivers --ground-km 40075 --width-mm 350
+carto catalog natural-earth boundaries --ground-km 1500 --width-mm 150 --scale 10m --boundary iso --json
+carto catalog recipe preview World.bcarto natural-earth-50m-de-facto
+carto catalog recipe add World.bcarto natural-earth-50m-de-facto
+```
+
 ## Terrain authoring
 
 Use **File → Import Terrain…** for a numeric GeoTIFF, a VRT or a Cloud Optimized
@@ -192,6 +315,34 @@ numeric `class_id`, `lower_deg`, `upper_deg` and `area_m2` attributes. Full-grid
 explicit `--aoi column,row,width,height` generation, `--replace`, cancellation,
 Undo, retained source inputs and Save As follow the contour publication contract.
 
+## Connected map services
+
+In **Catalog → My Sources → Add Source**, review the destination before
+clicking **Inspect**. Filter the listing by title or identifier and inspect
+a layer. Large listings show up to 512 names. Incomplete listings are
+marked. You can browse an inspected reference without saving it.
+Review the licence, choose an area and check the preview. Planning uses
+the cached description. **Add to Map** starts the transfer.
+
+- **OGC API Features and WFS** import editable features. Missing optional
+  attributes stay null. Repeated pages, duplicate IDs, short counted
+  responses and unsafe continuations stop publication. Inspect again and
+  narrow the area if the provider limits the number of results. The
+  Assistant can propose editable datasets offline with “Get editable trails”.
+  Completeness is unknown until Add checks the traversal.
+- **WMS and WMTS** draw display images. Choose an advertised style, time
+  and CRS or matrix set. For WMTS, choose a matrix by identifier or let
+  the engine match a resolution. The CLI equivalents are `--tile-matrix-set`
+  and `--tile-matrix`. A service change requires another inspection.
+  A live link needs the network. Its images are never stored in the
+  package tile cache. Only store an image when the terms permit it.
+- A stored image can have gaps only when you ask to keep a partial result.
+  A completely missing image creates no layer. The Source section records
+  the selections and the missing parts. **Prepare Offline** checks the
+  stored GeoTIFF against its local SHA-256 without requesting any tiles.
+  A successful check preserves any gaps. It cannot make an incomplete
+  display image complete.
+
 ## Tile layers
 
 **File → Add Tile Layer…** adds an XYZ or TMS raster basemap below the data, without moving
@@ -277,7 +428,13 @@ cargo test --workspace openfreemap_water_network_smoke -- --ignored
 
 ## PMTiles archives
 
-Use **File → Add Tile Layer… → PMTiles** to open a local archive or an HTTP(S) URL.
+Use **File → Add Tile Layer… → PMTiles** or **Catalog → Add Source → PMTiles or XYZ…**
+to open a local archive or an HTTP(S) URL. The same sheet offers XYZ presets.
+Use only services whose terms allow your use. Standard OpenStreetMap tiles
+are for interactive viewing. Prepare Offline never bulk-downloads them.
+To work offline, choose an authorized local PMTiles subset. The Offline
+section reports its archive bounds and flags missing or truncated files.
+An archive can contain gaps within those bounds.
 The sheet lists vector source layers from the archive metadata. Select one or add all
 of them as an undoable group. Raster archives become a single RGBA raster layer. The
 archive's zoom range and attribution are used by default.
@@ -302,8 +459,8 @@ payloads use MVT. PNG, JPEG, WebP and AVIF raster payloads use the installed GDA
 Each open reader retains its header, root directory and metadata, with at most 64 leaf
 directories (64 MiB) and 256 decoded raster tiles (256 MiB). Raster windows request at
 most 64 tiles and use a bounded mosaic before warping. Remote archives are not copied
-into the package. Use a local archive for complete offline coverage, or the persistent
-vector cache for previously visited views.
+into the package. A persistent vector cache can show previously visited views.
+Remote XYZ and PMTiles still need the network for uncached tiles.
 
 The deterministic tests generate small archives and serve them over loopback HTTP. An
 optional live check reads the world tile of a public Protomaps daily build.

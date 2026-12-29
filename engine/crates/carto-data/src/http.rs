@@ -162,6 +162,7 @@ unsafe extern "C" {
         follow: c_int,
         sent: *mut std::ffi::c_long,
         received: *mut std::ffi::c_long,
+        require_partial: c_int,
     ) -> *mut HttpResult;
     fn CPLHTTPDestroyResult(result: *mut HttpResult);
 }
@@ -269,6 +270,14 @@ fn header_value_ok(value: &str) -> bool {
 /// GET `request.url`; see the module documentation.
 pub fn fetch(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpResponse, HttpError> {
     perform(request, cancel, false, true, true)
+}
+
+/// One request with no redirects. Use for API keys bound to an exact endpoint.
+pub fn fetch_once(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false, false, true)
 }
 
 /// [`fetch`] without `Cache-Control: no-cache`: a map tile (#272) may come
@@ -390,12 +399,35 @@ pub fn head(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpRespon
     )
 }
 
+/// A single no-redirect hop for a bounded range reader. An ignored
+/// Range returns status 200 and headers only, with no body accepted.
+pub fn partial_hop(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    if request.range.is_none() {
+        return Err(HttpError::InvalidUrl("a byte interval is required".into()));
+    }
+    perform_inner(request, cancel, false, false, true, true)
+}
+
 fn perform(
     request: &HttpRequest<'_>,
     cancel: &AtomicBool,
     head: bool,
     follow: bool,
     no_cache: bool,
+) -> Result<HttpResponse, HttpError> {
+    perform_inner(request, cancel, head, follow, no_cache, false)
+}
+
+fn perform_inner(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+    head: bool,
+    follow: bool,
+    no_cache: bool,
+    require_partial: bool,
 ) -> Result<HttpResponse, HttpError> {
     if cancel.load(Ordering::Acquire) {
         return Err(HttpError::Cancelled);
@@ -460,6 +492,7 @@ fn perform(
             c_int::from(follow),
             &mut sent,
             &mut received,
+            c_int::from(require_partial),
         )
     };
     if raw.is_null() {
