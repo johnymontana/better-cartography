@@ -55,6 +55,35 @@ struct CatalogPresentationTests {
         #expect(launcher.planIds.isEmpty)
     }
 
+    @Test func waterBeforeAddIsLocalAndNeedsConfirmedStations() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: launcher)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.18, south: 40.05, east: -105.17, north: 40.06)))
+        model.browse(.water)
+        await model.settle()
+        let sites = try #require(model.plan)
+        #expect(sites.datasetId == CatalogWater.stations)
+        let review = try #require(sites.water)
+        #expect(review.collections.dropFirst(20).first == "coordinate-accuracy-codes")
+        #expect(review.stationIds.isEmpty)
+        try render(CatalogWaterSection(model: model, plan: sites, review: review), width: 360, name: "water-minimum")
+        let selection = CatalogWaterSelection(stationIds: ["USGS-00000001"], parameterCode: "00060",
+                                              start: "2024-05-01", end: "2024-05-03")
+        model.chooseWater(selection)
+        await model.settle()
+        #expect(model.plan?.serviceOptions?.water == selection)
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.19, south: 40.05, east: -105.17, north: 40.06)))
+        await model.settle()
+        #expect(model.plan?.serviceOptions?.water == nil)
+        #expect(launcher.planIds.isEmpty)
+    }
+
     private func page(_ text: String) throws -> CatalogSearchPage {
         let engine = Engine()
         return try CatalogJSON.decode(CatalogSearchPage.self,
@@ -62,7 +91,8 @@ struct CatalogPresentationTests {
     }
 
     @Test func resultRowsSpeakProviderGeometryLicenceEstimateAndMatch() throws {
-        let hits = try page("").hits
+        let pages = try bundledCatalogPages(Engine())
+        let hits = pages.flatMap(\.hits)
         let buildings = try #require(try page("buildings").hits.first)
         let row = CatalogResultRow(hit: buildings)
         #expect(row.accessibilityLabelText == "Buildings, Overture Maps Foundation")
@@ -77,8 +107,12 @@ struct CatalogPresentationTests {
         let tiles = try #require(hits.first { $0.datasetId == "aws.terrain-tiles" })
         #expect(CatalogResultRow(hit: tiles).accessibilityValueText.contains("Mixed open sources"))
         #expect(CatalogResultRow(hit: tiles).accessibilityValueText.hasPrefix("Raster · 1 band"))
-        let list = VStack(alignment: .leading) { ForEach(hits) { CatalogResultRow(hit: $0); Divider() } }
-        _ = try render(list, width: 320, name: "rows-all")
+        for page in pages {
+            let list = VStack(alignment: .leading) {
+                ForEach(page.hits) { CatalogResultRow(hit: $0); Divider() }
+            }
+            _ = try render(list, width: 320, name: "rows-\(page.offset)")
+        }
     }
 
     /// Board 14: AWS Terrain Tiles says it has no fixed release, gives the

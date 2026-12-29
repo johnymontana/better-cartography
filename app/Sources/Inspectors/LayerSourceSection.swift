@@ -8,8 +8,8 @@ import SwiftUI
 /// the read-only record of where a catalog layer's data came from, as
 /// `Engine.layerSource(layerId:)` reports it. The engine composes every
 /// value, the attribution included; this view only lays it out. Nothing is
-/// shown for a layer without a catalog source; a record this build cannot
-/// read is shown as an error, never as no source.
+/// shown for an unrelated layer. Tile sources show their local availability,
+/// and a record this build cannot read is shown as an error.
 struct LayerSourceSection: View {
     let document: MapDocument
     var selectedLayerID: String?
@@ -23,6 +23,7 @@ struct LayerSourceSection: View {
     private struct Loaded: Equatable {
         var key: String
         var report: CatalogLayerSourceReport?
+        var tile: CatalogLayerOfflineReadiness?
         var error: String?
     }
 
@@ -37,6 +38,18 @@ struct LayerSourceSection: View {
             if let loaded, loaded.key == key {
                 if let report = loaded.report {
                     section(report)
+                } else if let tile = loaded.tile, let source = tile.tileSource {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Divider()
+                        Text("\(source) · Display tiles").font(.headline)
+                        LabeledContent("Offline", value: LayerOfflineText.offline(tile))
+                            .font(.callout).textSelection(.enabled)
+                        if !tile.linkedFiles.isEmpty {
+                            Text("Keep the linked archive available. Its bounds may include gaps.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(12)
                 } else if let error = loaded.error {
                     VStack(alignment: .leading, spacing: 6) {
                         Divider()
@@ -48,10 +61,10 @@ struct LayerSourceSection: View {
                 }
             }
         }
-        .task(id: key) { load() }
+        .task(id: key) { await load() }
     }
 
-    private func load() {
+    private func load() async {
         copied = false
         guard let key, let id = key.split(separator: "#").first.map(String.init) else {
             loaded = nil
@@ -60,8 +73,21 @@ struct LayerSourceSection: View {
         do {
             let report = try document.engine.layerSource(layerId: id)
                 .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
-            loaded = Loaded(key: key, report: report)
+            var tile: CatalogLayerOfflineReadiness?
+            if report == nil, let layer = document.state.layers.first(where: { $0.id == id }),
+               layer.kind == "vector" || layer.kind == "raster" {
+                // A local PMTiles subset has no catalog receipt. Keep its
+                // bounded header and index reads off the main actor.
+                let engine = document.engine
+                let json = try await Task.detached(priority: .utility) {
+                    try engine.catalogOfflineReadiness(layerId: id)
+                }.value
+                tile = try CatalogJSON.decode(CatalogOfflineReport.self, from: json).layers.first
+            }
+            guard !Task.isCancelled, self.key == key else { return }
+            loaded = Loaded(key: key, report: report, tile: tile)
         } catch {
+            guard !Task.isCancelled, self.key == key else { return }
             loaded = Loaded(key: key, error: CatalogText.message(error))
         }
     }
@@ -71,8 +97,12 @@ struct LayerSourceSection: View {
             Divider()
             Text("Source").font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            if report.snapshot.providerId == "firms" {
+            if report.snapshot.providerId == CatalogFirmsReport.provider {
                 CatalogFirmsSection(engine: document.engine, dataset: report.snapshot.datasetId, layer: report.layerId)
+                    .id(report.snapshot.planId)
+            }
+            if report.snapshot.datasetId == CatalogSeamlessTile.dataset {
+                CatalogFootprintInspector(assets: report.snapshot.resolvedAssets)
                     .id(report.snapshot.planId)
             }
             ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
@@ -84,7 +114,7 @@ struct LayerSourceSection: View {
             HStack {
                 Spacer()
                 // #360, board 16: preview a refresh of this snapshot.
-                if report.snapshot.providerId != "firms" {
+                if report.snapshot.providerId != CatalogFirmsReport.provider {
                     Button("Preview Refresh…") { refreshing = report }
                         .controlSize(.small)
                         .disabled(document.isLocked)
@@ -101,7 +131,11 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
-            LayerOfflineSection(document: document, layerID: report.layerId)
+            if report.snapshot.providerId == "gebco" {
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
+            }
+            LayerOfflineSection(document: document, layerID: report.layerId, hasSubset: report.snapshot.overture != nil)
         }
         .padding(12)
         .sheet(item: $refreshing) { report in
@@ -129,12 +163,37 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        if (s.providerId == "osm" || s.providerId == "osm-local"), let detail = s.deliveredDetail {
+            rows.append(("Before area filtering", detail))
+        }
+        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
+            let footprint = tile.footprint
+            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
+            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
+        }
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))
         }
-        if let bounds = s.deliveredArea {
-            rows.append(("Delivered area", CatalogText.bounds(bounds)))
+        if let delivery = s.ogcImagery {
+            let plan = delivery.plan
+            rows.append(("Display", "\(plan.kind.uppercased()) \(plan.version) · \(plan.layer)"))
+            rows.append(("Style", plan.style.isEmpty ? "Service default" : plan.style))
+            if let time = plan.time { rows.append(("Time", time)) }
+            if let elevation = plan.elevation { rows.append(("Elevation", elevation)) }
+            rows += CatalogImageryText.lines(plan)
+            if !delivery.missingTiles.isEmpty {
+                rows.append(("Missing", "\(delivery.missingTiles.count) tiles or chunks"))
+            }
+        }
+        if let subset = s.overture {
+            rows.append(("Fields", subset.options.fields.joined(separator: ", ")))
+            rows.append(("Local SHA-256", subset.localSha256))
+            rows.append(("Publisher digest", "Unavailable for the selected ranges"))
+        }
+        if let bounds = s.deliveredArea, s.ogcImagery?.plan.storage.mode != "live" {
+            let partial = s.ogcImagery?.missingTiles.isEmpty == false
+            rows.append((partial ? "Partial extent" : "Delivered area", CatalogText.bounds(bounds)))
         }
         rows += [
             ("Licence", CatalogText.licence(s.licence)),
@@ -173,10 +232,14 @@ enum LayerSourceText {
             "\(CatalogText.count($0)) \($0 == 1 ? "feature" : "features")"
         } ?? s.deliveredDetail ?? "Uncounted features"
         let completeness = switch s.completeness {
+        case .complete where s.providerId == "osm" || s.providerId == "osm-local": "file verified"
         case .complete: "complete"
         case .partial(let missing): "partial: \(missing)"
         case .unknown(let reason): "unknown: \(reason)"
         case .other(let word): word
+        }
+        if s.providerId == "arcgis", s.deliveredCount != nil, let detail = s.deliveredDetail {
+            return "\(count) · \(completeness) · \(detail)"
         }
         return "\(count) · \(completeness)"
     }

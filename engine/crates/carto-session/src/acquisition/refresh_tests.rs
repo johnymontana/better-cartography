@@ -654,6 +654,77 @@ fn refresh_cancel_at_each_stage_stages_nothing() {
 }
 
 #[test]
+fn refresh_late_cancel_rolls_back_the_database_and_history_together() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let before = f.s.project_json().unwrap();
+    let rows = rows_by_key(&f.s, &f.layer);
+    let database = f.s.database().unwrap().id();
+    let undo = f.s.undo_label().map(str::to_owned);
+    let prepared =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+    // Pause the one-step flow after the comparison, with its job still
+    // running. Stop must revoke final publication even at this boundary.
+    let (job, preview) = f.s.stage_unfinished(prepared).unwrap();
+    let id = job.id().to_string();
+    assert!(f.s.jobs().cancel(&id).unwrap());
+    let result = f.s.apply_refresh(RefreshApplyRequest {
+        review: approved(&preview),
+        refresh_id: preview.refresh_id,
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+    });
+    assert!(matches!(
+        job.finish(result, vec![], None),
+        Err(SessionError::Command(
+            carto_core::command::CommandError::Cancelled
+        ))
+    ));
+    assert_eq!(f.s.job_record(&id).unwrap().state, JobState::Cancelled);
+    assert!(f.s.staged_refresh_preview().is_none());
+    assert_eq!(f.s.database().unwrap().id(), database);
+    assert_eq!(rows_by_key(&f.s, &f.layer), rows);
+    assert_eq!(f.s.project_json().unwrap(), before);
+    assert_eq!(f.s.undo_label().map(str::to_owned), undo);
+    assert!(f.s.take_change_events().is_empty());
+    assert!(
+        std::fs::read_dir(f.staging.path())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn refresh_late_preview_cannot_replace_a_newer_comparison() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let older =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+    let newer = preview(&mut f);
+    assert!(matches!(f.s.stage_refresh(older),
+        Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.code == "stale_preview")));
+    assert_eq!(f.s.staged_refresh_preview(), Some(&newer));
+    assert!(f.s.discard_staged_refresh(Some(&newer.refresh_id)));
+    assert!(
+        std::fs::read_dir(f.staging.path())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
 fn refresh_pinned_digest_with_changed_bytes_fails_verify() {
     let server = FaultServer::start();
     let mut f = fixture(&server);

@@ -13,13 +13,56 @@ import SwiftUI
 @MainActor
 struct CatalogCompareView: View {
     @Bindable var model: CatalogCompareModel
+    var chooseBoundary: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
+
+    /// Keep headers and values aligned, including when macOS shows a
+    /// persistent vertical scroller instead of overlaying the content.
+    struct Columns {
+        let inset: CGFloat = 20
+        let spacing: CGFloat = 12
+        let labelWidth: CGFloat = 100
+        let sourceWidth: CGFloat
+        let scrollHorizontally: Bool
+
+        init(sheetWidth: CGFloat, sources: Int) {
+            let count = CGFloat(max(1, sources))
+            let scrollerAllowance: CGFloat = 20
+            let available = sheetWidth - scrollerAllowance - 2 * inset - labelWidth - count * spacing
+            let proposed = (available / count).rounded(.down)
+            sourceWidth = max(180, proposed)
+            scrollHorizontally = proposed < sourceWidth
+        }
+    }
 
     /// The rows of `c`, in `carto catalog compare`'s field order (title and
     /// provider are the column headers). An unknown is "Unknown · <reason>".
     static func rows(_ c: CatalogComparison) -> [(title: String, values: [String])] {
         typealias Field = (CatalogComparisonEntry) -> String
-        let fields: [(String, Field)] = [
+        var fields: [(String, Field)] = []
+        if c.entries.contains(where: { $0.boundary != nil }) {
+            fields += [
+                ("Source", { $0.boundary?.source ?? "—" }),
+                ("Commercial use", { entry in
+                    guard let boundary = entry.boundary else { return "—" }
+                    if boundary.viewpoint == .gadm {
+                        for case .providerUnavailable(let reason) in entry.blockers { return reason }
+                        return entry.blockers.last?.reason ?? "Review source terms"
+                    }
+                    return boundary.credit != nil && entry.licenceStatus == .known
+                        ? "Print with the visible credit" : "Review source terms"
+                }),
+                ("Year represented", { $0.boundary?.referenceYear ?? "—" }),
+                ("Build date", { $0.boundary?.buildDate ?? "Unknown" }),
+                ("Viewpoint", { $0.boundary?.viewpoint.title ?? "—" }),
+                ("Unit and parent", { entry in
+                    guard let b = entry.boundary else { return "—" }
+                    return "\(b.identity) · \(b.parent)"
+                }),
+                ("Credit", { $0.boundary?.credit ?? "Unverified" }),
+            ]
+        }
+        fields += [
             ("Native resolution", { CatalogText.value($0.nativeResolution) }),
             ("Requested", { $0.requestedDetail ?? "Unknown · the plan states none" }),
             ("Delivered", { CatalogText.value($0.delivery) }),
@@ -60,7 +103,10 @@ struct CatalogCompareView: View {
             .accessibilityAddTraits(.isHeader)
             .padding(20)
             Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            GeometryReader { proxy in
+                content(sheetWidth: proxy.size.width)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
             Divider()
             HStack(alignment: .firstTextBaseline) {
                 if let c = model.comparison {
@@ -78,25 +124,41 @@ struct CatalogCompareView: View {
         .frame(minWidth: 760, idealWidth: 900, minHeight: 520, idealHeight: 640)
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(sheetWidth: CGFloat) -> some View {
         if let c = model.comparison {
-            ScrollView([.vertical, .horizontal]) {
-                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 10) {
+            let columns = Columns(sheetWidth: sheetWidth, sources: c.entries.count)
+            ScrollView(columns.scrollHorizontally ? [.vertical, .horizontal] : .vertical) {
+                Grid(alignment: .topLeading, horizontalSpacing: columns.spacing, verticalSpacing: 10) {
                     GridRow {
                         Color.clear.frame(width: 1, height: 1).gridCellUnsizedAxes([.horizontal, .vertical])
                         ForEach(c.entries, id: \.datasetId) { entry in
-                            CatalogCompareColumnHeader(entry: entry)
+                            VStack(alignment: .leading) {
+                                CatalogCompareColumnHeader(entry: entry)
+                                if let b = entry.boundary, entry.acquirable, let chooseBoundary {
+                                    Button("Choose \(b.geometry.rawValue)") {
+                                        chooseBoundary(entry.datasetId)
+                                        dismiss()
+                                    }
+                                    .accessibilityLabel("Choose \(entry.providerName) · \(b.geometry.rawValue)")
+                                    .accessibilityHint("Review this source and the area before Add to Map")
+                                } else if entry.boundary != nil, !entry.acquirable {
+                                    Label("Cannot add", systemImage: "nosign")
+                                        .font(.callout.weight(.medium))
+                                }
+                            }
+                            .frame(width: columns.sourceWidth, alignment: .leading)
                         }
                     }
                     Divider().gridCellUnsizedAxes(.horizontal)
                     ForEach(Array(Self.rows(c).enumerated()), id: \.offset) { _, row in
                         GridRow(alignment: .firstTextBaseline) {
                             Text(row.title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                .frame(width: 120, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: columns.labelWidth, alignment: .leading)
                             ForEach(Array(row.values.enumerated()), id: \.offset) { index, value in
                                 Text(value).font(.callout)
-                                    .frame(width: 220, alignment: .leading)
                                     .fixedSize(horizontal: false, vertical: true)
+                                    .frame(width: columns.sourceWidth, alignment: .leading)
                                     .textSelection(.enabled)
                                     .accessibilityLabel("\(row.title), \(c.entries[index].title)")
                                     .accessibilityValue(value)
@@ -104,7 +166,8 @@ struct CatalogCompareView: View {
                         }
                     }
                 }
-                .padding(20)
+                .lineLimit(nil)
+                .padding(columns.inset)
             }
             .accessibilityLabel("Comparison of \(c.entries.map(\.title).joined(separator: ", "))")
         } else if let error = model.error {
@@ -129,7 +192,7 @@ private struct CatalogCompareColumnHeader: View {
                 CatalogLicenceBadge(status: entry.licenceStatus, name: entry.licenceName, checkedOn: .some(entry.licenceCheckedOn))
             }
         }
-        .frame(width: 220, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 }

@@ -1,0 +1,4 @@
+{
+  "dataset_ids": ["gbopen.usa-adm1-full", "gbopen.usa-adm1-simplified", "gadm.usa-adm1"],
+  "area": {"kind":"map_extent"}
+}

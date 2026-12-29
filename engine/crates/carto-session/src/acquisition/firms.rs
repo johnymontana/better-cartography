@@ -36,7 +36,7 @@ fn reserve(next: &AtomicI64, at: i64) -> Result<(), SessionError> {
 
 fn response(next: &AtomicI64, at: i64, reply: HttpResponse) -> Result<Vec<u8>, SessionError> {
     match reply.status {
-        200 => Ok(reply.bytes),
+        200 if !reply.headers.contains_key("content-range") => Ok(reply.bytes),
         429 => {
             let until = firms::next_request(at, reply.header("retry-after"));
             next.fetch_max(until, Ordering::SeqCst);
@@ -218,6 +218,17 @@ mod tests {
         assert!(reserve(&gate, AT + 1200).is_ok());
         let failed = HttpError::Transport(format!("{}csv/{TEST_KEY}/", firms::ENDPOINT));
         assert!(!sanitized(failed).to_string().contains(TEST_KEY));
+        // A partial CSV can end on a valid row. Never publish it as complete.
+        for status in [200, 206, 302] {
+            let partial = HttpResponse {
+                status,
+                header_bytes: 0,
+                request_bytes: 0,
+                headers: [("content-range".into(), vec!["bytes 0-80/100".into()])].into(),
+                bytes: DATA.to_vec(),
+            };
+            assert!(response(&gate, AT, partial).is_err());
+        }
     }
 
     #[test]
@@ -318,12 +329,23 @@ mod tests {
         let mut shifted = report.snapshot.clone();
         shifted.retrieved_on = "2026-12-30".to_owned();
         assert!(firms::verify_snapshot(&shifted).is_err());
+        // A project cannot opt this snapshot into refresh by inventing a key.
+        let mut forged = report.snapshot.clone();
+        forged.feature_key = Some(carto_catalog::FeatureKey {
+            column: "observed_utc".into(),
+            scope: "firms".into(),
+            stability: "unverified".into(),
+        });
+        assert!(firms::verify_snapshot(&forged).is_err());
         let fresh = reopened.firms_at(firms::THREE_DAYS, Some(&id), AT).unwrap();
         assert_eq!(fresh.freshness, firms::Freshness::Fresh);
         let stale = reopened
             .firms_at(firms::THREE_DAYS, Some(&id), AT + firms::TTL)
             .unwrap();
         assert_eq!(stale.freshness, firms::Freshness::Expired);
-        assert!(crate::catalog_rights::check_hazard(&report.snapshot, AT + firms::TTL).is_err());
+        let export = |time| crate::catalog_rights::check_hazard(&report.snapshot, time);
+        assert!(export(AT - 1).is_err());
+        assert!(export(AT + firms::TTL - 1).is_ok());
+        assert!(export(AT + firms::TTL).is_err());
     }
 }

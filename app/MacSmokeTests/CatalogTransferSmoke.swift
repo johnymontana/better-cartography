@@ -24,6 +24,7 @@ final class CatalogTransferSmoke: XCTestCase {
         document.markDocumentNonUndoableChange()
         manager.addDocument(document)
         defer { if manager.documents.contains(document) { document.close() } }
+        let provider = try CatalogReplaySmoke.install(in: document)
         document.makeWindowControllers()
         document.showWindows()
 
@@ -61,6 +62,9 @@ final class CatalogTransferSmoke: XCTestCase {
             try CatalogJSON.decode(CatalogTransferStatus.self, from: map.engine.catalogTransferStatus(planId: id))
         }
 
+        let accessibility = try await CatalogReplaySmoke.review(document, provider: provider, root: root)
+        // Explicit new user selection. Never treat the pinned Places control
+        // as delivery of the trails or elevation in the Assistant's proposal.
         let catalog = try await review(document)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
@@ -69,6 +73,7 @@ final class CatalogTransferSmoke: XCTestCase {
         }
         await catalog.settle()
         let plan = try XCTUnwrap(catalog.plan)
+        try CatalogReplaySmoke.capture(XCTUnwrap(document.windowForSheet), root: root, name: "catalog-add")
         let original = document.engine.revision()
         let first = try XCTUnwrap(catalog.add(), catalog.addError ?? "Add did not start")
         try await wait("No durable first interval") {
@@ -94,20 +99,24 @@ final class CatalogTransferSmoke: XCTestCase {
         XCTAssertEqual(reviewed.pausedJob(for: plan.planId), first)
         XCTAssertEqual(reviewed.attempt?.usage.requests, paused.attempt?.usage.requests)
         try await Task.sleep(for: .milliseconds(500))
-        let view = try XCTUnwrap(restored.windowForSheet?.contentView)
-        view.layoutSubtreeIfNeeded()
-        view.displayIfNeeded()
-        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try png.write(to: root.appending(path: "evidence/catalog-transfer.png"), options: .withoutOverwriting)
+        try CatalogReplaySmoke.capture(XCTUnwrap(restored.windowForSheet), root: root, name: "catalog-transfer")
 
         let second = try XCTUnwrap(resumed.resume(reviewed), resumed.addError ?? "Resume did not start")
         XCTAssertNotEqual(first, second)
         try await wait("Resume did not finish") { restored.catalogJobs.last?.id == second }
         let committed = try status(restored, plan.planId)
-        let delivery = try XCTUnwrap(committed.delivery)
+        let transferRevision = restored.engine.revision()
+        let delivery = try XCTUnwrap(committed.verifiedDelivery(plan: plan.planId, job: second,
+            role: plan.datasetId, revision: transferRevision, acceptedJobs: []))
+        XCTAssertNil(committed.verifiedDelivery(plan: plan.planId, job: first,
+            role: plan.datasetId, revision: transferRevision, acceptedJobs: []))
+        XCTAssertNil(committed.verifiedDelivery(plan: plan.planId, job: second,
+            role: plan.datasetId, revision: transferRevision, acceptedJobs: [second]))
+        XCTAssertNil(committed.verifiedDelivery(plan: plan.planId, job: second,
+            role: plan.datasetId, revision: transferRevision + 1, acceptedJobs: []))
         XCTAssertEqual(delivery.jobId, second)
+        XCTAssertEqual(delivery.providerId, plan.providerId)
+        XCTAssertEqual(delivery.snapshotId.count, 64)
         XCTAssertEqual(committed.attempt?.usage.reusedBytes, paused.attempt?.usage.checkpointBytes)
         XCTAssertGreaterThan(committed.attempt?.usage.finalDiskBytes ?? 0, 0)
         let offline = LayerOfflineModel(document: restored, layerID: delivery.layerId)
@@ -120,6 +129,7 @@ final class CatalogTransferSmoke: XCTestCase {
         let readiness = try CatalogJSON.decode(CatalogOfflineReport.self,
             from: restored.engine.catalogOfflineReadiness(layerId: delivery.layerId))
         XCTAssertTrue(readiness.ready)
+        XCTAssertEqual(readiness.layers.map(\.layerId), [delivery.layerId])
         XCTAssertEqual(readiness.layers.first?.sourcePinning, .pinned(files: 1, bytes: 1230))
 
         let copy = root.appending(path: "Prepared.bcarto", directoryHint: .isDirectory)
@@ -141,7 +151,31 @@ final class CatalogTransferSmoke: XCTestCase {
         let savedReadiness = try CatalogJSON.decode(CatalogOfflineReport.self,
             from: cold.engine.catalogOfflineReadiness(layerId: delivery.layerId))
         XCTAssertTrue(savedReadiness.ready)
+        XCTAssertEqual(savedReadiness.layers.map(\.layerId), [delivery.layerId])
         XCTAssertEqual(savedReadiness.layers.first?.sourcePinning, .pinned(files: 1, bytes: 1230))
+        let usage = try XCTUnwrap(committed.attempt?.usage)
+        let transferReport: [String: Any] = [
+            "accessibility": accessibility,
+            "model": "scripted_sdk", "transfer": delivery.datasetId, "network": "loopback",
+            "provider_id": delivery.providerId, "role_id": delivery.roleId, "plan_id": delivery.planId,
+            "job_id": delivery.jobId, "layer_id": delivery.layerId, "snapshot_id": delivery.snapshotId,
+            "revision": delivery.revision,
+            "requests": usage.requests, "observed_body_bytes": usage.observedBodyBytes,
+            "observed_wire_bytes": try XCTUnwrap(usage.observedWireBytes),
+            "process_peak_bytes": try XCTUnwrap(usage.processPeakBytes),
+            "peak_buffer_bytes": usage.peakBufferBytes, "staged_bytes": usage.stagedBytes,
+            "final_disk_bytes": try XCTUnwrap(usage.finalDiskBytes), "reused_bytes": usage.reusedBytes,
+            "verified_resume": usage.reusedBytes > 0 && usage.reusedBytes == paused.attempt?.usage.checkpointBytes,
+            "offline_after_reopen": savedReadiness.ready
+        ]
+        try JSONSerialization.data(withJSONObject: transferReport).write(
+            to: root.appending(path: "evidence/catalog-replay-transfer.json"), options: .withoutOverwriting)
+        for size: UInt32 in [1000, 10000, 50000] {
+            try await CatalogReplaySmoke.measure(cold, root: root, rows: size, submit: false)
+        }
+        for size: UInt32 in [1000, 10000, 50000] {
+            try await CatalogReplaySmoke.measure(cold, root: root, rows: size, submit: true)
+        }
 
         // Review a real local edit against the pinned loopback provider.
         // Reuse the saved layer so the baseline has crossed a Save As and two opens.

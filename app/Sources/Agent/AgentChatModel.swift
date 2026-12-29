@@ -114,7 +114,13 @@ final class AgentChatModel {
     @ObservationIgnored private var briefStore: ConversationStore?
     @ObservationIgnored private var formatTask: Task<Void, Never>?
     @ObservationIgnored private var briefWrite: Task<Void, Never>?
-    var composer = ""
+    var composer = "" {
+        didSet { containsPrivateFeedKey = CatalogFirmsReport.containsKeyPath(composer) }
+    }
+    private(set) var containsPrivateFeedKey = false
+    private var hasSendableDraft: Bool {
+        !containsPrivateFeedKey && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var attachesSelection = true
     /// The composer's removable selection chip (#507): read once when a
     /// request starts; it cannot change while a request is in flight.
@@ -126,7 +132,7 @@ final class AgentChatModel {
     /// Return in the shared composer answers a pending question or sends.
     var canSubmitComposer: Bool {
         question != nil
-            ? stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? stage == .waitingForInput && !stopping && hasSendableDraft
             : canSend
     }
     func submitComposer() {
@@ -192,11 +198,11 @@ final class AgentChatModel {
               let details = approvalDetails, details.reasonCode == Self.protectedLayerReason else { return nil }
         return AgentProtectionQuestion(approvalID: id, operationID: approval.operationID, layerIDs: details.targets)
     }
-    var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && hasSendableDraft }
     var canStop: Bool { busy && !stopping }
     var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
@@ -352,7 +358,8 @@ final class AgentChatModel {
     }
     func answer(_ text: String? = nil) {
         let answer = (text ?? composer).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty, question != nil, stage == .waitingForInput, !stopping, let runner else { return }
+        guard !answer.isEmpty, !CatalogFirmsReport.containsKeyPath(answer),
+              question != nil, stage == .waitingForInput, !stopping, let runner else { return }
         composer = ""; question = nil; append(.init(kind: .user, text: answer))
         perform { try await runner.answer(answer) }
     }
@@ -905,7 +912,7 @@ extension AgentChatModel {
     func workflowAdded(_ id: UUID, proposalID: String, plan: CatalogAcquisitionPlan, jobID: String,
                        document: MapDocument) {
         guard ownsWorkflow(id) else { return }
-        workflow?.added(proposalID: proposalID, planID: plan.planId, datasetID: plan.datasetId, jobID: jobID)
+        workflow?.added(proposalID: proposalID, plan: plan, jobID: jobID)
         guard workflow?.acquisitionJobID == jobID else { return }
         document.catalogJobs.attach()
         // The job may have finished before Add returned, including a registry

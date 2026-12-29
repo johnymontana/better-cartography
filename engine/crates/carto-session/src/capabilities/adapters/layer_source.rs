@@ -5,6 +5,19 @@
 use super::super::registry::{Arguments, Handler, Reply, result_json};
 use crate::{Session, SessionError};
 
+fn gebco(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let evidence = s.selected_gebco_evidence()?;
+    let summary = if evidence.matched {
+        format!(
+            "GEBCO_2026 source types for {} native cells. {}",
+            evidence.cells, evidence.warning
+        )
+    } else {
+        format!("{} {}", evidence.interpretation, evidence.warning)
+    };
+    Ok(Reply::value(result_json(&evidence)?, summary))
+}
+
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.layer_id("layer_id")?;
     let selected_rights = a.opt_bool("selected_rights_only")?.unwrap_or(false);
@@ -69,6 +82,7 @@ fn list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.gebco.describe", gebco),
     ("catalog.source.describe", describe),
     ("catalog.source.list", list),
 ];
@@ -143,6 +157,56 @@ mod tests {
             .id;
         s.take_change_events();
         (s, dir, local, added)
+    }
+
+    #[test]
+    fn catalog_gebco_inspection_uses_selection_and_export_is_host_only() {
+        let mut s = Session::new("Solent");
+        let id = "catalog.gebco.describe";
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        assert_inspect_matches(
+            &mut s,
+            id,
+            json!({}),
+            result_json(&carto_catalog::gebco::GebcoEvidence::unknown()).unwrap(),
+        );
+        let plan=s.catalog_plan(serde_json::from_value(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}})).unwrap()).unwrap();
+        let layer = s
+            .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .layer
+            .id;
+        // Adding the fixture is the only mutation. Consume its events
+        // before checking that the direct read and adapter emit none.
+        assert!(!s.take_change_events().is_empty());
+        s.set_host_context(crate::HostContext {
+            document_id: s.document_id().to_string(),
+            revision: s.revision(),
+            selected_layer_ids: vec![layer.clone()],
+            selected_feature_ids: vec![],
+            selected_label_ids: vec![],
+            selected_art_ids: vec![],
+            active_page_id: None,
+            selected_text_range: None,
+            view_extent: Bbox::new(0., 0., 1., 1.),
+            canvas_size: (800, 600),
+        })
+        .unwrap();
+        let evidence = s.gebco_evidence(&layer).unwrap();
+        assert!(evidence.matched);
+        assert_inspect_matches(&mut s, id, json!({}), result_json(&evidence).unwrap());
+        assert_reads_every_argument(&mut s, id, json!({}));
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let refused = s.invoke_agent_controlled(
+            &control,
+            InvokeRequest::new(
+                "catalog.gebco.export",
+                json!({"layer_id":layer,"path":"test.tif"}),
+            ),
+        );
+        assert!(!matches!(refused, Outcome::Success { .. }));
     }
 
     #[test]

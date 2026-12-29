@@ -3,6 +3,9 @@ import CartoEngine
 import SwiftUI
 
 struct CatalogFirmsReport: Decodable, Sendable {
+    static let provider = "firms"
+    static let host = "firms.modaps.eosdis.nasa.gov"
+    static let keyHint = "Remove the private URL. Find FIRMS in Catalog and enter the MAP_KEY only in Connections."
     static let day = "firms.viirs-noaa20-1d"
     static let threeDays = "firms.viirs-noaa20-3d"
     let datasetId: String
@@ -17,6 +20,24 @@ struct CatalogFirmsReport: Decodable, Sendable {
     let warning: String
     let request: String
     let citation: String
+
+    static func validKey(_ text: String) -> Bool {
+        text.utf8.count == 32 && text.wholeMatch(of: #/[a-z0-9]{32}/#) != nil
+    }
+
+    /// A FIRMS Area or Country URL can carry a MAP_KEY in the path.
+    /// Reject it before a source draft or local query interpreter sees it.
+    static func containsKeyPath(_ draft: String) -> Bool {
+        guard draft.contains(where: { "/%:=".contains($0) }) else { return false }
+        var text = draft
+        for _ in 0..<2 where text.contains("%") {
+            guard let decoded = text.removingPercentEncoding else { break }
+            text = decoded
+        }
+        let lower = text.lowercased()
+        return lower.range(of: #"\bmap[_-]key\s*[:=]|api/(area|country)/(csv|json|geojson|kml|shp)/[^/\s]"#,
+                           options: .regularExpression) != nil
+    }
 
     static func date(_ timestamp: Int64) -> String {
         Date(timeIntervalSince1970: Double(timestamp)).ISO8601Format()
@@ -33,6 +54,14 @@ struct CatalogFirmsReport: Decodable, Sendable {
         case "not_retrieved": "No observations retrieved"
         default: "Check the computer clock before export"
         }
+    }
+
+    /// A device may reopen a snapshot with its clock set before retrieval.
+    /// Ask the engine again at each remaining boundary, even in that case.
+    var nextCheck: Int64? {
+        if let retrievedAt, checkedAt < retrievedAt { return retrievedAt }
+        if let expiresAt, checkedAt < expiresAt { return expiresAt }
+        return nil
     }
 }
 
@@ -57,7 +86,7 @@ struct CatalogFirmsSection: View {
                 }.pickerStyle(.segmented)
                 Text("Choose a rectangle up to 2° by 2°. Add sends its bounds and MAP_KEY in the protected HTTPS path. No background refresh.")
             }
-            if let report {
+            if let report, report.datasetId == dataset {
                 Text(report.warning).fontWeight(.semibold)
                 Text(report.status).foregroundStyle(report.freshness == "expired" ? Color.red : Color.primary)
                 if let first = report.observationStart, let last = report.observationEnd,
@@ -80,15 +109,16 @@ struct CatalogFirmsSection: View {
             // Re-read the engine at the cutoff, including after sleep. No
             // provider call, polling loop or duplicate client freshness rule.
             do {
-                let first = try CatalogFirmsReport.read(engine, dataset: dataset, layer: layer)
-                report = first
-                guard first.freshness == "fresh", let end = first.expiresAt else { return }
-                try await Task.sleep(for: .seconds(max(0, Double(end) - Date.now.timeIntervalSince1970)))
-                try Task.checkCancellation()
-                report = try CatalogFirmsReport.read(engine, dataset: dataset, layer: layer)
+                while !Task.isCancelled {
+                    let current = try CatalogFirmsReport.read(engine, dataset: dataset, layer: layer)
+                    report = current
+                    guard let end = current.nextCheck else { return }
+                    try await Task.sleep(for: .seconds(max(0, Double(end) - Date.now.timeIntervalSince1970)))
+                }
             } catch is CancellationError {
                 return
             } catch {
+                report = nil
                 failure = CatalogText.message(error)
             }
         }

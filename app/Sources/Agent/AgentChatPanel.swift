@@ -153,9 +153,12 @@ struct AgentChatPanel: View {
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
             sharedComposer
+            if model.containsPrivateFeedKey {
+                Text(CatalogFirmsReport.keyHint).font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 if model.question != nil {
-                    Button("Answer") { model.submitComposer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Answer") { model.submitComposer() }.disabled(!model.canSubmitComposer)
                 } else {
                     Button("Send") { model.submitComposer() }.disabled(!model.canSend)
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }

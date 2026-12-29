@@ -358,6 +358,33 @@ impl PmtilesReader {
             leaves: Mutex::new(VecDeque::new()),
         })
     }
+    /// Verify a linked subset without the network dispatcher or visited
+    /// tile cache. Header bounds describe an envelope, not every tile in it.
+    /// Validate the section lengths and root, without reading the tile body.
+    pub fn local_subset(path: &str) -> Result<PmtilesInfo, DataError> {
+        if !std::path::Path::new(path).is_file() {
+            return Err(invalid("archive unavailable"));
+        }
+        let file = File::open(path).map_err(invalid)?;
+        let length = file.metadata().map_err(invalid)?.len();
+        let reader = Self::from_source(Arc::new(FileSource(Mutex::new(file))))?;
+        let header = &reader.header;
+        if reader.root.is_empty()
+            || header.tiles.length == 0
+            || [
+                &header.tiles,
+                &header.leaves,
+                &header.metadata,
+                &header.root,
+            ]
+            .iter()
+            .any(|section| section.length > 0 && section.offset + section.length > length)
+        {
+            return Err(invalid("empty or truncated archive"));
+        }
+        Ok(reader.info)
+    }
+
     pub fn info(&self) -> &PmtilesInfo {
         &self.info
     }

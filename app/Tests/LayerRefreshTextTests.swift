@@ -110,6 +110,14 @@ struct LayerRefreshTextTests {
         #expect(LayerRefreshText.progress(record) == "Comparing with your layer")
     }
 
+    @Test func cancellingBetweenPollsOnlyDiscardsTheOriginalPreview() throws {
+        let p = try preview()
+        #expect(CatalogRefreshPreview.cancellationTarget(in: Self.previewJSON, jobID: p.jobId, layerID: p.layerId) == p.refreshId)
+        #expect(CatalogRefreshPreview.cancellationTarget(in: Self.previewJSON, jobID: "another", layerID: p.layerId) == nil)
+        #expect(CatalogRefreshPreview.cancellationTarget(in: Self.previewJSON, jobID: p.jobId, layerID: "another") == nil)
+        #expect(CatalogRefreshPreview.cancellationTarget(in: "{}", jobID: p.jobId, layerID: p.layerId) == nil)
+    }
+
     @Test func fieldDecisionsRequireACompleteCurrentReview() throws {
         let json = #"""
         {"review_id":"current","has_baseline":true,"fields":[{"column":"population","local":1,"upstream":1,"conflicts":1}],

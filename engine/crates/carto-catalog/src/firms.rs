@@ -178,6 +178,8 @@ pub fn verify_snapshot(snapshot: &SourceSnapshot) -> Result<(), &'static str> {
         || !(1..=MAX_ROWS).contains(&d.detections.len())
         || snapshot.delivered_count != Some(d.detections.len() as u64)
         || !snapshot.resolved_assets.is_empty()
+        || snapshot.feature_key.is_some()
+        || snapshot.completeness != crate::Completeness::Complete
         || d.source_sha256.len() != 64
         || !d.source_sha256.bytes().all(|b| b.is_ascii_hexdigit())
         || !d
