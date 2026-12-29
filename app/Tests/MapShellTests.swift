@@ -1346,6 +1346,34 @@ extension MapShellTests {
         }
     }
 
+    @Test func sameHistoryForkRetainsRawInspectorTypingAfterSnapshot() async throws {
+        let (doc, layer, root) = try fixture()
+        defer { doc.close(); try? FileManager.default.removeItem(at: root) }
+        let suite = "studio-fork-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults, initialRenameID: layer)
+        doc.addWindowController(host)
+        let view = try #require(host.window?.contentView)
+        let style = try #require(host.inspector?.hosts[.style])
+        try await settle(view)
+        let rename = try #require(texts(view).first { $0.accessibilityLabel() == "Layer name" })
+        let raw = try #require(texts(style.view).first { $0.accessibilityLabel() == "Zoomed in" })
+        let copy = try doc.engine.preparePackageWrite().withNewDocumentIdentity()
+        type("After capture", into: rename)
+        type("-", into: raw)
+        let range = NSRange(location: 1, length: 2)
+        rename.setSelectedRange(range)
+        #expect(doc.engine.adoptDocumentIdentity(contents: copy))
+        doc.state.refresh(from: doc.engine)
+        try await settle(view)
+        #expect(texts(view).contains { $0 === rename } && rename.string == "After capture")
+        #expect(rename.selectedRange() == range && host.layersContext?.hasPendingFields == true)
+        #expect(texts(style.view).contains { $0 === raw } && raw.string == "-")
+        #expect(doc.hasRegisteredDrafts && doc.isDocumentEdited)
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+    }
+
     @Test func studioFileMenuUsesTheNativeDocumentResponder() throws {
         let menu = try #require(MainMenu.build().item(withTitle: "File")?.submenu)
         let duplicate = try #require(menu.item(withTitle: "Duplicate"))

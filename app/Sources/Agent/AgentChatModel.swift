@@ -154,6 +154,9 @@ final class AgentChatModel {
         withMutation(keyPath: \.documentName) {}
     }
     var documentID: String { boundDocumentID }
+    private var bindingIsCurrent: Bool {
+        !closed && backend.documentID == boundDocumentID && backend.incarnation == boundIncarnation
+    }
     var preparationHoldMessage: String? {
         backend.nativePreparationInFlight ? AgentNativePreparationActivity.holdMessage : nil
     }
@@ -218,6 +221,7 @@ final class AgentChatModel {
 
     func send() {
         guard canSend else { return }
+        guard bindingIsCurrent else { refreshBinding(); return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
         composer = ""; beginAction(goal: goal, recovery: nil, attachSelection: includesSelection)
     }
@@ -239,9 +243,9 @@ final class AgentChatModel {
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil) {
+        guard bindingIsCurrent else { refreshBinding(); return }
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs
-        refreshBinding()
         historyGeneration = UUID()
         loadingHistory = false
         currentRunID = nil; streamingRowID = nil
@@ -252,7 +256,10 @@ final class AgentChatModel {
         append(.init(kind: .user, text: recovery == nil ? goal : "Resume interrupted run: \(goal)"))
         let session = sessionID
         actionTask = Task { [weak self] in
-            guard let self else { return }
+            // Preparation can flush drafts and open a history store. Verify
+            // the original session before its first side effect, too.
+            guard let self, session == sessionID, !closed else { return }
+            guard bindingIsCurrent else { refreshBinding(); return }
             do {
                 let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
                 // A late preparation cannot reset a newer session or reopen a closed one.
@@ -260,7 +267,7 @@ final class AgentChatModel {
                     if runner !== prepared { prepared.stop() }
                     return
                 }
-                guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else {
+                guard bindingIsCurrent else {
                     prepared.stop()
                     invalidate()
                     return
@@ -376,6 +383,7 @@ final class AgentChatModel {
     /// Called on close/replacement, even when the replacement preserves the UUID.
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
+        let hadConversation = busy || conversationID != nil || !rows.isEmpty
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
         loadingHistory = false
@@ -387,13 +395,13 @@ final class AgentChatModel {
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         modelName = "Selected local profile"; unavailable = nil
-        activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
+        activity = closing ? "Map closed" : hadConversation ? "Map changed. Start a new request." : "Ready"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
         if !closing { reload() }
     }
     func refreshBinding() {
         guard !closed else { return }
-        if backend.documentID != boundDocumentID || backend.incarnation != boundIncarnation { invalidate() }
+        if !bindingIsCurrent { invalidate() }
     }
     private func detachRunner() { eventsTask?.cancel(); eventsTask = nil; runner = nil }
 

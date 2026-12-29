@@ -67,7 +67,7 @@ private struct RasterStyleEditor: View {
     @State private var style: RasterStyleSpec?
     /// The style as the engine last reported it.
     @Environment(\.inspectorPresentationContext) private var presentation
-    @State private var ownerIncarnation: String?
+    @State private var editorID: String?
     @State private var committed: RasterStyleSpec?
     @State private var debounce: Task<Void, Never>?
     /// The accepted value remains document-owned after its raw field clears,
@@ -411,6 +411,7 @@ private struct RasterStyleEditor: View {
         let requestID = UUID()
         preparationID = requestID
         let engine = document.engine
+        let incarnation = engine.documentLifecycleControl().incarnationId()
         let id = layerID
         preparation = Task {
             do {
@@ -422,6 +423,13 @@ private struct RasterStyleEditor: View {
                 if let afterPrepare = RasterStyleLifecycleTestHooks.afterPrepare { await afterPrepare() }
                 #endif
                 guard ownsCurrentDocument, !Task.isCancelled, preparationID == requestID else { return }
+                // Preserve the user's post-snapshot draft, but prepare again
+                // against the fork. Never apply the previous instance's result.
+                if engine.documentLifecycleControl().incarnationId() != incarnation {
+                    saving = false
+                    flush()
+                    return
+                }
                 // Apply and register undo in the same main-actor turn, so
                 // another edit or Undo cannot interleave those operations.
                 document.performEngineEdit("Change Raster Style") { engine in
@@ -461,7 +469,7 @@ private struct RasterStyleEditor: View {
     /// committed, so a settled edit does not reset a slider still being
     /// dragged; an outside change (undo) drops any edit not yet committed.
     private func load() {
-        if ownerIncarnation == nil { ownerIncarnation = presentation?.incarnation }
+        if editorID == nil { editorID = presentation?.editorID }
         guard ownsCurrentDocument else { return }
         let current = try? document.engine.rasterStyle(layerId: layerID)
         if committed != nil && current == committed { return }
@@ -478,9 +486,7 @@ private struct RasterStyleEditor: View {
 
     private var ownsCurrentDocument: Bool {
         guard let presentation else { return true }
-        let lifecycle = document.engine.documentLifecycleControl()
-        return ownerIncarnation == presentation.incarnation && !lifecycle.isClosed()
-            && ownerIncarnation == lifecycle.incarnationId()
+        return presentation.acceptsEditor(editorID)
     }
 
     /// GDAL opens the file: off the main actor, once per layer (the editor

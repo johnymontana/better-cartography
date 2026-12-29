@@ -339,13 +339,10 @@ struct SQLTextView: NSViewRepresentable {
         /// Captured from this mounted field's owner, never refreshed by a new
         /// parent value. Revert may replace the engine before SwiftUI retires
         /// the old coordinator or a queued native callback is delivered.
-        private let documentIncarnation: String?
+        private let editorID: String?
         private var canDeliver: Bool {
-            guard let documentIncarnation else { return true }
-            guard let presentation = parent.presentation, let document = presentation.document,
-                  presentation.incarnation == documentIncarnation else { return false }
-            let actual = document.engine.documentLifecycleControl()
-            return !actual.isClosed() && actual.incarnationId() == documentIncarnation
+            guard let editorID else { return true }
+            return parent.presentation?.acceptsEditor(editorID) == true
         }
         fileprivate weak var textView: SQLNSTextView?
         weak var scrollView: NSScrollView?
@@ -365,7 +362,7 @@ struct SQLTextView: NSViewRepresentable {
 
         init(parent: SQLTextView) {
             self.parent = parent
-            documentIncarnation = parent.presentation?.incarnation
+            editorID = parent.presentation?.editorID
         }
 
         // Focus, commit, revert.

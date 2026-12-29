@@ -229,6 +229,20 @@ struct AgentChatModelTests {
         model.invalidate(closing: true)
         #expect(!model.canResume)
     }
+    @Test func queuedSendCannotPrepareAgainstTheNextMap() async {
+        let backend = ChatPresentationBackend()
+        let model = AgentChatModel(backend: backend)
+        model.composer = "For the original only"
+        model.send()
+        #expect(model.busy)
+        backend.documentID = UUID().uuidString
+        backend.incarnation = UUID()
+        model.refreshBinding()
+        for _ in 0..<100 where model.loadingHistory { await Task.yield() }
+        #expect(!model.loadingHistory && !model.busy && backend.prepareCalls == 0)
+        #expect(model.conversationID == nil && model.rows.isEmpty)
+    }
+
     @Test func forkClearsOldChoicesAndLateHistoryCannotReopenAClosedMap() async throws {
         let fixture = try ReopenedChatStore()
         defer { fixture.remove() }
