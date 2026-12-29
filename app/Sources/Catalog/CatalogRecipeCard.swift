@@ -1,13 +1,8 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import SwiftUI
 
-// Board 04 (native concept v0.2, design/native-v0.2/boards/04-catalog.jpg):
-// the top card of "Suggested for This Map". Presentation ported from the
-// concept's DatasetRow (icon, title, provider line, licence badge, estimate,
-// sparkles reason); every value comes from the engine's recipe plan (#361).
-
-/// A suggested basemap: its roles, what is missing, Keep completed layers
-/// and Add Basemap. The job then runs in the existing `CatalogJobCard`.
+/// Suggested for This Map. Browsing and editing the source list only
+/// inspect the map. The reviewed group is the single path to Add.
 @MainActor
 struct CatalogRecipeCard: View {
     @Bindable var model: CatalogRecipeModel
@@ -15,58 +10,153 @@ struct CatalogRecipeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(Color.accentColor.gradient, in: .rect(cornerRadius: 8))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(summary.title).font(.body.weight(.medium))
-                    Text("Basemap · \(summary.roles.count) layers in one group")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Label(summary.summary, systemImage: "sparkles")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            Label("Basemap", systemImage: "square.stack.3d.up.fill").font(.headline)
+            Picker("Preset", selection: Binding(get: { summary.recipeId }, set: model.select)) {
+                ForEach(model.recipes) { recipe in
+                    Text(recipe.title).tag(recipe.recipeId)
                 }
             }
-            ForEach(model.roleLines) { line in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(line.title) · \(line.dataset)").font(.caption.weight(.medium))
-                    Text("\(line.licence) · \(line.download)")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                }
-                .accessibilityElement(children: .combine)
-            }
-            if let plan = model.plan, !plan.missingRoles.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Missing").font(.caption.weight(.semibold)).foregroundStyle(.orange)
-                    ForEach(plan.missingRoles, id: \.role) { missing in
-                        Text("\(missing.role): \(missing.reason)")
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                }
-                .accessibilityElement(children: .combine)
+            Text(summary.summary).font(.caption).foregroundStyle(.secondary)
+            if let scale = summary.scaleDenominator {
+                Text("Output 1:\(scale.formatted()) · \(summary.roles.count) roles").font(.caption.weight(.medium))
             }
             if let total = model.totalDownload {
                 Text("Download \(total)").font(.caption).foregroundStyle(.secondary)
             }
-            Toggle("Keep completed layers", isOn: $model.keepCompleted)
-                .toggleStyle(.checkbox).font(.caption)
-                .help("If a layer fails or cannot be added, add the others as a partial group. Off: all or nothing.")
-            HStack {
-                if let reason = model.addDisabledReason ?? model.addError {
-                    Text(reason).font(.caption2).foregroundStyle(.orange).lineLimit(3)
-                }
-                Spacer()
-                Button("Add Basemap") { model.add() }
-                    .disabled(!model.canAdd)
-                    .accessibilityLabel("Add Basemap \(summary.title)")
+            if let reason = summary.fitsReason ?? model.error ?? model.addDisabledReason {
+                Text(reason).font(.caption).foregroundStyle(.orange)
             }
-            if let plan = model.plan {
+            Button("Customize sources…") { model.edit(); model.customizing = true }
+                .accessibilityLabel("Customize sources")
+            if let reason = model.jobFailure { Text(reason).font(.caption).foregroundStyle(.orange) }
+            if let plan = model.activePlan {
                 CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages,
                                operations: [NetworkJobPresentation.recipeOperationID])
             }
+            if let outcome = model.delivered, let group = outcome.groupId {
+                Label(outcome.partial ? "Partial group · Check missing layers" : outcome.groupName,
+                      systemImage: outcome.partial ? "exclamationmark.triangle" : "square.stack.3d.up")
+                    .font(.callout.weight(.medium))
+                DisclosureGroup("Prepare Offline") {
+                    ForEach(outcome.roles, id: \.role) { role in
+                        if role.status == "added", let layer = role.layerId,
+                           model.document.state.layers.contains(where: { $0.id == layer && $0.parentId == group }) {
+                            Text(role.role.capitalized).font(.caption.weight(.medium))
+                            LayerOfflineSection(document: model.document, layerID: layer,
+                                                hasSubset: role.snapshot?.overture != nil)
+                        } else if role.status != "omitted" {
+                            Text("\(role.role.capitalized) · Check layer").foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
         }
         .padding(.vertical, 4)
+        .onAppear { model.document.catalogJobs.attach() }
+        .sheet(isPresented: $model.customizing) {
+            CatalogRecipeReview(model: model, summary: summary)
+        }
+    }
+}
+
+@MainActor
+private struct CatalogRecipeReview: View {
+    @Bindable var model: CatalogRecipeModel
+    let summary: CatalogRecipeSummary
+    private var reviewing: Bool { model.reviewedID != nil && model.reviewedID == model.plan?.recipePlanId }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(reviewing ? "Review group" : "Customize sources", systemImage: "square.stack.3d.up")
+                .font(.title2.weight(.semibold))
+            HStack {
+                Text(summary.groupName).font(.headline)
+                if let scale = summary.scaleDenominator { Text("1:\(scale.formatted())") }
+                Spacer()
+                Text("Drawing order · Bottom first").foregroundStyle(.secondary)
+            }
+            Text("Each layer stays editable in the group. Automatic moves a matching offline layer into the group or plans a download. Undo restores the previous order.")
+                .font(.callout).foregroundStyle(.secondary)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(summary.roles, id: \.role) { role in
+                        source(role)
+                        Divider()
+                    }
+                }
+            }
+            if let total = model.totalDownload { Text("Expected download · \(total)").font(.callout.bold()) }
+            if !reviewing {
+                Toggle("Keep completed layers if a download fails", isOn: $model.keepCompleted)
+            } else if model.keepCompleted {
+                Text("A failed download can leave a partial group.").foregroundStyle(.orange)
+            }
+            if let reason = model.addError ?? model.addDisabledReason {
+                Text(reason).font(.callout).foregroundStyle(.orange)
+            }
+            HStack {
+                Button("Cancel") { model.customizing = false }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if model.isPlanning { ProgressView().controlSize(.small) }
+                if reviewing {
+                    Button("Back") { model.edit() }
+                    Button("Add to Map") {
+                        if model.add() != nil { model.customizing = false }
+                    }
+                    .disabled(!model.canAdd)
+                } else {
+                    Button("Review group") { model.review() }
+                        .disabled(model.isPlanning || model.plan == nil)
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 620, height: 630)
+    }
+
+    @ViewBuilder private func source(_ role: CatalogRecipeRole) -> some View {
+        let planned = model.plan?.roles.first { $0.role == role.role }
+        HStack {
+            Text(role.title).font(.body.weight(.medium))
+            Text(role.required ? "Required" : "Optional").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if !reviewing {
+                Picker(role.title, selection: Binding(get: { model.choice(for: role.role) },
+                                                      set: { model.choose($0, for: role.role) })) {
+                    Text("Automatic").tag(nil as CatalogRecipeChoice?)
+                    if let id = planned?.local?.layerId ?? model.choice(for: role.role)?.layerId {
+                        Text("Use saved layer").tag(CatalogRecipeChoice(kind: "existing", layerId: id))
+                    }
+                    ForEach([role.datasetId] + (role.alternatives ?? []), id: \.self) { id in
+                        Text(sourceTitle(id)).tag(CatalogRecipeChoice(kind: "download", datasetId: id))
+                    }
+                    Text("Remove source").tag(CatalogRecipeChoice(kind: "omit"))
+                }
+                .labelsHidden().frame(maxWidth: 310)
+            }
+        }
+        if let planned {
+            let line = CatalogRecipeModel.line(planned)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(line.dataset) · \(line.licence) · \(line.download)")
+                if let plan = planned.plan {
+                    Text("\(plan.destination.destinationHost) · \(plan.destination.sends)")
+                    if let notice = plan.rights?.notice { Text(notice) }
+                }
+                if let local = planned.local {
+                    Text("Move saved layer \(local.layerId) into \(summary.groupName).")
+                }
+                if let credit = planned.plan?.attribution ?? planned.local?.credit { Text(credit) }
+                if let missing = planned.missing { Text(missing).foregroundStyle(.orange) }
+            }
+            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+    }
+
+    private func sourceTitle(_ id: String) -> String {
+        if id.contains("admin_0_countries") { return "Countries · Natural Earth de facto" }
+        if id == "usgs.3dep-1m" { return "USGS 1 m · Requires survey review" }
+        return "Acquire \(id)"
     }
 }

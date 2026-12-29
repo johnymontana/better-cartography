@@ -290,11 +290,12 @@ impl Session {
                             .columns
                             .iter()
                             .map(|c| c.name.as_str())))
-                || (!p.clip
-                    && old
-                        .transformations
-                        .iter()
-                        .any(|t| t == carto_catalog::KEPT_INTERSECTING_AREA))
+                || (self.catalog().describe(&p.dataset_id)?.elevation.is_none()
+                    && p.clip
+                        != old
+                            .transformations
+                            .iter()
+                            .any(|t| t == carto_catalog::KEPT_INTERSECTING_AREA))
                 || old.requested_detail != p.requested_detail
                 || old.completeness != carto_catalog::Completeness::Complete
                 || old.requested_area.bounds != p.area.bounds
@@ -307,10 +308,7 @@ impl Session {
             {
                 return None;
             }
-            let report = self.offline_readiness(Some(&id)).ok()?;
-            let [record] = report.layers.as_slice() else {
-                return None;
-            };
+            let record = self.layer_readiness(layer);
             if !matches!(record.state, crate::offline::OfflineState::Offline)
                 || !record.linked_files.is_empty()
             {
@@ -320,6 +318,7 @@ impl Session {
                 layer_id: id,
                 plan_id: old.plan_id,
                 credit: old.attribution,
+                licence: old.licence.name,
                 offline: true,
             })
         })

@@ -5827,6 +5827,12 @@
             "null"
           ]
         },
+        "licence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "offline": {
           "type": "boolean"
         }

@@ -83,7 +83,7 @@ summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 6
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly six passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "catalog-connections", "catalog-overture", "overture-district", "overture-subset", "contours", "reopened", "reopened-metal",
+for name in ("welcome", "sample", "sample-metal", "catalog-connections", "catalog-overture", "overture-district", "overture-subset", "catalog-hiking-review", "catalog-hiking-offline", "contours", "reopened", "reopened-metal",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer",
              "natural-earth-scales", "natural-earth-offline", "map-brief", "catalog-3dep-surveys", "catalog-3dep-review"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):

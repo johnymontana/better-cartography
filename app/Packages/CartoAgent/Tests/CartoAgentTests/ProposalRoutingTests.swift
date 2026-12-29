@@ -354,6 +354,23 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the editable trails")))
     }
 
+    @Test func hikingUsesOnlyOfflineRecipeEvidence() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Build a hiking basemap from saved data")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogRecipe == "hiking")
+        #expect(names.contains("catalog_recipe_get") && !names.contains("catalog_recipe_run"))
+        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_proposal_get"))
+        let manifest = bridge.router.ranking.catalog.manifest
+        let inspect = try #require(manifest.row(id: "catalog.recipe.get"))
+        let add = try #require(manifest.row(id: "catalog.recipe.run"))
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: #"{"recipe_id":"hiking"}"#) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: #"{"recipe_id":"urban-context"}"#) != nil)
+        #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") != nil)
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Rename 'hiking basemap'")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export hiking basemap as PDF")))
+    }
+
     @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
         for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

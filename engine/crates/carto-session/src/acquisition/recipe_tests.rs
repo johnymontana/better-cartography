@@ -304,6 +304,20 @@ fn recipe_failure_in_a_later_role_publishes_nothing_by_default() {
     let record = last_job(&s);
     assert_eq!(record.state, JobState::Failed);
     let result = record.result.unwrap();
+    let check = s.invoke(crate::invoke::InvokeRequest::new(
+        "catalog.recipe.get",
+        serde_json::json!({
+            "recipe_id":RECIPE,"job_id":record.id,"recipe_plan_id":result["recipe_plan_id"]
+        }),
+    ));
+    let crate::invoke::Outcome::Success {
+        result: checked, ..
+    } = check
+    else {
+        panic!("{}", check.to_json())
+    };
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["offline_ready"], false);
     assert_eq!(result["roles"][0]["role"], "relief");
     assert_eq!(result["roles"][0]["status"], "failed");
     assert_eq!(staged(dir.path()), 0);
@@ -871,4 +885,54 @@ fn recipe_reuses_local_layer_and_restores_it_on_undo() {
         assert!(!child.locked);
         assert!(reopened.offline_readiness(Some(&child.id)).unwrap().ready);
     }
+}
+
+#[test]
+fn recipe_all_local_moves_once_without_another_request() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let mut recipe = test_recipe();
+    recipe.roles = vec![role("places", "fixture.places", "Fixture Places")];
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_providers(
+            vec![Box::new(FixtureProvider::pack(&server.base_url()))],
+            "2026-10-21",
+        )
+        .unwrap()
+        .with_recipes(vec![recipe]),
+    ));
+    let acquisition = plan(&s, false).roles[0].plan.clone().unwrap();
+    let saved = s
+        .run_acquisition(acquisition, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let before = server.requests().len();
+    let reviewed = plan(&s, false);
+    assert_eq!(reviewed.total_download_bytes.value, Some(0));
+    assert_eq!(reviewed.stages, ["add_group"]);
+    assert_eq!(
+        reviewed.roles[0].local.as_ref().unwrap().layer_id,
+        saved.layer.id
+    );
+    let mut forged = reviewed.clone();
+    forged.roles[0].local.as_mut().unwrap().layer_id =
+        "00000000-0000-0000-0000-000000000000".into();
+    forged.recipe_plan_id = forged.expected_id();
+    assert!(
+        s.begin_recipe(forged, JobRequest::default(), staging(dir.path()))
+            .is_err()
+    );
+    let group = s
+        .run_recipe(reviewed, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(children(&s, &group.group_id)[0].id, saved.layer.id);
+    assert_eq!(table_count(&s), 1);
+    assert_eq!(server.requests().len(), before);
+    s.undo().unwrap();
+    assert_eq!(s.list_layers()[0].id, saved.layer.id);
+    assert!(s.list_layers()[0].parent_id.is_none());
 }

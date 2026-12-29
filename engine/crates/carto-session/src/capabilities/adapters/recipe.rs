@@ -248,12 +248,16 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let mut summary = format!(
         "Added “{}”: {added} of {} layer(s) in one group",
         outcome.group_name,
-        outcome.roles.len()
+        outcome
+            .roles
+            .iter()
+            .filter(|r| r.status != RoleStatus::Omitted)
+            .count()
     );
     let missing: Vec<&str> = outcome
         .roles
         .iter()
-        .filter(|r| r.status != RoleStatus::Added)
+        .filter(|r| !matches!(r.status, RoleStatus::Added | RoleStatus::Omitted))
         .map(|r| r.role.as_str())
         .collect();
     if !missing.is_empty() {

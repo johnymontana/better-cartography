@@ -387,6 +387,22 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    /// Route the original basemap goal to the bounded offline role report.
+    /// A quoted name, code span or layer edit cannot select a recipe.
+    static func requestedRecipe(_ words: [String]) -> String? {
+        guard let first = words.first, ["build", "plan", "preview", "get", "add", "check", "verify", "make", "create"].contains(first)
+        else { return nil }
+        let terms = Set(words)
+        guard !terms.isDisjoint(with: ["basemap", "recipe"]),
+              terms.isDisjoint(with: ["style", "delete", "rename", "export", "print", "hide", "png", "pdf"]) else { return nil }
+        if terms.contains("hiking") { return "hiking" }
+        if terms.contains("urban") { return "urban-context" }
+        if terms.contains("world") { return "world-reference" }
+        if terms.contains("regional") { return "regional-editorial" }
+        if terms.contains("tetons") { return "tetons" }
+        return nil
+    }
+
     static func asksForOSM(_ words: [String]) -> Bool {
         guard let first = words.first,
               ["get", "fetch", "import", "download", "add", "editable", "openstreetmap", "osm", "pbf"].contains(first)
@@ -440,6 +456,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if requestedRecipe(words) != nil { return true }
         if asksForOSM(words) { return true }
         if asksForLibrary(words) { return true }
         if asksForTransfer(words) { return true }
@@ -496,7 +513,8 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, osm: Bool = false, naturalEarth: Bool = false, survey: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, osm: Bool = false, naturalEarth: Bool = false, survey: Bool = false, recipe: Bool = false) -> [String] {
+        if recipe { return ["catalog.recipe.get"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if naturalEarth { ids.insert("catalog.natural_earth.get", at: 1) }
@@ -509,8 +527,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, osm: Bool = false, naturalEarth: Bool = false, survey: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, osm: osm, naturalEarth: naturalEarth, survey: survey)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, osm: Bool = false, naturalEarth: Bool = false, survey: Bool = false, recipe: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, osm: osm, naturalEarth: naturalEarth, survey: survey, recipe: recipe)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

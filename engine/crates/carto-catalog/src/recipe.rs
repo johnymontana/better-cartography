@@ -133,6 +133,7 @@ pub struct ReusableLayer {
     pub layer_id: String,
     pub plan_id: String,
     pub credit: Option<String>,
+    pub licence: Option<String>,
     pub offline: bool,
 }
 

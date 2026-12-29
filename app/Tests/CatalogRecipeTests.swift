@@ -93,13 +93,15 @@ struct CatalogRecipeTests {
         #expect(kept.keepCompleted && kept.recipePlanId != first.recipePlanId)
         #expect(client.calls.filter { $0.hasPrefix("plan ") }.count == 2)
         // Add hands the plan on byte for byte, keyed by its id.
+        #expect(model.add() == nil)
+        model.review()
         #expect(model.add() == "job-1")
         #expect(launcher.ids == [kept.recipePlanId])
         #expect(try CatalogJSON.decode(CatalogRecipePlan.self, from: launcher.jsons[0]) == kept)
         #expect(document.engine.listLayers().isEmpty, "the card commits nothing itself")
     }
 
-    @Test func outsideItsCoverageNoCardIsSuggested() async throws {
+    @Test func outsideTetonsWorldReferenceIsAvailable() async throws {
         let document = MapDocument()
         defer { document.close() }
         _ = try document.engine.setCrs(crs: "EPSG:4326")
@@ -107,9 +109,72 @@ struct CatalogRecipeTests {
         let model = CatalogRecipeModel(document: document, client: document.engine, launcher: RecordingRecipeLauncher())
         model.refresh(area: .mapExtent)
         await model.settle()
-        #expect(model.suggested == nil && model.plan == nil)
+        #expect(model.suggested?.recipeId == "world-reference")
         #expect(model.recipes.contains { $0.recipeId == "tetons" && !$0.fits })
+        model.select("tetons")
+        await model.settle()
         #expect(!model.canAdd && model.add() == nil)
+    }
+
+    @Test func sharedExamplesMatchAllPresetsAndRequiredRefusal() throws {
+        struct Example: Decodable {
+            let recipeId: String
+            let scale: UInt32
+            let roles: [String]
+            let required: [String]
+            let bytes: UInt64?
+            let choices: [String: CatalogRecipeChoice]
+            let missing: [String]
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let file = root.appendingPathComponent("testdata/recipe-examples/presets.json")
+        let cases = try CatalogJSON.decoder.decode([Example].self, from: Data(contentsOf: file))
+        let document = try tetonsDocument()
+        defer { document.close() }
+        for example in cases {
+            let request = CatalogRecipePlanRequest(recipeId: example.recipeId, area: .mapExtent,
+                                                   keepCompleted: false, choices: example.choices)
+            let text = try document.engine.catalogRecipePlan(requestJson: CatalogJSON.encodeText(request))
+            let plan = try CatalogJSON.decode(CatalogRecipePlan.self, from: text)
+            #expect(plan.scaleDenominator == example.scale)
+            #expect(plan.roles.map(\.role) == example.roles)
+            #expect(plan.roles.filter(\.required).map(\.role) == example.required)
+            #expect(plan.totalDownloadBytes.value == example.bytes)
+            #expect(plan.missingRoles.map(\.role) == example.missing)
+            #expect(plan.acquirable == example.missing.isEmpty)
+        }
+        #expect(document.engine.jobList().isEmpty)
+    }
+
+    @Test func sourceOverridesStayWithThePresetAndEditsInvalidateReview() async throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        let launcher = RecordingRecipeLauncher()
+        let model = CatalogRecipeModel(document: document, client: document.engine, launcher: launcher)
+        model.refresh(area: .mapExtent)
+        await model.settle()
+        model.select("hiking")
+        let explicit = CatalogRecipeChoice(kind: "download", datasetId: "overture.transportation")
+        model.choose(explicit, for: "paths")
+        await model.settle()
+        model.review()
+        #expect(model.reviewedID != nil)
+        model.choose(.init(kind: "omit"), for: "water")
+        #expect(model.reviewedID == nil && !model.canAdd)
+        await model.settle()
+        #expect(model.canAdd && model.choice(for: "paths") == explicit)
+        model.select("urban-context")
+        #expect(model.choice(for: "water") == nil)
+        model.select("hiking")
+        await model.settle()
+        #expect(model.choice(for: "water")?.kind == "omit")
+        #expect(model.choice(for: "paths") == explicit)
+        model.choose(.init(kind: "omit"), for: "paths")
+        model.keepCompleted = true
+        await model.settle()
+        #expect(model.plan?.missingRoles.map(\.role) == ["paths"])
+        #expect(!model.canAdd && model.add() == nil && launcher.ids.isEmpty)
     }
 
     @Test func aMissingRoleLineCarriesTheEnginesReason() throws {

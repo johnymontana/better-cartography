@@ -37,6 +37,7 @@ public final class TurnContext: Sendable {
         var catalogTransfer = false
         var districtOutlinesGoal: String?
         var catalogSurvey = false
+        var catalogRecipe: String?
         var catalogPlanRequired = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
@@ -65,6 +66,7 @@ public final class TurnContext: Sendable {
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogOSM: Bool { state.withLock { $0.catalogOSM } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
+    var catalogRecipe: String? { state.withLock { $0.catalogRecipe } }
     var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
@@ -81,6 +83,7 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if $0.catalogRecipe == nil { $0.catalogRecipe = PhaseRouter.requestedRecipe(words) }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
@@ -140,11 +143,18 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.selection_required", scope: row.id,
                 diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, naturalEarth: catalogNaturalEarth, survey: catalogSurvey).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, naturalEarth: catalogNaturalEarth, survey: catalogSurvey, recipe: catalogRecipe != nil).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
+        if row.id == "catalog.recipe.get", let preset = catalogRecipe {
+            let args = try? JSONValue.parse(argumentsJSON)
+            guard args?["recipe_id"]?.stringValue == preset, args?["choices"] == nil, args?["keep_completed"] == nil else {
+                return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                    diagnostic: "Inspect the requested preset. Leave source changes and Add to the user in Catalog.")
+            }
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.districtOutlinesGoal }) {
             let args = try? JSONValue.parse(argumentsJSON)
@@ -160,7 +170,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
                            diagnostic: "Propose the original Natural Earth request verbatim. Keep its scale and viewpoint.")
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
+        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.recipe.get"].contains(row.id),
            state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {

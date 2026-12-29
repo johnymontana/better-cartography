@@ -28,6 +28,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   run Add against two local GeoParquet parts. Expect three clipped features, 17,419
   downloaded bytes and a matching local subset checksum. Capture the resulting
   map in `overture-subset.png`.
+- Open **Suggested for This Map → Hiking → Customize sources**. Remove
+  relief and water, review the group in `catalog-hiking-review.png` and run
+  Add with only the loopback paths and places fixtures. Prepare Offline
+  verifies the saved paths subset. Capture `catalog-hiking-offline.png` after
+  checking the job, group and child IDs.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

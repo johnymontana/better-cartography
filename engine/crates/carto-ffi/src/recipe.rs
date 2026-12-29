@@ -13,7 +13,13 @@ use carto_session::{
 use crate::{Engine, EngineError};
 
 fn invalid(what: &str, e: serde_json::Error) -> EngineError {
-    EngineError::Failed(format!("{what}: {e}"))
+    // serde may include an unknown field or tag verbatim. Never echo a
+    // pasted URL, file path or credential in a host error.
+    EngineError::Failed(format!(
+        "Invalid {what} at line {}, column {}.",
+        e.line(),
+        e.column()
+    ))
 }
 
 fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
@@ -116,6 +122,10 @@ mod tests {
                 max_y,
             })
             .unwrap();
+        let bad = json!({"recipe_id":"hiking","area":{"kind":"map_extent"},
+                         "choices":{"paths":{"kind":"secret-pasted-token"}}});
+        let error = engine.catalog_recipe_plan(bad.to_string()).unwrap_err();
+        assert!(!error.to_string().contains("secret-pasted-token"));
         check_presets(|request| {
             serde_json::from_str(&engine.catalog_recipe_plan(request.to_string()).unwrap()).unwrap()
         });
