@@ -210,6 +210,7 @@ struct SQLTextView: NSViewRepresentable {
     let onCancel: () -> Void
     var commitOnFocusLoss = true
     var singleLine = false
+    var selectOnMount = false
     @Environment(\.inspectorPresentationContext) private var presentation
 
     static let maxLines = 6
@@ -274,6 +275,7 @@ struct SQLTextView: NSViewRepresentable {
             context.coordinator.closePopover()
         }
         apply(to: textView, context: context)
+        if selectOnMount, !text.isEmpty { context.coordinator.focusRename() }
     }
 
     private func apply(to textView: SQLNSTextView, context: Context) {
@@ -366,6 +368,22 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         // Focus, commit, revert.
+
+        private var offeredFocus = false
+
+        func focusRename() {
+            guard !offeredFocus else { return }
+            offeredFocus = true
+            // The List finishes its double-click before the new row editor
+            // becomes a window descendant. Do not steal focus on a later resize.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.canDeliver, let view = self.textView,
+                      let window = view.window, window.isKeyWindow, window.attachedSheet == nil,
+                      !view.isHiddenOrHasHiddenAncestor, !view.hasMarkedText(), !self.editingSinceCommit,
+                      window.makeFirstResponder(view) else { return }
+                view.selectAll(nil)
+            }
+        }
 
         func focusChanged(_ focused: Bool) {
             guard canDeliver else { return }

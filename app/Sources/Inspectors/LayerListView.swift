@@ -18,6 +18,10 @@ struct LayerListView: View {
 
     /// The layer whose name is being edited in place.
     @State private var renamingID: String?
+    @State private var query = ""
+    @State private var retainedMatch: String?
+    @FocusState private var searching: Bool
+    @State private var missing: [String: String] = [:]
     @Environment(\.inspectorPresentationContext) private var presentation
 
     init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil) {
@@ -26,33 +30,33 @@ struct LayerListView: View {
     }
 
     var body: some View {
-        let nodes = LayerNode.tree(state.layers)
-        List(nodes, children: \.children, selection: $state.selectedLayerIDs) { node in
-            LayerRow(
-                node: node,
-                isSelected: state.selectedLayerIDs.contains(node.id),
-                isRenaming: renamingID == node.id,
-                outOfScale: outOfScaleHelp(node.id),
-                toggleVisibility: { toggle(node.layer) },
-                setLocked: { locked in
-                    document.performEngineEdit(locked ? "Lock Layer" : "Unlock Layer") { engine in
-                        try engine.setLayerLocked(id: node.id, locked: locked)
-                    }
-                },
-                commitRename: { commitRename(node, $0) },
-                drop: { [document] id, placement in
-                    document.dropLayer(id, on: node.id, placement: placement)
-                })
+        let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let nodes = LayerNode.matching(LayerNode.tree(state.layers), query: query, keeping: renamingID ?? retainedMatch)
+        let shown = Set(nodes.flatMap(\.flattened).map(\.id))
+        let rows = filtering ? nodes.flatMap(\.flattened).map { node in
+            LayerNode(layer: node.layer, children: nil, inLockedGroup: node.inLockedGroup,
+                      inProtectedGroup: node.inProtectedGroup)
+        } : nodes
+        List(rows, children: \.children, selection: $state.selectedLayerIDs) { node in
+            row(node).padding(.leading, filtering ? CGFloat(min(3, node.layer.depth)) * 10 : 0)
+        }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+            guard key.modifiers.intersection([.shift, .command, .control, .option]) == .option, !searching,
+                  renamingID == nil, state.selectedLayerIDs.count == 1,
+                  let id = state.selectedLayerID, shown.contains(id) else { return .ignored }
+            move(id, offset: key.key == .upArrow ? -1 : 1)
+            return .handled
         }
         // Edit › Delete and the Delete key, while the list has focus.
         .onDeleteCommand {
-            document.deleteLayers(state.selectedLayerIDs)
+            guard renamingID == nil, !searching else { return }
+            document.deleteLayers(state.selectedLayerIDs.intersection(shown))
         }
         .contextMenu(forSelectionType: String.self) { ids in
-            menu(for: ids)
+            menu(for: ids.intersection(shown)).disabled(renamingID != nil)
         } primaryAction: { ids in
             // Double-click renames.
-            if ids.count == 1, let id = ids.first, !state.isLocked(id) {
+            if renamingID == nil, ids.count == 1, let id = ids.first, !state.isLocked(id) {
                 renamingID = id
             }
         }
@@ -62,16 +66,79 @@ struct LayerListView: View {
                     "No Layers", systemImage: "square.3.layers.3d",
                     description: Text("Import data with File › Import Data… (⌘I)"))
             }
+            if nodes.isEmpty && !state.layers.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Filter layers", text: $query)
+                    .textFieldStyle(.plain).focused($searching).accessibilityLabel("Filter layers")
+                    .onExitCommand { query = ""; searching = false }
+                if filtering {
+                    Button("Clear filter", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Clear layer filter")
+                }
+            }
+            .padding(.horizontal, 8).frame(height: 26)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .disabled(renamingID != nil)
+            .onChange(of: query) { retainedMatch = nil }
+        }
+        .task(id: state.revision) {
+            let result = await Task.detached(priority: .utility) { [engine = document.engine] in
+                LayerNode.missingSources(engine)
+            }.value
+            if !Task.isCancelled { missing = result }
         }
         // Layers added from the catalog (#57), under the tree.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            LayerSourcesList(state: state, document: document)
+            LayerSourcesList(state: state, document: document, visibleIDs: shown)
+                .disabled(renamingID != nil)
                 .background(.bar)
         }
         .modifier(StudioPanel())
         .navigationTitle("Layers")
         .id(presentation?.editorID)
-        .onChange(of: presentation?.editorID) { _, _ in renamingID = nil }
+        .onChange(of: presentation?.editorID) { _, _ in
+            renamingID = nil; retainedMatch = nil; query = ""
+        }
+    }
+
+    private func row(_ node: LayerNode) -> some View {
+        LayerRow(
+            node: node, document: document, missing: missing[node.id],
+            toggleProtection: { toggleProtection(node.id) },
+            isSelected: state.selectedLayerIDs.contains(node.id),
+            isRenaming: renamingID == node.id,
+            outOfScale: outOfScaleHelp(node.id),
+            toggleVisibility: { toggle(node.layer) },
+            setLocked: { locked in
+                document.performEngineEdit(locked ? "Lock Layer" : "Unlock Layer") { engine in
+                    try engine.setLayerLocked(id: node.id, locked: locked)
+                }
+            },
+            commitRename: { commitRename(node, $0) },
+            drop: { [document] id, placement in
+                document.dropLayer(id, on: node.id, placement: placement)
+            })
+    }
+
+    private func toggleProtection(_ id: String) {
+        guard renamingID == nil, let layer = state.layers.first(where: { $0.id == id }) else { return }
+        let protect = !layer.assistantProtected
+        document.performEngineEdit(protect ? "Protect Layer from Assistant" : "Allow Assistant Changes") { engine in
+            try engine.setLayerAssistantProtected(id: id, protected: protect)
+        }
+    }
+
+    private func move(_ id: String, offset: Int) {
+        guard renamingID == nil, !state.isLocked(id),
+              let target = LayerNode.neighbor(of: id, in: state.layers, offset: offset) else { return }
+        document.dropLayer(id, on: target, placement: offset < 0 ? .before : .after)
     }
 
     // MARK: - Scale ranges
@@ -119,6 +186,12 @@ struct LayerListView: View {
         let targets = state.layers.filter { ids.contains($0.id) }
         let anyLocked = targets.contains { state.isLocked($0.id) }
         if targets.count == 1, let layer = targets.first {
+            Button("Move Layer Up") { move(layer.id, offset: -1) }
+                .keyboardShortcut(.upArrow, modifiers: .option)
+                .disabled(anyLocked || LayerNode.neighbor(of: layer.id, in: state.layers, offset: -1) == nil)
+            Button("Move Layer Down") { move(layer.id, offset: 1) }
+                .keyboardShortcut(.downArrow, modifiers: .option)
+                .disabled(anyLocked || LayerNode.neighbor(of: layer.id, in: state.layers, offset: 1) == nil)
             Button("Rename") { renamingID = layer.id }
                 .disabled(anyLocked)
             if (layer.kind == "vector" || layer.kind == "raster"), LayoutWorkspacePreference.isEnabled() {
@@ -245,13 +318,20 @@ struct LayerListView: View {
 
     /// End an inline rename: `name` is the edited text, `nil` to cancel.
     /// Explicit acceptance uses the existing rename command; shell dismissal retains it.
-    private func commitRename(_ node: LayerNode, _ name: String?) {
-        guard renamingID == node.id else { return }
-        renamingID = nil
-        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        document.performEngineEdit("Rename Layer") { engine in
-            try engine.renameLayer(id: node.id, name: name)
+    private func commitRename(_ node: LayerNode, _ name: String?) -> Bool {
+        guard renamingID == node.id else { return false }
+        guard let name else { renamingID = nil; return true }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let current = state.layers.first(where: { $0.id == node.id }),
+              !state.isLocked(node.id) else { return false }
+        if current.name != name {
+            guard document.performEngineEdit("Rename Layer", { engine in
+                try engine.renameLayer(id: node.id, name: name)
+            }) else { return false }
         }
+        if !query.isEmpty { retainedMatch = node.id }
+        renamingID = nil
+        return true
     }
 }
 
@@ -273,6 +353,44 @@ struct LayerNode: Identifiable, Sendable {
     var isLocked: Bool { layer.locked || inLockedGroup }
     /// The assistant asks before changing it; the user's edits are unaffected.
     var isAssistantProtected: Bool { layer.assistantProtected || inProtectedGroup }
+
+    var flattened: [LayerNode] { [self] + (children ?? []).flatMap(\.flattened) }
+
+    static func matching(_ nodes: [LayerNode], query: String, keeping: String? = nil) -> [LayerNode] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return nodes }
+        return nodes.compactMap { node in
+            let source = node.layer.source
+            if [node.layer.name, source?.datasetId, source?.providerName, source?.providerId]
+                .compactMap({ $0 }).contains(where: { $0.localizedStandardContains(term) }) { return node }
+            let matches = matching(node.children ?? [], query: term, keeping: keeping)
+            guard node.id == keeping || !matches.isEmpty else { return nil }
+            return LayerNode(layer: node.layer, children: node.isGroup ? matches : nil,
+                             inLockedGroup: node.inLockedGroup, inProtectedGroup: node.inProtectedGroup)
+        }
+    }
+
+    static func neighbor(of id: String, in layers: [LayerSummary], offset: Int) -> String? {
+        guard offset == 1 || offset == -1, let layer = layers.first(where: { $0.id == id }),
+              !layer.locked else { return nil }
+        let siblings = layers.filter { $0.parentId == layer.parentId }
+        guard let index = siblings.firstIndex(where: { $0.id == id }),
+              siblings.indices.contains(index + offset) else { return nil }
+        return siblings[index + offset].id
+    }
+
+    static func missingSources(_ engine: Engine) -> [String: String] {
+        guard let text = try? engine.catalogOfflineReadiness(layerId: nil),
+              let report = try? CatalogJSON.decode(CatalogOfflineReport.self, from: text) else { return [:] }
+        var messages: [String: String] = [:]
+        for row in report.layers {
+            if case .partial(_, _, let gaps) = row.sourcePinning,
+               let gap = gaps.first(where: { $0.code == "missing_in_package" }) {
+                messages[row.layerId] = LayerOfflineText.gapLine(gap)
+            }
+        }
+        return messages
+    }
 
     /// The tree of `layers`, which the engine lists depth first with each
     /// layer's `parentId`, siblings in drawing order.
@@ -304,15 +422,19 @@ enum DropPlacement: Sendable {
 
 private struct LayerRow: View {
     let node: LayerNode
+    let document: MapDocument
+    let missing: String?
+    let toggleProtection: () -> Void
+    @State private var symbols: [SymbolLayerSpec] = []
     let isSelected: Bool
     let isRenaming: Bool
     /// The help tag of a row whose layer the current view leaves out by
     /// scale range, which dims it; `nil` when the layer is in range.
     let outOfScale: String?
     let toggleVisibility: () -> Void
-    let setLocked: (Bool) -> Void
+    let setLocked: @MainActor @Sendable (Bool) -> Void
     /// The edited name, or `nil` when the rename was cancelled.
-    let commitRename: (String?) -> Void
+    let commitRename: (String?) -> Bool
     /// Move the layer with this id to where it was dropped on this row.
     let drop: @MainActor @Sendable (String, DropPlacement) -> Void
 
@@ -325,15 +447,19 @@ private struct LayerRow: View {
         VStack(spacing: 2) {
             if isRenaming {
                 CommitTextField(title: "Layer name", text: node.layer.name,
-                                validate: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { name in
-                    commitRename(name); return true
+                                validate: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                                onDismiss: { _ = commitRename(nil) }) { name in
+                    commitRename(name)
                 }
             } else {
-                CartoLayerRow(title: layer.name, subtitle: layer.kind.capitalized, systemImage: layer.kind == "terrain" ? "mountain.2" : "map",
+                let detail = missing ?? outOfScale ?? (layer.visible ? nil : "Hidden")
+                CartoLayerRow(title: layer.name, subtitle: detail ?? layer.source.map(LayerSourcesList.subtitle)
+                              ?? layer.kind.capitalized, systemImage: layer.kind == "terrain" ? "mountain.2" : "map",
                     isVisible: Binding(get: { layer.visible }, set: { _ in toggleVisibility() }),
-                    isLocked: Binding(get: { node.isLocked }, set: setLocked),
-                    isSelected: isSelected, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
-                    isAssistantProtected: node.isAssistantProtected)
+                    isLocked: Binding(get: { node.isLocked }, set: { setLocked($0) }),
+                    isSelected: isSelected, isMissing: missing != nil, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
+                    isAssistantProtected: node.isAssistantProtected, preview: symbols,
+                    inheritedProtection: node.inProtectedGroup, toggleProtection: toggleProtection)
                     .modifier(OutOfScale(help: outOfScale))
             }
             if layer.opacity < 1 || layer.blend != "normal" || layer.minScale != nil || layer.maxScale != nil
@@ -342,6 +468,13 @@ private struct LayerRow: View {
             }
         }
         .contentShape(Rectangle())
+        .task(id: document.state.revision) {
+            guard layer.kind == "vector" else { symbols = []; return }
+            let result = await Task.detached(priority: .utility) { [engine = document.engine, id = layer.id] in
+                try? engine.styleRules(layerId: id).rules.first?.layers
+            }.value
+            if !Task.isCancelled { symbols = result ?? [] }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
         .onDrag { NSItemProvider(object: layer.id as NSString) }
         .onDrop(of: [.plainText], delegate: LayerDropDelegate(
