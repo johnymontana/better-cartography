@@ -188,10 +188,13 @@ private struct Journey {
         document.makeWindowControllers()
         let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(controller.window)
-        window.setContentSize(NSSize(width: 1440, height: 960))
         document.showWindows()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        // The initial display can constrain the window to the runner's screen.
+        // Keep both the regional consent and the acquisition plan visible.
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        XCTAssertGreaterThanOrEqual(window.frame.width, MapShellLayout.inspectorCollapseWidth)
         document.catalogJobs.attach()
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
