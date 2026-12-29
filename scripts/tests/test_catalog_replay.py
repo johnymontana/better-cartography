@@ -43,14 +43,14 @@ class ReplayTests(unittest.TestCase):
 
     def test_availability_is_distinct_from_relevance(self):
         for i, q in enumerate(self.questions):
-            if q["id"] in {"q12", "q45", "q46", "q56", "q55"}:
+            if q["id"] in {"q12", "q45", "q46", "q47", "q48", "q55", "q56", "q58"}:
                 hit = dict(id=(q["expected"] or ["unsupported"])[0],
-                           listing="blocked" if q["id"] == "q46" else "supported")
+                           listing="blocked" if q["id"] == "q48" else "supported")
                 self.run_data["samples"][i]["hits"].append(hit)
         metrics = replay.evaluate(self.run_data, self.questions, self.digest)
-        self.assertEqual(metrics["false_availability"], ["q12", "q45", "q56"])
-        self.assertNotIn("q12", metrics["misses"])
-        self.assertNotIn("q46", metrics["misses"])
+        self.assertEqual(metrics["false_availability"], ["q12", "q47", "q56"])
+        for key in ("q12", "q45", "q46", "q47", "q48", "q58"):
+            self.assertNotIn(key, metrics["misses"])
         self.assertIn("q55", metrics["clarify"])
 
     def test_native_latency_is_advisory_but_attempted_network_fails(self):

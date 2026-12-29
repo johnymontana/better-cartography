@@ -43,6 +43,10 @@ The original corpus (SHA-256 starting `904d2ce6`) labelled q12 available. At `9e
 
 At `cd06ac35` all three sizes raised an availability flag because the engine offered the supported replacement without distinguishing it from the retired edition. Search now identifies the exact retired release, marks the replacement for review before availability filtering and preserves the pinned release ID. The separate Assistant test checks the retired edition warning before any download.
 
+### Catalog expansion
+
+The questions and stable IDs are unchanged. Direct USGS 1 m discovery makes q45 and q46 available. The separate OpenTopography route still requires eligibility review. GEBCO 2026 supplies the global bathymetry requested in q58. The four general Sentinel questions (q40–42 and q63) accept either listed Level-2A collection. Landsat (q47 and q48) remains restricted because the selected account must approve Requester Pays. Compare availability and rank across runs with the same corpus digest.
+
 ## Extend the suite
 
 Append a stable ID and reviewed expectation to `testdata/catalog-replay/questions.json`. Keep previous IDs and expected answers unless the supported catalog changes. Include ambiguous wording, unavailable data and at least one non-English prompt. Add provider-specific loopback tests under `carto-session` and register each deterministic test name in `FAULTS` in `scripts/catalog/replay.py`. Never register a live or ignored test. Run `python3 -m unittest scripts.tests.test_catalog_replay` and `cargo test -p carto-catalog --lib catalog_replay` from their respective roots. Rebuild both native bindings and the example when changing the corpus.

@@ -1,0 +1,160 @@
+{
+  "id": "LC09_L2SP_033032_20261227_02_T1",
+  "type": "Feature",
+  "collection": "landsat-c2-l2",
+  "bbox": [
+    -105.635492,
+    39.256994,
+    -102.875703,
+    41.384197
+  ],
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          -105.07109866892532,
+          41.380364800544065
+        ],
+        [
+          -105.58762265635664,
+          39.66322898453342
+        ],
+        [
+          -103.48275383933148,
+          39.269085180519255
+        ],
+        [
+          -102.90924174752038,
+          40.98363005555245
+        ],
+        [
+          -105.07109866892532,
+          41.380364800544065
+        ]
+      ]
+    ]
+  },
+  "properties": {
+    "platform": "landsat-9",
+    "datetime": "2026-12-27T17:37:29.618441Z",
+    "proj:epsg": 32613,
+    "eo:cloud_cover": 3.3,
+    "landsat:product_generated": "2026-12-28T11:23:58Z",
+    "landsat:correction": "L2SP",
+    "landsat:wrs_row": "032",
+    "landsat:wrs_path": "033",
+    "landsat:collection_number": "02"
+  },
+  "assets": {
+    "red": {
+      "href": "s3://usgs-landsat/collection02/level-2/standard/oli-tirs/2026/033/032/LC09_L2SP_033032_20261227_20261228_02_T1/LC09_L2SP_033032_20261227_20261228_02_T1_SR_B4.TIF",
+      "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+      "storage:region": "us-west-2",
+      "storage:platform": "AWS",
+      "storage:requester_pays": true,
+      "raster:bands": [
+        {
+          "nodata": 0,
+          "data_type": "uint16",
+          "spatial_resolution": 30,
+          "scale": 2.75e-05,
+          "offset": -0.2
+        }
+      ],
+      "roles": [
+        "data",
+        "reflectance"
+      ],
+      "eo:bands": [
+        {
+          "name": "OLI_B4",
+          "common_name": "red",
+          "description": "Visible red",
+          "center_wavelength": 0.65,
+          "full_width_half_max": 0.04
+        }
+      ]
+    },
+    "green": {
+      "href": "s3://usgs-landsat/collection02/level-2/standard/oli-tirs/2026/033/032/LC09_L2SP_033032_20261227_20261228_02_T1/LC09_L2SP_033032_20261227_20261228_02_T1_SR_B3.TIF",
+      "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+      "storage:region": "us-west-2",
+      "storage:platform": "AWS",
+      "storage:requester_pays": true,
+      "raster:bands": [
+        {
+          "nodata": 0,
+          "data_type": "uint16",
+          "spatial_resolution": 30,
+          "scale": 2.75e-05,
+          "offset": -0.2
+        }
+      ],
+      "roles": [
+        "data",
+        "reflectance"
+      ],
+      "eo:bands": [
+        {
+          "name": "OLI_B3",
+          "common_name": "green",
+          "description": "Visible green",
+          "center_wavelength": 0.56,
+          "full_width_half_max": 0.06
+        }
+      ]
+    },
+    "blue": {
+      "href": "s3://usgs-landsat/collection02/level-2/standard/oli-tirs/2026/033/032/LC09_L2SP_033032_20261227_20261228_02_T1/LC09_L2SP_033032_20261227_20261228_02_T1_SR_B2.TIF",
+      "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+      "storage:region": "us-west-2",
+      "storage:platform": "AWS",
+      "storage:requester_pays": true,
+      "raster:bands": [
+        {
+          "nodata": 0,
+          "data_type": "uint16",
+          "spatial_resolution": 30,
+          "scale": 2.75e-05,
+          "offset": -0.2
+        }
+      ],
+      "roles": [
+        "data",
+        "reflectance"
+      ],
+      "eo:bands": [
+        {
+          "name": "OLI_B2",
+          "common_name": "blue",
+          "description": "Visible blue",
+          "center_wavelength": 0.48,
+          "full_width_half_max": 0.06
+        }
+      ]
+    },
+    "qa_pixel": {
+      "href": "s3://usgs-landsat/collection02/level-2/standard/oli-tirs/2026/033/032/LC09_L2SP_033032_20261227_20261228_02_T1/LC09_L2SP_033032_20261227_20261228_02_T1_QA_PIXEL.TIF",
+      "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+      "storage:region": "us-west-2",
+      "storage:platform": "AWS",
+      "storage:requester_pays": true,
+      "raster:bands": [
+        {
+          "nodata": 1,
+          "data_type": "uint16",
+          "spatial_resolution": 30,
+          "unit": "bit index"
+        }
+      ],
+      "roles": [
+        "cloud",
+        "cloud-shadow",
+        "snow-ice",
+        "water-mask"
+      ]
+    }
+  },
+  "links": []
+}

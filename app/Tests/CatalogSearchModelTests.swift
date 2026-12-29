@@ -11,7 +11,14 @@ final class RecordingCatalogClient: CatalogEngineClient {
     private let engine: Engine
     private let recorded = Mutex<[Call]>([])
     private let failPlans: Bool
-    init(engine: Engine = Engine(), failPlans: Bool = false) { self.engine = engine; self.failPlans = failPlans }
+    private let sceneReply: String?
+    private let planProfile: String?
+    init(engine: Engine = Engine(), failPlans: Bool = false, sceneReply: String? = nil, planProfile: String? = nil) {
+        self.engine = engine
+        self.failPlans = failPlans
+        self.sceneReply = sceneReply
+        self.planProfile = planProfile
+    }
     var calls: [Call] { recorded.withLock { $0 } }
 
     func catalogSearch(requestJson: String) throws -> String {
@@ -25,6 +32,12 @@ final class RecordingCatalogClient: CatalogEngineClient {
     func catalogPlan(requestJson: String) throws -> String {
         recorded.withLock { $0.append(.plan(requestJson)) }
         if failPlans { throw EngineError.Failed(message: "/view_extent: the view is not one lon/lat rectangle") }
+        if let planProfile {
+            // Plan against a name only. No test credential enters the shared engine store.
+            var request = try CatalogJSON.decode(CatalogPlanRequest.self, from: requestJson)
+            request.credential = .profile(profileId: planProfile)
+            return try engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
+        }
         return try engine.catalogPlan(requestJson: requestJson)
     }
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String {
@@ -37,6 +50,8 @@ final class RecordingCatalogClient: CatalogEngineClient {
     }
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String {
         recorded.withLock { $0.append(.stac(requestJson)) }
+        // Return even after cancellation to exercise stale reply rejection.
+        if let sceneReply { return sceneReply }
         return try engine.catalogStacSearch(requestJson: requestJson, control: control)
     }
 }
@@ -48,12 +63,17 @@ struct NotInThisBuildLauncher: CatalogAcquisitionLauncher {
 }
 
 final class RecordingLauncher: CatalogAcquisitionLauncher {
-    private let runs = Mutex<[(json: String, id: String)]>([])
+    private let runs = Mutex<[(json: String, id: String, payer: String?)]>([])
     var availability: CatalogAcquisitionAvailability { .available }
     var planJSONs: [String] { runs.withLock { $0.map(\.json) } }
     var planIds: [String] { runs.withLock { $0.map(\.id) } }
+    var approvedPayers: [String] { runs.withLock { $0.compactMap(\.payer) } }
     func run(planJson: String, planId: String) throws -> String {
-        runs.withLock { $0.append((planJson, planId)) }; return "job-1"
+        runs.withLock { $0.append((planJson, planId, nil)) }; return "job-1"
+    }
+    func runApproved(planJson: String, planId: String, awsPayer: String) throws -> String {
+        runs.withLock { $0.append((planJson, planId, awsPayer)) }
+        return "paid-job"
     }
 }
 
@@ -63,6 +83,26 @@ struct CatalogSearchModelTests {
         -> (CatalogSearchModel, MapDocument) {
         let document = MapDocument()
         return (CatalogSearchModel(document: document, client: client, launcher: launcher), document)
+    }
+
+    @Test func closingAddSourceCancelsTheTicketAndForgetsTheDraftWithoutWaitingForTheView() {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let ticket = ServiceDescribeControl()
+        catalog.sourceCandidate = "https://example.org/ogc"
+        catalog.addingSource = true
+        let draft = catalog.sourceReview
+        draft.url = catalog.sourceCandidate
+        draft.query = "stations"
+        draft.selected = ["stations-31"]
+        draft.control = ticket
+        catalog.addingSource = false
+        #expect(ticket.isCancelled())
+        #expect(draft.control == nil)
+        #expect(draft.url.isEmpty && draft.query.isEmpty && draft.selected.isEmpty)
+        #expect(catalog.sourceCandidate.isEmpty)
+        #expect(document.engine.revision() == revision)
     }
 
     @Test func searchSelectDescribesAndPlansOnceWithoutAnythingElse() async throws {
@@ -114,6 +154,43 @@ struct CatalogSearchModelTests {
         #expect(client.calls.count == before + 1)
     }
 
+    @Test func seamlessSelectionStaysOfflineAndNeverInheritsProjectReadiness() async {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        let before = document.engine.revision()
+        model.select(CatalogSeamlessTile.dataset)
+        await model.settle()
+        #expect(model.descriptor?.id == CatalogSeamlessTile.dataset)
+        #expect(model.addDisabledReason?.contains("Show source footprints") == true)
+        #expect(model.surveySearch == nil && !model.canAdd)
+        #expect(client.calls.count == 2)
+        model.select(CatalogSurveyChoice.dataset)
+        await model.settle()
+        #expect(model.addDisabledReason?.contains("Find surveys") == true)
+        #expect(model.surveySearch == nil && !model.canAdd)
+        #expect(client.calls.count == 4)
+        #expect(document.engine.revision() == before)
+    }
+
+    @Test func seamlessCellUsesSignedAlbersMetresAndExclusiveUpperEdges() throws {
+        typealias Tile = CatalogSeamlessTile
+        let tile = try CatalogJSON.decode(Tile.self, from: #"""
+        {"grid":{"west":-10000,"north":450000},"window":[-2,445000,0,445002],
+         "production_date":"2026-08-21","tile_version":1,"spec":0,
+         "listed_bytes":447032905,"verified_bytes":447032917,
+         "footprint_sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+         "footprints":[{"kind":"backfill","resolution_m":10.0,"rectangles":[[-2,445000,-1,445002]]}]}
+        """#)
+        #expect(tile.valid)
+        #expect(tile.name == "n0450w0010")
+        let cell = try #require(tile.example(of: .backfill))
+        #expect(cell.centre == "-1.5 E · 445000.5 N")
+        #expect(tile.footprint(at: cell)?.resolutionM == 10)
+        #expect(tile.footprint(at: .init(x: -1, y: 445000)) == nil)
+        #expect(tile.footprint(at: .init(x: -2, y: 445002)) == nil)
+    }
+
     @Test func coverageOutlineIsTheAreaInsideTheWidenedImage() {
         let frame = CGSize(width: 480, height: 250)
         // A square area is grown sideways: it covers 250/480 of the width.
@@ -156,6 +233,49 @@ struct CatalogSearchModelTests {
         #expect(model.planError == "/view_extent: the view is not one lon/lat rectangle")
         #expect(model.addDisabledReason == model.planError)
         #expect(!model.canAdd)
+    }
+
+    @Test func hydroProductsCompareBeforeExplicitAddAndRefuseTheWrongRegion() async throws {
+        let launcher = RecordingLauncher()
+        let document = MapDocument()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(), launcher: launcher, pageSize: 1)
+        defer { document.close() }
+        let bounds = CatalogGeographicBounds(west: -110.85, south: 43.65, east: -110.70, north: 43.8)
+        model.chooseArea(.typedBounds(bounds: bounds))
+        model.browse(.hydrosheds)
+        await model.settle()
+        #expect(model.visibleHits.isEmpty && !model.canAdd)
+        model.chooseHydro(.na, level: "06")
+        await model.settle()
+        #expect(model.visibleHits.map(\.datasetId) == ["hydrosheds.rivers-na", "hydrosheds.basins-na-06", "hydrosheds.lakes"])
+        #expect(model.canAdd)
+        #expect(model.page?.total == 3 && !model.canLoadNextPage)
+        model.select("hydrosheds.basins-na-06")
+        model.chooseHydro(.na, level: "12")
+        #expect(!model.canAdd && model.add() == nil)
+        await model.settle()
+        #expect(model.plan?.datasetId == "hydrosheds.basins-na-12")
+        let comparison = CatalogCompareModel(document: document, client: document.engine)
+        model.compareHydro(using: comparison)
+        await comparison.settle()
+        #expect(comparison.comparison?.entries.map(\.datasetId) == model.hydroIDs)
+        #expect(comparison.comparison?.entries.last?.licenceName == "CC BY 4.0")
+        #expect(launcher.planIds.isEmpty)
+        #expect(model.add() == "job-1")
+        let reviewed = try #require(model.plan?.planId)
+        #expect(launcher.planIds == [reviewed])
+        model.chooseFilters(.init(availability: "blocked"))
+        #expect(!model.canAdd && model.add() == nil)
+        await model.settle()
+        #expect(model.visibleHits.isEmpty && !model.canCompareHydro && !model.canAdd)
+        model.chooseFilters(.init())
+        await model.settle()
+        model.chooseHydro(.gr, level: "12")
+        await model.settle()
+        #expect(model.plan?.datasetId == "hydrosheds.basins-gr-12")
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        #expect(launcher.planIds.count == 1)
     }
 
     @Test func changingAreaInvalidatesAddBeforeTheNextMainActorTurn() async throws {
@@ -225,6 +345,68 @@ struct CatalogSearchModelTests {
         #expect(document.engine.listLayers().count == layers)
     }
 
+    @Test func gebcoNumericExportNeedsBothEditionAndCurrentTerms() {
+        func evidence(_ edition: String?) -> GebcoEvidence {
+            GebcoEvidence(matched: false, edition: edition, variant: nil, cells: 0,
+                          missingElevations: 0, sourceTypes: [], interpretation: "", warning: "")
+        }
+        let grid = evidence("GEBCO_2026")
+        #expect(grid.canExportNumericGrid(redistribution: .conditional))
+        #expect(grid.canExportNumericGrid(redistribution: .allowed))
+        #expect(!grid.canExportNumericGrid(redistribution: .blocked))
+        #expect(!grid.canExportNumericGrid(redistribution: .unknown))
+        #expect(!grid.canExportNumericGrid(redistribution: nil))
+        #expect(!evidence(nil).canExportNumericGrid(redistribution: .conditional))
+    }
+
+    @Test func gebcoEditionAndSourceTypesRequireReviewedAdd() async throws {
+        let client = RecordingCatalogClient()
+        let launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        model.browse(.elevation)
+        await model.settle()
+        var choice = try #require(CatalogGebco(id: "gebco.2026-surface"))
+        model.select(choice.id)
+        model.chooseTypedBounds(.init(west: -1.8, south: 50.7, east: -1.2, north: 50.8))
+        await model.settle()
+        #expect(model.canAdd && model.plan?.destination.canRevealArea == true)
+        let remote = try #require(model.plan)
+        #expect(!remote.usesBundledSolent)
+        #expect(CatalogPlanForm.networkRows(remote).first?.value == remote.destination.destinationHost)
+        model.chooseArea(CatalogGebco.solent)
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        await model.settle()
+        #expect(model.canAdd && model.plan?.destination.canRevealArea == false)
+        let firstID = model.plan?.planId
+        choice.subIce = true
+        choice.includeTypes = true
+        model.select(choice.id)
+        await model.settle()
+        let plan = try #require(model.plan)
+        #expect(plan.datasetId == "gebco.2026-sub-ice-tid")
+        #expect(plan.planId != firstID)
+        #expect(plan.release.id == "GEBCO_2026")
+        #expect(plan.usesBundledSolent)
+        #expect(CatalogPlanForm.networkRows(plan).first?.value == "On this Mac · Solent sample")
+        #expect(CatalogPlanForm.networkNote(plan).contains("no network requests"))
+        var unknown = plan
+        unknown.estimates.requests.value = nil
+        #expect(!unknown.usesBundledSolent)
+        #expect(plan.estimates.requests.value == 0)
+        #expect(!plan.destination.canRevealArea)
+        #expect(launcher.planIds.isEmpty)
+        model.clip = false
+        await model.settle()
+        #expect(!model.canAdd && model.add() == nil)
+        #expect(launcher.planIds.isEmpty)
+        model.clip = true
+        await model.settle()
+        #expect(model.add() == "job-1")
+        #expect(launcher.planIds == [plan.planId])
+    }
+
     @Test func pagingAppendsMatchingRowsAndKeepsSelection() async throws {
         let client = RecordingCatalogClient()
         let document = MapDocument()
@@ -256,6 +438,51 @@ struct CatalogSearchModelTests {
         #expect(model.page?.offset == 0)
     }
 
+    @Test func osmRequiresFullRegionConfirmationAndKeepsLocalPathsPrivate() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: engine),
+                                       launcher: EngineCatalogAcquisitionLauncher(engine: engine))
+        let revision = engine.revision()
+        model.browse(.openStreetMap)
+        await model.settle()
+        #expect(model.visibleHits.count == 3)
+        model.select("osm.liechtenstein-trails")
+        model.chooseArea(.typedBounds(bounds: .init(west: 9.5, south: 47.1, east: 9.6, north: 47.2)))
+        await model.settle()
+        let plan = try #require(model.plan)
+        #expect(plan.estimates.downloadBytes.value == 3_255_783)
+        #expect(CatalogPlanForm.areaRuleRow(plan) != nil)
+        #expect(CatalogPlanForm.result(plan, isRaster: false).contains("editable working copy"))
+        #expect(!model.canAdd)
+        model.confirmedOSMPlan = plan.planId
+        #expect(model.canAdd)
+        let previousArea = model.areaKind
+        model.chooseArea(.typedBounds(bounds: .init(west: 9.5, south: 47.1, east: 9.55, north: 47.15)))
+        #expect(!model.canAdd && model.confirmedOSMPlan == nil)
+        await model.settle()
+        #expect(model.plan?.planId != plan.planId && !model.canAdd)
+        model.chooseArea(previousArea)
+        await model.settle()
+        #expect(model.plan?.planId == plan.planId && !model.canAdd)
+        let report = try await CatalogOSMReview.read(engine: engine,
+            request: .init(region: "liechtenstein", budgetBytes: 1024))
+        #expect(report.blocker != nil && report.wholeFileBytes == 3_255_783)
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("testdata/osm/border-v1.osm.pbf").path
+        #expect(throws: (any Error).self) {
+            try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: false)
+        }
+        let text = try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: true)
+        #expect(!text.contains("border-v1"))
+        model.select("osm-local.trails")
+        await model.settle()
+        #expect(model.plan?.estimates.downloadBytes.value == 0)
+        #expect(model.canAdd && model.confirmedOSMPlan == nil)
+        #expect(engine.revision() == revision)
+    }
+
     @Test func pagingNeverAppendsAcrossDocumentRevisions() async throws {
         let document = MapDocument()
         defer { document.close() }
@@ -285,7 +512,107 @@ struct CatalogSearchModelTests {
         model.removeChip(.data)
         await model.settle()
         #expect(model.visibleHits.first?.datasetId == "usgs.3dep-1m")
-        #expect(model.visibleHits.first?.listing == "blocked")
+        #expect(model.visibleHits.first?.listing == "supported")
+    }
+
+    @Test func waterReviewFollowsOnlyTheChosenSource() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: launcher)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.18, south: 40.05, east: -105.17, north: 40.06)))
+        model.reviewSavedSource(CatalogWater.watersheds)
+        await model.settle()
+        #expect(model.plan?.areaRule == .clip)
+        let selection = CatalogWaterSelection(stationIds: ["USGS-00000001"], parameterCode: "00060",
+                                              start: "2024-05-01", end: "2024-05-03")
+        // From a pinned context source, the model must load a new search page.
+        model.chooseWater(selection)
+        await model.settle()
+        #expect(model.plan?.datasetId == CatalogWater.observations)
+        #expect(model.plan?.serviceOptions?.water == selection)
+        #expect(!model.canAdd)
+
+        // A newer explicit choice wins over the default station selection.
+        // Reopening observations cannot reuse dates or IDs from an earlier review.
+        model.browse(.water)
+        #expect(model.plan == nil && !model.canAdd)
+        model.select(CatalogWater.observations)
+        await model.settle()
+        let reopened = try #require(model.plan)
+        #expect(reopened.datasetId == CatalogWater.observations)
+        #expect(reopened.serviceOptions?.water == nil)
+        #expect(!model.canAdd && model.add() == nil)
+        #expect(launcher.planIds.isEmpty)
+    }
+
+    @Test func worldCoverSearchRespectsTheChosenCollectionAndArea() async {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        catalog.interpreter = nil
+        let area = CatalogAreaKind.place(name: "Matterhorn", provider: "manual",
+            bounds: .init(west: 7.65793, south: 45.97658, east: 7.65804, north: 45.97666))
+        catalog.browse(.elevation)
+        await catalog.settle()
+        catalog.chooseArea(area)
+        await catalog.settle()
+        catalog.submitQuery("WorldCover")
+        await catalog.settleInterpretation()
+        #expect(catalog.collection == .elevation)
+        #expect(catalog.searchError == nil && catalog.visibleHits.isEmpty)
+
+        catalog.browse(.landCover)
+        await catalog.settle()
+        catalog.submitQuery("WorldCover")
+        await catalog.settleInterpretation()
+        #expect(catalog.collection == .landCover)
+        #expect(catalog.areaKind == area)
+        #expect(catalog.searchError == nil)
+        #expect(Set(catalog.visibleHits.map(\.datasetId)) == [
+            "worldcover.map-2020-v100", "worldcover.map-2021-v200",
+        ])
+    }
+
+    @Test func worldCoverEditionSwitchReplacesAPinnedResultAndItsCredit() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: launcher)
+        let revision = document.engine.revision()
+        let older = "worldcover.map-2020-v100", newer = "worldcover.map-2021-v200"
+        catalog.chooseArea(CatalogSwissSurvey.matterhorn)
+        catalog.reviewSavedSource(older)
+        await catalog.settle()
+        let first = try #require(catalog.plan)
+        #expect(first.datasetId == older && first.attribution?.contains("2020") == true)
+        catalog.reviewAlternative(newer)
+        #expect(!catalog.canAdd && catalog.add() == nil)
+        await catalog.settle()
+        let next = try #require(catalog.plan)
+        #expect(catalog.visibleHits.map(\.datasetId) == [newer])
+        #expect(next.datasetId == newer && next.planId != first.planId)
+        #expect(next.attribution?.contains("2021") == true && next.area == first.area)
+        #expect(next.transfer?.unit == "cog_window" && next.transfer?.checkpointBudget?.approvedChargeCents == 0)
+        #expect(launcher.planIds.isEmpty && document.engine.revision() == revision)
+    }
+
+    @Test func dataChipSelectsBothWorldCoverEditions() async {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        catalog.apply(.init(kind: .data, value: " land cover ", editable: true))
+        await catalog.settle()
+        #expect(catalog.collection == .landCover)
+        #expect(Set(catalog.visibleHits.map(\.datasetId)) == [
+            "worldcover.map-2020-v100", "worldcover.map-2021-v200",
+        ])
+    }
+
+    @Test func landCoverChangesNeedEditionReviewButNamesOpenSearch() {
+        #expect(CatalogComposerRoute.query(from: "Find forest change across these years") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find WorldCover") == "WorldCover")
+        #expect(CatalogComposerRoute.query(from: "Find “forest change”") == "“forest change”")
     }
 
     @Test func collectionsFilterBeforePagingAndChipsEdit() async throws {
@@ -300,9 +627,12 @@ struct CatalogSearchModelTests {
         model.chooseCollection(.elevation)
         await model.settle()
         #expect(Set(model.visibleHits.map(\.datasetId)) == [
-            "aws.terrain-tiles", "copernicus.glo-30",
+            "aws.terrain-tiles", "copernicus.glo-30", "copernicus.glo-90",
+            "gebco.2026-sub-ice", "gebco.2026-sub-ice-tid", "gebco.2026-surface", "gebco.2026-surface-tid",
+            "opentopography.usgs-1m",
+            "swisstopo.swissalti3d",
             // #354: USGS 3DEP through The National Map.
-            "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
+            "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m", "usgs.3dep-s1m",
         ])
         model.chooseCollection(.naturalEarth)
         await model.settle()
