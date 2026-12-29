@@ -2,10 +2,49 @@
 //! using generated pixels. No provider key, live request or paid transfer.
 use super::*;
 use crate::{ConnectionProfile, MemoryCredentialStore, Secret};
-use carto_catalog::naip::{self, NaipProduct};
+use carto_catalog::naip::{self, NaipProduct, NaipTile};
 use carto_testkit::catalog::server::Resource;
 
-fn north_chip() -> Resource {
+const NORTH: [u8; 4] = [10, 40, 55, 179];
+const SOUTH: [u8; 4] = [71, 85, 93, 211];
+
+#[test]
+fn naip_partial_coverage_blocks_each_survey_without_switching_years() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let mut s = Session::new("Boulder");
+    s.set_crs("EPSG:4326").unwrap();
+    // Both surveyed pairs cover part of this rectangle at the western edge.
+    let bounds = GeographicBounds {
+        west: -105.3175,
+        south: 39.999,
+        east: -105.3125,
+        north: 40.001,
+    };
+    for id in naip::IDS {
+        let plan = s
+            .catalog_plan(PlanRequest {
+                dataset_id: id.into(),
+                area: AreaKind::TypedBounds { bounds },
+                layer_name: None,
+                area_rule: Default::default(),
+                clip: true,
+                credential: CredentialRef::None,
+                zoom: None,
+                service_options: None,
+                ogc_imagery: None,
+            })
+            .unwrap();
+        assert_eq!(plan.dataset_id, id);
+        assert!(!plan.acquirable);
+        assert!(plan.blockers.iter().any(|b| {
+            matches!(b, Blocker::AreaUnsupported { reason } if reason.contains("leaves gaps"))
+        }));
+        let detail = plan.requested_detail.unwrap();
+        assert!(detail.contains("outside footprints") && !detail.contains(", 0 outside"));
+    }
+}
+
+fn seam_chip(tile: &NaipTile, north: bool) -> Resource {
     use gdal::{
         DriverManager,
         raster::{Buffer, RasterCreationOptions},
@@ -20,27 +59,34 @@ fn north_chip() -> Resource {
         "ALPHA=NO",
         "COMPRESS=DEFLATE",
     ]);
+    let [rows, cols] = tile.shape;
+    let [x, y] = tile.origin_cm.map(|v| v as f64 / 100.);
     let mut ds = DriverManager::get_driver_by_name("GTiff")
         .unwrap()
-        .create_with_band_type_with_options::<u8, _>(&file, 19849, 25179, 4, &opts)
+        .create_with_band_type_with_options::<u8, _>(&file, cols, rows, 4, &opts)
         .unwrap();
-    ds.set_geo_transform(&[473025., 0.3, 0., 4435041., 0., -0.3])
-        .unwrap();
+    ds.set_geo_transform(&[x, 0.3, 0., y, 0., -0.3]).unwrap();
     let srs = SpatialRef::from_epsg(26913).unwrap();
     ds.set_spatial_ref(&srs).unwrap();
-    // The requested rectangle lies 100 to 200 pixels from the NW corner.
-    for (i, value) in [10_u8, 40, 55, 179].into_iter().enumerate() {
+    // Only the strips containing the Boulder request have data. Keep the
+    // complete native dimensions and different origins of the two tiles.
+    let (first_row, sample, etag) = if north {
+        (rows - 2560, NORTH, "\"naip-2023-north\"")
+    } else {
+        (0, SOUTH, "\"naip-2023-south\"")
+    };
+    for (i, value) in sample.into_iter().enumerate() {
         ds.rasterband(i + 1)
             .unwrap()
             .write(
-                (0, 0),
-                (256, 256),
-                &mut Buffer::new((256, 256), vec![value; 256 * 256]),
+                (7168, first_row as isize),
+                (512, 2560),
+                &mut Buffer::new((512, 2560), vec![value; 512 * 2560]),
             )
             .unwrap();
     }
     ds.close().unwrap();
-    Resource::new(std::fs::read(file).unwrap(), "\"naip-2023\"", "image/tiff")
+    Resource::new(std::fs::read(file).unwrap(), etag, "image/tiff")
 }
 
 #[test]
@@ -48,11 +94,13 @@ fn naip_payer_precedes_range_reads_and_reopen_retains_nir_and_survey() {
     let id = naip::IDS[0];
     let survey = naip::review(id, NaipProduct::Analytic, true).unwrap();
     let server = FaultServer::start();
-    server.set_resource(&format!("/{}", survey.priority[0].key), north_chip());
+    for (index, tile) in survey.priority.iter().enumerate() {
+        server.set_resource(&format!("/{}", tile.key), seam_chip(tile, index == 0));
+    }
     requester_pays::FIXTURE.set(Some(server.base_url()));
     let mut s = Session::new("NAIP");
-    s.set_crs("EPSG:26913").unwrap();
-    s.set_view_extent(Bbox::new(473055., 4434981., 473085., 4435011.))
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(-105.29, 39.9965, -105.2895, 40.0035))
         .unwrap();
     let request = || PlanRequest {
         dataset_id: id.into(),
@@ -105,9 +153,20 @@ fn naip_payer_precedes_range_reads_and_reopen_retains_nir_and_survey() {
         .unwrap()
         .into_new()
         .unwrap();
-    assert!(server.requests().len() >= 2);
+    assert!(server.requests().len() >= 4);
+    assert_eq!(outcome.snapshot.dataset_id, id);
+    assert_eq!(outcome.snapshot.resolved_assets.len(), 2);
+    for (asset, tile) in outcome
+        .snapshot
+        .resolved_assets
+        .iter()
+        .zip(&survey.priority)
+    {
+        assert_eq!(asset.item.as_ref().unwrap().id, tile.earth_id);
+        assert_eq!(asset.location, tile.url());
+        assert_eq!(asset.bbox, Some(tile.bounds()));
+    }
     let snapshot = serde_json::to_string(&outcome.snapshot).unwrap();
-    assert!(snapshot.contains(&survey.priority[0].earth_id));
     assert!(snapshot.contains(&survey.policy));
     assert!(!snapshot.contains("AKIA") && !snapshot.contains("zzzzzzz"));
     let dir = tempfile::tempdir().unwrap();
@@ -125,8 +184,25 @@ fn naip_payer_precedes_range_reads_and_reopen_retains_nir_and_survey() {
         reopened.layer_source(layer).unwrap().unwrap().snapshot,
         outcome.snapshot
     );
+    let path = composite_path(&reopened, layer);
+    let ds = gdal::Dataset::open(&path).unwrap();
+    let transform = ds.geo_transform().unwrap();
+    let (_, height) = ds.raster_size();
+    assert_eq!([transform[1], transform[5]], [0.3, -0.3]);
     assert_eq!(
-        pixel(&composite_path(&reopened, layer), 5, 5),
-        [10, 40, 55, 179]
+        ds.rasterband(4).unwrap().color_interpretation(),
+        gdal::raster::ColorInterpretation::Undefined
     );
+    // Published southern edge of the northern 2023 tile, EPSG:26913.
+    let first_south = ((transform[3] - 4_427_487.3) / 0.3).round() as usize;
+    assert!((1..height).contains(&first_south));
+    assert_eq!(pixel(&path, 5, 0), NORTH);
+    assert_eq!(
+        pixel(&path, 5, height / 2),
+        NORTH,
+        "northern tile wins overlap"
+    );
+    assert_eq!(pixel(&path, 5, first_south - 1), NORTH);
+    assert_eq!(pixel(&path, 5, first_south), SOUTH);
+    assert_eq!(pixel(&path, 5, height - 1), SOUTH);
 }

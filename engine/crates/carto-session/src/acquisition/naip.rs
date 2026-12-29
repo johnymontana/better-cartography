@@ -382,17 +382,27 @@ mod tests {
         );
     }
     #[test]
-    fn naip_both_surveys_expose_the_boulder_overlap_and_refuse_unknown_coverage() {
+    fn naip_both_surveys_cross_the_boulder_seam_and_refuse_unknown_coverage() {
+        // Cross both outer edges of the shared strip. A box entirely inside
+        // it could succeed using just one tile and never exercise a seam.
         let area = GeographicBounds {
             west: -105.29,
             east: -105.2895,
-            north: 40.001,
-            south: 39.999,
+            north: 40.0035,
+            south: 39.9965,
         };
-        for id in naip::IDS {
+        for (id, shared_rows) in [("naip.co-2023-30cm", 2056), ("naip.co-2021-60cm", 700)] {
             let g = Grid::for_area(id, &area).unwrap();
+            let [Some(north), Some(south)] = g.cells else {
+                panic!("{id} must span both survey tiles")
+            };
+            assert_eq!(north.top, g.region.top);
+            assert_eq!(south.bottom, g.region.bottom);
+            assert!(north.top < south.top && north.bottom < south.bottom);
+            assert_eq!(north.bottom - south.top, shared_rows);
+            assert_eq!(g.overlap, shared_rows as usize * g.region.size()[0]);
+            assert_eq!(north.count() + south.count() - g.overlap, g.region.count());
             assert_eq!(g.gaps, 0);
-            assert!(g.overlap > 0);
             assert!(g.summary().contains("Requester Pays"));
             for tile in &g.survey.priority {
                 assert!(tile.origin_cm.iter().all(|v| v % tile.gsd_cm == 0));
