@@ -42,9 +42,10 @@ fn connect(s: &mut Session) {
     let invalid = Secret::new("private-example".into()).unwrap();
     let error = store.set(profile.clone(), invalid).unwrap_err();
     assert!(!error.to_string().contains("private-example"));
-    let fake = Secret::new(format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40))).unwrap();
+    let fake = || Secret::new(format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40))).unwrap();
+    assert!(store.set(profile.clone(), fake()).is_err());
     store
-        .set_scoped(profile, fake, Some(LANDSAT_HOST.into()))
+        .set_scoped(profile, fake(), Some(LANDSAT_HOST.into()))
         .unwrap();
     s.set_credential_store(Some(Arc::new(store)));
 }
@@ -149,6 +150,25 @@ fn landsat_approval_precedes_any_read_and_expired_access_stops_at_head() {
         "one metadata read and one refused HEAD"
     );
     assert_eq!(s.project_json().unwrap(), before);
+    requester_pays::FIXTURE.set(None);
+}
+
+#[test]
+fn landsat_empty_bbox_corner_stops_before_the_first_paid_head() {
+    let server = fixture(false);
+    let mut s = boulder();
+    s.set_view_extent(Bbox::new(-105.60, 41.20, -105.58, 41.22))
+        .unwrap();
+    connect(&mut s);
+    let before = s.project_json().unwrap();
+    let p = s.catalog_plan(request()).unwrap();
+    let error = s
+        .run_acquisition(p, JobRequest::default(), paid("survey"))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("footprint misses"), "{error}");
+    assert_eq!(server.requests().len(), 1, "Earth Search metadata only");
+    assert_eq!(before, s.project_json().unwrap());
     requester_pays::FIXTURE.set(None);
 }
 

@@ -35,6 +35,55 @@ pub(crate) fn quality_band() -> BandRef {
     }
 }
 
+/// Use the published scene polygon before any signed HEAD. A rotated
+/// Landsat scene leaves large empty corners inside its search bounding box.
+pub(crate) fn overlaps(scene: &LandsatLineage, area: &carto_catalog::GeographicBounds) -> bool {
+    let mut ring = scene.footprint.clone();
+    // Clip the single, closed footprint against each side of the rectangle.
+    // A shared edge or point alone cannot contribute a pixel.
+    for (axis, edge, lower) in [
+        (0, area.west, true),
+        (0, area.east, false),
+        (1, area.south, true),
+        (1, area.north, false),
+    ] {
+        let Some(mut previous) = ring.last().copied() else {
+            return false;
+        };
+        let inside = |p: [f64; 2]| {
+            if lower {
+                p[axis] >= edge
+            } else {
+                p[axis] <= edge
+            }
+        };
+        let mut clipped = Vec::new();
+        for current in ring {
+            if inside(previous) != inside(current) {
+                let fraction = (edge - previous[axis]) / (current[axis] - previous[axis]);
+                let other = 1 - axis;
+                let mut point = [0.; 2];
+                point[axis] = edge;
+                point[other] = previous[other] + fraction * (current[other] - previous[other]);
+                clipped.push(point);
+            }
+            if inside(current) {
+                clipped.push(current);
+            }
+            previous = current;
+        }
+        ring = clipped;
+    }
+    let Some([x, y]) = ring.first().copied() else {
+        return false;
+    };
+    let twice_area: f64 = ring
+        .windows(2)
+        .map(|s| (s[0][0] - x) * (s[1][1] - y) - (s[1][0] - x) * (s[0][1] - y))
+        .sum();
+    twice_area.abs() > 0.
+}
+
 pub(super) fn reviewed(
     item: &Object,
     collection: &StacCollection,
