@@ -176,6 +176,23 @@ fn paid_wfs_preserves_metadata_without_schema_hits_or_sample_requests() {
         &route(&wfs_capabilities_url(&base)),
         ok(caps.into_bytes(), "application/xml"),
     );
+    for selected in [None, Some("fx:places")] {
+        let review = super::intake::inspect_service(
+            &base,
+            selected,
+            &AcquisitionLimits::default(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(review.uninspected.is_empty());
+        assert!(review.description.datasets.is_empty());
+        assert!(
+            review.description.unsupported[0]
+                .reason
+                .contains("cannot authorize charges")
+        );
+        assert!(!serde_json::to_string(&review).unwrap().contains("private"));
+    }
     let metadata = s.catalog_describe_service(&base).unwrap();
     assert_eq!(metadata.title.as_deref(), Some("Fixture WFS"));
     assert!(metadata.datasets.is_empty());
@@ -835,11 +852,15 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
     let base = serve_ogc(&server);
     for key in [
         "api_key/never-echo",
+        "api%2Fkey%2Fnever-echo",
+        "sig/never-echo",
+        "KEY/never-echo",
         "%74oken=never-echo",
         "ACCESS%2DKEY",
         "password",
         "%2574oken",
     ] {
+        assert!(super::intake::licence_href(&format!("{base}/{key}")).is_none());
         for (url, collection) in [(format!("{base}/{key}"), None), (base.clone(), Some(key))] {
             let error = super::intake::inspect_service(
                 &url,
@@ -852,6 +873,8 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
         }
     }
     assert!(server.requests().is_empty());
+    let public = "https://publisher.example/monkey/signals";
+    assert_eq!(super::intake::licence_href(public).as_deref(), Some(public));
     let links = serde_json::json!([{"rel":"license","href":"https://user:never-echo@publisher.example/license?signature=never-echo#ignored"}]);
     assert_eq!(
         licence_links(Some(&links)).as_deref(),
