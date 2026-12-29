@@ -255,7 +255,16 @@ final class AgentChatModel {
             guard let self else { return }
             do {
                 let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
-                guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
+                // A late preparation cannot reset a newer session or reopen a closed one.
+                guard session == sessionID, !closed else {
+                    if runner !== prepared { prepared.stop() }
+                    return
+                }
+                guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else {
+                    prepared.stop()
+                    invalidate()
+                    return
+                }
                 conversationID = conversation; modelName = profile.name
                 if runner !== prepared {
                     eventsTask?.cancel(); runner = prepared
@@ -371,7 +380,10 @@ final class AgentChatModel {
         historyGeneration = UUID()
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
-        hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
+        hasInFlightEffect = false; conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
+        pendingProposalRequest = ""; pendingProposalTargets = nil
+        proposalRequests.removeAll(); proposalRequestOrder.removeAll()
+        streamingRowID = nil; endedRunIDs.removeAll()
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         modelName = "Selected local profile"; unavailable = nil
@@ -379,7 +391,10 @@ final class AgentChatModel {
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
         if !closing { reload() }
     }
-    func refreshBinding() { if backend.documentID != boundDocumentID || backend.incarnation != boundIncarnation { invalidate() } }
+    func refreshBinding() {
+        guard !closed else { return }
+        if backend.documentID != boundDocumentID || backend.incarnation != boundIncarnation { invalidate() }
+    }
     private func detachRunner() { eventsTask?.cancel(); eventsTask = nil; runner = nil }
 
     func consume(_ event: AgentRunEvent) {

@@ -25,6 +25,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | File → Save… | ⌘S | `save` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Save As… | ⇧⌘S | `saveAs` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Save As Portable… | — | `saveAsPortable` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
+| File → Duplicate | ⌘D | `duplicate` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Revert to Saved… | — | `revertToSaved` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Import Data… | ⌘I | `importData` | Local intake | [C01](https://github.com/johnymontana/better-cartography/issues/1239) |
 | File → Inspect and Import Local Data… | — | `inspectLocalData` | Local intake | [C01](https://github.com/johnymontana/better-cartography/issues/1239) |

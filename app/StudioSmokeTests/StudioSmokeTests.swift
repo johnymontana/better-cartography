@@ -8,6 +8,80 @@ import XCTest
 /// directory. Nothing here opens an existing package or drives another app.
 final class StudioSmokeTests: XCTestCase {
     @MainActor
+    func testStudioFileIdentity() async throws {
+        let sample = try await StudioSample.open()
+        let document = sample.document
+        let manager = NSDocumentController.shared
+        defer { if manager.documents.contains(document) { document.close() } }
+        let type = "com.bettercartography.bcarto.project"
+        let first = sample.output.appending(path: "Watershed.bcarto", directoryHint: .isDirectory)
+        let child = sample.output.appending(path: "Tributaries.bcarto", directoryHint: .isDirectory)
+        func save(_ url: URL, _ operation: NSDocument.SaveOperationType) async throws {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                document.save(to: url, ofType: type, for: operation) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+        }
+        func rename(_ name: String) throws {
+            XCTAssertTrue(document.performEngineEdit("Rename Layer", onError: { XCTFail(String(describing: $0)) }, {
+                try $0.renameLayer(id: sample.rivers, name: name)
+            }))
+            XCTAssertEqual(try document.engine.listLayers().first { $0.id == sample.rivers }?.name, name)
+        }
+
+        try await sample.resize(1280, 800)
+        try await save(first, .saveOperation)
+        let parent = document.engine.documentId()
+        let original = try Data(contentsOf: first.appending(path: "project.json"))
+        let chat = document.chatModel
+        XCTAssertEqual(chat.documentID, parent)
+        try await sample.settle()
+        try await sample.capture("file-original")
+        try rename("Headwaters")
+        XCTAssertTrue(sample.controller.switchStudio(to: .drawing))
+        try await save(child, .saveAsOperation)
+        let fork = document.engine.documentId()
+        XCTAssertNotEqual(parent, fork)
+        XCTAssertEqual(document.engine.parentDocumentId(), parent)
+        XCTAssertEqual(chat.documentID, fork)
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertTrue(document.undoManager?.canUndo == true)
+        XCTAssertEqual(sample.controller.studio.mode, .drawing)
+        try await sample.settle()
+        try await sample.capture("file-copy")
+        try rename("Temporary edit")
+        XCTAssertTrue(sample.controller.switchStudio(to: .proof))
+        try document.revert(toContentsOf: child, ofType: type)
+        XCTAssertEqual(sample.controller.studio.mode, .proof)
+        XCTAssertEqual(try document.engine.listLayers().first { $0.id == sample.rivers }?.name, "Headwaters")
+        XCTAssertEqual(chat.documentID, fork)
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertTrue(sample.controller.switchStudio(to: .workbench))
+        try rename("North Fork")
+        XCTAssertTrue(sample.controller.switchStudio(to: .proof))
+        try await save(child, .saveOperation)
+        XCTAssertEqual(try Data(contentsOf: first.appending(path: "project.json")), original)
+        let duplicate = try XCTUnwrap(try document.duplicate() as? MapDocument)
+        defer { if manager.documents.contains(duplicate) { duplicate.close() } }
+        XCTAssertNotEqual(duplicate.engine.documentId(), fork)
+        XCTAssertEqual(duplicate.engine.parentDocumentId(), fork)
+        XCTAssertEqual(try duplicate.engine.listLayers().first { $0.id == sample.rivers }?.name, "North Fork")
+        duplicate.close()
+        document.close()
+        for (url, id, layer) in [(first, parent, "Rivers"), (child, fork, "North Fork")] {
+            let (opened, existing) = try await manager.openDocument(withContentsOf: url, display: true)
+            let map = try XCTUnwrap(opened as? MapDocument)
+            defer { map.close() }
+            XCTAssertFalse(existing)
+            XCTAssertEqual(map.engine.documentId(), id)
+            XCTAssertEqual(try map.engine.listLayers().first { $0.id == sample.rivers }?.name, layer)
+            XCTAssertEqual(map.chatModel.documentID, id)
+            XCTAssertFalse(map.isDocumentEdited)
+        }
+    }
+
+    @MainActor
     func testWelcomeAndOfflineHelp() async throws {
         let documents = NSDocumentController.shared
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
