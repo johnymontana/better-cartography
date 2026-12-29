@@ -14,6 +14,36 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 fi
 
 xcodegen generate --spec project-smoke.yml
+# Serve only the pinned fixture pack, slowly enough to stop between ranges.
+python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+fixture_pid=$!
+stop_catalog_fixtures() {
+  if [[ -n "${fixture_pid:-}" ]]; then
+    kill "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" 2>/dev/null || true
+  fi
+}
+trap stop_catalog_fixtures EXIT
+# Keep the private fixture log out of CI. Report only a bounded startup
+# phase, a known exception type and the child status, never a traceback.
+fixture_failed() {
+  local phase cause
+  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
+  echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
+  exit 1
+}
+for _ in {1..300}; do
+  if ! kill -0 "$fixture_pid" 2>/dev/null; then
+    fixture_status=0
+    wait "$fixture_pid" || fixture_status=$?
+    fixture_pid=""
+    fixture_failed "exit $fixture_status"
+  fi
+  [[ -s "$root/fixture-port" ]] && break
+  sleep 0.1
+done
+[[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -59,23 +89,33 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
+# Verify the mode comparison independently of the domain journey below.
+for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
+    image = evidence / f"studio-{mode}.png"
+    if not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {image.name}")
+
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 22
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 23
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 22 passed Mac smoke tests, with no failures or skips")
-for name in ("iceland-advice", "catalog-health", "relief-before", "relief-before-metal",
-             "join-inspection", "join-review", "district-preview", "district-binding", "visitor-circles", "visitor-size-check",
-             "visitor-plan", "visitor-first-proof", "visitor-delivery", "visitor-delivery-proof",
-             "welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "design-sample", "design-sample-metal", "relief-review", "softened", "softened-metal",
-             "geometry-coverage", "geometry-repair", "geometry-preview", "overlay-clip", "overlay-intersect", "overlay-preview",
-             "regions-merge", "regions-dissolve", "regions-preview", "buffer-trail", "buffer-trail-preview", "buffer-feet",
-             "buffer-feet-preview", "join-within", "join-covered", "join-preview", "measure-trail", "measure-parcel",
-             "export", "extract", "extract-rerun", "page-composition", "route-portrait", "route-landscape",
-             "page-typography", "page-typography-A", "page-typography-B", "map-typography", "visual-hierarchy", "visual-hierarchy-small",
-             "map-type-before-Original", "map-type-before-Grayscale", "map-type-after-Original", "map-type-after-Grayscale",
-             "map-symbols", "symbols-key-before", "symbols-key-after", "symbols-key-grayscale", "name-placement", "name-frames", "map-color",
-             "color-accessibility", "map-brief"):
+    sys.exit("Expected exactly 23 passed Mac smoke tests, with no failures or skips")
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "iceland-advice", "compose-page", "compose-layout",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "visitor-plan", "visitor-plan-needs-elevation",
+             "workflow-catalog", "workflow-review", "workflow-continued",
+             "relief-before", "relief-before-metal", "join-inspection", "join-review", "district-preview",
+             "district-binding", "visitor-circles", "visitor-size-check", "visitor-first-proof", "visitor-delivery",
+             "visitor-delivery-proof", "design-sample", "design-sample-metal", "relief-review", "softened",
+             "softened-metal", "geometry-coverage", "geometry-repair", "geometry-preview", "overlay-clip",
+             "overlay-intersect", "overlay-preview", "regions-merge", "regions-dissolve", "regions-preview",
+             "buffer-trail", "buffer-trail-preview", "buffer-feet", "buffer-feet-preview", "join-within",
+             "join-covered", "join-preview", "measure-trail", "measure-parcel", "page-composition",
+             "route-portrait", "route-landscape", "page-typography", "page-typography-A", "page-typography-B",
+             "map-typography", "visual-hierarchy", "visual-hierarchy-small", "map-type-before-Original", "map-type-before-Grayscale",
+             "map-type-after-Original", "map-type-after-Grayscale", "map-symbols", "symbols-key-before", "symbols-key-after",
+             "symbols-key-grayscale", "name-placement", "name-frames", "map-color", "color-accessibility"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
