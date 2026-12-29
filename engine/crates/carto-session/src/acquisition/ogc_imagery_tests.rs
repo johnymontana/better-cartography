@@ -1547,11 +1547,29 @@ fn map_service_layer_200_is_display_only_and_preserves_the_reviewed_request() {
         &route(&url),
         png(solid_png(i.width, i.height, [85, 85, 85, 255])),
     );
-    let changed = String::from_utf8(bytes.clone())
-        .unwrap()
-        .replace("<Fees>none", "<Fees>contact provider");
+    let changed = String::from_utf8(bytes.clone()).unwrap().replace(
+        "<Fees>none",
+        "<Fees>See https://example.org/billing?token=private",
+    );
     server.set_resource(&route(&caps), xml(changed.into_bytes()));
     fails(&mut s, p.clone(), "capabilities changed");
+    let diagnostic = last_job(&s).diagnostic.unwrap();
+    assert!(diagnostic.contains("cannot authorize charges"));
+    assert!(!diagnostic.contains("private"));
+    let paid = inspect(Some("route-200")).unwrap().description;
+    assert!(paid.datasets.is_empty());
+    assert!(
+        paid.unsupported
+            .iter()
+            .any(|u| u.name == "route-200" && u.reason.contains("cannot authorize charges"))
+    );
+    assert!(!serde_json::to_string(&paid).unwrap().contains("private"));
+    let sent = &server.requests()[before..];
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter().all(|r| r.route == route(&caps)),
+        "capabilities only"
+    );
     assert!(server.requests_for(&route(&url)).is_empty());
     server.set_resource(&route(&caps), xml(bytes));
     let outcome = run(&mut s, p).unwrap();
