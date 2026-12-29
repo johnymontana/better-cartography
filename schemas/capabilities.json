@@ -9294,7 +9294,7 @@
       ],
       "bindings": {
         "session": [
-          "catalog_arcgis_access"
+          "Session.catalog_arcgis_access"
         ],
         "ffi": [
           "Engine.catalog_arcgis_access"
@@ -9346,7 +9346,7 @@
       ],
       "bindings": {
         "session": [
-          "inspect"
+          "inspect_arcgis"
         ],
         "ffi": [
           "Engine.catalog_arcgis_inspect"

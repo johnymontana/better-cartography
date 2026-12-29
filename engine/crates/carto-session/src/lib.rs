@@ -11839,7 +11839,8 @@ pub use carto_catalog::{
     RESULT_LIVE_SERVICE_LINK, RESULT_SERVICE_IMAGE,
 };
 pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
-pub use catalog_service::arcgis;
+pub(crate) use catalog_service::arcgis;
+pub use catalog_service::inspect_arcgis;
 pub use catalog_service::intake::inspect_service;
 pub use catalog_service::{ServiceLicence, describe_service};
 // STAC discovery and scene search (#347), reusable by #355.

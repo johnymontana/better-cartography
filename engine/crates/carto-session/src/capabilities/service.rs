@@ -44,7 +44,7 @@ pub(super) const ROWS: &[Capability] = &[
             "arcgis_ffi_review_and_refusal",
         ],
         bindings: Bindings {
-            session: &["inspect"],
+            session: &["inspect_arcgis"],
             ffi: &["Engine.catalog_arcgis_inspect"],
             cli: &["catalog service arcgis"],
             native: &["CatalogDirectorySheet"],
@@ -78,7 +78,7 @@ pub(super) const ROWS: &[Capability] = &[
             "arcgis_ffi_review_and_refusal",
         ],
         bindings: Bindings {
-            session: &["catalog_arcgis_access"],
+            session: &["Session.catalog_arcgis_access"],
             ffi: &["Engine.catalog_arcgis_access"],
             cli: &["catalog service arcgis"],
             native: &["CatalogDirectorySheet"],
