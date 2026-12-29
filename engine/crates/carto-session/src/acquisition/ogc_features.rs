@@ -22,9 +22,9 @@
 //!   `staging/features.geojson`, feature by feature. The service's feature
 //!   id (GeoJSON `id`, or `gml:id`) becomes the property `feature_id`;
 //!   every other property is kept as delivered. Ids are checked: a feature
-//!   without one while the descriptor declares a key fails; the same id
-//!   with changed content is reported in `duplicate_ids`. Any repeated
-//!   feature ID means the snapshot cannot be verified as complete.
+//!   without one while the descriptor declares a key fails. A repeated
+//!   feature ID, even with changed content, fails verification without
+//!   exposing the ID in the diagnostic.
 //!
 //! An incomplete traversal (a count differing from `numberMatched`, or fewer
 //! distinct ones, a cap reached, a next-link cycle or an unusable next
