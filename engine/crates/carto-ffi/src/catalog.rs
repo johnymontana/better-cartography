@@ -27,6 +27,44 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    /// Read cached metadata without any network authority.
+    pub fn catalog_directory_lookup(
+        &self,
+        query_json: String,
+        offset: u32,
+        saved: bool,
+    ) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        let page = carto_session::catalog_directory::lookup(&query, offset, saved)?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// Explicit user approval for this page only. Do not take the session lock.
+    pub fn catalog_directory_search_online(
+        &self,
+        query_json: String,
+        offset: u32,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        let page =
+            carto_session::catalog_directory::search_online(&query, offset, &control.cancelled)?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    pub fn catalog_directory_save(
+        &self,
+        distribution_id: String,
+        saved: bool,
+    ) -> Result<(), EngineError> {
+        Ok(carto_session::catalog_directory::save_distribution(
+            &distribution_id,
+            saved,
+        )?)
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -538,6 +576,27 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_ffi_directory_offline_and_refusal() {
+        let query = json!({"terms":"trails","portals":["arcgis"]});
+        let invalid = json!({"terms":"https://secret.invalid/","portals":["arcgis"]});
+        let expected = carto_session::catalog_directory::lookup(
+            &serde_json::from_value(query.clone()).unwrap(),
+            0,
+            false,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let invoke =
+            |v: serde_json::Value| engine.catalog_directory_lookup(v.to_string(), 0, false);
+        let text = invoke(query).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(!invoke(invalid).unwrap_err().to_string().contains("secret"));
+    }
 
     #[test]
     fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {

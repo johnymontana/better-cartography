@@ -107,6 +107,18 @@ final class CatalogSearchModel {
     // Ephemeral host-only handoff. Never part of Catalog search, map state,
     // a model prompt or a request until the user chooses Inspect.
     var sourceCandidate = ""
+    var showingDirectory = false
+    var directory = CatalogDirectoryReview()
+
+    func openDirectory(terms: String) {
+        directory.invalidate()
+        directory.terms = terms
+        directory.useArea = false
+        directory.area = plan.flatMap { $0.area.frozenAtRevision == document.engine.revision() ? $0.area.bounds : nil }
+        showingDirectory = true
+        if !directory.query.terms.isEmpty { directory.search(document.engine) }
+    }
+
     var addingSource = false
     let sourceReview = CatalogSourceReview()
 

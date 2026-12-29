@@ -19,6 +19,22 @@ final class AgentComposerPresentation {
     /// assistant is not involved. `false` when the window refused the switch
     /// (an unfinished field): the draft stays.
     @ObservationIgnored var onOpenCatalog: ((String) -> Bool)?
+    @ObservationIgnored var onOpenDirectory: ((String) -> Bool)?
+
+    /// A user draft may request an offline search. No page, pasted title
+    /// or Assistant message can authorize a portal request.
+    static func directoryTerms(_ draft: String) -> String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prefix = ["get public ", "search public catalogs for ", "find public "]
+                .first(where: { text.lowercased().hasPrefix($0) }) else { return nil }
+        var topic = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if topic.lowercased().hasSuffix(" here") { topic.removeLast(5) }
+        guard !topic.isEmpty, topic.utf8.count <= 160,
+              topic.allSatisfy({ $0.isLetter || $0.isNumber || " -_().,'’".contains($0) })
+        else { return nil }
+        return topic
+    }
+
     @ObservationIgnored var onAddSource: ((String) -> Bool)?
 
     /// Only the trusted human draft can prefill a host review. Never parse
@@ -71,6 +87,10 @@ final class AgentComposerPresentation {
     /// it (pending drafts are preserved). `false` when the draft is not a
     /// catalog route and goes to the assistant.
     func submitCatalogRoute(_ model: AgentChatModel) -> Bool {
+        if model.question == nil, let onOpenDirectory, let terms = Self.directoryTerms(model.composer) {
+            if onOpenDirectory(terms) { model.composer = "" }
+            return true
+        }
         if model.question == nil, let onAddSource, let url = Self.sourceCandidate(model.composer) {
             if onAddSource(url) { model.composer = "" }
             return true
@@ -199,6 +219,8 @@ struct AgentCanvasOverlay: View {
                 context: contextChip,
                 placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
                 isBusy: model.busy, canSubmit: model.canSubmitComposer || catalogQuery(model) != nil ||
+                    (model.question == nil && presentation.onOpenDirectory != nil &&
+                     AgentComposerPresentation.directoryTerms(model.composer) != nil) ||
                     (model.question == nil && presentation.onAddSource != nil &&
                      AgentComposerPresentation.sourceCandidate(model.composer) != nil),
                 onSubmit: {

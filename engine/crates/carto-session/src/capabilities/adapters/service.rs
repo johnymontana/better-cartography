@@ -22,7 +22,23 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&description)?, summary))
 }
 
-pub(super) const HANDLERS: &[(&str, Handler)] = &[("catalog.service_url.describe", describe)];
+fn directory(_s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let query = a.get("query")?;
+    let offset = a.opt::<u32>("offset")?.unwrap_or(0);
+    let result = crate::catalog_directory::lookup(&query, offset, false)?;
+    let n: usize = result.pages.iter().map(|p| p.records.len()).sum();
+    Ok(Reply::value(
+        result_json(&result)?,
+        format!(
+            "{n} cached results. Review the portals and search terms in Catalog before going online."
+        ),
+    ))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.service_url.describe", describe),
+    ("catalog.directory.query", directory),
+];
 
 #[cfg(test)]
 mod tests {
@@ -126,6 +142,22 @@ mod tests {
         let outcome = s.invoke(InvokeRequest::new(id, json!({"url":server.url("/ogc")})));
         assert!(matches!(outcome,Outcome::Unavailable { ref state, .. } if state=="host-only"));
         assert!(server.requests().is_empty());
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn directory_lookup_is_offline_and_contact_is_host_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Public metadata");
+        let args = json!({"query":{"terms":"trails","portals":["arcgis"]},"offset":0});
+        let query = serde_json::from_value(args["query"].clone()).unwrap();
+        let expected = crate::catalog_directory::lookup(&query, 0, false).unwrap();
+        let id = "catalog.directory.query";
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&expected).unwrap());
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.directory.list",args)),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
         assert!(!s.can_undo());
     }
 }
