@@ -70,9 +70,11 @@ struct BundledSkillLibraryTests {
         let library = try SkillTestFixtures.library()
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library)
         let state = try #require(bridge.skillState)
-        #expect(bridge.skillHint.contains(SkillCatalog.ids.joined(separator: ", ")))
+        #expect(bridge.skillHint.isEmpty)
         for entry in SkillCatalog.entries {
             state.request(entry.id)
+            #expect(bridge.skillHint.contains("id \(entry.id),"))
+            #expect(!bridge.skillHint.contains(SkillCatalog.ids.joined(separator: ", ")))
             let request = RoutingRequest(text: "Inspect this map")
             let tool = try #require(bridge.generationTools(phase: .documentData, request: request).last as? ReadSkillTool)
             let result = try await tool.call(arguments: .init(id: entry.id))
