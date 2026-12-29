@@ -24,7 +24,14 @@ fn public_path(path: &str) -> bool {
         .map(|v| v.into_owned())
         .collect::<Vec<_>>()
         .join(" ");
-    if decoded.contains('%') || decoded.chars().any(char::is_control) {
+    // A credential name may follow an escaped slash. Match whole path
+    // tokens so that names such as "monkey" and "signals" remain usable.
+    if decoded.contains('%')
+        || decoded.chars().any(char::is_control)
+        || decoded
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|token| token.eq_ignore_ascii_case("key") || token.eq_ignore_ascii_case("sig"))
+    {
         return false;
     }
     let key: String = decoded
