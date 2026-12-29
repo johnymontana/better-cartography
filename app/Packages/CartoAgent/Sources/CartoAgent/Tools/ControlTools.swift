@@ -237,8 +237,9 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let request = RoutingRequest(text: reason)
         turn.requireProposal(for: request, ranking: ranking)
         if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
-        let domain = turn.requiresCatalogPlan ? ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, scenes: turn.catalogScenes)
-            : turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap) : ranking.domainTools(for: phase, request: request)
+        let domain = turn.catalogRightsTools(ranking) ?? (turn.requiresCatalogPlan ? ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, scenes: turn.catalogScenes)
+            : turn.requiresAdviceOnly ? ranking.adviceTools(for: phase, request: request)
+            : turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap) : ranking.domainTools(for: phase, request: request))
         let names = skillState?.pendingID != nil ? SkillReadState.toolNames : ControlToolName.all + domain.map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         // A pending skill read lists only read_skill beside the controls (#731): say so,

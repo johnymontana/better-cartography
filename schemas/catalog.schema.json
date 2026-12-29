@@ -554,6 +554,17 @@
       "description": "The terms of use, as reviewed. A generic acknowledgement never turns\n`check` or `varies` into `known`.",
       "type": "object",
       "properties": {
+        "publication": {
+          "description": "Host-reviewed publication terms for a connected service edition.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicationReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "$ref": "#/$defs/LicenceStatus"
         },
@@ -601,6 +612,37 @@
       "required": [
         "status",
         "restrictions"
+      ]
+    },
+    "PublicationReview": {
+      "description": "Publication evidence entered by the host after reading the service's terms.\nOmitted or null decisions have not been reviewed. They do not allow export.",
+      "type": "object",
+      "properties": {
+        "release_id": {
+          "type": "string"
+        },
+        "printing": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "embedding": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "redistribution": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "release_id"
       ]
     },
     "LicenceStatus": {
@@ -2993,6 +3035,30 @@
         "licence": {
           "$ref": "#/$defs/Licence"
         },
+        "rights": {
+          "description": "Use decisions for this edition. Recomputed before acquisition.",
+          "$ref": "#/$defs/EditionRights",
+          "default": {
+            "viewing": "unknown",
+            "processing": "unknown",
+            "caching": "unknown",
+            "printing": "unknown",
+            "embedding": "unknown",
+            "redistribution": "unknown",
+            "notice": null
+          }
+        },
+        "connection_scope": {
+          "description": "This disclosure never authorizes a request or makes a payment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectionScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "attribution": {
           "type": [
             "string",
@@ -3256,6 +3322,95 @@
         }
       },
       "additionalProperties": false
+    },
+    "EditionRights": {
+      "description": "The accompanying release and licence hold the edition, terms, credit,\nreview date, restrictions and evidence. A conditional print needs the\nexact credit on the exported page. Conditional data uses stay unavailable.",
+      "type": "object",
+      "properties": {
+        "viewing": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "processing": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "caching": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "printing": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "embedding": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "redistribution": {
+          "$ref": "#/$defs/UseDecision"
+        },
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "viewing",
+        "processing",
+        "caching",
+        "printing",
+        "embedding",
+        "redistribution"
+      ]
+    },
+    "UseDecision": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "conditional",
+        "blocked",
+        "unknown"
+      ]
+    },
+    "ConnectionScope": {
+      "description": "Disclosure only. The host must still start the operation and resolve this\naccount against the installed destination. No paid requests are supported.",
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "type": "string"
+        },
+        "provider_profile": {
+          "type": "string"
+        },
+        "destination_host": {
+          "type": "string"
+        },
+        "intended_use": {
+          "$ref": "#/$defs/ConnectionUse"
+        },
+        "cost": {
+          "$ref": "#/$defs/ConnectionCost"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "provider_profile",
+        "destination_host",
+        "intended_use",
+        "cost"
+      ]
+    },
+    "ConnectionUse": {
+      "type": "string",
+      "enum": [
+        "acquire_snapshot"
+      ]
+    },
+    "ConnectionCost": {
+      "type": "string",
+      "enum": [
+        "no_charge"
+      ]
     },
     "Stage": {
       "description": "One stage of an acquisition job, in the order a provider declares them.\n#336 reports `JobProgress.stage` with exactly these strings.",
@@ -6549,6 +6704,17 @@
           "items": {
             "$ref": "#/$defs/Blocker"
           }
+        },
+        "release_review": {
+          "description": "An older edition requested here or saved in this map is no longer published.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureReleaseReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -6569,6 +6735,35 @@
         "estimates",
         "acquirable",
         "blockers"
+      ]
+    },
+    "OvertureReleaseReview": {
+      "description": "Offline comparison for an explicitly requested or saved retired edition.\nThis is a review offer. It never changes a plan or a stored snapshot.",
+      "type": "object",
+      "properties": {
+        "retired": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "checked_on": {
+          "type": "string"
+        },
+        "replacement_licence": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "retired",
+        "replacement",
+        "checked_on",
+        "replacement_licence",
+        "message"
       ]
     }
   }

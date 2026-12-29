@@ -71,6 +71,7 @@ pub(super) fn run_case(options: Options) -> Result<()> {
     std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))?;
     let output = output.canonicalize()?;
     let mut skill_read_checks = Vec::new();
+    let mut prompt_checks = Vec::new();
     let answer = run_in_directory(
         &task,
         &root,
@@ -78,6 +79,7 @@ pub(super) fn run_case(options: Options) -> Result<()> {
         &executable,
         &options.arguments,
         &mut skill_read_checks,
+        &mut prompt_checks,
     );
     let mut result = match &answer {
         Ok(value) => value.clone(),
@@ -85,6 +87,7 @@ pub(super) fn run_case(options: Options) -> Result<()> {
             "qualification":"unqualified","code":"runner_failure","message":error.to_string()}),
     };
     result["skill_read_checks"] = json!(skill_read_checks);
+    result["prompt_checks"] = json!(prompt_checks);
     private_json(&output.join("result.json"), &result)?;
     // No prompt/transcript/table values appear in public CLI diagnostics.
     println!(
@@ -107,6 +110,7 @@ fn run_in_directory(
     executable: &Path,
     arguments: &[OsString],
     skill_read_checks: &mut Vec<Value>,
+    prompt_checks: &mut Vec<Value>,
 ) -> Result<Value> {
     let recipe = super::load_recipe(root, &task.fixture).context("the validated fixture recipe")?;
     let package = output.join("fixture.bcarto");
@@ -145,7 +149,9 @@ fn run_in_directory(
         process.wait_for("ready", None, deadline)?;
         for (index, turn) in task.turns.iter().enumerate() {
             process.send(json!({"protocol":1,"type":"turn","index":index,"turn":turn}))?;
+            process.pending_turn = Some(index);
             process.wait_for("turn_ready", Some(index), deadline)?;
+            process.pending_turn = None;
         }
         process.finish(deadline)
     })();
@@ -156,7 +162,11 @@ fn run_in_directory(
             // answer if supplied during cleanup; a killed process stays unqualified.
             let _ = process.send(json!({"protocol":1,"type":"stop"}));
             process.ignore_interrupts = true;
-            let cleanup = Instant::now() + Duration::from_secs(1);
+            // A signal can arrive during generation. Allow the stopped host to
+            // settle callbacks and save the actual snapshot under load. This
+            // cannot extend a task or turn a failed run into a qualified one.
+            let grace = if interrupted() { 3 } else { 1 };
+            let cleanup = Instant::now() + Duration::from_secs(grace);
             let partial = process.wait_for("done", None, cleanup).ok();
             if let Some(partial) = partial {
                 private_json(&output.join("partial.json"), &partial)?;
@@ -221,6 +231,7 @@ fn run_in_directory(
     verified_tools
         .validate_task_turns(&task)
         .map_err(anyhow::Error::msg)?;
+    *prompt_checks = verified_tools.evaluate_prompt_checks(&task, &done["metadata"]);
     let assertions = evaluate_assertions_with_tools(
         &mut final_session,
         &task.expected.assertions,
@@ -236,6 +247,9 @@ fn run_in_directory(
     // assertions) behind, so a wrong disposition still shows its state effect.
     if !skill_reads_ok {
         bail!("one or more exact required skill-read receipts failed");
+    }
+    if prompt_checks.iter().any(|check| check["passed"] != true) {
+        bail!("one or more prompt skill or operation restrictions failed");
     }
     if !outcome_matches {
         bail!("runner outcome does not match the frozen expected outcome");
@@ -286,6 +300,7 @@ struct RunnerProcess {
     messages: usize,
     reaped: bool,
     ignore_interrupts: bool,
+    pending_turn: Option<usize>,
 }
 
 impl RunnerProcess {
@@ -334,6 +349,7 @@ impl RunnerProcess {
             messages: 0,
             reaped: false,
             ignore_interrupts: false,
+            pending_turn: None,
         };
         let writer_events = send.clone();
         let writer = std::thread::Builder::new()
@@ -375,6 +391,11 @@ impl RunnerProcess {
     }
 
     fn send(&self, value: Value) -> Result<()> {
+        // The previous acknowledgement may have raced the signal while
+        // next() was waiting. Do not issue a subsequent turn or Finish.
+        if interrupted() && value["type"] != "stop" {
+            bail!("runner invocation interrupted");
+        }
         let mut bytes = serde_json::to_vec(&value)?;
         if bytes.len() > MAX_LINE {
             bail!("request exceeds the protocol line limit");
@@ -430,6 +451,19 @@ impl RunnerProcess {
                             bail!("runner turn acknowledgement is out of order");
                         }
                         return Ok(value);
+                    }
+                    // The stdin reader cancels generation before the actor
+                    // processes Stop. That turn can still acknowledge once.
+                    // Only drain its exact index on the unqualified path.
+                    if self.ignore_interrupts
+                        && kind == "done"
+                        && value["type"] == "turn_ready"
+                        && self
+                            .pending_turn
+                            .is_some_and(|i| value["index"] == i as u64)
+                    {
+                        self.pending_turn = None;
+                        continue;
                     }
                     if value["type"] != "event" {
                         bail!("unexpected runner protocol message while waiting for {kind}");
