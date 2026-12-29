@@ -110,6 +110,16 @@ mod tests {
         ));
         assert!(matches!(&bad, Outcome::ValidationError { .. }));
         assert!(!bad.to_json().contains("private-value"));
+        for (id, args) in [
+            ("catalog.swiss.preview", json!({})),
+            (
+                "catalog.swiss.query",
+                json!({"request":proposal.candidates[0].plan_request}),
+            ),
+        ] {
+            assert!(matches!(s.invoke(InvokeRequest::new(id, args)),
+                Outcome::Unavailable{ref state,..} if state == "host-only"));
+        }
         assert!(s.job_list().is_empty());
         drop(denied);
     }
