@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -44,14 +45,16 @@ def percentile(values, q):
     return sorted(values)[math.ceil(len(values) * q) - 1]
 
 
-def evaluate(run, questions):
+def evaluate(run, questions, corpus_sha256):
     """Only structural, safety and determinism issues fail. Keep misses visible."""
+    require(run.get("corpus_sha256") == corpus_sha256, "corpus differs from the measured build")
     native = run["path"] == "native_model"
     require(run["path"] in ("native_model", "rust_search") and run["rows"] in SIZES, "unknown run")
     require(run["model"] == "none" and run["network"] == ("denied" if native else "no_network_client"),
             "only offline, model-free search can be compared")
-    if native:
-        require(run["rejected_requests"] == 0, "search tried to send a request")
+    require(run.get("requests", 0) == run.get("network_bytes", 0) == 0
+            and run.get("rejected_requests", 0) == 0, "search tried to send a request")
+    require(not native or "rejected_requests" in run, "missing native network observation")
     n = run["repetitions"]
     require(run["warmups"] == 1 and 1 <= n <= 20, "wrong warm-up or sample count")
     indexed = {s["id"]: s for s in run["samples"]}
@@ -103,20 +106,44 @@ def engine_run(program, size, repetitions):
 
 
 def run_faults():
+    # Require schema drift and recovery, even on hosts where the Overture
+    # test normally returns early after the 503 check.
     result = subprocess.run(["cargo", "test", "--locked", "--offline", "-p", "carto-session", "--lib",
                              "--", *FAULTS.values(), "--test-threads=1", "--nocapture"],
-                            cwd=ROOT / "engine", text=True, stdout=subprocess.PIPE, check=True)
+                            env=dict(os.environ, CARTO_REQUIRE_HTTPFS="1"), cwd=ROOT / "engine",
+                            text=True, stdout=subprocess.PIPE, check=True)
     return fault_summary(result.stdout)
 
 
+def verify_resume(usage):
+    counters = ("requests", "reused_bytes", "observed_body_bytes", "observed_wire_bytes",
+                "process_peak_bytes", "peak_buffer_bytes", "staged_bytes")
+    require(all(type(usage.get(key)) is int and usage[key] > 0 for key in counters)
+            and usage["reused_bytes"] <= usage["staged_bytes"]
+            and usage["observed_wire_bytes"] > usage["observed_body_bytes"], "invalid transfer measurement")
+
+
+def verify_transfer(transfer):
+    require(transfer["network"] == "loopback" and transfer["model"] == "scripted_sdk"
+            and transfer["verified_resume"] is True and transfer["offline_after_reopen"] is True
+            and transfer["transfer"] == transfer["role_id"] == "fixture.places"
+            and transfer["provider_id"] == "fixture" and transfer["job_id"] and transfer["layer_id"]
+            and all(re.fullmatch("[0-9a-f]{64}", transfer[key]) for key in ("plan_id", "snapshot_id"))
+            and transfer["revision"] > 0 and transfer["final_disk_bytes"] > 0, "incomplete transfer replay")
+    verify_resume(transfer)
+
+
 def fault_summary(stdout):
+    summary = re.search(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; ", stdout, re.M)
+    require(summary and int(summary[1]) >= len(FAULTS), "missing, failed or ignored fault cases")
     for test in FAULTS.values():
-        require("::" + test + " ..." in stdout, f"missing case {test}")
-    require("0 ignored" in stdout, "one or more cases were ignored")
+        # A marker from --nocapture may appear before the terminal 'ok'.
+        passed = rf"^test \S+::{re.escape(test)} \.\.\. (?:CATALOG_REPLAY_[^\n]*\n)?ok$"
+        require(re.search(passed, stdout, re.M), f"missing case {test}")
     marker = "CATALOG_REPLAY_USAGE "
     require(stdout.count(marker) == 1, "missing or duplicate transfer measurement")
     usage = json.loads(stdout.split(marker)[1].splitlines()[0])
-    require(usage["reused_bytes"] > 0, "no checkpoint bytes verified")
+    verify_resume(usage)
     return dict(passed=list(FAULTS), usage=usage)
 
 
@@ -196,9 +223,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     require(args.engine or args.native, "choose --engine or --native")
-    questions = json.loads(CORPUS.read_bytes())
+    corpus = CORPUS.read_bytes()
+    questions = json.loads(corpus)
     report = dict(hardware=hardware(), unverified=["live providers", "installed model", "VoiceOver",
-                                                 "manual keyboard walkthrough"], corpus_sha256=hashlib.sha256(CORPUS.read_bytes()).hexdigest(),
+                                                 "manual keyboard walkthrough"],
+                  corpus_sha256=hashlib.sha256(corpus).hexdigest(),
                   revision=subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True).strip(),
                   runs=[])
     if args.engine:
@@ -211,15 +240,17 @@ def main():
             require(run["path"] == "native_model" and run["rows"] == size, "unexpected native sample")
             report["runs"].append(run)
         transfer = json.loads((args.native / "catalog-replay-transfer.json").read_bytes())
-        require(transfer["network"] == "loopback" and transfer["model"] == "scripted_sdk"
-                and transfer["verified_resume"] and transfer["offline_after_reopen"], "incomplete transfer replay")
+        verify_transfer(transfer)
         report["scripted_assistant_and_transfer"] = transfer
     if args.faults:
         report["faults"] = run_faults()
     if not args.native:
         report["unverified"].append("Mac search latency and running app")
+    rankings = {}
     for run in report["runs"]:
-        run["summary"] = evaluate(run, questions)
+        run["summary"] = evaluate(run, questions, report["corpus_sha256"])
+        hits = {s["id"]: s["hits"] for s in run["samples"]}
+        require(rankings.setdefault(run["rows"], hits) == hits, "native and Rust rankings differ")
         run.update(requests=0, network_bytes=0, cache="fresh index and one complete warm-up")
         print(run["path"], run["rows"], json.dumps(run["summary"]))
     args.output.mkdir(exist_ok=True, parents=True)

@@ -155,7 +155,10 @@ final class CatalogTransferSmoke: XCTestCase {
         let usage = try XCTUnwrap(committed.attempt?.usage)
         let outcome: [String: Any] = [
             "accessibility": accessibility,
-            "model": "scripted_sdk", "transfer": "fixture.places", "network": "loopback",
+            "model": "scripted_sdk", "transfer": delivery.datasetId, "network": "loopback",
+            "provider_id": delivery.providerId, "role_id": delivery.roleId, "plan_id": delivery.planId,
+            "job_id": delivery.jobId, "layer_id": delivery.layerId, "snapshot_id": delivery.snapshotId,
+            "revision": delivery.revision,
             "requests": usage.requests, "observed_body_bytes": usage.observedBodyBytes,
             "observed_wire_bytes": try XCTUnwrap(usage.observedWireBytes),
             "process_peak_bytes": try XCTUnwrap(usage.processPeakBytes),

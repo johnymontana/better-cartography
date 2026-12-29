@@ -6,6 +6,7 @@ use crate::{
     ServiceKind, ServiceProvider,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -109,6 +110,7 @@ pub struct Sample {
 
 #[derive(Serialize)]
 pub struct Run {
+    pub corpus_sha256: String,
     pub rows: u32,
     pub path: &'static str,
     pub build: &'static str,
@@ -183,6 +185,7 @@ pub fn measure(rows: u32, repetitions: u32) -> Result<Run, CatalogError> {
         }
     }
     Ok(Run {
+        corpus_sha256: format!("{:x}", Sha256::digest(QUESTIONS.as_bytes())),
         rows,
         path: "rust_search",
         build: if cfg!(debug_assertions) {

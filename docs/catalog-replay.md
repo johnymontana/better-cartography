@@ -14,7 +14,7 @@ python3 scripts/catalog/replay.py --engine engine/target/release/examples/catalo
 
 Open `/tmp/catalog-engine/index.html`. For one raw size, use `carto --offline catalog replay --rows 1000 --repetitions 3`. The portable example and CLI call the same engine entry point.
 
-Add `--faults` on a configured engine development host for the session tests. They use the pinned #335 fixtures and loopback only. The report records completed cases and #363 transfer counters for the interrupted Places download, including observed body and wire bytes, process high-water mark, peak buffer, checkpoint reuse and staging. A test failure, skipped case or missing usage prevents publication. Upload only the report, never the temporary package, logs with provider input, credentials or job journal.
+Add `--faults` on a configured engine development host for the session tests. Install the matching DuckDB httpfs extension first. Replay sets `CARTO_REQUIRE_HTTPFS=1` so that skipping the Overture schema-drift check fails the run. They use the pinned #335 fixtures and loopback only. The report records completed cases and #363 transfer counters for the interrupted Places download, including observed body and wire bytes, process high-water mark, peak buffer, checkpoint reuse and staging. A test failure, skipped case or missing usage prevents publication. Upload only the report, never the temporary package, logs with provider input, credentials or job journal.
 
 ## Mac run
 
@@ -33,7 +33,11 @@ Native measurements use the app's search model, including scheduling, request en
 - Cold index construction and first search precede one complete warm-up. The starting question rotates by 17 positions on each measured pass. Warm p50 and p95 use nearest rank across the individual timings. The process peak includes earlier work in the same Mac process. Rust uses a fresh process per size. There is no OS cache flush.
 - Top-three relevance counts a hit on any expected ID among available and restricted questions. It measures retrieval of a relevant source, including partial answers to compound requests. The 90% goal and 200 ms warm native p95 target are advisory. Review every miss. Engine timings alone cannot qualify a Mac.
 - False availability flags supported results for absent data or a restricted expected source returned as supported. A listing cannot confirm usable cells, rights or successful acquisition. Ambiguous questions are shown separately. The engine has no HTTP client. Native replay denies and counts HTTP attempts on the search worker. An attempted request fails the run.
-- Compare runs with matching corpus digest, build settings and hardware. Keep the report alongside the commit used to build the runner. No performance claim transfers from a simulator or loopback to a live service.
+- The dashboard checks the SHA-256 of the embedded questions against the checkout before scoring. When given both `--native` and `--engine`, it also checks the top three IDs and listing states match at each size. Compare runs with matching corpus digest, build settings and hardware. Keep the report alongside the commit used to build the runner. No performance claim transfers from a simulator or loopback to a live service.
+
+### Retired edition baseline
+
+The original corpus (SHA-256 starting `904d2ce6`) labelled q12 available. At `9ef29f5a` Rust returned the supported Overture Buildings listing at all three sizes. This scored 55 of 55 relevant sources with zero availability flags. The requested 2026-09-23.1 edition was retired. The corrected corpus classifies q12 as restricted and keeps the same words and expected ID. A supported replacement still counts for relevance and now raises an availability flag for review. The separate Assistant test checks the retired edition warning before any download.
 
 ## Extend the suite
 

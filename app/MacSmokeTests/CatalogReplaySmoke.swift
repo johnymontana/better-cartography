@@ -2,6 +2,7 @@
 import AppKit
 import CartoAgent
 import CartoEngine
+import CryptoKit
 import Darwin
 import FoundationModels
 import XCTest
@@ -141,7 +142,9 @@ enum CatalogReplaySmoke {
         let client = ReplayClient(index: try CatalogReplayIndex(rows: rows))
         let model = CatalogSearchModel(document: document, client: client, launcher: client, pageSize: 20)
         let cold = elapsed(start)
-        let questions = try JSONDecoder().decode([Question].self, from: Data(client.index.questionsJson().utf8))
+        let corpus = Data(client.index.questionsJson().utf8)
+        let questions = try JSONDecoder().decode([Question].self, from: corpus)
+        let digest = SHA256.hash(data: corpus).map { String(format: "%02x", $0) }.joined()
         XCTAssertGreaterThanOrEqual(questions.count, 50)
         XCTAssertThrowsError(try client.catalogSearch(requestJson: #"{"limit":51}"#))
         func search(_ q: Question) async throws -> Double {
@@ -190,7 +193,7 @@ enum CatalogReplaySmoke {
             ["id": questions[i].id, "hits": expected[i], "times_ms": times[i]]
         }
         let run: [String: Any] = [
-            "rows": rows, "path": "native_model", "model": "none", "network": "denied",
+            "corpus_sha256": digest, "rows": rows, "path": "native_model", "model": "none", "network": "denied",
             "build": "MacSmoke Debug", "rejected_requests": rejected, "warmups": 1,
             "process_peak_bytes": usage.ru_maxrss, "repetitions": repetitions,
             "cold_index_ms": cold, "first_search_ms": first, "samples": samples

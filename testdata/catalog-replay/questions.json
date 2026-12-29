@@ -10,7 +10,7 @@
   {"id":"q09","text":"Fetch Overture places for my current view.","language":"en","expectation":"available","expected":["overture.places"]},
   {"id":"q10","text":"I need building footprints in Berlin.","language":"en","expectation":"available","expected":["overture.buildings"]},
   {"id":"q11","text":"Get buildings here from Overture.","language":"en","expectation":"available","expected":["overture.buildings"]},
-  {"id":"q12","text":"Show buildings from 2026-09-23.1.","language":"en","expectation":"available","expected":["overture.buildings"]},
+  {"id":"q12","text":"Show buildings from 2026-09-23.1.","language":"en","expectation":"restricted","expected":["overture.buildings"]},
   {"id":"q13","text":"Where can I get building outlines for a neighbourhood map?","language":"en","expectation":"available","expected":["overture.buildings"]},
   {"id":"q14","text":"Which Natural Earth rivers can I use?","language":"en","expectation":"available","expected":["natural-earth.ne_10m_rivers_lake_centerlines","natural-earth.ne_110m_rivers_lake_centerlines"]},
   {"id":"q15","text":"Find river centerlines for a world map.","language":"en","expectation":"available","expected":["natural-earth.ne_10m_rivers_lake_centerlines","natural-earth.ne_110m_rivers_lake_centerlines"]},
