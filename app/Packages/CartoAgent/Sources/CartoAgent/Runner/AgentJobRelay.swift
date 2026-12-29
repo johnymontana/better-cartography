@@ -9,6 +9,7 @@ import Synchronization
 final class AgentJobRelay: JobObserver, Sendable {
     private enum Message: Sendable {
         case event(JobEvent)
+        case barrier(CheckedContinuation<Void, Never>)
         case physicalSettlement(UUID, JobPhysicalSettlementSnapshot)
     }
     private let inbox: AsyncStream<Message>.Continuation
@@ -25,16 +26,18 @@ final class AgentJobRelay: JobObserver, Sendable {
         if let bridge { subscription.withLock { $0 = bridge.add(observer: self, retainUntilSettlement: true) } }
         Task { [weak self] in
             for await message in stream {
-                guard let self else { return }
                 switch message {
+                case .barrier(let continuation):
+                    continuation.resume()
                 case .event(let event):
+                    guard let self else { continue }
                     let targets = monitors.withLock { Array($0.values) }
                     for monitor in targets where monitor.observeJob(event) {
                         if let update = updated.withLock({ $0 }) { await update(monitor.runID) }
                         retireIfQuiescent(monitor)
                     }
                 case .physicalSettlement(let id, let proof):
-                    guard proof.isQuiescent, let monitor = monitors.withLock({ $0[id] }),
+                    guard let self, proof.isQuiescent, let monitor = monitors.withLock({ $0[id] }),
                           monitor.snapshot.stopped, monitor.snapshot.inFlight.isEmpty else { continue }
                     _ = monitors.withLock { $0.removeValue(forKey: id) }
                 }
@@ -71,6 +74,14 @@ final class AgentJobRelay: JobObserver, Sendable {
             }
         }
     }
+    /// Wait only for callbacks already enqueued by an inline operation.
+    /// The relay awaits its update callback, so never wait from that callback.
+    func drainEnqueued() async {
+        await withCheckedContinuation { continuation in
+            if case .terminated = inbox.yield(.barrier(continuation)) { continuation.resume() }
+        }
+    }
+
     func jobChanged(event: JobEvent) { inbox.yield(.event(event)) }
     func close() {
         if let id = subscription.withLock({ value in let id = value; value = nil; return id }) { bridge?.removeObserver(id) }
