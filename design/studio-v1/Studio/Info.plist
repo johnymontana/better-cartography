@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>studio.bettercartography.prototype.tetons</string>
+<key>CFBundleName</key><string>Cartography Studio</string>
+<key>CFBundleDisplayName</key><string>Cartography Studio</string>
+<key>CFBundleExecutable</key><string>Studio</string>
+<key>CFBundleIconFile</key><string>Studio.icns</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSHumanReadableCopyright</key><string>Independent design prototype · USGS 3DEP, NHD and GNIS sample data</string>
+</dict></plist>
