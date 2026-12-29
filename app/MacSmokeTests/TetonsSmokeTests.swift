@@ -199,11 +199,13 @@ struct Journey {
         let lakes = try XCTUnwrap(sample.state.layers.first { $0.name == "Lakes" && $0.kind == "vector" })
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
-        try await rendered(sample, "sample", terrainIDs: [relief.id])
         // GitHub's display can open an 800 × 500 document. Give the live
         // inspector room for the question, Skill receipt and engine result.
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
         window.setContentSize(NSSize(width: 1320, height: 1260))
+        // Resizing can invalidate an otherwise Final terrain frame. Settle
+        // the actual review viewport before asking for a lighting change.
+        try await rendered(sample, "sample", terrainIDs: [relief.id])
         try await soften(sample, layer: relief.id, controller: controller, window: window)
         try await projectionSkill(sample, controller: controller, window: window)
         window.makeKeyAndOrderFront(nil)
@@ -340,9 +342,11 @@ struct Journey {
             chat.composer = "Soften the mountains so the towns stand out"
             chat.submitComposer()
             try await wait("Compare active shading branches", timeout: .seconds(240)) { !chat.busy && !model.isBusy }
-            XCTAssertEqual(chat.stage, .completed)
+            XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? chat.activity)
             XCTAssertEqual(engine.revision(), revision)
-            guard model.canApply, model.record?.targets == [layer] else { throw Failure("No relief comparison") }
+            guard model.canApply, model.record?.targets == [layer] else {
+                throw Failure("No relief comparison. " + (model.message ?? chat.rows.last?.text ?? chat.activity))
+            }
             if discard {
                 await model.discard()
                 XCTAssertEqual(try read("terrain.layer.get", layer)["document"], old["document"])
@@ -771,7 +775,9 @@ struct Journey {
         XCTAssertEqual(approval.arguments["page_id"], .string(frame.pageID))
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         chat.allow()
-        try await wait("Whole-page publication") { !chat.busy }
+        // The PDF writer prepares a fresh print-resolution terrain frame.
+        // Keep the same five-minute limit as the other rendered exports.
+        try await wait("Whole-page publication", timeout: .seconds(300)) { !chat.busy }
         XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "No receipt")
         XCTAssertEqual(document.engine.revision(), revision)
         let jobs = document.engine.jobList().filter { $0.idempotencyKey == approval.key.description }
@@ -1046,6 +1052,37 @@ struct Journey {
         try log("\(key) ready for native review")
     }
 
+    /// Mount the same inspector the document presents. Position its clip
+    /// view directly so a responder-chain scroll cannot re-enter the test.
+    func classificationWindow(_ model: ThematicInspectorModel, _ name: String) async throws -> NSWindow {
+        try log("Opening \(name) inspector")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 620),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = NSHostingView(rootView: ThematicInspector(model: model))
+        window.contentView = content
+        window.orderFront(nil)
+        do {
+            try log("Mounted \(name) inspector")
+            try await Task.sleep(for: .milliseconds(450))
+            content.layoutSubtreeIfNeeded()
+            let scroll = try XCTUnwrap(find(content) { (view: NSScrollView) in
+                view.hasVerticalScroller || view.documentVisibleRect.height < (view.documentView?.bounds.height ?? 0)
+            }, "Missing classification review scroll view")
+            let clip = scroll.contentView
+            let form = try XCTUnwrap(scroll.documentView)
+            let end = form.isFlipped ? max(0, form.bounds.maxY - clip.bounds.height) : form.bounds.minY
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: end))
+            scroll.reflectScrolledClipView(clip)
+            try log("Showing \(name) classification result")
+            try await Task.sleep(for: .milliseconds(300))
+            return window
+        } catch {
+            window.close()
+            throw error
+        }
+    }
+
     func classification(_ document: MapDocument, layer: String, prompt: String,
                         skill: String, key: String) async throws -> (AgentChatModel, ThematicInspectorModel) {
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
@@ -1112,14 +1149,8 @@ struct Journey {
         XCTAssertEqual(sizes.capped, 1)
         XCTAssertEqual(sizes.zero, 1)
         XCTAssertEqual(sizes.entries.prefix(2).map(\.diameterPt), [6,12])
-        let sheet = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: model)))
-        defer { sheet.orderOut(nil) }
-        sheet.makeKeyAndOrderFront(nil)
-        try await Task.sleep(for: .milliseconds(450))
-        if let scroll = sheet.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
-            scroll.documentView?.scrollToEndOfDocument(nil)
-        }
-        try await Task.sleep(for: .milliseconds(300))
+        let sheet = try await classificationWindow(model, "Visitor totals")
+        defer { sheet.close() }
         try log("Capturing visitor-circles")
         try capture(sheet, "visitor-circles")
         XCTAssertTrue(model.commit())
@@ -1160,14 +1191,8 @@ struct Journey {
         XCTAssertEqual(actual.summary.nulls, 1)
         XCTAssertEqual(actual.summary.zeroDenominators, 1)
         XCTAssertEqual(document.engine.revision(), revision)
-        let sheet = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: model)))
-        defer { sheet.orderOut(nil) }
-        sheet.makeKeyAndOrderFront(nil)
-        try await Task.sleep(for: .milliseconds(400))
-        if let scroll = sheet.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
-            scroll.documentView?.scrollToEndOfDocument(nil)
-        }
-        try await Task.sleep(for: .milliseconds(300))
+        let sheet = try await classificationWindow(model, "District rates")
+        defer { sheet.close() }
         try log("Capturing district-preview")
         try capture(sheet, "district-preview")
         XCTAssertTrue(model.commit())
@@ -1523,8 +1548,12 @@ struct Journey {
         let engine = document.engine
         let data = try XCTUnwrap(engine.dataExtent())
         let dx = (data.maxX - data.minX) * 0.35, dy = (data.maxY - data.minY) * 0.35
-        try engine.setViewExtent(extent: .init(minX: data.minX + dx, minY: data.minY + dy,
-                                               maxX: data.maxX - dx, maxY: data.maxY - dy))
+        // Finish the test zoom's Undo unit before the first agent request.
+        try nativeEdit(document) {
+            try engine.setViewExtent(extent: .init(minX: data.minX + dx, minY: data.minY + dy,
+                                                   maxX: data.maxX - dx, maxY: data.maxY - dy))
+            document.registerEngineUndo(actionName: "Change View")
+        }
         document.state.refresh(from: engine)
         let before = try engine.projectJson(), revision = engine.revision(), undo = document.undoManager?.undoActionName
         let goal = "Save what I see as an 800 × 1000 PNG"
@@ -2117,20 +2146,27 @@ private extension Journey {
 
     func diagnoseRivers(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
         let engine = document.engine
-        let id = try XCTUnwrap(engine.listLayers().first { $0.name == "Rivers" }?.id)
+        let rivers = try XCTUnwrap(engine.listLayers().first { $0.name == "Rivers" })
+        let id = rivers.id
+        let undo = try XCTUnwrap(document.undoManager)
         controller.showAssistant(nil)
         try await Task.sleep(for: .milliseconds(250))
         let size = document.state.canvasSize
         let scale = engine.viewScaleDenominator(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded()))
         let maxScale = (scale * 1.25).rounded()
-        guard document.performEngineEdit("Limit river scale", onError: { XCTFail(String(describing: $0)) }, { engine in
-            try engine.setLayerScaleRange(id: id, minScale: nil, maxScale: maxScale)
-        }) else { throw Failure("Could not set a test river scale") }
+        let limited = try nativeEdit(document) {
+            document.performEngineEdit("Limit river scale", onError: { XCTFail(String(describing: $0)) }) { engine in
+                try engine.setLayerScaleRange(id: id, minScale: nil, maxScale: maxScale)
+            }
+        }
+        guard limited else { throw Failure("Could not set a test river scale") }
         let canvas = try XCTUnwrap(controller.canvas)
         try await Task.sleep(for: .milliseconds(250))
         let before = engine.revision()
-        canvas.zoomOut(nil)
+        let extent = engine.viewExtent()
+        try nativeEdit(document) { canvas.zoomOut(nil) }
         try await wait("Zoom beyond the visible river scale") { UInt64(document.state.revision) == before + 1 }
+        XCTAssertNotEqual(engine.viewExtent(), extent)
         let original = try engine.projectJson()
         let chat = try checkChat(document, skill: "map-diagnostics")
         defer { chat.invalidate(closing: true) }
@@ -2146,10 +2182,17 @@ private extension Journey {
         XCTAssertEqual(chat.stage, .completed)
         XCTAssertEqual(try engine.projectJson(), original)
         try await captureCheck(chat, document: document, window: window, name: "map-diagnostics")
-        document.undoManager?.undo()
-        try await wait("Undo test zoom") { engine.revision() == before + 2 }
-        document.undoManager?.undo()
+        undo.undo()
+        guard engine.revision() == before + 2, engine.viewExtent() == extent,
+              engine.listLayers().first(where: { $0.id == id })?.maxScale == maxScale else {
+            throw Failure("Undo did not restore only the test zoom at revision \(before + 2). Current revision \(engine.revision()).")
+        }
+        undo.undo()
+        XCTAssertEqual(engine.revision(), before + 3)
         try await wait("Restore visible river range") { UInt64(document.state.revision) == before + 3 }
+        let restored = try XCTUnwrap(engine.listLayers().first { $0.id == id })
+        XCTAssertEqual(restored.minScale, rivers.minScale)
+        XCTAssertEqual(restored.maxScale, rivers.maxScale)
     }
 }
 
@@ -2160,10 +2203,13 @@ fileprivate extension Journey {
         defer { document.close() }
         let engine = document.engine
         func edit(_ name: String, _ action: () throws -> Void) throws {
-            guard document.performEngineEdit(name, changesSchema: true, onError: { XCTFail(String(describing: $0)) }, { _ in
-                try action()
-                return true
-            }) else { throw Failure(name) }
+            let changed = try nativeEdit(document) {
+                document.performEngineEdit(name, changesSchema: true, onError: { XCTFail(String(describing: $0)) }) { _ in
+                    try action()
+                    return true
+                }
+            }
+            guard changed else { throw Failure(name) }
         }
         func add(_ name: String, _ coordinates: String) throws -> String {
             let path = root.appending(path: name + ".geojson")
@@ -2208,12 +2254,20 @@ fileprivate extension Journey {
         XCTAssertEqual(engine.revision(), revision)
         AgentQuestionOptions(model: chat, question: question).choose("Replace result")
         try await wait("Apply the reviewed clip") { !chat.busy }
-        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "")
-        XCTAssertEqual(engine.revision(), revision + 1)
+        guard chat.stage == .completed, engine.revision() == revision + 1 else {
+            let backend = NativeAgentChatBackend.product(document: document)
+            let history = try? await backend.history(conversationID: chat.conversationID)
+            let result = history?.events.last { $0.kind == .toolResult && $0.capabilityID == "data.derived.apply" }
+            if let json = result?.payload?.json, case .failed(let message) = Outcome.decode(json) {
+                throw Failure("Clip replacement failed: \(message.prefix(240))")
+            }
+            throw Failure(chat.rows.last?.text ?? "The reviewed clip did not advance the revision")
+        }
         XCTAssertEqual(try JSONValue.parse(engine.derivedResults()).arrayValue?.first?["stale"], .bool(false))
         try await captureCheck(chat, document: document, window: window, name: "derived-refresh")
-        document.undoManager?.undo()
-        try await wait("Undo reviewed clip") { engine.revision() == revision + 2 }
+        let undo = try XCTUnwrap(document.undoManager)
+        undo.undo()
+        XCTAssertEqual(engine.revision(), revision + 2)
         XCTAssertEqual(try JSONValue.parse(engine.derivedResults()), before)
     }
 }

@@ -229,14 +229,8 @@ extension Journey {
         XCTAssertEqual(report.zeroValues, 1)
         XCTAssertEqual(report.classes.map { $0.color.lowercased() }, ["#e6f4f2", "#4cabae", "#133d60"])
         if guide != nil {
-            let panel = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: inspector)))
-            defer { panel.orderOut(nil) }
-            panel.makeKeyAndOrderFront(nil)
-            try await Task.sleep(for: .milliseconds(350))
-            if let scroll = panel.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
-                scroll.documentView?.scrollToEndOfDocument(nil)
-            }
-            try await Task.sleep(for: .milliseconds(300))
+            let panel = try await classificationWindow(inspector, "Vacancy rates")
+            defer { panel.close() }
             try capture(panel, "vacancy-classes")
             XCTAssertTrue(inspector.commit(), inspector.message ?? "Failed to commit classification")
             XCTAssertTrue(inspector.verifiedBinding)
