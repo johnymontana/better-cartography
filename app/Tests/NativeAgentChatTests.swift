@@ -545,7 +545,9 @@ struct NativeAgentChatTests {
         try await eventually(model: chat) { !chat.busy }
         #expect(chat.stage == .completed)
         #expect(probe.provider?.model.turnsPlayed == 2, "the host ends the turn at the proposal")
-        #expect(chat.rows.contains { $0.kind == .skill && $0.text.hasPrefix("catalog-plans v2") })
+        let skill = try library.read(id: "catalog-plans").identity
+        let expected = "\(skill.id) v\(skill.version) · \(skill.sha256)"
+        #expect(chat.rows.contains { $0.kind == .skill && $0.text == expected })
         #expect(chat.rows.contains { $0.kind == .verified && $0.text.contains("catalog.proposal.get") })
         #expect(chat.rows.contains { $0.kind == .status && $0.text.contains("Nothing was downloaded or added") })
 
