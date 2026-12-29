@@ -16,6 +16,7 @@ use crate::area::Area;
 use crate::descriptor::{CredentialNeed, DatasetDescriptor, Geometry, LicenceStatus};
 use crate::plan::{AcquisitionPlan, AreaRule, Estimate, Estimates, PlanRequest};
 use crate::provider::{BundledProvider, Provider};
+use crate::search::{CoverageMatch, SearchFilters, SearchIndex};
 use crate::{BUNDLE_SCHEMA_VERSION, CatalogError};
 
 /// The bundled descriptor file, as embedded.
@@ -56,6 +57,11 @@ pub struct SearchRequest {
     pub limit: u32,
     #[serde(default)]
     pub offset: u32,
+    /// Resume the same search at this opaque cursor instead of an offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub filters: SearchFilters,
 }
 
 /// Why a hit matched: which field held which search word.
@@ -82,8 +88,12 @@ pub struct SearchHit {
     pub release_id: String,
     pub estimates: Estimates,
     pub matched: Vec<MatchReason>,
-    /// How many fields matched; hits are sorted by it, then by id.
+    /// How many fields matched. See SearchPage for ordering.
     pub score: u32,
+    /// Compares the requested envelope to the advertised footprint only.
+    pub coverage_match: CoverageMatch,
+    /// Descriptor evidence only. A plan checks actual blockers.
+    pub listing: crate::ListingStatus,
     /// Why this build cannot add the dataset (the descriptor's
     /// `unavailable`, #835); omitted when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,11 +110,18 @@ pub struct SearchPage {
     pub total: u32,
     pub offset: u32,
     pub hits: Vec<SearchHit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// Distinct terms per sidebar collection over every match, before paging.
+    pub collection_terms: BTreeMap<String, Vec<String>>,
+    /// Whether a complete or prefix title matched anywhere in these results.
+    pub title_match: bool,
 }
 
 /// The providers and their descriptors.
 pub struct Catalog {
-    providers: Vec<Box<dyn Provider>>,
+    pub(crate) providers: Vec<Box<dyn Provider>>,
+    pub(crate) index: SearchIndex,
     cached_on: String,
     /// The basemap recipes (#361): the bundled ones, plus any
     /// [`with_recipes`](Self::with_recipes) added.
@@ -261,6 +278,7 @@ impl Catalog {
             }
         }
         let catalog = Catalog {
+            index: SearchIndex::new(&providers),
             providers,
             cached_on: cached_on.into(),
             recipes: crate::recipe::bundled_recipes(),
@@ -354,101 +372,6 @@ impl Catalog {
 
     pub fn describe(&self, id: &str) -> Option<&DatasetDescriptor> {
         self.find(id).map(|(_, d)| d)
-    }
-
-    /// The fields search reads, with their words.
-    fn fields(d: &DatasetDescriptor) -> [(&'static str, Vec<String>); 6] {
-        [
-            ("title", tokens(&d.title)),
-            ("product", tokens(&d.product)),
-            ("provider_name", tokens(&d.provider_name)),
-            (
-                "keywords",
-                d.keywords.iter().flat_map(|k| tokens(k)).collect(),
-            ),
-            (
-                "columns",
-                d.columns.iter().flat_map(|c| tokens(&c.name)).collect(),
-            ),
-            ("geometry", tokens(d.geometry.word())),
-        ]
-    }
-
-    /// Case-insensitive search over title, product, provider name, keywords,
-    /// column names and the geometry word. A hit is a descriptor in which
-    /// some field holds some search word, or a singular/plural of it
-    /// (`building` finds `buildings`); its score is the number of fields
-    /// that matched; ties prefer a title named in full and then sort by id. Empty text lists everything with score
-    /// 0. Estimates are for `area` when given (the caller froze it from
-    /// `request.area`), else unknown with reason "no area".
-    pub fn search(&self, request: &SearchRequest, area: Option<&Area>) -> SearchPage {
-        // Each word once, in the order given, so a repeated word is one reason.
-        let mut words = tokens(&request.text);
-        let mut seen = std::collections::BTreeSet::new();
-        words.retain(|w| seen.insert(w.clone()));
-        let mut hits: Vec<SearchHit> = Vec::new();
-        for provider in &self.providers {
-            for d in provider.descriptors() {
-                let mut matched = Vec::new();
-                for (field, field_words) in Self::fields(d) {
-                    let terms = words
-                        .iter()
-                        .filter(|w| field_words.iter().any(|f| word_matches(w, f)));
-                    matched.extend(terms.map(|term| MatchReason {
-                        field: field.into(),
-                        term: term.clone(),
-                    }));
-                }
-                if !words.is_empty() && matched.is_empty() {
-                    continue;
-                }
-                let mut fields: Vec<&str> = matched.iter().map(|m| m.field.as_str()).collect();
-                fields.dedup();
-                hits.push(SearchHit {
-                    dataset_id: d.id.clone(),
-                    title: d.title.clone(),
-                    provider_name: d.provider_name.clone(),
-                    geometry: d.geometry,
-                    licence_status: d.licence.status,
-                    licence_name: d.licence.name.clone(),
-                    credential: d.credential.clone(),
-                    release_id: d.release.id.clone(),
-                    estimates: {
-                        let mut estimates = provider.estimate(d, area);
-                        if let Some(area) = area {
-                            qualify_for_shape(&mut estimates, area);
-                        }
-                        estimates
-                    },
-                    score: fields.len() as u32,
-                    matched,
-                    unavailable: d.unavailable.clone(),
-                });
-            }
-        }
-        // A generic "buildings" match can tie the more specialized
-        // "Building parts" on product, title and a foreign-key column.
-        let named = |hit: &SearchHit| words.iter().any(|w| hit.title.eq_ignore_ascii_case(w));
-        hits.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| named(b).cmp(&named(a)))
-                .then_with(|| a.dataset_id.cmp(&b.dataset_id))
-        });
-        let total = hits.len() as u32;
-        let limit = request.limit.clamp(1, MAX_SEARCH_LIMIT) as usize;
-        let hits = hits
-            .into_iter()
-            .skip(request.offset as usize)
-            .take(limit)
-            .collect();
-        SearchPage {
-            text: request.text.clone(),
-            cached_on: self.cached_on.clone(),
-            total,
-            offset: request.offset,
-            hits,
-        }
     }
 
     /// The plan for `request` with `area` frozen by the caller. An unknown
@@ -559,7 +482,7 @@ fn with_area_estimate(mut plan: AcquisitionPlan) -> AcquisitionPlan {
 /// estimates were made over its envelope: a known feature count becomes an
 /// upper bound and a tile count says it covers the envelope. The plan and
 /// search hits both apply it, so neither claims an exact count for a shape.
-fn qualify_for_shape(e: &mut Estimates, area: &Area) {
+pub(crate) fn qualify_for_shape(e: &mut Estimates, area: &Area) {
     if area.footprint.is_none() {
         return;
     }
@@ -578,17 +501,4 @@ fn qualify_for_shape(e: &mut Estimates, area: &Area) {
             None => envelope.to_string(),
         });
     }
-}
-
-/// `word` equals `field`, or one is the other plus a plural `s`/`es`.
-fn word_matches(word: &str, field: &str) -> bool {
-    if word == field {
-        return true;
-    }
-    let plural = |singular: &str, plural: &str| {
-        plural
-            .strip_prefix(singular)
-            .is_some_and(|rest| rest == "s" || rest == "es")
-    };
-    word.len() > 2 && (plural(word, field) || plural(field, word))
 }

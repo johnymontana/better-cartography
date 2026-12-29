@@ -793,6 +793,8 @@ fn bundled_sentinel_2_is_found_offline_and_nothing_is_sent() {
     let _denied = carto_data::http::NetworkDenied::enter();
     let page = s
         .catalog_search(crate::CatalogSearchRequest {
+            filters: Default::default(),
+            cursor: None,
             text: "sentinel".into(),
             area: Some(AreaKind::MapExtent),
             limit: 20,

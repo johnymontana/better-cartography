@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
-    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    ProposalCandidate, ProposalRequest, choose_candidates, proposal_id, proposal_words,
+    uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
@@ -68,7 +68,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -101,7 +101,11 @@ impl Session {
                     "Select one district polygon before planning building outlines. The map extent may be much larger.",
                 ));
             }
-            if !request.dataset_ids.is_empty() && request.dataset_ids != ["overture.buildings"] {
+            // Route the implicit district target through the same filter and
+            // descriptor validation as a user-specified dataset.
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids.push("overture.buildings".into());
+            } else if request.dataset_ids != ["overture.buildings"] {
                 return Err(invalid(
                     "/dataset_ids",
                     "conflict",
@@ -130,51 +134,56 @@ impl Session {
         // lon/lat rectangle is refused here as catalog_plan refuses it.
         let frozen = match self.freeze_area(request.area.clone())? {
             Frozen::Area(area) => area,
+            // An unsupported map extent has a placeholder envelope for
+            // blocked plans. It cannot provide footprint evidence.
+            Frozen::Unsupported { .. } if request.filters.intersects_area => {
+                return Err(invalid(
+                    "/filters",
+                    "range",
+                    "choose one supported area to filter by footprint",
+                ));
+            }
             Frozen::Unsupported { envelope, .. } => envelope,
         };
         let words = proposal_words(&request.text);
-        let hits: Vec<SearchHit> = if words.is_empty() {
-            Vec::new()
-        } else {
+        request
+            .filters
+            .validate(Some(&frozen))
+            .map_err(|reason| invalid("/filters", "range", reason))?;
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && !request.filters.matches(d, Some(&frozen))
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "dataset excluded by filters",
+                ));
+            }
+        }
+        let hits =
             self.catalog()
-                .search(
-                    &SearchRequest {
-                        text: words.join(" "),
-                        area: None,
-                        limit: carto_catalog::MAX_SEARCH_LIMIT,
-                        offset: 0,
-                    },
-                    None,
-                )
-                .hits
-        };
-        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> = if district_outlines {
-            vec![(
-                "overture.buildings".into(),
-                hits.iter()
-                    .find(|h| h.dataset_id == "overture.buildings")
-                    .map(|h| h.matched.clone())
-                    .unwrap_or_default(),
-            )]
-        } else if request.dataset_ids.is_empty() {
-            choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
-                .into_iter()
-                .map(|h| (h.dataset_id.clone(), h.matched.clone()))
-                .collect()
-        } else {
-            request
-                .dataset_ids
-                .iter()
-                .map(|id| {
-                    let matched = hits
-                        .iter()
-                        .find(|h| &h.dataset_id == id)
-                        .map(|h| h.matched.clone())
-                        .unwrap_or_default();
-                    (id.clone(), matched)
-                })
-                .collect()
-        };
+                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
+        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
+            if request.dataset_ids.is_empty() {
+                choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+                    .into_iter()
+                    .map(|h| (h.dataset_id.clone(), h.matched.clone()))
+                    .collect()
+            } else {
+                request
+                    .dataset_ids
+                    .iter()
+                    .map(|id| {
+                        let matched = hits
+                            .iter()
+                            .find(|h| &h.dataset_id == id)
+                            .map(|h| h.matched.clone())
+                            .unwrap_or_default();
+                        (id.clone(), matched)
+                    })
+                    .collect()
+            };
         let mut candidates = Vec::with_capacity(chosen.len());
         for (dataset_id, matched) in chosen {
             // What the catalog sends for a selected dataset: the area, clip
@@ -236,6 +245,7 @@ impl Session {
             not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
+            filters: request.filters,
             area_request: request.area,
             area: frozen,
             cached_on: self.catalog().cached_on().to_string(),
@@ -277,6 +287,7 @@ mod tests {
 
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
+            filters: Default::default(),
             text: text.into(),
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
