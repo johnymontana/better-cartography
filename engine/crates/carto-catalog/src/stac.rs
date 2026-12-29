@@ -489,12 +489,14 @@ pub struct ImagerySelection {
 pub struct ServiceOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imagery: Option<ImageryRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overture: Option<crate::OvertureOptions>,
 }
 
 impl ServiceOptions {
     /// No option is set.
     pub fn is_empty(&self) -> bool {
-        self.imagery.is_none()
+        self.imagery.is_none() && self.overture.is_none()
     }
 }
 
@@ -1084,6 +1086,7 @@ mod tests {
     fn descriptor() -> DatasetDescriptor {
         let product = service_product_id(API, "sentinel-2-l2a");
         DatasetDescriptor {
+            natural_earth: None,
             id: format!("stac.{product}"),
             provider_id: STAC_PROVIDER_ID.into(),
             provider_name: "Earth Search".into(),
@@ -1201,6 +1204,7 @@ mod tests {
 
     fn scenes(ids: &[&str]) -> ServiceOptions {
         ServiceOptions {
+            overture: None,
             imagery: Some(ImageryRequest {
                 scenes: ids.iter().map(|s| s.to_string()).collect(),
                 ..ImageryRequest::default()
@@ -1237,6 +1241,7 @@ mod tests {
             selection: None,
         };
         let json = serde_json::to_value(ServiceOptions {
+            overture: None,
             imagery: Some(request.clone()),
         })
         .unwrap();
@@ -1370,6 +1375,7 @@ mod tests {
             },
         ] {
             let r = request(Some(ServiceOptions {
+                overture: None,
                 imagery: Some(bad.clone()),
             }));
             assert!(c.plan(&r, a.clone()).is_err(), "{bad:?}");

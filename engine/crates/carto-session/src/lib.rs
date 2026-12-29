@@ -40,6 +40,7 @@ pub mod local {
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
+pub mod acs;
 pub mod capabilities;
 mod constraint_edits;
 use constraint_edits::EditIntent;
@@ -1726,6 +1727,9 @@ pub struct Session {
     context: host_context::ContextState,
     /// The job journal root (#538); `None` journals nothing.
     job_journal_root: Option<PathBuf>,
+    /// Only the most recent Add can match the current revision. For a plan
+    /// without checkpoint permission keep its IDs in memory, never its bytes.
+    add_without_checkpoint: Option<(String, JobId)>,
     /// Prepared and recent agent change-sets (#44): in memory only.
     changesets: changeset::ChangeSetLedger,
     proposals: proposal::ProposalLedger,
@@ -1750,6 +1754,7 @@ pub struct Session {
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
+    acs_pending: Option<acs::Pending>,
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
     /// The latest scene search of each STAC dataset (#347), session memory
     /// only: a plan naming its scenes pins their identity from it.
@@ -1817,6 +1822,7 @@ impl Session {
             approvals: policy::Approvals::default(),
             context: host_context::ContextState::default(),
             job_journal_root: None,
+            add_without_checkpoint: None,
             changesets: changeset::ChangeSetLedger::default(),
             proposals: proposal::ProposalLedger::default(),
             label_visual: Default::default(),
@@ -1834,6 +1840,7 @@ impl Session {
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
             acquisition_catalog: None,
+            acs_pending: None,
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,
@@ -11809,7 +11816,11 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // `catalog_describe` and `catalog_plan`, offline inspections over the
 // bundled descriptors of `carto-catalog`.
 mod catalog;
+pub mod catalog_directory;
 mod catalog_library;
+mod catalog_places;
+pub use carto_catalog::places::{PlaceExtract, PlaceQuery};
+pub use catalog_places::PlaceStore;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{
@@ -11819,14 +11830,19 @@ pub use carto_catalog::{
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
 // The bundled Earth Search imagery (#835).
+pub use carto_catalog::census::{CensusRequest, CensusReview, CensusTable};
 pub use carto_catalog::{
     EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
 };
-pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
+pub use carto_catalog::{EditionRights, OvertureOptions, PublicationReview, UseDecision};
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
+mod catalog_natural_earth;
+mod catalog_terrain;
+pub use carto_catalog::natural_earth::{NaturalEarthComparison, NaturalEarthRequest};
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
+pub use carto_catalog::{TerrainChoice, TerrainOptions, TerrainOptionsRequest};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
 mod catalog_registry;

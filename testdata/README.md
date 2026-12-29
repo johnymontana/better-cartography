@@ -7,12 +7,35 @@ Small fixtures are committed. Larger public datasets are fetched by
   `nvkelso/natural-earth-vector` GitHub mirror (`fetch.sh --10m` adds three
   1:10m files).
 
+### Natural Earth scale and registration examples
+
+The 38,087-byte public-domain Rivers file in `natural-earth-examples/`
+is the complete 1:110M layer, byte-for-byte as pinned below. It seeds the
+Mac smoke test's isolated cache. The same folder's `scales.json` drives
+the Rust, CLI, UniFFI and Swift comparison tests. Neither file belongs to
+the generated synthetic catalog pack.
+
+To exercise two 1:50M world-pack requests, assembly with networking denied,
+refresh and the real shaded relief controls on a development Mac, run
+
+```sh
+testdata/fetch.sh --natural-earth-world
+export NATURAL_EARTH_DIR="$PWD/testdata/natural-earth"
+cd engine
+cargo test --locked -p carto-catalog -p carto-data -p carto-session natural_earth
+```
+
+The optional fetch adds five 1:50M vectors and the public SR_50M 2.0.0
+ZIP. The script and catalog pin the ZIP digest independently of the vector
+manifest. The tests serve the local bytes over loopback and never contact
+a provider themselves.
+
 ### Natural Earth revision
 
 `fetch.sh` reads Natural Earth from one pinned natural-earth-vector commit,
 `ca96624a56bd078437bca8184e78163e5039ad19` (`REV` in the script; master head
 of 2022-06-02, byte-identical to tag `v5.1.2` for these files), never from a
-branch. The SHA-256 of each of the seven files it can fetch is committed in
+branch. The SHA-256 of each of the 28 catalog vectors is committed in
 `natural-earth.sha256`, in `shasum -a 256 -c` format with names relative to
 `natural-earth/` (that format allows no comments, hence this paragraph).
 Every run checks every requested file against the record, whether it was
