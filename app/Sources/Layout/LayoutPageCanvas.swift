@@ -114,8 +114,37 @@ struct LayoutPageCanvas: View {
         VStack(spacing: 0) {
             if let page = model.selectedPage {
                 StudioPageBar(model: model, page: page, custom: { addingCustom = true })
+                if model.activeFrameContents == nil {
+                    ViewThatFits(in: .horizontal) {
+                        pageTools.fixedSize()
+                        ScrollView(.horizontal) { pageTools.fixedSize() }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 38)
+                    .background(.bar).overlay(alignment: .bottom) { Divider() }
+                }
             }
             pasteboardContent
+        }
+    }
+
+    private var pageTools: some View {
+        HStack(spacing: 8) {
+            LayoutToolPalette(model: model)
+            Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
+                .toggleStyle(.button)
+                .accessibilityLabel("Snap to artwork and guides")
+                .help("Snap to artwork and guides (⌘;). Hold Control to suppress snapping.")
+            Button { model.guidesVisible = true; showingGuides = true } label: { Image(systemName: "ruler") }
+                .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
+                .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
+            Button { model.addRectangle() } label: {
+                Label("Add Rectangle", systemImage: "rectangle")
+            }
+            .labelStyle(.iconOnly)
+            .help("Add a 50 × 30 mm rectangle at the centre of the page")
+            .buttonStyle(.bordered)
         }
     }
 
@@ -210,27 +239,6 @@ struct LayoutPageCanvas: View {
                     .overlay(alignment: .bottomTrailing) {
                         LayoutZoomControl(model: model, page: page, size: proxy.size)
                             .padding(16)
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if model.activeFrameContents == nil {
-                            HStack(spacing: 8) {
-                                LayoutToolPalette(model: model)
-                                Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
-                                    .toggleStyle(.button)
-                                    .accessibilityLabel("Snap to artwork and guides")
-                                    .help("Snap to artwork and guides (⌘;). Hold Control to suppress snapping.")
-                                Button { model.guidesVisible = true; showingGuides = true } label: { Image(systemName: "ruler") }
-                                    .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
-                                    .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
-                                Button { model.addRectangle() } label: {
-                                    Label("Add Rectangle", systemImage: "rectangle")
-                                }
-                                .labelStyle(.iconOnly)
-                                .help("Add a 50 × 30 mm rectangle at the centre of the page")
-                                .buttonStyle(.bordered)
-                            }
-                            .padding(.leading, 30).padding(.top, 30)
-                        }
                     }
                     // The anchor tool's path bar (#861, board 07).
                     .overlay(alignment: .top) {

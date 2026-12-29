@@ -83,6 +83,7 @@ final class LayoutWorkspaceModel {
     var frameAnchorEditor: RepresentationAnchorEditor?
     /// Presentation-only targeting controls. Guides themselves are owned by the engine page.
     var snapping = true { didSet { if !snapping { snapFeedback = nil } } }
+    var renamingPageID: String?
     var guidesVisible = true {
         didSet {
             if !guidesVisible { guideDrag = nil; snapFeedback = nil }

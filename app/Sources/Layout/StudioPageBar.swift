@@ -57,7 +57,7 @@ struct StudioPageBar: View {
             .accessibilityLabel("Page display units")
             .help("Display units only. Paper size stays fixed.")
             Toggle(isOn: $model.guidesVisible) {
-                Label("Show Page Guides", systemImage: "ruler")
+                Label("Show Page Guides", systemImage: "rectangle.dashed")
             }
             .disabled(model.guideDrag != nil)
             .toggleStyle(.button).labelStyle(.iconOnly)
