@@ -48,8 +48,12 @@ def percentile(values, q):
 def evaluate(run, questions, corpus_sha256):
     """Only structural, safety and determinism issues fail. Keep misses visible."""
     require(run.get("corpus_sha256") == corpus_sha256, "corpus differs from the measured build")
-    native = run["path"] == "native_model"
-    require(run["path"] in ("native_model", "rust_search") and run["rows"] in SIZES, "unknown run")
+    native = run["path"] in ("native_model", "native_submit")
+    require((native or run["path"] == "rust_search") and run["rows"] in SIZES, "unknown run")
+    if run["path"] == "native_submit":
+        require(run.get("page_size") == 50, "expected the standard Catalog page size")
+    if run["path"] == "native_model":
+        require(run.get("page_size", 20) == 20, "raw native run must match Rust page size")
     require(run["model"] == "none" and run["network"] == ("denied" if native else "no_network_client"),
             "only offline, model-free search can be compared")
     require(run.get("requests", 0) == run.get("network_bytes", 0) == 0
@@ -161,6 +165,37 @@ def hardware():
                 memory_bytes=memory)
 
 
+def compact_observations(transfer):
+    """Report observations separately from process exit and manual qualification."""
+    labels = {
+        "open_button_visible_to_ax": "Open in Catalog is exposed to accessibility",
+        "search_visible_to_ax": "Catalog search is exposed to accessibility",
+        "key_view_changed": "Keyboard focus moves in the compact window",
+    }
+    observations = transfer.get("accessibility")
+    if not isinstance(observations, dict):
+        observations = {}
+    details = observations.get("details")
+    rows = []
+    for key, label in labels.items():
+        value = observations.get(key)
+        if value is True:
+            result = "Observed"
+        elif value is False:
+            result = "<strong>Needs review</strong>"
+        else:
+            result = "<strong>Not recorded</strong>"
+        note = details.get(key) if isinstance(details, dict) else None
+        if isinstance(note, str) and note.strip():
+            result += f"<br>{escape(note)}"
+        rows.append(f'<tr><th scope="row">{label}</th><td>{result}</td></tr>')
+    return ('<section><h2>Compact window accessibility</h2>'
+            '<p>These automated checks are independent of the test suite result. '
+            'Verify speech with VoiceOver and navigation with the keyboard separately.</p>'
+            '<table><thead><tr><th scope="col">Control or action</th><th scope="col">Observation</th></tr></thead>'
+            '<tbody>' + "".join(rows) + '</tbody></table></section>')
+
+
 def html(report, questions):
     host = report["hardware"]
     chunks = ["""<!doctype html><html lang="en"><meta charset="utf-8">
@@ -179,12 +214,16 @@ pre{overflow:auto}code{overflow-wrap:anywhere}h2{color:#166059}strong{color:#993
               'data or a restricted source marked supported is flagged for review. Clarification is unscored.</p>']
     if report.get("failed_smoke"):
         chunks.append("<p><strong>The Mac test suite failed. These replay measurements are diagnostic only.</strong></p>")
+    if "scripted_assistant_and_transfer" in report:
+        chunks.append(compact_observations(report["scripted_assistant_and_transfer"]))
     by_id = {q["id"]: q for q in questions}
     for run in report["runs"]:
         summary = run["summary"]
         hits = {s["id"]: s["hits"] for s in run["samples"]}
-        native = run["path"] == "native_model"
-        title = "Mac search model through UniFFI" if native else "Rust search"
+        native = run["path"] in ("native_model", "native_submit")
+        title = {"native_submit": "Mac search field with keyword chips · 50 results per page",
+                 "native_model": "Mac raw search through UniFFI · 20 results per page",
+                 "rust_search": "Rust search"}[run["path"]]
         network = "HTTP denied, 0 attempts" if native else "No HTTP client"
         chunks.append(f'<section><h2>{title} · {run["rows"]:,} rows</h2>'
                       f'<p>{escape(run["build"])} · {network} · 0 requests, 0 network bytes · '
@@ -210,7 +249,18 @@ pre{overflow:auto}code{overflow-wrap:anywhere}h2{color:#166059}strong{color:#993
         chunks.append("</section>")
     for key in ("faults", "scripted_assistant_and_transfer"):
         chunks.append(f'<h2>{key.replace("_", " ").capitalize()} · loopback</h2>')
-        chunks.append("<pre>" + escape(json.dumps(report[key], indent=2)) + "</pre>" if key in report else "<p>Not run</p>")
+        if key not in report:
+            chunks.append("<p>Not run</p>")
+            continue
+        value = report[key]
+        if key == "scripted_assistant_and_transfer":
+            verify_transfer(value)
+            chunks.append(f'<p>Resumed the Places fixture with {value["reused_bytes"]:,} verified bytes. '
+                          f'The reopened copy passed its offline check.</p>'
+                          f'<p>{value["requests"]:,} requests · {value["observed_wire_bytes"]:,} HTTP bytes · '
+                          f'{value["staged_bytes"]:,} staged bytes · {value["final_disk_bytes"]:,} final disk bytes</p>')
+        chunks.append("<details><summary>Measurement details</summary><pre>"
+                      + escape(json.dumps(value, indent=2)) + "</pre></details>")
     chunks.append("<h2>Unverified</h2><p>" + escape(", ".join(report["unverified"])) + ". "
                   "Search timings exclude display and inference. Peak memory is the process high-water mark.</p></main></html>")
     return "".join(chunks)
@@ -246,6 +296,14 @@ def main():
             run = json.loads((args.native / f"catalog-replay-{size}.json").read_bytes())
             require(run["path"] == "native_model" and run["rows"] == size, "unexpected native sample")
             report["runs"].append(run)
+        submitted = [args.native / f"catalog-submit-{size}.json" for size in SIZES]
+        if args.failed_smoke and not all(path.is_file() for path in submitted):
+            report["unverified"].append("incomplete Mac search field replay")
+        else:
+            for size, path in zip(SIZES, submitted):
+                run = json.loads(path.read_bytes())
+                require(run["path"] == "native_submit" and run["rows"] == size, "unexpected field sample")
+                report["runs"].append(run)
         transfer = json.loads((args.native / "catalog-replay-transfer.json").read_bytes())
         verify_transfer(transfer)
         report["scripted_assistant_and_transfer"] = transfer
@@ -257,7 +315,8 @@ def main():
     for run in report["runs"]:
         run["summary"] = evaluate(run, questions, report["corpus_sha256"])
         hits = {s["id"]: s["hits"] for s in run["samples"]}
-        require(rankings.setdefault(run["rows"], hits) == hits, "native and Rust rankings differ")
+        if run["path"] != "native_submit":
+            require(rankings.setdefault(run["rows"], hits) == hits, "native and Rust rankings differ")
         run.update(requests=0, network_bytes=0, cache="fresh index and one complete warm-up")
         print(run["path"], run["rows"], json.dumps(run["summary"]))
     args.output.mkdir(exist_ok=True, parents=True)

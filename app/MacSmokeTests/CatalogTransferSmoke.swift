@@ -170,7 +170,10 @@ final class CatalogTransferSmoke: XCTestCase {
         try JSONSerialization.data(withJSONObject: outcome).write(
             to: root.appending(path: "evidence/catalog-replay-transfer.json"), options: .withoutOverwriting)
         for size: UInt32 in [1000, 10000, 50000] {
-            try await CatalogReplaySmoke.measure(cold, root: root, rows: size)
+            try await CatalogReplaySmoke.measure(cold, root: root, rows: size, submit: false)
+        }
+        for size: UInt32 in [1000, 10000, 50000] {
+            try await CatalogReplaySmoke.measure(cold, root: root, rows: size, submit: true)
         }
     }
 }

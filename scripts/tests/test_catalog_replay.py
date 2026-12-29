@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +60,50 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.evaluate(self.run_data, self.questions, self.digest)
 
+    def test_submitted_queries_use_the_field_page_size_and_network_guard(self):
+        run = dict(self.run_data, path="native_submit", network="denied", page_size=50, rejected_requests=0)
+        self.assertTrue(replay.evaluate(run, self.questions, self.digest)["native_goal_met"])
+        for key, value in (("page_size", 20), ("network", "live"), ("rejected_requests", 1)):
+            with self.assertRaises(ValueError):
+                replay.evaluate({**run, key: value}, self.questions, self.digest)
+        with self.assertRaises(ValueError):
+            replay.evaluate(dict(run, path="native_model"), self.questions, self.digest)
+
+    def test_native_report_scores_field_separately_and_preserves_partial_failure(self):
+        hardware = replay.hardware()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            transfer = dict(self.usage, network="loopback", model="scripted_sdk", verified_resume=True,
+                            offline_after_reopen=True, transfer="fixture.places", role_id="fixture.places",
+                            provider_id="fixture", job_id="job", layer_id="layer", revision=1,
+                            plan_id="a" * 64, snapshot_id="b" * 64, final_disk_bytes=1230)
+            (root / "catalog-replay-transfer.json").write_text(json.dumps(transfer))
+            for rows in replay.SIZES:
+                run = dict(self.run_data, path="native_model", rows=rows, network="denied", rejected_requests=0)
+                (root / f"catalog-replay-{rows}.json").write_text(json.dumps(run))
+                submitted = dict(run, path="native_submit", page_size=50, samples=run["samples"].copy())
+                hit = dict(id=self.questions[0]["expected"][0], listing="supported")
+                submitted["samples"][0] = dict(submitted["samples"][0], hits=[hit])
+                (root / f"catalog-submit-{rows}.json").write_text(json.dumps(submitted))
+
+            def score(*args):
+                argv = ["replay", "--native", folder, "--output", folder, *args]
+                with patch.object(replay.sys, "argv", argv), patch.object(replay.sys, "platform", "darwin"), \
+                        patch.object(replay, "hardware", return_value=hardware), patch("builtins.print"):
+                    replay.main()
+                return json.loads((root / "report.json").read_text())
+
+            report = score()
+            self.assertEqual(len(report["runs"]), 6)
+            self.assertEqual([len(r["summary"]["misses"]) for r in report["runs"]], [55] * 3 + [54] * 3)
+            (root / "catalog-submit-50000.json").unlink()
+            with self.assertRaises(FileNotFoundError):
+                score()
+            diagnostic = score("--failed-smoke")
+            self.assertTrue(diagnostic["failed_smoke"])
+            self.assertEqual(len(diagnostic["runs"]), 3)
+            self.assertIn("incomplete Mac search field replay", diagnostic["unverified"])
+
     def test_duplicate_questions_invalid_timing_or_network_mode_never_score(self):
         for key, value in [("network", "live"), ("cold_index_ms", float("nan")), ("repetitions", 4),
                            ("corpus_sha256", "0" * 64), ("network_bytes", 1), ("requests", 1)]:
@@ -78,6 +123,37 @@ class ReplayTests(unittest.TestCase):
                            ("reused_bytes", 0), ("observed_wire_bytes", 1000), ("snapshot_id", "")]:
             with self.assertRaises(ValueError):
                 replay.verify_transfer(dict(transfer, **{key: value}))
+
+    def test_compact_observations_do_not_infer_accessibility_from_success(self):
+        values = dict(open_button_visible_to_ax=True, search_visible_to_ax=False, key_view_changed="true")
+        values["details"] = {"search_visible_to_ax": "Lost <focus>"}
+        table = replay.compact_observations(dict(accessibility=values))
+        self.assertIn("Lost &lt;focus&gt;", table)
+        self.assertNotIn("<focus>", table)
+        self.assertEqual(table.count(">Observed<"), 1)
+        self.assertEqual(table.count("Needs review"), 1)
+        self.assertEqual(table.count("Not recorded"), 1)
+        self.assertIn("VoiceOver", table)
+        for missing in (None, [], {}, {"unknown": True}):
+            self.assertEqual(replay.compact_observations(dict(accessibility=missing)).count("Not recorded"), 3)
+
+    def test_report_surfaces_all_missed_observations_before_results(self):
+        self.run_data["summary"] = replay.evaluate(self.run_data, self.questions, self.digest)
+        transfer = dict(self.usage, network="loopback", model="scripted_sdk", verified_resume=True,
+                        offline_after_reopen=True, transfer="fixture.places", role_id="fixture.places",
+                        provider_id="fixture", job_id="job", layer_id="layer", revision=1,
+                        plan_id="a" * 64, snapshot_id="b" * 64, final_disk_bytes=1230,
+                        accessibility=dict(open_button_visible_to_ax=False, search_visible_to_ax=False,
+                                           key_view_changed=False))
+        report = dict(hardware=replay.hardware(), revision="test", unverified=[], runs=[self.run_data],
+                      scripted_assistant_and_transfer=transfer)
+        page = replay.html(report, self.questions)
+        self.assertEqual(page.count("Needs review"), 3)
+        self.assertLess(page.index("Needs review"), page.index("Warm p95"))
+        self.assertIn("500 verified bytes", page)
+        transfer["offline_after_reopen"] = False
+        with self.assertRaises(ValueError):
+            replay.html(report, self.questions)
 
     def test_fault_summary_requires_all_cases_and_resume_observation(self):
         marker = "CATALOG_REPLAY_USAGE " + json.dumps(self.usage) + "\n"

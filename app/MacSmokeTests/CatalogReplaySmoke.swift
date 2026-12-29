@@ -50,12 +50,13 @@ enum CatalogReplaySmoke {
         return provider
     }
 
-    static func review(_ document: MapDocument, provider: FakeModelProvider, root: URL) async throws -> [String: Bool] {
+    static func review(_ document: MapDocument, provider: FakeModelProvider, root: URL) async throws -> [String: Any] {
         let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
         let window = try XCTUnwrap(controller.window)
         window.setContentSize(NSSize(width: 1024, height: 720))
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         let chat = document.chatModel
         let before = try document.engine.projectJson()
@@ -79,8 +80,28 @@ enum CatalogReplaySmoke {
         XCTAssertTrue(card.isCardVisible)
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, root: root, name: "catalog-assistant")
-        let openExposed = exposes("Open in Catalog", in: window)
-        XCTAssertTrue(controller.openCatalogPlan(card))
+        // In a compact window Assistant covers the card. Use its ordinary
+        // close action before inspecting, as the user must do to see Open.
+        if controller.overlay == .inspector { controller.dismissOverlay() }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(window, root: root, name: "catalog-assistant-card")
+        let button = try await CatalogReplayAccessibility.control(
+            "Open in Catalog", role: .button, host: controller.canvas?.assistantOverlay, in: window)
+        var openNote = button.detail
+        if let element = button.element {
+            _ = element.accessibilityPerformPress()
+            for _ in 0..<10 where !controller.isCatalogVisible {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            openNote += controller.isCatalogVisible ? " AX press opened Catalog." : " AX press did not open Catalog."
+        }
+        let openedByAX = button.element != nil && controller.isCatalogVisible
+        if !controller.isCatalogVisible {
+            // Keep recording the other independent measurements. A direct
+            // controller action is never evidence of an accessible button.
+            openNote += " Continued through the controller."
+            XCTAssertTrue(controller.openCatalogPlan(card))
+        }
         await catalog.settleInterpretation()
         await catalog.settle()
         XCTAssertEqual(catalog.query, prompt)
@@ -90,32 +111,17 @@ enum CatalogReplaySmoke {
         XCTAssertEqual(try document.engine.projectJson(), before)
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, root: root, name: "catalog-replay")
-        // Exercise the real key-view loop, scoped to the smoke window. Record
-        // what an assistive client can discover, without enabling VoiceOver.
-        let beforeFocus = window.firstResponder
-        window.selectNextKeyView(nil)
-        let moved = window.firstResponder !== beforeFocus
-        window.selectPreviousKeyView(nil)
-        let searchExposed = exposes("Search the catalog", in: window)
+        let host = controller.catalogWorkspace?.center.view
+        let search = try await CatalogReplayAccessibility.control(
+            "Search the catalog", role: .textField, host: host, in: window)
+        let keyboard = try await CatalogReplayAccessibility.keyLoop(prompt: prompt, host: host, in: window)
         XCTAssertTrue(document.engine.jobList().isEmpty)
+        XCTAssertEqual(try document.engine.projectJson(), before)
         controller.showMap()
-        return ["open_button_visible_to_ax": openExposed, "search_visible_to_ax": searchExposed,
-                "key_view_changed": moved]
-    }
-
-    private static func exposes(_ label: String, in window: NSWindow) -> Bool {
-        var visited = Set<ObjectIdentifier>()
-        func visible(_ item: Any, depth: Int) -> Bool {
-            guard depth < 40, let object = item as? NSObject,
-                  visited.insert(ObjectIdentifier(object)).inserted else { return false }
-            let element = object as? any NSAccessibilityProtocol
-            if let element, element.accessibilityLabel() == label || element.accessibilityTitle() == label,
-               element.accessibilityFrame().intersects(window.frame) { return true }
-            let native: [Any] = (object as? NSView)?.subviews ?? []
-            return ((element?.accessibilityChildren() ?? []) + native).contains { visible($0, depth: depth + 1) }
-        }
-        guard let view = window.contentView else { return false }
-        return visible(view, depth: 0)
+        return ["open_button_visible_to_ax": openedByAX, "search_visible_to_ax": search.element != nil,
+                "key_view_changed": keyboard.passed,
+                "details": ["open_button_visible_to_ax": openNote, "search_visible_to_ax": search.detail,
+                            "key_view_changed": keyboard.detail]]
     }
 
     static func capture(_ window: NSWindow, root: URL, name: String) throws {
@@ -135,26 +141,42 @@ enum CatalogReplaySmoke {
 
     /// Start the clock before the native search and stop after the observable
     /// model settles. This includes worker scheduling, UniFFI and JSON, not paint.
-    static func measure(_ document: MapDocument, root: URL, rows: UInt32) async throws {
+    static func measure(_ document: MapDocument, root: URL, rows: UInt32, submit: Bool) async throws {
         func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
         func elapsed(_ start: UInt64) -> Double { Double(now() - start) / 1_000_000 }
         let start = now()
         let client = ReplayClient(index: try CatalogReplayIndex(rows: rows))
-        let model = CatalogSearchModel(document: document, client: client, launcher: client, pageSize: 20)
         let cold = elapsed(start)
+        var model = CatalogSearchModel(document: document, client: client, launcher: client, pageSize: 20)
         let corpus = Data(client.index.questionsJson().utf8)
         let questions = try JSONDecoder().decode([Question].self, from: corpus)
         let digest = SHA256.hash(data: corpus).map { String(format: "%02x", $0) }.joined()
         XCTAssertGreaterThanOrEqual(questions.count, 50)
         XCTAssertThrowsError(try client.catalogSearch(requestJson: #"{"limit":51}"#))
         func search(_ q: Question) async throws -> Double {
+            // Keep the index warm but start each submitted question without
+            // a previous area, category filter or result page. The normal
+            // field resolves chips and may perform more than one search.
+            if submit {
+                model = CatalogSearchModel(document: document, client: client, launcher: client)
+                model.interpreter = nil
+                XCTAssertEqual(model.pageSize, 50)
+            }
             let start = now()
-            model.query = q.text
-            model.search()
-            await model.settle()
+            if submit {
+                model.submitQuery(q.text)
+                await model.settleInterpretation()
+            } else {
+                model.query = q.text
+                model.search()
+                await model.settle()
+            }
             let ms = elapsed(start)
             let page = try XCTUnwrap(model.page, model.searchError ?? "No search page")
-            XCTAssertEqual(page.text, q.text)
+            XCTAssertEqual(model.query, q.text)
+            XCTAssertFalse(model.isSearching)
+            XCTAssertNil(model.searchError)
+            if !submit { XCTAssertEqual(page.text, q.text) }
             return ms
         }
         let first = try await search(XCTUnwrap(questions.first))
@@ -176,9 +198,9 @@ enum CatalogReplaySmoke {
                 XCTAssertEqual(hits(), expected[i])
             }
         }
-        // Compare the model's top three against the direct engine call only
-        // after timing. Relevance changes are reported separately.
-        for (i, q) in questions.enumerated() {
+        // Only the raw query has the same request as the engine replay.
+        // Chip interpretation may legitimately change the ranking.
+        for (i, q) in questions.enumerated() where !submit {
             let input = CatalogSearchRequest(text: q.text, area: .mapExtent, limit: 20)
             let json = try client.catalogSearch(requestJson: CatalogJSON.encodeText(input))
             let page = try CatalogJSON.decode(CatalogSearchPage.self, from: json)
@@ -193,12 +215,14 @@ enum CatalogReplaySmoke {
             ["id": questions[i].id, "hits": expected[i], "times_ms": times[i]]
         }
         let run: [String: Any] = [
-            "corpus_sha256": digest, "rows": rows, "path": "native_model", "model": "none", "network": "denied",
+            "corpus_sha256": digest, "rows": rows, "path": submit ? "native_submit" : "native_model",
+            "page_size": model.pageSize, "model": "none", "network": "denied",
             "build": "MacSmoke Debug", "rejected_requests": rejected, "warmups": 1,
             "process_peak_bytes": usage.ru_maxrss, "repetitions": repetitions,
             "cold_index_ms": cold, "first_search_ms": first, "samples": samples
         ]
+        let prefix = submit ? "catalog-submit" : "catalog-replay"
         try JSONSerialization.data(withJSONObject: run).write(
-            to: root.appending(path: "evidence/catalog-replay-\(rows).json"), options: .withoutOverwriting)
+            to: root.appending(path: "evidence/\(prefix)-\(rows).json"), options: .withoutOverwriting)
     }
 }
