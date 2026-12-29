@@ -545,6 +545,17 @@ mod tests {
     }
 
     #[test]
+    fn catalog_replay_qualification_is_host_only() {
+        let mut s = Session::new("Catalog");
+        let result = s.invoke(InvokeRequest::new(
+            "catalog.replay.run",
+            json!({"rows":1000}),
+        ));
+        assert!(matches!(result, Outcome::Unavailable { state, .. } if state == "host-only"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_registry_matches_offline_inspection() {
         let _offline = carto_data::http::NetworkDenied::enter();
         let mut s = Session::new("Catalog");
