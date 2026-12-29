@@ -196,6 +196,12 @@ final class CatalogSearchModel {
     /// The page's hits in the chosen collection, in the engine's order.
     var visibleHits: [CatalogSearchHit] { showingLibrary ? [] : page?.hits ?? [] }
 
+    /// An area can suggest a basemap while browsing. A text or facet search
+    /// should start with its matching datasets, even in the default collection.
+    var showsSuggestedRecipe: Bool {
+        collection == .suggested && filters == CatalogSearchFilters() && searchRequest.text.isEmpty
+    }
+
     private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
 
     func chooseCollection(_ value: CatalogCollection) {

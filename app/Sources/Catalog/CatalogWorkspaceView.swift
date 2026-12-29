@@ -98,8 +98,8 @@ struct CatalogWorkspaceView: View {
     private var results: some View {
         VStack(spacing: 0) {
             List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
-                Section(model.collection.title) {
-                    if model.collection == .suggested, let summary = recipes.suggested {
+                Section(model.collection == .suggested && !model.showsSuggestedRecipe ? "Search Results" : model.collection.title) {
+                    if model.showsSuggestedRecipe, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }

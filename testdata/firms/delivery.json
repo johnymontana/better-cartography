@@ -1,0 +1,115 @@
+{
+  "days": 3,
+  "instrument": "VIIRS NOAA-20",
+  "retrieved_at": 1798502400,
+  "expires_at": 1798513200,
+  "citation": "NASA FIRMS / LANCE, VIIRS NOAA-20 NRT. Science archive VJ114IMG.002, doi:10.5067/VIIRS/VJ114IMG.002.",
+  "source_sha256": "27b79cc1fd90915e2e25d91cc1b651496f4f89255bb602c158a86f9d583a85ac",
+  "detections": [
+    {
+      "longitude": 22.54926,
+      "latitude": -28.56343,
+      "observed_at": 1798332180,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55161,
+      "latitude": -28.55884,
+      "observed_at": 1798332180,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54857,
+      "latitude": -28.57278,
+      "observed_at": 1798370820,
+      "confidence": "high",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54325,
+      "latitude": -28.57308,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55278,
+      "latitude": -28.55974,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55171,
+      "latitude": -28.57697,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54699,
+      "latitude": -28.57726,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55054,
+      "latitude": -28.57063,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54552,
+      "latitude": -28.57094,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55543,
+      "latitude": -28.55752,
+      "observed_at": 1798370820,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54915,
+      "latitude": -28.58192,
+      "observed_at": 1798377000,
+      "confidence": "high",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55465,
+      "latitude": -28.58055,
+      "observed_at": 1798377000,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.55311,
+      "latitude": -28.57478,
+      "observed_at": 1798377000,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54693,
+      "latitude": -28.57632,
+      "observed_at": 1798377000,
+      "confidence": "nominal",
+      "processing": "2.0NRT"
+    },
+    {
+      "longitude": 22.54926,
+      "latitude": -28.56343,
+      "observed_at": 1798377000,
+      "confidence": "low",
+      "processing": "2.0NRT"
+    }
+  ]
+}

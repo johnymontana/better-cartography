@@ -325,6 +325,11 @@ mod tests {
     #[test]
     fn firms_observations_retrieval_and_expiry_are_distinct() {
         let delivery = parse(THREE_DAYS, &BOUNDS, RESPONSE, CLOCK).unwrap();
+        // The Mac smoke fixture must be the delivery produced by this parser.
+        assert_eq!(
+            serde_json::to_string_pretty(&delivery).unwrap(),
+            include_str!("../../../../testdata/firms/delivery.json").trim_end()
+        );
         assert_eq!(delivery.detections.len(), 15);
         assert_eq!(delivery.detections[0].confidence, "nominal");
         assert_eq!(delivery.detections[0].processing, "2.0NRT");

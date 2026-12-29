@@ -268,9 +268,19 @@ private struct Journey {
         XCTAssertTrue(controller.showCatalog(query: "FIRMS"))
         await catalog.settleInterpretation()
         catalog.chooseArea(.typedBounds(bounds: .init(west: -110.9, south: 43.5, east: -110.5, north: 43.9)))
-        catalog.select(CatalogFirmsReport.threeDays)
         await catalog.settle()
-        XCTAssertEqual(catalog.plan?.datasetId, CatalogFirmsReport.threeDays)
+        XCTAssertFalse(catalog.showsSuggestedRecipe)
+        let today = try XCTUnwrap(catalog.visibleHits.prefix(2).first { $0.datasetId == CatalogFirmsReport.day })
+        let threeDays = try XCTUnwrap(catalog.visibleHits.prefix(2).first { $0.datasetId == CatalogFirmsReport.threeDays })
+        catalog.select(today.datasetId)
+        await catalog.settle()
+        let dayPlan = try XCTUnwrap(catalog.plan)
+        XCTAssertEqual(dayPlan.datasetId, today.datasetId)
+        catalog.select(threeDays.datasetId)
+        await catalog.settle()
+        XCTAssertEqual(catalog.selectedDatasetId, threeDays.datasetId)
+        XCTAssertEqual(catalog.plan?.datasetId, threeDays.datasetId)
+        XCTAssertNotEqual(catalog.plan?.planId, dayPlan.planId)
         XCTAssertEqual(catalog.plan?.acquirable, false)
         XCTAssertEqual(sample.engine.revision(), beforeSearch)
         try await Task.sleep(for: .milliseconds(500))
@@ -364,6 +374,99 @@ private struct Journey {
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
+        try await inspectReopenedFirms()
+    }
+
+    /// Build an isolated package from the delivery verified against the public
+    /// CSV by the Rust parser test. No credential, live request or simulated Add.
+    private func saveFirmsFixture(to package: URL) throws {
+        typealias Object = [String: Any]
+        func object(_ data: Data) throws -> Object {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Object)
+        }
+        let delivery = try object(Data(contentsOf: root.appending(path: "firms-delivery.json")))
+        let rows = try XCTUnwrap(delivery["detections"] as? [Object])
+        let instrument = try XCTUnwrap(delivery["instrument"] as? String)
+        let points: [Object] = try rows.map { row in
+            let coordinates = try [XCTUnwrap(row["longitude"] as? Double), XCTUnwrap(row["latitude"] as? Double)]
+            let observed = try XCTUnwrap(row["observed_at"] as? Int64)
+            let properties = ["instrument": instrument, "observed_utc": CatalogFirmsReport.date(observed),
+                              "confidence": try XCTUnwrap(row["confidence"] as? String),
+                              "processing": try XCTUnwrap(row["processing"] as? String)]
+            let geometry: Object = ["type": "Point", "coordinates": coordinates]
+            return ["type": "Feature", "geometry": geometry, "properties": properties]
+        }
+        let geoJSON = root.appending(path: "firms.geojson")
+        let collection: Object = ["type": "FeatureCollection", "features": points]
+        try JSONSerialization.data(withJSONObject: collection).write(to: geoJSON, options: .withoutOverwriting)
+        let seed = MapDocument()
+        defer { seed.close() }
+        let request = CatalogPlanRequest(datasetId: CatalogFirmsReport.threeDays,
+            area: .typedBounds(bounds: .init(west: 22.5, south: -28.6, east: 22.6, north: -28.5)))
+        let plan = try object(Data(seed.engine.catalogPlan(requestJson: CatalogJSON.encodeText(request)).utf8))
+        let fields = ["dataset_id", "provider_id", "release", "plan_id", "requested_detail",
+                      "licence", "attribution", "credential"]
+        var snapshot = plan.filter { fields.contains($0.key) }
+        snapshot["requested_area"] = plan["area"]
+        snapshot["delivered_count"] = points.count
+        snapshot["completeness"] = ["kind": "complete"]
+        snapshot["resolved_assets"] = []
+        snapshot["transformations"] = ["Offline fixture from the public NOAA-20 CSV excerpt."]
+        snapshot["retrieved_on"] = "2026-12-29"
+        snapshot["firms"] = delivery
+        _ = try seed.engine.importVector(path: geoJSON.path, name: "NOAA-20 thermal points (offline fixture)")
+        var project = try object(Data(seed.engine.projectJson().utf8))
+        var layers = try XCTUnwrap(project["layers"] as? [Object])
+        guard layers.count == 1 else { throw Failure("Expected one FIRMS fixture layer") }
+        layers[0]["provenance"] = ["kind": "catalog", "snapshot": snapshot] as Object
+        project["layers"] = layers
+        try seed.engine.loadProjectJson(json: String(decoding: JSONSerialization.data(withJSONObject: project), as: UTF8.self))
+        try seed.engine.savePackage(path: package.path)
+    }
+
+    private func inspectReopenedFirms() async throws {
+        let package = root.appending(path: "FIRMS.bcarto", directoryHint: .isDirectory)
+        try saveFirmsFixture(to: package)
+        let (opened, alreadyOpen) = try await NSDocumentController.shared.openDocument(withContentsOf: package, display: true)
+        let cold = try XCTUnwrap(opened as? MapDocument)
+        defer { cold.close() }
+        XCTAssertFalse(alreadyOpen)
+        let layer = try XCTUnwrap(cold.state.layers.first)
+        XCTAssertEqual(try cold.engine.describeLayer(layerId: layer.id).rowCount, 15)
+        let dataset = CatalogFirmsReport.threeDays
+        let report = try CatalogFirmsReport.read(cold.engine, dataset: dataset, layer: layer.id)
+        XCTAssertEqual(report.count, 15)
+        XCTAssertEqual(report.observationStart, 1_798_332_180)
+        XCTAssertEqual(report.observationEnd, 1_798_377_000)
+        XCTAssertEqual(report.retrievedAt, 1_798_502_400)
+        let cutoff = try XCTUnwrap(report.expiresAt)
+        XCTAssertEqual(cutoff, 1_798_513_200)
+        let source = try XCTUnwrap(layer.source)
+        XCTAssertEqual(source.feedExpiresAt, cutoff)
+        XCTAssertTrue(LayerSourcesList.subtitle(source, at: cutoff - 1).hasPrefix("Expires"))
+        XCTAssertTrue(LayerSourcesList.subtitle(source, at: cutoff).hasPrefix("Stale"))
+        if report.checkedAt >= cutoff {
+            XCTAssertEqual(report.freshness, "expired")
+            XCTAssertTrue(report.status.hasPrefix("Stale snapshot"))
+        } else {
+            XCTAssertEqual(report.freshness, report.checkedAt < 1_798_502_400 ? "clock_uncertain" : "fresh")
+        }
+        XCTAssertTrue(report.citation.contains("10.5067/VIIRS/VJ114IMG.002"))
+        XCTAssertThrowsError(try CatalogFirmsReport.read(cold.engine, dataset: CatalogFirmsReport.day, layer: layer.id))
+        let window = try XCTUnwrap(cold.windowForSheet)
+        let inspector = VStack(alignment: .leading, spacing: 12) {
+            Text(layer.name).font(.title2)
+            CatalogFirmsSection(engine: cold.engine, dataset: dataset, layer: layer.id)
+        }
+        .padding(20)
+        .frame(width: 530, height: 410, alignment: .topLeading)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: inspector))
+        window.beginSheet(sheet, completionHandler: nil)
+        defer { window.endSheet(sheet) }
+        try await wait("Reopened FIRMS inspector did not appear") { sheet.isVisible }
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(sheet, "catalog-firms-reopened")
+        try log("Reopened 15 recorded FIRMS points offline. Saved feed state was \(report.freshness).")
     }
 
     /// Exercise the signed app resources and native history through a scripted
