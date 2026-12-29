@@ -110,6 +110,21 @@ pub(crate) enum CatalogAction {
         #[arg(long)]
         json: bool,
     },
+    /// Add one local, single-band land cover or water cutout after choosing
+    /// its edition. The supplied edition is a user declaration.
+    ImportCover {
+        package: std::path::PathBuf,
+        dataset_id: String,
+        file: std::path::PathBuf,
+    },
+    /// Inspect a versioned land cover or water legend offline.
+    Legend {
+        dataset_id: String,
+        #[arg(long)]
+        compare_with: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// One bundled descriptor: provider, release, licence, columns, sample
     /// rows, elevation facts and what acquiring it would send where.
     Describe {
@@ -1486,6 +1501,40 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&page)?]);
             }
             Ok(search_lines(&page))
+        }
+        CatalogAction::ImportCover {
+            package,
+            dataset_id,
+            file,
+        } => {
+            let mut session = open(&package)?;
+            let path = std::path::absolute(&file)?;
+            let chip = carto_session::LocalCover::prepare(
+                &path,
+                &dataset_id,
+                session.revision(),
+                Default::default(),
+            )?;
+            let added = session.add_local_cover(chip)?;
+            crate::save_cli_session(&mut session, &package, false)?;
+            Ok(vec![serde_json::to_string(&added)?])
+        }
+        CatalogAction::Legend {
+            dataset_id,
+            compare_with,
+            json,
+        } => {
+            let r =
+                Session::new("Legend").catalog_land_cover(&dataset_id, compare_with.as_deref())?;
+            if json {
+                return Ok(vec![serde_json::to_string(&r)?]);
+            }
+            let mut lines = vec![r.legend.title, r.legend.method];
+            for (n, c, label) in r.legend.classes {
+                lines.push(format!("{n}  {c}  {label}"));
+            }
+            lines.extend([r.legend.credit, r.guidance]);
+            Ok(lines)
         }
         CatalogAction::Describe { dataset_id, json } => {
             let descriptor = Session::new("Catalog")

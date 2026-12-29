@@ -1,9 +1,11 @@
 ---
 id: catalog-plans
-version: "7"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get"]
+version: "8"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.legend.get"]
 ---
 # Catalog plans
+
+For forest change, inspect each edition with catalog_legend_get and compare_with. Give IDs and relevant classes. WorldCover 2020 and 2021 use different methods. Require a documented crosswalk and comparable observation quality before calculating change. Keep percentages, counts and class codes separate. Never start Add.
 
 For clear Sentinel-2 scenes, use catalog_scene_get offline. Confirm the area,
 month and year. Give returned IDs and dates. Rank only measured local clear

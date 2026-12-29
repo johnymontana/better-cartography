@@ -350,6 +350,15 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForLandCover(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["opacity", "style", "color", "colour", "rename", "hide", "legend", "export"]) else { return false }
+        return !terms.isDisjoint(with: ["worldcover", "nlcd", "corine"])
+            || terms.isSuperset(of: ["land", "cover"])
+            || (terms.contains("forest") && !terms.isDisjoint(with: ["change", "loss", "gains", "changes"]))
+            || (terms.contains("jrc") && terms.contains("water"))
+    }
+
     static func asksForScenes(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
@@ -391,7 +400,7 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForLibrary(words) { return true }
-        if asksForTransfer(words) || asksForScenes(words) { return true }
+        if asksForTransfer(words) || asksForScenes(words) || asksForLandCover(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -444,19 +453,20 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false, cover: Bool = false) -> [String] {
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
+        if cover { ids.insert("catalog.legend.get", at: 0) }
         if scenes { ids.insert("catalog.scene.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false, cover: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes, cover: cover)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

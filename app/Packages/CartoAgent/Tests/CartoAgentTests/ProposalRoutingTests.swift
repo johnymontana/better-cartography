@@ -257,6 +257,14 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func forestChangeInspectsLegendsOffline() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Map forest change across these years")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_legend_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+    }
+
     @Test func clearestImageryGoalUsesCachedMasksOnly() throws {
         let request = RoutingRequest(text: "Get the clearest image over my trail in July")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

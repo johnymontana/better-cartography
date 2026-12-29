@@ -29,6 +29,7 @@ mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod land_cover;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
@@ -181,6 +182,7 @@ struct CatalogSchemas {
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,
+    cover_review: land_cover::CoverReview,
     scene_evidence_page: SceneEvidencePage,
     scene_read_request: SceneReadRequest,
     scene_read_result: SceneReadResult,

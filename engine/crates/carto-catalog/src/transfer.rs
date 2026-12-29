@@ -21,7 +21,7 @@ impl TransferUnit {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
             "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" => Self::FileRange,
-            "stac" => Self::CogWindow,
+            "stac" | "worldcover" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
             "wfs" | "ogc-features" => Self::ServicePage,
             "wmts" | "aws" => Self::Tile,
@@ -88,6 +88,10 @@ impl TransferPlan {
                 .restrictions
                 .iter()
                 .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
+            || (provider == "worldcover"
+                && descriptor.licence.name.as_deref() == Some("CC BY 4.0")
+                && descriptor.network.destination_host == crate::land_cover::HOST
+                && crate::land_cover::legend(&descriptor.id).is_some())
             || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
         // Scale the synthetic 1,230-byte QA pack to three requests so Stop
         // can exercise a real range boundary with no external provider.

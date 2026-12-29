@@ -256,6 +256,7 @@ pub(crate) enum Family {
     Overture,
     /// A complete pinned file, with a format-specific verification step.
     PinnedVector,
+    WorldCover,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
     /// Terrarium PNG tiles by zoom (#352).
@@ -269,6 +270,7 @@ impl Family {
             "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
             "aws" => Some(Family::AwsTerrain),
+            "worldcover" => Some(Family::WorldCover),
             _ => None,
         }
     }
@@ -349,7 +351,7 @@ impl Provider for BundledProvider {
                 AddLayer,
             ],
             Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
-            Family::Copernicus | Family::AwsTerrain => {
+            Family::WorldCover | Family::Copernicus | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
                     ListTiles,
@@ -393,6 +395,7 @@ impl Provider for BundledProvider {
                     ..Estimates::unknown(OVERTURE_UNKNOWN)
                 }
             }
+            Family::WorldCover => crate::land_cover::estimate(&area.bounds),
             Family::PinnedVector => {
                 // The whole pinned file is downloaded whatever the area, so
                 // its measured size is the download; only numbers measured
@@ -559,6 +562,11 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
+            Family::WorldCover => crate::land_cover::grid(&area.bounds)
+                .err()
+                .map(|why| Blocker::AreaUnsupported { reason: why.into() })
+                .into_iter()
+                .collect(),
             Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
         }
     }

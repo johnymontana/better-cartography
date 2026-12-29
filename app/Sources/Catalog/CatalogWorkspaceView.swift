@@ -414,6 +414,7 @@ struct CatalogResultRow: View {
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
     @State private var localSource: CatalogLocalSource?
+    @State private var coverSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -430,6 +431,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.landCover.title, systemImage: "leaf").tag(CatalogCollection.landCover)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
@@ -442,6 +444,9 @@ struct CatalogCollectionsView: View {
                     .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
+                    Button { coverSheet = true } label: {
+                        Label("Land or Water Grid…", systemImage: "square.grid.3x3")
+                    }.buttonStyle(.plain).selectionDisabled()
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
                 }
                 Section("This Project") {
@@ -453,6 +458,7 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { if model.page == nil { model.search() } }
+        .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
         .sheet(isPresented: $model.addingSource, onDismiss: {
             model.sourceCandidate = ""
             localSource?.inspect(in: model.document)

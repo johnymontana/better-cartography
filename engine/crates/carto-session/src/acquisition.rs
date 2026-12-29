@@ -94,6 +94,8 @@ mod pinned_files;
 mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
+mod land_cover;
+pub use land_cover::LocalCover;
 mod stac_imagery;
 pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
@@ -135,6 +137,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "ogc-features",
     "wfs",
     "stac",
+    "worldcover",
     "usgs",
     "wms",
     "wmts",
@@ -420,6 +423,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "overture" => "#340",
         "copernicus" => "#353",
         "aws" => "#352",
+        "worldcover" => "#1160",
         "stac" => "#347",
         "usgs" => "#354",
         "wms" | "wmts" => "#348",
@@ -465,6 +469,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
+        "worldcover" => Runner::Raster(&land_cover::WorldCover),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
         "wms" | "wmts" if stages == LIVE_STAGES => {
@@ -490,6 +495,7 @@ pub(crate) fn planned_delivery(
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
     match descriptor.provider_id.as_str() {
+        "worldcover" => Estimate::known(land_cover::DETAIL.to_owned()),
         "copernicus" => {
             let b = &plan.area.bounds;
             if b.north > 50.0 || b.south < -50.0 {
@@ -1656,6 +1662,7 @@ fn write_working_copy(
         .into());
     }
     let snapshot = SourceSnapshot {
+        class_legend: None,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

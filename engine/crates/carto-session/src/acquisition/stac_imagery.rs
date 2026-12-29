@@ -642,6 +642,46 @@ fn band_window(
     read_bytes: &mut u64,
 ) -> Result<BandWindow, SessionError> {
     let location = without_query(url);
+    let ((values, facts), asset, length) =
+        pinned_window(cx, client, url, control, read_bytes, |path| {
+            // A VRT could cause GDAL to fetch arbitrary secondary sources.
+
+            let reader = carto_data::RasterReader::open_geotiff(path)
+                .map_err(|e| verify(format!("{location} is not a readable GeoTIFF: {e}")))?;
+            let window = reader
+                .read_window(
+                    &grid.crs,
+                    grid.extent(),
+                    grid.width,
+                    grid.height,
+                    &[band.band_index],
+                    Resampling::Nearest,
+                    true,
+                )
+                .map_err(|e| verify(format!("{location}: the window could not be read: {e}")))?;
+            let facts = carto_data::raster_crop::geotiff_grid_facts(path)
+                .map_err(|e| verify(format!("{location}: {e}")))?;
+            Ok((window.bands.into_iter().next().unwrap_or_default(), facts))
+        })?;
+    Ok(BandWindow {
+        values,
+        facts,
+        asset,
+        length,
+    })
+}
+
+/// Share the approved transfer ledger, strong revision pin, and bounded range
+/// reader across imagery and categorical windows. Callers open only GeoTIFF.
+pub(super) fn pinned_window<T: Send>(
+    cx: &mut StageContext<'_>,
+    client: &Client<'_>,
+    url: &str,
+    control: &TerrainReadControl,
+    read_bytes: &mut u64,
+    read: impl FnOnce(&Path) -> Result<T, SessionError> + Send,
+) -> Result<(T, ResolvedAsset, u64), SessionError> {
+    let location = without_query(url);
     let probe = client.probe_capped(cx, url, None)?;
     let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
         if cx
@@ -713,28 +753,9 @@ fn band_window(
             cx.bytes(done, None)?;
             Ok(bytes)
         },
-        |cog| -> Result<_, SessionError> {
-            // A VRT could cause GDAL to fetch arbitrary secondary sources.
-            let path = Path::new(&cog.vsi_path);
-            let reader = carto_data::RasterReader::open_geotiff(path)
-                .map_err(|e| verify(format!("{location} is not a readable GeoTIFF: {e}")))?;
-            let window = reader
-                .read_window(
-                    &grid.crs,
-                    grid.extent(),
-                    grid.width,
-                    grid.height,
-                    &[band.band_index],
-                    Resampling::Nearest,
-                    true,
-                )
-                .map_err(|e| verify(format!("{location}: the window could not be read: {e}")))?;
-            let facts = carto_data::raster_crop::geotiff_grid_facts(path)
-                .map_err(|e| verify(format!("{location}: {e}")))?;
-            Ok((window.bands.into_iter().next().unwrap_or_default(), facts))
-        },
+        |cog| read(Path::new(&cog.vsi_path)),
     );
-    let (values, facts) = window.map_err(|error| match error {
+    let result = window.map_err(|error| match error {
         SessionError::Terrain(TerrainReadError::Cancelled) => SessionError::Cancelled,
         SessionError::Terrain(TerrainReadError::BudgetExceeded { requested, .. }) => {
             AcquisitionFailure::SizeCap {
@@ -757,12 +778,7 @@ fn band_window(
         item: None,
         published_checksum: None,
     };
-    Ok(BandWindow {
-        values,
-        facts,
-        asset,
-        length,
-    })
+    Ok((result, asset, length))
 }
 
 impl RasterRunner for StacImageryRunner {
