@@ -841,8 +841,14 @@ fn unknown_licences_unreadable_records_and_missing_credits_are_diagnostics() {
             (AttributionCode::LicenceVaries, varies.as_str()),
             (AttributionCode::UnreadableSource, unreadable.as_str()),
             (AttributionCode::MissingCredit, uncredited.as_str()),
+            // Removing credit text must not hide the separate Places
+            // redistribution obligations in the reviewed release.
+            (AttributionCode::Restricted, uncredited.as_str()),
         ]
     );
+    let notice = record.diagnostics.last().unwrap();
+    assert_eq!(notice.dataset_id.as_deref(), Some("overture.places"));
+    assert!(notice.message.contains("Foursquare NOTICE"));
     for d in &record.diagnostics {
         assert!(d.layer_name.is_some() && !d.message.is_empty(), "{d:?}");
     }

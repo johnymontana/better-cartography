@@ -128,6 +128,10 @@ enum LayerSourceText {
             rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
             rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
         }
+        if let review = report.releaseReview {
+            rows.append(("Edition review", review.message))
+            rows.append(("Checked", CatalogText.date(review.checkedOn)))
+        }
         if let bounds = s.deliveredArea {
             rows.append(("Delivered area", CatalogText.bounds(bounds)))
         }

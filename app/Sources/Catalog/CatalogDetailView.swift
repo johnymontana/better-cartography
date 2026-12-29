@@ -15,6 +15,7 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
                     if d.id == CatalogSurveyChoice.dataset {
                         CatalogSurveySection(model: model, descriptor: d)
                     }
