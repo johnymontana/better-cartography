@@ -39,8 +39,13 @@ fn describe(s: &mut Session, base: &str) -> String {
 fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> String {
     let d = s.catalog_describe_service(base).unwrap();
     let id = d.datasets[0].id.clone();
+    record_licence(s, &id, permits_storage);
+    id
+}
+
+fn record_licence(s: &mut Session, id: &str, permits_storage: bool) {
     s.set_service_licence(
-        &id,
+        id,
         ServiceLicence {
             name: "CC0-1.0".into(),
             attribution: "Fixture imagery".into(),
@@ -50,7 +55,6 @@ fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> 
         },
     )
     .unwrap();
-    id
 }
 
 fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
@@ -731,6 +735,37 @@ fn pause_windows(s: &mut Session, plan: &AcquisitionPlan) -> String {
     assert_eq!(&attempt.job_id, key.get().unwrap());
     assert_eq!(attempt.usage.checkpoint_bytes, 3 * 700);
     attempt.job_id
+}
+
+#[test]
+fn fresh_add_after_storage_revocation_outranks_an_old_pause() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe_with_storage(&mut s, &base, true);
+    let dir = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let p = plan(&s, &id, scenes(&["s2-32632"]));
+    let prior = pause_windows(&mut s, &p);
+    record_licence(&mut s, &id, false);
+    let fresh = plan(&s, &id, scenes(&["s2-32632"]));
+    assert_eq!(fresh.plan_id, p.plan_id);
+    assert!(fresh.transfer.as_ref().unwrap().checkpoint_budget.is_none());
+    assert!(
+        s.resume_acquisition(fresh.clone(), &prior, Default::default())
+            .is_err()
+    );
+    let outcome = run(&mut s, fresh).unwrap();
+    assert_ne!(outcome.job_id.as_str(), prior);
+    let status = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(status.attempt.is_none() && !status.can_resume);
+    let delivery = status.delivery.unwrap();
+    assert_eq!(delivery.layer_id, outcome.layer.id);
+    assert_eq!(delivery.job_id, outcome.job_id.as_str());
+    s.undo().unwrap();
+    let stale = s.catalog_transfer_status(&p.plan_id).unwrap();
+    assert!(stale.delivery.is_none() && !stale.can_resume);
+    assert_eq!(stale.attempt.unwrap().job_id, prior);
 }
 
 #[test]
