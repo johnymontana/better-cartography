@@ -582,3 +582,74 @@ fn terrain_tiles_planned_delivery_matches_the_snapshot() {
         .unwrap();
     assert_eq!(outcome.snapshot.delivered_detail, planned.value);
 }
+
+#[test]
+fn reviewed_tile_resume_revalidates_each_completed_tile_after_reopen() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("tiles.bcarto");
+    s.save_package(&package).unwrap();
+    let journal = dir.path().join("jobs");
+    s.set_job_journal_directory(Some(journal.clone()));
+    let reviewed = plan(&s);
+    assert!(
+        reviewed
+            .transfer
+            .as_ref()
+            .unwrap()
+            .checkpoint_budget
+            .is_some()
+    );
+    let registry = s.jobs();
+    let key = Arc::new(OnceLock::<String>::new());
+    let hook = key.clone();
+    let options = AcquisitionOptions {
+        stage_hook: Some(Arc::new(move |stage| {
+            if stage == Stage::Verify {
+                assert!(registry.cancel(hook.get().unwrap()).unwrap());
+            }
+        })),
+        ..Default::default()
+    };
+    let initial = s
+        .begin_acquisition(reviewed.clone(), JobRequest::default(), options)
+        .unwrap()
+        .into_new()
+        .unwrap();
+    key.set(initial.job_id().to_string()).unwrap();
+    assert!(matches!(initial.prepare(), Err(SessionError::Cancelled)));
+    drop(s);
+
+    let mut s = Session::open_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal));
+    s.set_catalog_terrain_tiles(Some(&server.base_url()), Some(16))
+        .unwrap();
+    let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    let bytes: u64 = Z2.iter().map(|&(x, y, _)| tile(2, x, y).len() as u64).sum();
+    assert!(status.can_resume);
+    assert_eq!(status.attempt.unwrap().usage.checkpoint_bytes, bytes);
+    assert_eq!(
+        server.requests().len(),
+        4,
+        "no probing until explicit Resume"
+    );
+    let result = s
+        .resume_acquisition(reviewed.clone(), key.get().unwrap(), Default::default())
+        .unwrap();
+    for (x, y, _) in Z2 {
+        let requests = server.requests_for(&route(2, x, y));
+        let methods: Vec<_> = requests.iter().map(|r| r.method.as_str()).collect();
+        assert_eq!(methods, ["GET", "HEAD"]);
+    }
+    let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    let usage = status.attempt.unwrap().usage;
+    assert_eq!(usage.reused_bytes, bytes);
+    assert_eq!(usage.staged_bytes, bytes);
+    assert_eq!(usage.observed_body_bytes, bytes);
+    assert_eq!(usage.requests, 8);
+    let actual = s.terrain_document(&result.layer.id).unwrap();
+    let saved: u64 = actual.managed_files.iter().map(|file| file.bytes).sum();
+    assert_eq!(usage.final_disk_bytes, Some(saved));
+    assert!(saved > 0);
+}

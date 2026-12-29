@@ -18,6 +18,7 @@ struct CatalogPlanInspector: View {
         let title: String
         let host: String
         let advertised: String?
+        let releaseId: String
     }
 
     var body: some View {
@@ -26,11 +27,14 @@ struct CatalogPlanInspector: View {
                 // #349: the user's own entry clears the licence blocker
                 // (catalog.service_licence.set is host-only).
                 CatalogServiceLicenceSheet(datasetTitle: target.title, destinationHost: target.host,
+                                           releaseId: target.releaseId,
                                            advertised: target.advertised,
-                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts.")) {
-                    name, attribution, url, permitsStorage in
+                                           offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts."),
+                                           offersRangeStorage: CatalogStac.isStac(target.id)) {
+                    name, attribution, url, permitsStorage, publication in
                     await model.recordServiceLicence(name: name, attribution: attribution, url: url,
-                                                     permitsStorage: permitsStorage)
+                                                     permitsStorage: permitsStorage, publication: publication,
+                                                     expectedDataset: target.id)
                 }
             }
     }
@@ -46,7 +50,8 @@ struct CatalogPlanInspector: View {
                             recordLicence: model.canRecordServiceLicence ? {
                                 recordingLicence = LicenceTarget(id: plan.datasetId, title: plan.title,
                                                                  host: plan.destination.destinationHost,
-                                                                 advertised: model.descriptor?.licence.note)
+                                                                 advertised: model.descriptor?.licence.note,
+                                                                 releaseId: plan.release.id)
                             } : nil,
                             imagery: CatalogStac.isStac(plan.datasetId) ? model : nil)
         } else if let error = model.planError {
@@ -119,17 +124,61 @@ struct CatalogPlanForm: View {
             }
             Section("Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
+                if let scope = plan.connectionScope {
+                    LabeledContent("Account", value: scope.profileId)
+                    LabeledContent("Purpose", value: scope.intendedUse == "acquire_snapshot" ? "Acquire snapshot" : "Review required")
+                    LabeledContent("Charges", value: scope.cost == "no_charge" ? "None authorized" : "Review required")
+                }
                 Label(Self.networkNote(plan), systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Estimates") {
                 ForEach(Self.estimateRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
             }
+            if let budget = plan.transfer?.checkpointBudget {
+                Section("Transfer limits") {
+                    LabeledContent("Requests", value: CatalogText.count(budget.requests))
+                    LabeledContent("Download", value: CatalogText.bytes(budget.bodyBytes))
+                    LabeledContent("Metadata", value: CatalogText.bytes(budget.metadataBytes))
+                    LabeledContent("Largest response", value: CatalogText.bytes(budget.bufferBytes))
+                    LabeledContent("Temporary data", value: CatalogText.bytes(budget.scratchBytes))
+                    if budget.approvedChargeCents == 0 {
+                        Text("No charges authorized. Final disk use is unknown until the working copy is written.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if plan.transfer?.unit == "service_page" {
+                        Text("Pages can change during a break. After Stop, review the plan and choose Start Over to read from the first page.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Stop saves verified ranges when the server confirms a version and size. Resume rechecks each source. Older transfers can expire.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else if plan.transfer != nil {
+                Section("Transfer") {
+                    Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Usage") {
                 CatalogLicenceBadge(plan.licence)
                 LabeledContent("Attribution", value: (attributionRequired ?? (plan.attribution != nil)) ? "Required on the map" : "Not required")
                 if let attribution = plan.attribution {
                     Text(attribution).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if let rights = plan.rights {
+                    ForEach(Array(rights.rows.enumerated()), id: \.offset) { _, row in
+                        LabeledContent(row.0, value: row.1)
+                    }
+                    if let notice = rights.notice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let checked = plan.licence.checkedOn {
+                    LabeledContent("Terms reviewed", value: CatalogText.date(checked))
+                }
+                if let terms = plan.licence.url {
+                    Text(terms).font(.caption).textSelection(.enabled)
                 }
                 ForEach(plan.licence.restrictions, id: \.self) { restriction in
                     Text(restriction).font(.caption).foregroundStyle(.secondary)

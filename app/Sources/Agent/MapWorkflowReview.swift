@@ -26,6 +26,9 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
     private(set) var candidates: [Candidate] = []
     private(set) var planID: String?
     private(set) var acquisitionJobID: String?
+    private(set) var acquisitionRoleID: String?
+    private(set) var acquisitionTransfer: CatalogTransferPlan?
+    private(set) var acquisitionSnapshotID: String?
     private(set) var designProposalID: String?
     private(set) var exportJobID: String?
     private(set) var reason: String?
@@ -115,21 +118,25 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
         }
     }
 
-    mutating func added(proposalID: String, planID: String, datasetID: String, jobID: String, area: CatalogArea? = nil) {
-        guard phase == .suggested, !stopped, proposalID == catalogProposalID, !jobID.isEmpty else { return }
-        let candidate = Candidate(planID: planID, datasetID: datasetID)
+    mutating func added(proposalID: String, plan: CatalogAcquisitionPlan, jobID: String) {
+        guard phase == .suggested, !stopped, proposalID == catalogProposalID, !jobID.isEmpty,
+              plan.acquirable, plan.blockers.isEmpty, plan.area.frozenAtRevision == revision else { return }
+        let candidate = Candidate(planID: plan.planId, datasetID: plan.datasetId)
         if let data {
-            guard data.needs(datasetID), let area, data.covers(area), area.frozenAtRevision == revision else { return }
+            guard data.needs(plan.datasetId), data.covers(plan.area) else { return }
             // A prior Add changed the revision. Only a fresh, user-reviewed
             // plan for the same missing source and area may replace its ID.
             if !candidates.contains(candidate) {
                 guard data.bindings.contains(where: { $0.jobID != nil }),
-                      let index = candidates.firstIndex(where: { $0.datasetID == datasetID }) else { return }
+                      let index = candidates.firstIndex(where: { $0.datasetID == plan.datasetId }) else { return }
                 candidates[index] = candidate
             }
         } else if !candidates.contains(candidate) { return }
-        self.planID = planID
+        planID = plan.planId
+        acquisitionSnapshotID = nil
         acquisitionJobID = jobID
+        acquisitionRoleID = plan.datasetId
+        acquisitionTransfer = plan.transfer
         phase = .adding
     }
 
@@ -143,17 +150,32 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
         case .cancelled: cancel()
         case .unknownEffect, .failed: block("The Add job did not confirm a layer. Check Catalog before continuing.")
         case .completed:
+            struct AddResult: Decodable {
+                let layerId: String
+                let snapshot: CatalogSourceSnapshot
+            }
             let current = engine.revision()
-            guard let json = job.resultJson, let result = try? JSONValue.parse(json),
-                  let layer = result["layer_id"]?.stringValue,
-                  let source = try? engine.layerSource(layerId: layer),
+            // Only .adding can accept the one bound job. Moving to .dataReady
+            // consumes it, including a second callback from jobRecord.
+            guard job.kind == .import, let role = acquisitionRoleID,
+                  let json = job.resultJson, let result = try? CatalogJSON.decode(AddResult.self, from: json),
+                  result.snapshot.planId == planID, result.snapshot.datasetId == role,
+                  result.snapshot.completeness == .complete,
+                  result.snapshot.requestedArea.frozenAtRevision == revision,
+                  let text = try? engine.catalogTransferStatus(planId: planID),
+                  let status = try? CatalogJSON.decode(CatalogTransferStatus.self, from: text),
+                  let receipt = status.verifiedDelivery(plan: planID, job: job.id, role: role,
+                                                        revision: current, acceptedJobs: [],
+                                                        reviewedTransfer: acquisitionTransfer),
+                  receipt.layerId == result.layerId, receipt.providerId == result.snapshot.providerId,
+                  let source = try? engine.layerSource(layerId: receipt.layerId),
                   let report = try? CatalogJSON.decode(CatalogLayerSourceReport.self, from: source),
-                  report.layerId == layer, report.snapshot.planId == planID,
-                  candidates.contains(.init(planID: planID, datasetID: report.snapshot.datasetId)),
-                  engine.listLayers().contains(where: { $0.id == layer }), engine.revision() == current else {
+                  report.layerId == receipt.layerId, report.snapshot == result.snapshot,
+                  engine.listLayers().contains(where: { $0.id == receipt.layerId }), engine.revision() == current else {
                 block("The new layer could not be verified against the reviewed Catalog plan.")
                 return
             }
+            acquisitionSnapshotID = receipt.snapshotId
             revision = current
             if var data {
                 if let problem = data.receive(report, jobID: job.id, engine: engine) { block(problem); return }
@@ -161,7 +183,7 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
                 self.data = data
                 checkRoles(data)
             } else {
-                layers = [layer]
+                layers = [receipt.layerId]
                 phase = .dataReady
             }
         }

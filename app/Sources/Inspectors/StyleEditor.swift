@@ -54,8 +54,12 @@ struct StyleEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if committed != nil {
+                DisclosureGroup {
+                    styleOptions.padding(.vertical, 5).disabled(locked)
+                } label: {
+                    Text("Drawing options").fontWeight(.medium)
+                }
                 Group {
-                    styleOptions
                     RuleList(
                         rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
                         addRule: addRule)
@@ -94,7 +98,7 @@ struct StyleEditor: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text("Style").font(.headline).fixedSize()
+            StudioHeading("Style")
             Spacer()
             Menu("Preset") {
                 ForEach(PresetGroup.all, id: \.geometry) { group in
@@ -124,6 +128,7 @@ struct StyleEditor: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(committed == nil)
+            .accessibilityLabel("Style actions")
             .help("Export or import the style as JSON")
         }
     }
@@ -214,14 +219,24 @@ struct StyleEditor: View {
         guard ownsCurrentDocument else { return }
         let current = try? document.engine.styleRules(layerId: layerID)
         if committed != nil && current == committed { return }
-        if committed == nil {
+        let opening = committed == nil
+        if opening {
             defaults = SymbolDefaults(engine: document.engine, layerID: layerID)
             swatches = document.engine.swatches()
             presets = document.engine.listStylePresets()
         }
         committed = current
         pendingSave.cancel()
-        if let current { show(current) }
+        if let current {
+            show(current)
+            // A single stroke is unambiguous even when the rule also labels
+            // features. Do not guess between multiple line treatments.
+            if opening, let selectedRule {
+                let symbols = current.rules[selectedRule].layers
+                let strokes = symbols.indices.filter { if case .stroke = symbols[$0] { true } else { false } }
+                if strokes.count == 1 { selectedSymbolLayer = strokes.first }
+            }
+        }
     }
 
     /// A retained lifecycle callback still owns the prior local rules after
@@ -306,18 +321,9 @@ struct RenderWarnings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Last render").font(.subheadline.weight(.semibold))
+            StudioHeading("Last render")
             ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in
-                Label {
-                    Text(warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
-                .font(.footnote)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Render warning: \(warning)")
+                StudioNotice(text: warning)
             }
         }
     }
