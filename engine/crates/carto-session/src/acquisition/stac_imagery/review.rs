@@ -21,6 +21,7 @@ pub struct PreparedSceneRead {
     request: SceneReadRequest,
     area: Area,
     scene: SceneCandidate,
+    generation: uuid::Uuid,
 }
 
 fn refuse(message: &str) -> SessionError {
@@ -95,13 +96,14 @@ impl crate::Session {
         &self,
         request: SceneReadRequest,
     ) -> Result<PreparedSceneRead, SessionError> {
-        let search = self
+        let cached = self
             .scene_searches
             .get(SENTINEL_C1_DATASET)
-            .filter(|s| !s.search_id.is_empty() && s.search_id == request.search_id)
+            .filter(|s| !s.search.search_id.is_empty() && s.search.search_id == request.search_id)
             .ok_or_else(|| {
                 refuse("Find Collection 1 scenes again before approving a pixel read.")
             })?;
+        let search = &cached.search;
         let scene = search
             .candidates
             .iter()
@@ -128,6 +130,7 @@ impl crate::Session {
             request,
             scene: scene.clone(),
             area,
+            generation: cached.generation,
         })
     }
 
@@ -136,13 +139,23 @@ impl crate::Session {
         &mut self,
         read: VerifiedSceneRead,
     ) -> Result<SceneReadResult, SessionError> {
-        let result = read.0;
-        self.prepare_scene_read(result.request.clone())?;
+        let result = read.result;
+        let current = self.prepare_scene_read(result.request.clone())?;
+        if read.generation != current.generation || read.revision != current.area.frozen_at_revision
+        {
+            return Err(refuse(
+                "The search or document changed. Review the scene again.",
+            ));
+        }
+        let cache = self
+            .scene_searches
+            .get_mut(SENTINEL_C1_DATASET)
+            .ok_or_else(|| refuse("Find scenes again."))?;
+        if let Some(keys) = read.preview_keys {
+            cache.previews.insert(result.request.item_id.clone(), keys);
+        }
         if let Some(coverage) = &result.coverage {
-            let search = self
-                .scene_searches
-                .get_mut(SENTINEL_C1_DATASET)
-                .ok_or_else(|| refuse("Find scenes again."))?;
+            let search = &mut cache.search;
             let candidate = search
                 .candidates
                 .iter_mut()
@@ -157,7 +170,17 @@ impl crate::Session {
     }
 }
 
-pub struct VerifiedSceneRead(SceneReadResult);
+pub struct VerifiedSceneRead {
+    result: SceneReadResult,
+    generation: uuid::Uuid,
+    revision: u64,
+    preview_keys: Option<[String; 3]>,
+}
+
+struct BandRevision {
+    etag: String,
+    length: u64,
+}
 
 /// Grid-centre, even-odd scan conversion for projected polygon rings. This
 /// handles holes and disjoint pieces without sampling the bounding box as
@@ -302,7 +325,7 @@ impl Ranges {
         grid: &Grid,
         epsg: u32,
         control: &TerrainReadControl,
-    ) -> Result<(Vec<f32>, String), SessionError> {
+    ) -> Result<(Vec<f32>, BandRevision), SessionError> {
         let (_, tag, length) = self.fetch(asset, 0, 1, None)?;
         let mask = asset.key == "scl";
         let (res, kind) = if mask {
@@ -354,7 +377,7 @@ impl Ranges {
                     .ok_or_else(|| refuse("Empty image window."))
             },
         )?;
-        Ok((values, tag))
+        Ok((values, BandRevision { etag: tag, length }))
     }
 }
 
@@ -442,15 +465,16 @@ impl PreparedSceneRead {
             preview_png: None,
             band_ranges: None,
         };
+        let mut preview_keys = None;
         match result.request.purpose {
             SceneReadPurpose::ClearCoverage => {
                 let inside = footprint(&grid, &self.area)?;
-                let (classes, tag) = ranges.window(sources[0], &grid, epsg, &control)?;
+                let (classes, revision) = ranges.window(sources[0], &grid, epsg, &control)?;
                 result.coverage = Some(
                     ClearCoverage::from_scl(
                         crate::stac::area_key(&self.area),
                         self.scene.item_id.clone(),
-                        tag,
+                        revision.etag,
                         ranges.bytes,
                         &classes,
                         &inside,
@@ -459,10 +483,13 @@ impl PreparedSceneRead {
                 );
             }
             SceneReadPurpose::PreviewBands => {
-                let bands = sources
-                    .iter()
-                    .map(|asset| ranges.window(asset, &grid, epsg, &control).map(|v| v.0))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut bands = Vec::with_capacity(3);
+                let mut keys: [String; 3] = Default::default();
+                for (asset, key) in sources.iter().zip(&mut keys) {
+                    let (pixels, revision) = ranges.window(asset, &grid, epsg, &control)?;
+                    *key = preview_key(&asset.href, &revision.etag, revision.length);
+                    bands.push(pixels);
+                }
                 let facts = sources
                     .iter()
                     .filter_map(|a| a.radiometry.as_ref())
@@ -471,13 +498,19 @@ impl PreparedSceneRead {
                 let (png, limits) = preview(&grid, &bands, &facts)?;
                 result.preview_png = Some(png);
                 result.band_ranges = Some(limits);
+                preview_keys = Some(keys);
             }
         }
         if ranges.cancel.load(Ordering::Acquire) {
             return Err(SessionError::Cancelled);
         }
         result.bytes_read = ranges.bytes;
-        Ok(VerifiedSceneRead(result))
+        Ok(VerifiedSceneRead {
+            result,
+            generation: self.generation,
+            revision: self.area.frozen_at_revision,
+            preview_keys,
+        })
     }
 }
 
@@ -581,9 +614,30 @@ mod tests {
         assert!(session.prepare_scene_read(request(&earlier)).is_err());
         session.catalog_add_scene_search(search.clone());
         assert!(session.prepare_scene_read(request(&no_mask)).is_err());
+        // The same day, filters and metadata produce an identical public
+        // search id. A result from the previous read still cannot finish.
+        let pending = session.prepare_scene_read(request(&earlier)).unwrap();
+        session.catalog_add_scene_search(search.clone());
+        assert!(
+            session
+                .finish_scene_read(VerifiedSceneRead {
+                    generation: pending.generation,
+                    revision: pending.area.frozen_at_revision,
+                    preview_keys: None,
+                    result: SceneReadResult {
+                        request: pending.request,
+                        coverage: None,
+                        preview_png: None,
+                        bytes_read: 32,
+                        band_ranges: None,
+                    },
+                })
+                .is_err()
+        );
         for (row, classes) in [(&earlier, [9., 9., 4., 9.]), (&later, [4., 6., 4., 9.])] {
             let r = request(row);
             let prepared = session.prepare_scene_read(r.clone()).unwrap();
+            let generation = prepared.generation;
             assert!(matches!(
                 prepared.run(Arc::new(AtomicBool::new(true))),
                 Err(SessionError::Cancelled)
@@ -598,13 +652,18 @@ mod tests {
             )
             .unwrap();
             session
-                .finish_scene_read(VerifiedSceneRead(SceneReadResult {
-                    request: r,
-                    coverage: Some(coverage),
-                    preview_png: None,
-                    bytes_read: 32,
-                    band_ranges: None,
-                }))
+                .finish_scene_read(VerifiedSceneRead {
+                    generation,
+                    revision: session.revision(),
+                    preview_keys: None,
+                    result: SceneReadResult {
+                        request: r,
+                        coverage: Some(coverage),
+                        preview_png: None,
+                        bytes_read: 32,
+                        band_ranges: None,
+                    },
+                })
                 .unwrap();
         }
         let report = session.catalog_scene_evidence(0);
@@ -617,3 +676,6 @@ mod tests {
         assert_eq!(server.requests().len(), before);
     }
 }
+
+#[cfg(test)]
+mod pixel_tests;

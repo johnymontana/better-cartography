@@ -2019,6 +2019,15 @@ pub(crate) fn area_key(area: &Area) -> String {
     crate::catalog_service::sha256_hex(crate::catalog_area::clip_shape_wkt(area).as_bytes())
 }
 
+/// The generation separates even two identical search responses. Only
+/// finish_scene_read can populate the RGB identities, never a serialized search.
+#[derive(Clone)]
+pub(crate) struct CachedSceneSearch {
+    pub(crate) search: SceneSearch,
+    pub(crate) generation: uuid::Uuid,
+    pub(crate) previews: std::collections::BTreeMap<String, [String; 3]>,
+}
+
 /// A scene search checked and frozen under the lock: the dataset's
 /// endpoint and the area, ready to run off the lock ([`PreparedSceneSearch::run`]).
 #[derive(Debug, Clone)]
@@ -2103,8 +2112,14 @@ impl crate::Session {
     /// scenes pins their identity from it). Short, under the lock; nothing
     /// reaches the document.
     pub fn catalog_add_scene_search(&mut self, search: SceneSearch) {
-        self.scene_searches
-            .insert(search.dataset_id.clone(), search);
+        self.scene_searches.insert(
+            search.dataset_id.clone(),
+            CachedSceneSearch {
+                search,
+                generation: uuid::Uuid::new_v4(),
+                previews: Default::default(),
+            },
+        );
     }
 
     /// Search a STAC dataset's scenes for the area, inline: what
@@ -2152,7 +2167,7 @@ impl crate::Session {
         let approval = format!(
             "Landsat 8/9 · {LANDSAT_HOST} · {guidance} AWS Requester Pays bills requests and transfer. Footprint gives the scene bounding box. Verify the image outline, season and year. Only the user can approve the named payer and start Add. No paid previews."
         );
-        let Some(search) = self.scene_searches.get(dataset) else {
+        let Some(search) = self.scene_searches.get(dataset).map(|c| &c.search) else {
             if landsat {
                 return SceneEvidencePage {
                     area_key: None,
@@ -2215,7 +2230,8 @@ impl crate::Session {
         scenes: &[String],
         area: &Area,
     ) -> Option<carto_catalog::ImagerySelection> {
-        let search = self.scene_searches.get(dataset_id)?;
+        let cached = self.scene_searches.get(dataset_id)?;
+        let search = &cached.search;
         let records = scenes
             .iter()
             .map(|id| {
@@ -2238,7 +2254,63 @@ impl crate::Session {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(carto_catalog::ImagerySelection { scenes: records })
+        let mut preview_keys = std::collections::BTreeMap::new();
+        if !cached.previews.is_empty() && search.area_key == area_key(area) {
+            for id in scenes {
+                if let Some(keys) = cached.previews.get(id) {
+                    preview_keys.insert(id.clone(), keys.clone());
+                }
+            }
+        }
+        Some(carto_catalog::ImagerySelection {
+            scenes: records,
+            preview_keys,
+        })
+    }
+
+    /// A saved plan can claim a preview, but cannot establish one. A matching
+    /// fresh read restores the same identities for Resume. Reject a removed
+    /// key too, including a mosaic that mixes reviewed and unknown items.
+    pub(crate) fn check_scene_previews(
+        &self,
+        plan: &carto_catalog::AcquisitionPlan,
+    ) -> Result<(), SessionError> {
+        let Some(imagery) = plan
+            .service_options
+            .as_ref()
+            .and_then(|o| o.imagery.as_ref())
+        else {
+            return Ok(());
+        };
+        let claimed = imagery
+            .selection
+            .as_ref()
+            .is_some_and(|s| !s.preview_keys.is_empty());
+        let reviewed = self
+            .scene_searches
+            .get(&plan.dataset_id)
+            .is_some_and(|cache| {
+                imagery
+                    .scenes
+                    .iter()
+                    .any(|id| cache.previews.contains_key(id))
+                    && cache.search.area_key == area_key(&plan.area)
+            });
+        if !claimed && !reviewed {
+            return Ok(());
+        }
+        if !reviewed
+            || !claimed
+            || self.scene_selection(&plan.dataset_id, &imagery.scenes, &plan.area)
+                != imagery.selection
+        {
+            return Err(invalid(
+                "/service_options/imagery/selection",
+                "stale",
+                "The RGB preview changed or expired. Find scenes, preview the chosen bands and review the plan again.",
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -722,6 +722,7 @@ final class CatalogSearchModel {
                         self.scenePreviews.removeValue(forKey: old)
                     }
                     self.scenePreviews[request.itemId] = result
+                    if self.imagery.scenes.contains(request.itemId) { self.replan() }
                 }
             } catch {
                 guard let self, self.pixelControl === control else { return }
