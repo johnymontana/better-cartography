@@ -59,10 +59,14 @@ fn boundary_choices(text: &str) -> Result<Option<Vec<String>>, SessionError> {
             "Use only a source, region and use case. Remove account details, links and credentials.",
         ));
     }
-    if words.iter().any(|word| {
-        word.strip_prefix("adm")
-            .is_some_and(|n| n.parse::<u16>().is_ok() && n != "1")
-    }) || has("counties")
+    if !us && (has("adm1") || has("for") && !has("commercial") || has("in") || has("of"))
+        || words.iter().any(|word| {
+            word.strip_prefix("adm")
+                .is_some_and(|n| n.parse::<u16>().is_ok() && n != "1")
+        })
+        || lower.contains("adm 2")
+        || lower.contains("adm 0")
+        || has("counties")
         || has("county")
         || has("districts")
         || lower.contains("natural earth")

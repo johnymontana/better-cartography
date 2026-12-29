@@ -1,0 +1,62 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+
+@MainActor
+struct CatalogBoundaryTests {
+    @Test func gbOpenComparisonAndRestrictedGADMMatchTheEngine() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let file = root.appendingPathComponent("testdata/boundary-examples/usa-adm1.json")
+        let fixture = try CatalogJSON.decoder.decode(CatalogCompareRequest.self, from: Data(contentsOf: file))
+        let comparison = CatalogCompareModel(document: document, client: document.engine)
+        let revision = document.engine.revision()
+        comparison.compareUSStates(area: fixture.area)
+        await comparison.settle()
+        let reply = try #require(comparison.comparison)
+        #expect(reply.entries.map(\.datasetId) == fixture.datasetIds)
+        #expect(reply.entries.map(\.acquirable) == [true, true, false])
+        let first = try #require(reply.entries[0].boundary)
+        #expect(first.geometry == .full && first.identity == "shapeID" && first.parent == "shapeGroup")
+        #expect(first.year == 2018 && first.buildDate == "2026-11-06")
+        #expect(reply.entries[1].boundary?.geometry == .simplified)
+        #expect(reply.entries[2].boundary?.identity == "GID_1")
+        #expect(reply.entries[2].boundary?.year == nil)
+        let rows = Dictionary(uniqueKeysWithValues: CatalogCompareView.rows(reply).map { ($0.title, $0.values) })
+        #expect(rows["Credit"]?[0].contains("www.geoboundaries.org") == true)
+        #expect(rows["Commercial use"]?[2].contains("permission") == true)
+        #expect(rows["Commercial use"]?[2].contains("gbOpen") == true)
+        #expect(revision == document.engine.revision() && document.engine.jobList().isEmpty)
+    }
+
+    @Test func gbOpenViewpointAndClippingAreReviewedBeforeAdd() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let search = CatalogSearchModel(document: document, client: document.engine, launcher: launcher)
+        search.browse(.administrativeBoundaries)
+        await search.settle()
+        #expect(Set(search.visibleHits.map(\.datasetId)) == Set(CatalogBoundaryEdition.editions))
+        search.select(CatalogBoundaryEdition.full)
+        await search.settle()
+        #expect(search.descriptor?.boundary?.viewpoint == .census && search.canAdd)
+        search.select(CatalogBoundaryEdition.restricted)
+        #expect(!search.canAdd)
+        await search.settle()
+        #expect(search.descriptor?.boundary?.viewpoint == .gadm)
+        #expect(search.add() == nil && launcher.planIds.isEmpty)
+        search.select(CatalogBoundaryEdition.simplified)
+        search.chooseTypedBounds(.init(west: -106, south: 39, east: -104, north: 41))
+        search.areaRule = .clip
+        await search.settle()
+        #expect(search.descriptor?.boundary?.geometry == .simplified)
+        #expect(search.plan?.areaRule == .clip && search.canAdd)
+        #expect(search.plan?.attribution?.contains("geoBoundaries") == true)
+        #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
+        #expect(search.add() == "job-1")
+        #expect(launcher.planJSONs == [try #require(search.planJSON)])
+    }
+}

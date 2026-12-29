@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "cached_on": "2026-11-01",
+  "cached_on": "2026-12-29",
   "descriptors": [
     {
       "id": "ffla.montana-lookouts",
@@ -5049,6 +5049,8 @@
         "adm1",
         "territories",
         "2018",
+        "commercial",
+        "publication",
         "gbopen",
         "full"
       ],
@@ -5180,6 +5182,8 @@
         "adm1",
         "territories",
         "2018",
+        "commercial",
+        "publication",
         "gbopen",
         "simplified"
       ],

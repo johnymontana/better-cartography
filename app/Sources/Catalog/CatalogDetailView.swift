@@ -15,6 +15,9 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let boundary = d.boundary {
+                        CatalogBoundaryControls(model: model, edition: boundary)
+                    }
                     if let edition = d.naturalEarth {
                         CatalogNaturalEarthView(model: model, edition: edition)
                     }

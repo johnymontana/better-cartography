@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "6"
+version: "7"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.natural_earth.get", "catalog.source.describe"]
 ---
 # Catalog plans
@@ -31,6 +31,13 @@ and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
 corridor or polygon only for one feature the user selected
 (`host_selection_get` names it). Never invent coordinates or a place.
+
+For “US state boundaries for a commercial map”, propose the exact request.
+Name only the eligible USA ADM1 choices, reference year, build date, source
+viewpoint and credit. Keep a named GADM refusal and explain the gbOpen
+alternative. Access does not authorize commercial use or redistribution.
+Never fetch, package or record permission. The user reviews the source,
+viewpoint, geometry and clipping before Add to Map.
 
 For “Get rivers for this world map”, propose the exact request. Report
 the returned layer edition, assumed sheet size, intended denominator and

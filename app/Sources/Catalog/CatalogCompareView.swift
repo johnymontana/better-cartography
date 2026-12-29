@@ -13,13 +13,34 @@ import SwiftUI
 @MainActor
 struct CatalogCompareView: View {
     @Bindable var model: CatalogCompareModel
+    var chooseBoundary: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     /// The rows of `c`, in `carto catalog compare`'s field order (title and
     /// provider are the column headers). An unknown is "Unknown · <reason>".
     static func rows(_ c: CatalogComparison) -> [(title: String, values: [String])] {
         typealias Field = (CatalogComparisonEntry) -> String
-        let fields: [(String, Field)] = [
+        var fields: [(String, Field)] = []
+        if c.entries.contains(where: { $0.boundary != nil }) {
+            fields += [
+                ("Source", { $0.boundary?.source ?? "—" }),
+                ("Year represented", { $0.boundary?.referenceYear ?? "—" }),
+                ("Build date", { $0.boundary?.buildDate ?? "Unknown" }),
+                ("Viewpoint", { $0.boundary?.viewpoint.title ?? "—" }),
+                ("Unit and parent", { entry in
+                    guard let b = entry.boundary else { return "—" }
+                    return "\(b.identity) · \(b.parent)"
+                }),
+                ("Credit", { $0.boundary?.credit ?? "Unverified" }),
+                ("Commercial use", { entry in
+                    guard let boundary = entry.boundary else { return "—" }
+                    if boundary.viewpoint == .gadm { return entry.blockers.last?.reason ?? "Review source terms" }
+                    return boundary.credit != nil && entry.licenceStatus == .known
+                        ? "Print with the visible credit" : "Review source terms"
+                }),
+            ]
+        }
+        fields += [
             ("Native resolution", { CatalogText.value($0.nativeResolution) }),
             ("Requested", { $0.requestedDetail ?? "Unknown · the plan states none" }),
             ("Delivered", { CatalogText.value($0.delivery) }),
@@ -85,7 +106,16 @@ struct CatalogCompareView: View {
                     GridRow {
                         Color.clear.frame(width: 1, height: 1).gridCellUnsizedAxes([.horizontal, .vertical])
                         ForEach(c.entries, id: \.datasetId) { entry in
-                            CatalogCompareColumnHeader(entry: entry)
+                            VStack(alignment: .leading) {
+                                CatalogCompareColumnHeader(entry: entry)
+                                if let b = entry.boundary, entry.acquirable, let chooseBoundary {
+                                    Button("Choose \(entry.providerName) · \(b.geometry.rawValue)") {
+                                        chooseBoundary(entry.datasetId)
+                                        dismiss()
+                                    }
+                                    .accessibilityHint("Review this source and the area before Add to Map")
+                                }
+                            }
                         }
                     }
                     Divider().gridCellUnsizedAxes(.horizontal)

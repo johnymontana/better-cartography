@@ -113,8 +113,6 @@ fn acquire(id: &str, file: Vec<u8>, synthetic: bool) {
                 .iter()
                 .any(|t| t == carto_catalog::CUT_TO_AREA)
         );
-    }
-    if synthetic {
         let table = s.describe_layer(&outcome.layer.id).unwrap().table;
         let rows = s
             .database()
@@ -132,6 +130,14 @@ fn acquire(id: &str, file: Vec<u8>, synthetic: bool) {
         assert_eq!(row["shapeType"], "ADM1");
         assert_eq!(row["disputed"], "Example claim");
     }
+    use crate::catalog_rights::CatalogUse;
+    let credit = old.attribution.as_deref().unwrap();
+    assert!(
+        s.require_snapshot_use(old, CatalogUse::Printing(&[]))
+            .is_err()
+    );
+    s.require_snapshot_use(old, CatalogUse::Printing(&[credit]))
+        .unwrap();
     boundary::review_refresh(old, &d).unwrap();
     if synthetic {
         for (field, value, restore) in [
@@ -179,6 +185,26 @@ fn acquire(id: &str, file: Vec<u8>, synthetic: bool) {
             matches!(refused, Err(SessionError::Validation(ref e)) if e.iter().any(|a| a.code == "conflict"))
         );
         assert_eq!(base, s.project_json().unwrap());
+    }
+    if synthetic {
+        // A project from elsewhere can already have an unverified GADM
+        // source. Even a hidden layer with a forged approved credit must
+        // never bypass portable-package review.
+        let mut restricted = old.clone();
+        restricted.dataset_id = GADM.into();
+        restricted.provider_id = "gadm".into();
+        restricted.release = Catalog::bundled().describe(GADM).unwrap().release.clone();
+        let layer = s.existing_layer(&outcome.layer.id).unwrap();
+        let layer = s.project.layer_mut(layer).unwrap();
+        layer.visible = false;
+        layer.source = Some(carto_core::LayerSource::Catalog {
+            snapshot: serde_json::to_value(restricted).unwrap(),
+        });
+        s.set_catalog_fixture_base_url(None).unwrap();
+        let denied = s.snapshot_portable_package(&s.document_id().to_string(), s.revision());
+        assert!(
+            matches!(denied, Err(SessionError::Validation(ref issues)) if issues.iter().any(|i| i.code == "catalog_use_restricted"))
+        );
     }
 }
 

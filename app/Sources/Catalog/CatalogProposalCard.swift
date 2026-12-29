@@ -79,6 +79,12 @@ struct CatalogProposalCard: View {
                 Text(CatalogText.inArea(c.estimates)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .help(CatalogText.inArea(c.estimates))
             }
+            if let boundary = c.boundary {
+                Text(boundary.context).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = boundary.credit {
+                    Text(credit).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
             if !c.matched.isEmpty {

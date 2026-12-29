@@ -33,6 +33,7 @@ struct CatalogProposalValue: Codable, Equatable, Sendable {
 
 /// Codable mirror of `catalog.schema.json#/$defs/ProposalCandidate`.
 struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
+    var boundary: CatalogBoundaryEdition?
     var datasetId: String
     var title: String
     var providerName: String

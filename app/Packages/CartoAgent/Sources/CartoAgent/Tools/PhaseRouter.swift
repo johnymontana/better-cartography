@@ -386,6 +386,17 @@ extension PhaseRouter {
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
+    static func asksForAdministrativeBoundaries(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        let named = !terms.isDisjoint(with: ["gbopen", "geoboundaries", "gadm"])
+        let country = !terms.isDisjoint(with: ["us", "usa"]) || terms.isSuperset(of: ["united", "states"])
+        let states = country && !terms.isDisjoint(with: ["state", "states", "adm1"])
+            && !terms.isDisjoint(with: ["boundaries", "boundary", "borders"])
+        guard named || states, let first = words.first else { return false }
+        return ["us", "usa", "united", "get", "add", "fetch", "find", "compare", "download",
+                "package", "use", "gadm", "gbopen", "geoboundaries", "show", "import"].contains(first)
+    }
+
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
@@ -393,7 +404,7 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForLibrary(words) { return true }
+        if asksForLibrary(words) || asksForAdministrativeBoundaries(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }

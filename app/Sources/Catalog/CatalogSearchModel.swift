@@ -8,6 +8,7 @@ enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
     case naturalEarth
+    case administrativeBoundaries
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
@@ -22,6 +23,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .naturalEarth: "Natural Earth"
+        case .administrativeBoundaries: "Administrative Boundaries"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .mySources: "My Sources"
@@ -36,6 +38,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested, .mySources, .projectFolder: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
+        case .administrativeBoundaries: result.role = "administrative_boundaries"
         case .elevation: result.role = "elevation"
         case .imagery: result.role = "imagery"
         case .services: result.role = "services"
@@ -50,6 +53,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
+        case .administrativeBoundaries: CatalogBoundaryEdition.editions.contains(hit.datasetId)
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
@@ -304,7 +308,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .administrativeBoundaries, .elevation, .imagery, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }

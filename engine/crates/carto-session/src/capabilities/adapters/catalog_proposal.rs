@@ -129,6 +129,7 @@ mod tests {
         for text in [
             "GADM https://example.test/?token=UNSAFE",
             "Get gbOpen USA ADM2",
+            "Get gbOpen Canada ADM1",
         ] {
             let outcome = s.invoke(InvokeRequest::new(
                 GET,

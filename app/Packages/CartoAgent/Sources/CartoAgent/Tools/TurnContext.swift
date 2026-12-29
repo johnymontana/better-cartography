@@ -32,6 +32,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var naturalEarthGoal: String?
+        var administrativeGoal: String?
         var catalogLibrary = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
@@ -67,10 +68,13 @@ public final class TurnContext: Sendable {
         let lower = request.text.lowercased()
         let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
+        let administrative = PhaseRouter.asksForAdministrativeBoundaries(
+            lower.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if administrative, $0.administrativeGoal == nil { $0.administrativeGoal = request.text }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
@@ -134,6 +138,11 @@ public final class TurnContext: Sendable {
         }
         // An inspection cannot silently reword a requested scale or
         // boundary viewpoint before opening a proposal for review.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.administrativeGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                           diagnostic: "Keep the original boundary source, viewpoint and publication request.")
+        }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.naturalEarthGoal }),
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
             return .denied(reasonCode: "catalog.preserve_request", scope: row.id,

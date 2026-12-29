@@ -189,6 +189,33 @@ private struct Journey {
             throw error
         }
         try capture(window, "catalog-health")
+
+        // US ADM1 plans stay offline. A capture exercises the native sheet,
+        // source selection and Add gating without authorizing a download.
+        catalog.browse(.administrativeBoundaries)
+        await catalog.settle()
+        let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
+        comparison.compareUSStates(area: catalog.areaKind)
+        await comparison.settle()
+        let columns = try XCTUnwrap(comparison.comparison?.entries)
+        XCTAssertEqual(columns.map(\.datasetId), CatalogBoundaryEdition.editions)
+        XCTAssertEqual(columns.map(\.acquirable), [true, true, false])
+        XCTAssertEqual(columns.first?.boundary?.year, 2018)
+        try await wait("Boundary comparison sheet") { window.attachedSheet?.isVisible == true }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-boundaries")
+        comparison.isPresented = false
+        try await wait("Boundary comparison did not close") { window.attachedSheet == nil }
+        comparison.clear()
+        catalog.select(CatalogBoundaryEdition.simplified)
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.acquirable, true)
+        XCTAssertEqual(catalog.descriptor?.boundary?.geometry, .simplified)
+        XCTAssertEqual(sample.engine.revision(), beforeRegistry)
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(window, "catalog-gbopen")
+        catalog.browse(.suggested)
+        await catalog.settle()
         controller.showMap()
         window.setFrame(healthFrame, display: true)
 

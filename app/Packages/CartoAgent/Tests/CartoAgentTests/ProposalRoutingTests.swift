@@ -308,6 +308,30 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func commercialBoundaryGoalsKeepTheOriginalProviderAndRequireUserAdd() throws {
+        for text in ["US state boundaries for a commercial map", "Download and package GADM"] {
+            let engine = Engine()
+            let revision = engine.revision()
+            let request = RoutingRequest(text: text)
+            let bridge = try ToolBridge(invoker: engine, runID: UUID())
+            bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+            let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && tools.contains("catalog_proposal_get"))
+            #expect(!tools.contains("catalog_acquisition_run"))
+            let propose = try #require(bridge.catalog.tool(named: "catalog_proposal_get"))
+            let wrong = #"{"text":"Get natural earth countries","area":"map_extent"}"#
+            #expect(propose.invoke(argumentsJSON: wrong).outcome.tag == "denied")
+            let args = #"{"text":"\#(text)","area":"map_extent"}"#
+            let plan = try #require(ProposedCatalogPlan(operationID: "catalog.proposal.get",
+                arguments: JSONValue.parse(args), outcome: propose.invoke(argumentsJSON: args).outcome))
+            #expect(plan.printIntent.contains("ADM1") && plan.printIntent.contains("2018"))
+            #expect(plan.printIntent.contains("Census Bureau") && plan.printIntent.contains("www.geoboundaries.org"))
+            #expect(plan.blocked == (text.contains("GADM") ? 1 : 0))
+            if text.contains("GADM") { #expect(plan.printIntent.contains("permission")) }
+            #expect(engine.revision() == revision && engine.jobList().isEmpty)
+        }
+    }
+
     @Test func savedSourceGoalOffersOnlyInspection() throws {
         let request = RoutingRequest(text: "Find my saved station collection")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

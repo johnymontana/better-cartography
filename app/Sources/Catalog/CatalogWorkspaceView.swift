@@ -50,7 +50,9 @@ struct CatalogWorkspaceView: View {
         .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
-        .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
+        .sheet(isPresented: $compare.isPresented) {
+            CatalogCompareView(model: compare, chooseBoundary: { model.select($0) })
+        }
     }
 
     // MARK: Search
@@ -98,6 +100,18 @@ struct CatalogWorkspaceView: View {
     private var results: some View {
         VStack(spacing: 0) {
             List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
+                if model.collection == .administrativeBoundaries {
+                    Section("United States") {
+                        Button {
+                            compare.compareUSStates(area: model.areaKind)
+                        } label: {
+                            Label("ADM1 · Compare", systemImage: "rectangle.split.3x1")
+                        }
+                        .disabled(compare.isComparing)
+                        .accessibilityHint("Compare full and simplified gbOpen boundaries with GADM for commercial publication")
+                        .selectionDisabled()
+                    }
+                }
                 Section(model.collection.title) {
                     if model.collection == .suggested, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
@@ -244,6 +258,7 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.administrativeBoundaries.title).tag(CatalogCollection.administrativeBoundaries)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
@@ -437,6 +452,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.administrativeBoundaries.title, systemImage: "map").tag(CatalogCollection.administrativeBoundaries)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
