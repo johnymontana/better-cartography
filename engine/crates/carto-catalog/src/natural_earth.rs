@@ -171,6 +171,27 @@ pub struct NaturalEarthComparison {
     pub choices: Vec<NaturalEarthChoice>,
 }
 
+impl NaturalEarthComparison {
+    /// Every comparison built by the catalog has three scale rows.
+    pub fn selected(&self) -> &NaturalEarthChoice {
+        self.choices
+            .iter()
+            .find(|c| c.scale_millions == self.selected_millions)
+            .expect("selection is one of 110, 50, 10")
+    }
+    pub fn explanation(&self) -> String {
+        let row = self.selected();
+        let resolution = row.unavailable.clone().unwrap_or_else(|| {
+            format!(
+                "1:{}M · layer edition {}.",
+                row.scale_millions,
+                row.edition.as_deref().unwrap_or("unknown")
+            )
+        });
+        format!("{} {resolution}", self.rationale)
+    }
+}
+
 fn pack_id(scale: u16, policy: Option<BoundaryPolicy>) -> Option<String> {
     let kind = match policy {
         None => "physical",

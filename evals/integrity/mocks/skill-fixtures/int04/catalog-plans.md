@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "4"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query"]
+version: "5"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.natural_earth.get"]
 ---
 # Catalog plans
 
@@ -20,6 +20,14 @@ and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
 corridor or polygon only for one feature the user selected
 (`host_selection_get` names it). Never invent coordinates or a place.
+
+For “Get rivers for this world map”, propose the exact request. Report
+the returned layer edition, assumed sheet size, intended denominator and
+generalization rationale. For Natural Earth comparisons use
+`catalog_natural_earth_get` with the theme, ground_width_km and print_width_mm
+in request. “10m” means 1:10 million. A boundary viewpoint must be explicit.
+Explain an unavailable scale or viewpoint from the response. Never propose
+another policy or scale unless the user chooses it in Compare scales.
 
 For “Get rivers in Montana”, ask whether the map extent covers the intended
 place using `ask_user`. Wait for “Use map extent” or direct the user to
