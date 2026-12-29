@@ -400,6 +400,13 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForTransfer(words) { return true }
+        // A short watershed data phrase may omit the request verb. Limit
+        // this shortcut to water features and place words to avoid edits.
+        let water: Set<String> = ["river", "rivers", "stream", "streams", "lake", "lakes", "pond", "ponds"]
+        if water.contains(first), words.contains("watershed"),
+           Set(words).isSubset(of: water.union(["in", "this", "the", "my", "and", "for", "watershed"])) {
+            return true
+        }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }

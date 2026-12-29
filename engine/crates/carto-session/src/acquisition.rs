@@ -1687,6 +1687,12 @@ fn write_working_copy(
             }
         }
     }
+    if hydro && !duplicate_ids.is_empty() {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Duplicate HydroSHEDS source IDs prevent reliable link classification.".into(),
+        }
+        .into());
+    }
     let delivered_area = prepared
         .lonlat_extent()?
         .map(GeographicBounds::from_bbox)

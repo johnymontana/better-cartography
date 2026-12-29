@@ -212,6 +212,28 @@ private struct Journey {
         }
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-overture")
+        // Review the real publisher metadata. This test authorizes no downloads.
+        let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
+        catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.65, east: -110.70, north: 43.8)))
+        catalog.browse(.hydrosheds)
+        await catalog.settle()
+        catalog.chooseHydro(.na, level: "12")
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.datasetId, "hydrosheds.rivers-na")
+        XCTAssertTrue(catalog.canAdd)
+        XCTAssertTrue(catalog.canCompareHydro)
+        try await Task.sleep(for: .milliseconds(400))
+        try capture(window, "catalog-hydrosheds")
+        catalog.compareHydro(using: comparison)
+        await comparison.settle()
+        XCTAssertEqual(comparison.comparison?.entries.map(\.datasetId), catalog.hydroIDs)
+        try await wait("HydroSHEDS comparison did not open") { window.attachedSheet?.isVisible == true }
+        try await Task.sleep(for: .milliseconds(400))
+        try capture(XCTUnwrap(window.attachedSheet), "catalog-hydro-compare")
+        comparison.isPresented = false
+        try await wait("HydroSHEDS comparison did not dismiss") { window.attachedSheet == nil }
+        comparison.clear()
+        XCTAssertEqual(sample.engine.revision(), prior)
         controller.showMap()
         window.setFrame(overtureFrame, display: true)
 

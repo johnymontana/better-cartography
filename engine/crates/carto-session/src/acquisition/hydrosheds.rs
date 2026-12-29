@@ -162,12 +162,12 @@ pub(super) fn annotate(
     let k = quote_ident(key);
     let bad = match a.family() {
         Family::Rivers => {
-            "NEXT_DOWN IS NULL OR NEXT_DOWN < 0 OR ORD_FLOW NOT BETWEEN 1 AND 10".into()
+            "NEXT_DOWN IS NULL OR NEXT_DOWN < 0 OR ORD_FLOW IS NULL OR ORD_FLOW NOT BETWEEN 1 AND 10".into()
         }
         Family::Basins(level) => format!(
             "NEXT_DOWN IS NULL OR NEXT_DOWN < 0 OR PFAF_ID IS NULL OR length(CAST(PFAF_ID AS VARCHAR)) <> {level} OR substr(CAST(HYBAS_ID AS VARCHAR),2,2) <> '{level:02}'"
         ),
-        Family::Lakes => "Vol_src NOT IN (1,2,3)".into(),
+        Family::Lakes => "Vol_src IS NULL OR Vol_src NOT IN (1,2,3)".into(),
     };
     if !db
         .query_json(&format!(

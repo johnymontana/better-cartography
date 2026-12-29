@@ -9,6 +9,7 @@ enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
     case naturalEarth
+    case hydrosheds
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
@@ -22,6 +23,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .naturalEarth: "Natural Earth"
+        case .hydrosheds: "HydroSHEDS"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .projectFolder: "Project Folder"
@@ -36,6 +38,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
+        case .hydrosheds: hit.datasetId.hasPrefix("hydrosheds.")
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
         case .imagery: CatalogStac.isStac(hit.datasetId)
@@ -98,7 +101,13 @@ final class CatalogSearchModel {
     var query = ""
     /// Extra words from the category chip, appended to the search text.
     var categoryWords = ""
-    var collection: CatalogCollection = .suggested
+    var collection: CatalogCollection = .suggested {
+        didSet {
+            if collection == .hydrosheds, oldValue != collection { select(nil) }
+        }
+    }
+    var hydroRegion: CatalogHydroRegion?
+    var hydroLevel = "06"
     var selectedDatasetId: String?
     private(set) var areaKind: CatalogAreaKind = .mapExtent
     var clip = true { didSet { if clip != oldValue { replan() } } }
@@ -157,7 +166,11 @@ final class CatalogSearchModel {
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { (page?.hits ?? []).filter(collection.contains) }
+    var visibleHits: [CatalogSearchHit] {
+        let hits = (page?.hits ?? []).filter(collection.contains)
+        guard collection == .hydrosheds else { return hits }
+        return hydroIDs.compactMap { id in hits.first { $0.datasetId == id } }
+    }
 
     /// The engine client, for Connect a Service's sheet.
     var engineClient: any CatalogEngineClient { client }
@@ -253,7 +266,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .hydrosheds, .elevation, .imagery, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { collection = .suggested } else if let match { collection = match }

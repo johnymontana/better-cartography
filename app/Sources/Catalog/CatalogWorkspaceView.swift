@@ -91,6 +91,10 @@ struct CatalogWorkspaceView: View {
 
     private var results: some View {
         VStack(spacing: 0) {
+            if model.collection == .hydrosheds {
+                CatalogHydroView(model: model, compare: compare)
+                Divider()
+            }
             List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
                 Section(model.collection.title) {
                     if model.collection == .suggested, let summary = recipes.suggested {
@@ -103,6 +107,10 @@ struct CatalogWorkspaceView: View {
                             .selectionDisabled()
                     } else if let error = model.searchError {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            .selectionDisabled()
+                    } else if model.collection == .hydrosheds, model.hydroRegion == nil {
+                        Label("Select a region to see available editions.", systemImage: "water.waves")
+                            .font(.callout).foregroundStyle(.secondary)
                             .selectionDisabled()
                     } else if model.page != nil, model.visibleHits.isEmpty {
                         Text("No cached descriptor matches. Try fewer words or another collection.")
@@ -166,6 +174,7 @@ private struct CatalogChipView: View {
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
+                Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
@@ -343,6 +352,7 @@ struct CatalogCollectionsView: View {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
+                    Label(CatalogCollection.hydrosheds.title, systemImage: "water.waves").tag(CatalogCollection.hydrosheds)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }

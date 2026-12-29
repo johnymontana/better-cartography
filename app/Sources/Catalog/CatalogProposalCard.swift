@@ -75,6 +75,16 @@ struct CatalogProposalCard: View {
             }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if c.datasetId.hasPrefix("hydrosheds.") {
+                Text(c.summary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = c.attribution {
+                    DisclosureGroup("Source credit") {
+                        ScrollView {
+                            Text(verbatim: credit).font(.caption2).textSelection(.enabled)
+                        }.frame(maxHeight: 84)
+                    }
+                }
+            }
             if let review = c.releaseReview {
                 Label(review.message, systemImage: "clock.arrow.circlepath")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)

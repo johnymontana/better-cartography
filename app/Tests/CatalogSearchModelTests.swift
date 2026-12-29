@@ -158,6 +158,40 @@ struct CatalogSearchModelTests {
         #expect(!model.canAdd)
     }
 
+    @Test func hydroProductsCompareBeforeExplicitAddAndRefuseTheWrongRegion() async throws {
+        let launcher = RecordingLauncher()
+        let (model, document) = model(RecordingCatalogClient(), launcher: launcher)
+        defer { document.close() }
+        let bounds = CatalogGeographicBounds(west: -110.85, south: 43.65, east: -110.70, north: 43.8)
+        model.chooseArea(.typedBounds(bounds: bounds))
+        model.browse(.hydrosheds)
+        await model.settle()
+        #expect(model.visibleHits.isEmpty && !model.canAdd)
+        model.chooseHydro(.na, level: "06")
+        await model.settle()
+        #expect(model.visibleHits.map(\.datasetId) == ["hydrosheds.rivers-na", "hydrosheds.basins-na-06", "hydrosheds.lakes"])
+        #expect(model.canAdd)
+        model.select("hydrosheds.basins-na-06")
+        model.chooseHydro(.na, level: "12")
+        await model.settle()
+        #expect(model.plan?.datasetId == "hydrosheds.basins-na-12")
+        let comparison = CatalogCompareModel(document: document, client: document.engine)
+        model.compareHydro(using: comparison)
+        await comparison.settle()
+        #expect(comparison.comparison?.entries.map(\.datasetId) == model.hydroIDs)
+        #expect(comparison.comparison?.entries.last?.licenceName == "CC BY 4.0")
+        #expect(launcher.planIds.isEmpty)
+        #expect(model.add() == "job-1")
+        let reviewed = try #require(model.plan?.planId)
+        #expect(launcher.planIds == [reviewed])
+        model.chooseHydro(.gr, level: "12")
+        await model.settle()
+        #expect(model.plan?.datasetId == "hydrosheds.basins-gr-12")
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        #expect(launcher.planIds.count == 1)
+    }
+
     /// The single Add call site hands on the plan exactly as the engine sent it.
     @Test func addPassesThePlanBytesToTheLauncher() async throws {
         let client = RecordingCatalogClient(), launcher = RecordingLauncher()
