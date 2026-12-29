@@ -13,6 +13,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 fi
 
 mkdir "$root/source-test"
+cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
 xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_server_pid=$!
@@ -129,7 +130,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
              "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
-             "catalog-intake", "catalog-intake-cancel"):
+             "catalog-intake", "catalog-intake-cancel", "catalog-directory"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

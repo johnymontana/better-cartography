@@ -310,12 +310,25 @@ struct ProposalRoutingTests {
         }
     }
 
-    @Test func savedSourceGoalOffersOnlyInspection() throws {
-        let request = RoutingRequest(text: "Find my saved station collection")
+    @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
+        let request = RoutingRequest(text: "Get public trails here")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_directory_query"))
+        #expect(!tools.contains("catalog_directory_list") && !tools.contains("catalog_acquisition_run"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+    }
+
+    @Test(arguments: ["Find my saved station collection", "Find public saved stations",
+                      "Get public saved stations", "Search public catalogs for my saved stations"])
+    func savedSourceGoalOffersOnlyInspection(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
         #expect(bridge.turn.requiresCatalogPlan)
         #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
+        #expect(!tools.contains("catalog_directory_query"))
         #expect(!tools.contains("catalog_acquisition_run"))
         #expect(tools.count <= PhaseRouter.maximumTools)
         let manifest = bridge.router.ranking.catalog.manifest
@@ -375,6 +388,7 @@ struct ProposalRoutingTests {
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
+                     "Find public download status", "Get public paused transfers",
                      "How can I resume the paused catalog download without editing labels?"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -382,6 +396,7 @@ struct ProposalRoutingTests {
             #expect(bridge.turn.requiresCatalogPlan)
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
+            #expect(!names.contains("catalog_directory_query"))
             #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))
