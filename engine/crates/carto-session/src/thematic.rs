@@ -382,8 +382,14 @@ impl ThematicCapture {
         let snapshot = self
             .database
             .prepare_cancellable(&control, "classification")?;
-        let (rows, ids) =
-            data::read_keyed(&snapshot, table, &self.spec, density.as_ref(), &cancel)?;
+        let data::Observations { rows, ids } = data::read_observations(
+            &snapshot,
+            table,
+            &self.spec,
+            density.as_ref(),
+            &cancel,
+            detail.is_some(),
+        )?;
         snapshot.validate()?;
         drop(snapshot);
         let (classes, summary) = thematic::estimate(&self.spec, &rows, &cancel).map_err(invalid)?;
@@ -640,6 +646,36 @@ mod tests {
             ));
             assert_eq!(s.project_json().unwrap(), before);
         }
+    }
+
+    #[test]
+    fn an_imported_rowid_never_impersonates_feature_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("areas.geojson");
+        let features: Vec<_> = [(7, 1), (7, 2)].into_iter().map(|(key,n)|json!({
+            "type":"Feature","properties":{"rowid":key,"area":n},"geometry":{"type":"Point","coordinates":[1,2]}
+        })).collect();
+        std::fs::write(
+            &path,
+            json!({"type":"FeatureCollection","features":features}).to_string(),
+        )
+        .unwrap();
+        let mut session = Session::new("Areas");
+        let id = session.import_vector(&path, None).unwrap().id;
+        let spec: ThematicSpec = serde_json::from_value(json!({
+            "value_sql":"area","method":"manual","classes":2,"breaks":[2.0],"units":"km²",
+            "low":"#abc","high":"#456","null_color":"#999","invalid_color":"#ccc"
+        }))
+        .unwrap();
+        let portable = session.thematic_preview(&id, spec.clone()).unwrap();
+        assert_eq!(portable.summary.counts, vec![1, 1]);
+        let (native, text) = session
+            .capture_thematic(&id, spec)
+            .unwrap()
+            .prepare_studio(Arc::default())
+            .unwrap();
+        assert_eq!(native.preview(), &portable);
+        assert!(serde_json::from_str::<Value>(&text).unwrap()["members"].is_null());
     }
 
     #[test]

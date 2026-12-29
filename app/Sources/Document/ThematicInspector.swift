@@ -73,7 +73,7 @@ struct ThematicReport: Decodable {
     let sizes: MagnitudeReport?
     let membershipChanges: Int?
     let affectedLegends: [String]
-    let members: [[Int64]]
+    let members: [[Int64]]?
     let legends: [Legend]
     struct Legend: Decodable, Identifiable {
         struct Row: Decodable {
@@ -87,7 +87,7 @@ struct ThematicReport: Decodable {
         let error: String?
     }
     var reconciles: Bool {
-        classes.count == summary.counts.count && members.map(\.count) == summary.counts &&
+        classes.count == summary.counts.count && (members == nil || members?.map(\.count) == summary.counts) &&
         summary.counts.reduce(0, +) + summary.excluded == summary.rows &&
         summary.nulls + summary.invalid + summary.nonFinite + summary.zeroDenominators == summary.excluded
     }
@@ -360,7 +360,7 @@ struct ThematicInspector: View {
                 Button("Apply") { model.commit() }.disabled(!model.mayApply).keyboardShortcut(.return, modifiers: .command)
                 Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
             }
-        }.padding(18).frame(width: 766, height: 496)
+        }.padding(18).frame(width: 766, height: sheetHeight)
             .onDisappear {
                 model.cancel()
                 model.catalogRequest.cancel()
@@ -375,6 +375,11 @@ struct ThematicInspector: View {
             }
     }
 
+    private var sheetHeight: CGFloat {
+        let available = model.document.windowForSheet?.contentLayoutRect.height ?? 600
+        return min(586, max(400, available - 20))
+    }
+
     private func announce(_ text: String) {
         guard let view = model.host?.view else { return }
         NSAccessibility.post(element: view, notification: .announcementRequested,
@@ -384,26 +389,28 @@ struct ThematicInspector: View {
     private var controls: some View {
         Form {
             ThematicFieldPicker(label: "Value field", fields: model.catalog?.fields ?? [], sql: $model.draft.recipe.valueSql)
-            TextField("Field or SQL expression", text: $model.draft.recipe.valueSql, prompt: Text("e.g. \"population\""))
+            TextField("Value SQL", text: $model.draft.recipe.valueSql, prompt: Text("e.g. \"population\""))
             Picker("Method", selection: $model.draft.recipe.method) {
                 Text("Categories").tag("categorical")
                 Text("Manual breaks").tag("manual")
                 Text("Equal intervals").tag("equal_interval")
                 Text("Quantiles").tag("quantile")
-                Text("Natural breaks (Fisher–Jenks)").tag("natural_breaks")
+                Text("Natural breaks").tag("natural_breaks").help("Fisher–Jenks")
             }.disabled(model.draft.recipe.fixedDomain != nil)
             let categories = model.draft.recipe.method == "categorical"
             Stepper("\(categories ? "Category limit" : "Classes") · \(model.draft.recipe.classes)",
                     value: $model.draft.recipe.classes, in: 1...24).disabled(model.draft.recipe.fixedDomain != nil)
             if model.draft.recipe.method == "manual" {
-                TextField("Inclusive lower bounds", text: $model.draft.cuts, prompt: Text("One fewer than classes, comma-separated"))
+                TextField("Lower bounds", text: $model.draft.cuts, prompt: Text("Separate with commas"))
+                    .help("Enter inclusive lower bounds, one fewer than the number of classes.")
                     .disabled(model.draft.recipe.fixedDomain != nil)
             }
             if !categories {
-                Toggle("Per square kilometre using the document measurement policy", isOn: $model.draft.recipe.perSquareKm)
+                Toggle("Per square kilometre", isOn: $model.draft.recipe.perSquareKm)
+                    .help("Normalize area using the document measurement policy.")
                 if !model.draft.recipe.perSquareKm {
-                    ThematicFieldPicker(label: "Denominator field", fields: model.catalog?.fields ?? [], sql: $model.draft.denominator)
-                    TextField("Denominator SQL", text: $model.draft.denominator, prompt: Text("Optional"))
+                    ThematicFieldPicker(label: "Denominator", fields: model.catalog?.fields ?? [], sql: $model.draft.denominator)
+                    TextField("Divisor SQL", text: $model.draft.denominator, prompt: Text("Optional"))
                 }
                 TextField("Units", text: $model.draft.recipe.units, prompt: Text("Optional label suffix"))
             }
@@ -418,11 +425,11 @@ struct ThematicInspector: View {
     }
 
     @ViewBuilder private var emptyReview: some View {
-        if let saved = model.saved {
+        if let saved = model.saved, model.current {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("Applied classification", systemImage: "checkmark.circle").font(.headline)
-                    Text("Fixed breaks · \(saved.domain)")
+                    Label("At last classification", systemImage: "clock").font(.headline)
+                    Text(saved.minimum == nil ? "Categorical" : "Source range · \(saved.domain)")
                     Text("\(saved.rows) source rows · \(saved.excluded) excluded")
                     Text("Class counts · " + saved.counts.map(String.init).joined(separator: ", ")).monospacedDigit()
                     if let sizes = model.savedSizes { MagnitudeReadout(report: sizes) }

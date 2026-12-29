@@ -56,13 +56,13 @@ extension StudioSmokeTests {
         inspector.highlighted = quantile.classes.first?.id
         try await capture("lake-quantiles")
         inspector.draft.recipe.method = "manual"
-        inspector.draft.cuts = "0.1, 1"
+        inspector.draft.cuts = "3, 10"
         inspector.draft.denominator = "missing_divisor"
         await inspector.preview()?.value
         XCTAssertNil(inspector.report)
         XCTAssertFalse(inspector.mayApply)
         XCTAssertNotNil(inspector.message)
-        XCTAssertEqual(inspector.draft.cuts, "0.1, 1")
+        XCTAssertEqual(inspector.draft.cuts, "3, 10")
         try await capture("lake-denominator")
         inspector.draft.denominator = ""
         await inspector.preview()?.value
@@ -77,6 +77,16 @@ extension StudioSmokeTests {
         edit { XCTAssertTrue(inspector.commit(), inspector.message ?? "") }
         XCTAssertEqual(inspector.saved?.counts, manual.summary.counts)
         XCTAssertEqual(history.undoActionName, "Apply Thematic Classification")
+        let rules = try doc.engine.styleRules(layerId: lakes.id).rules
+        XCTAssertEqual(rules.count, manual.classes.count + 2)
+        for (entry, rule) in zip(manual.classes, rules) {
+            XCTAssertEqual(rule.name, entry.label)
+            let fills = rule.layers.compactMap { layer -> String? in
+                guard case let .fill(.constant(color), _) = layer else { return nil }
+                return color.hex
+            }
+            XCTAssertTrue(fills.contains(entry.color.lowercased()), "Expected \(entry.color), found \(fills)")
+        }
         let linked = try JSONDecoder().decode(LayoutLegendEntries.self,
             from: Data(doc.engine.pageLegendOverrides(artId: legend.id).utf8))
         let entries = linked.entries.filter { $0.id.layer_id == lakes.id }

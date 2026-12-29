@@ -43,8 +43,8 @@ struct ThematicInspectorTests {
         let quantile = try #require(model.report)
         #expect(quantile.summary.histogram.count == 10)
         #expect(quantile.summary.counts == [3, 1])
-        #expect(quantile.members.map(\.count) == [3, 1])
-        #expect(quantile.members.flatMap { $0 }.sorted() == [0, 1, 2, 3])
+        #expect(quantile.members?.map(\.count) == [3, 1])
+        #expect(quantile.members?.flatMap { $0 }.sorted() == [0, 1, 2, 3])
         #expect(quantile.reconciles)
         #expect(quantile.legends.isEmpty)
         model.highlighted = quantile.classes.first?.id

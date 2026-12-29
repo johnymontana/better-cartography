@@ -22,6 +22,7 @@ struct ClassificationReview: View {
                     Text("\(summary.rows) source rows").monospacedDigit()
                 }
                 if !summary.histogram.isEmpty {
+                    Text("Range · \(summary.domain)").font(.callout).foregroundStyle(.secondary)
                     ThematicHistogram(counts: summary.histogram)
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -34,9 +35,11 @@ struct ClassificationReview: View {
                 Divider()
                 destination
                 classRows
-                if let index = active {
-                    ClassMembers(ids: report.members[index], color: report.classes[index].color)
+                if let index = active, let members = report.members {
+                    ClassMembers(ids: members[index], color: report.classes[index].color)
                         .id(index)
+                } else if report.members == nil {
+                    Text("An imported rowid field hides the feature IDs. Class counts are still available.")
                 }
                 if let legend { legendComparison(legend) }
                 if let sizes = report.sizes { MagnitudeReadout(report: sizes) }
@@ -134,7 +137,7 @@ struct ClassificationReview: View {
         }
         if summary.counts.contains(0) { Text("Some classes are empty. Review the breaks.") }
         if model.draft.recipe.method != "categorical" && report.classes.count < model.draft.recipe.classes {
-            Text("Tied values reduced the number of classes.")
+            Text("\(model.draft.recipe.classes) classes requested · \(report.classes.count) generated")
         }
         if let previous = report.previous {
             Text("Previous range · \(previous.domain)")

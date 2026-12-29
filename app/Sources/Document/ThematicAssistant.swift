@@ -189,11 +189,11 @@ struct ThematicFieldPicker: View {
             get: { fields.contains { $0.sql == sql } ? sql : "" },
             set: { sql = $0 }
         )) {
-            Text("None or expression below").tag("")
+            Text("None or SQL").tag("")
             ForEach(fields, id: \.name) { item in
                 Text("\(item.name) (\(item.dataType))").tag(item.sql)
             }
-        }
+        }.frame(maxWidth: 312).lineLimit(1).truncationMode(.middle).help(sql)
     }
 }
 

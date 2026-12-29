@@ -6,7 +6,7 @@ use serde::Serialize;
 
 #[derive(Default, Serialize)]
 pub(super) struct Details {
-    members: Vec<Vec<i64>>,
+    members: Option<Vec<Vec<i64>>>,
     legends: Vec<Destination>,
 }
 
@@ -33,32 +33,37 @@ pub(super) fn details(
     layer: LayerId,
     binding: &Binding,
     rows: &[Observation],
-    ids: Vec<i64>,
+    ids: Option<Vec<i64>>,
     cancel: &AtomicBool,
 ) -> Result<Details, SessionError> {
-    let mut members = vec![Vec::new(); binding.classes.len()];
-    for (row, id) in rows.iter().zip(ids) {
-        if cancel.load(Ordering::Acquire) {
-            return Err(SessionError::Cancelled);
+    let members = if let Some(ids) = ids {
+        let mut members = vec![Vec::new(); binding.classes.len()];
+        for (row, id) in rows.iter().zip(ids) {
+            if cancel.load(Ordering::Acquire) {
+                return Err(SessionError::Cancelled);
+            }
+            let key = binding.class_id(row);
+            if let Some(index) = binding.classes.iter().position(|class| class.id == key) {
+                members[index].push(id);
+            }
         }
-        let key = binding.class_id(row);
-        if let Some(index) = binding.classes.iter().position(|class| class.id == key) {
-            members[index].push(id);
+        for values in &mut members {
+            values.sort_unstable();
         }
-    }
-    for values in &mut members {
-        values.sort_unstable();
-    }
-    if members
-        .iter()
-        .map(Vec::len)
-        .ne(binding.summary.counts.iter().copied())
-    {
-        return Err(invalid(
-            "Feature membership changed. Preview the classification again.",
-        ));
-    }
+        if members
+            .iter()
+            .map(Vec::len)
+            .ne(binding.summary.counts.iter().copied())
+        {
+            return Err(invalid(
+                "Feature membership changed. Preview the classification again.",
+            ));
+        }
 
+        Some(members)
+    } else {
+        None
+    };
     let mut legends = Vec::new();
     for (index, page) in project.pages.iter().enumerate() {
         for node in carto_core::art::group::all_nodes(&page.items) {
