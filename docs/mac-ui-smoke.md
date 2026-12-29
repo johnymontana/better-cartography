@@ -86,7 +86,9 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-Eleven XCTest cases run serially in the application. District classification,
+The application runs 23 XCTest cases serially. Color, typography, layout and
+spatial analysis use separate cases so a failed comparison cannot hide the
+results of the remaining workflows. District classification,
 proportional circles, the vacancy PNG, the visitor PDF and the hiking PDF each
 use a separate test and document. A stopped or failed case cannot count as
 a pass. The complete test step has two hours, including Xcode compilation.

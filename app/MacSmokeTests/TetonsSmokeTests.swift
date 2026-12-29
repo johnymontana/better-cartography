@@ -32,29 +32,73 @@ final class TetonsSmokeTests: XCTestCase {
     }
 
     @MainActor
-    func testWorkflowColorAndLayout() async throws {
-        try await exercise("Color and layout") { journey in
-            try await journey.pageTypography()
-            try await journey.colorKeys()
-            try await journey.colorProof()
-            try await journey.mapSymbols()
-            try await journey.namePlacement()
-            try await journey.visitorPage()
-        }
+    func testWorkflowPageTypography() async throws {
+        try await exercise("Page typography") { try await $0.pageTypography() }
     }
 
     @MainActor
-    func testWorkflowSpatialAnalysis() async throws {
-        try await exercise("Spatial analysis") { journey in
-            try await journey.refreshClip()
-            try await journey.checkOffline()
-            try await journey.measureFeatures()
-            try await journey.checkFeatures()
-            try await journey.overlayFeatures()
-            try await journey.aggregateFeatures()
-            try await journey.bufferFeatures()
-            try await journey.relateFeatures()
-        }
+    func testWorkflowColorKeys() async throws {
+        try await exercise("Color keys") { try await $0.colorKeys() }
+    }
+
+    @MainActor
+    func testWorkflowColorProof() async throws {
+        try await exercise("Color proof") { try await $0.colorProof() }
+    }
+
+    @MainActor
+    func testWorkflowMapSymbols() async throws {
+        try await exercise("Map symbols") { try await $0.mapSymbols() }
+    }
+
+    @MainActor
+    func testWorkflowNamePlacement() async throws {
+        try await exercise("Name placement") { try await $0.namePlacement() }
+    }
+
+    @MainActor
+    func testWorkflowVisitorPage() async throws {
+        try await exercise("Page setup and delivery") { try await $0.visitorPage() }
+    }
+
+    @MainActor
+    func testWorkflowRefreshClip() async throws {
+        try await exercise("Derived refresh") { try await $0.refreshClip() }
+    }
+
+    @MainActor
+    func testWorkflowCheckOffline() async throws {
+        try await exercise("Offline review") { try await $0.checkOffline() }
+    }
+
+    @MainActor
+    func testWorkflowMeasureFeatures() async throws {
+        try await exercise("Measurements") { try await $0.measureFeatures() }
+    }
+
+    @MainActor
+    func testWorkflowCheckFeatures() async throws {
+        try await exercise("Geometry checks") { try await $0.checkFeatures() }
+    }
+
+    @MainActor
+    func testWorkflowOverlayFeatures() async throws {
+        try await exercise("Overlay") { try await $0.overlayFeatures() }
+    }
+
+    @MainActor
+    func testWorkflowAggregateFeatures() async throws {
+        try await exercise("Aggregation") { try await $0.aggregateFeatures() }
+    }
+
+    @MainActor
+    func testWorkflowBufferFeatures() async throws {
+        try await exercise("Distance buffers") { try await $0.bufferFeatures() }
+    }
+
+    @MainActor
+    func testWorkflowRelateFeatures() async throws {
+        try await exercise("Spatial joins") { try await $0.relateFeatures() }
     }
 
     @MainActor
