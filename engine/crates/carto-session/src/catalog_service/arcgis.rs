@@ -37,7 +37,7 @@ pub(crate) fn response(r: &HttpResponse) -> Result<Value, SessionError> {
             "ArcGIS service unavailable (HTTP 503). Keep the item and retry.",
         ));
     }
-    if r.status != 200 || error.is_some() {
+    if r.status != 200 || r.headers.contains_key("content-range") || error.is_some() {
         return Err(unavail());
     }
     body.filter(Value::is_object).ok_or_else(unavail)
@@ -740,6 +740,11 @@ mod tests {
             assert!(inspect(&item, &layer).is_err());
             layer = fixture["?f=json"].clone();
         }
+        let mut partial = reply(&json!({"count": 1}));
+        partial
+            .headers
+            .insert("content-range".into(), vec!["bytes 0-10/99".into()]);
+        assert!(response(&partial).is_err());
         for code in [400, 498, 499] {
             let error = response(&reply(
                 &json!({"error":{"code":code,"message":"token=secret"}}),

@@ -301,6 +301,76 @@ impl RasterStyle {
     }
 }
 
+/// Class identity travels with the raw first band. Style changes may update
+/// the displayed swatches but never change these source values or labels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClassLegend {
+    pub dataset_id: String,
+    pub classes: Vec<(u16, String, String)>,
+}
+impl ClassLegend {
+    /// Render the raw band without interpolating or rescaling category IDs.
+    pub fn style(&self) -> Option<RasterStyle> {
+        if !self.valid() {
+            return None;
+        }
+        let stops = self
+            .classes
+            .iter()
+            .map(|(n, hex, _)| {
+                Color::from_hex(hex)
+                    .ok()
+                    .map(|color| (f64::from(*n), color))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(RasterStyle {
+            bands: BandStyle::SingleBand {
+                band: 1,
+                ramp: RampSpec::Stops(stops),
+                min: None,
+                max: None,
+                interpolate: false,
+            },
+            resampling: Resampling::Nearest,
+            nodata_transparent: true,
+        })
+    }
+    pub fn valid(&self) -> bool {
+        !self.dataset_id.is_empty()
+            && self.dataset_id.len() <= 128
+            && (2..=256).contains(&self.classes.len())
+            && self.classes.windows(2).all(|w| w[0].0 < w[1].0)
+            && self.classes.iter().all(|(_, hex, label)| {
+                hex.len() == 7
+                    && hex.starts_with('#')
+                    && Color::from_hex(hex).is_ok()
+                    && !label.trim().is_empty()
+                    && label.len() <= 180
+                    && !label.chars().any(char::is_control)
+            })
+    }
+}
+
+pub fn class_legend(layer: &crate::Layer) -> Option<ClassLegend> {
+    let legend = match layer.source.as_ref()? {
+        crate::LayerSource::Catalog { snapshot } => {
+            let value = snapshot.get("class_legend")?;
+            if value.get("classes")?.as_array()?.len() > 256 {
+                return None;
+            }
+            let legend: ClassLegend = serde_json::from_value(value.clone()).ok()?;
+            if snapshot.get("dataset_id")?.as_str()? != legend.dataset_id {
+                return None;
+            }
+            legend
+        }
+        crate::LayerSource::RasterPreparationV1 { recipe, .. } => recipe.class_legend.clone()?,
+        _ => return None,
+    };
+    legend.valid().then_some(legend)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

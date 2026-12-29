@@ -20,9 +20,14 @@ pub const DATASET_ID_PATTERN: &str = r"^[a-z0-9-]+\.[a-z0-9_-]+$";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatasetDescriptor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<crate::boundary::BoundaryEdition>,
     /// `<provider_id>.<product>`, e.g. `overture.buildings`.
     #[schemars(regex(pattern = r"^[a-z0-9-]+\.[a-z0-9_-]+$"))]
     pub id: String,
+    /// The per-layer release and viewpoint within a Natural Earth distribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natural_earth: Option<crate::natural_earth::NaturalEarthEdition>,
     /// `overture`, `natural-earth`, `copernicus`, `aws`.
     pub provider_id: String,
     /// The provider as a person reads it: "Overture Maps Foundation".

@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
 
-fn bounded(text: &str, cap: usize) -> Option<String> {
+pub(super) fn bounded(text: &str, cap: usize) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text.contains(['<', '>', '@', '/', '\\', '=']) || text.contains("://") {
         return None;
@@ -25,7 +25,7 @@ fn label(v: &Value, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.into())
 }
 
-fn stable_id(v: &Value) -> Option<&str> {
+pub(super) fn stable_id(v: &Value) -> Option<&str> {
     let s = v.as_str()?;
     (!s.is_empty()
         && s.len() <= 100
@@ -34,7 +34,7 @@ fn stable_id(v: &Value) -> Option<&str> {
     .then_some(s)
 }
 
-fn host(url: &str) -> Option<String> {
+pub(super) fn host(url: &str) -> Option<String> {
     let u = Url::parse(url).ok()?;
     if u.scheme() != "https"
         || !u.username().is_empty()
@@ -79,6 +79,7 @@ fn classification(raw: &str, url: &str) -> (DistributionKind, String) {
 fn record(p: Portal, v: &Value, now: u64) -> Option<PublicRecord> {
     let publisher_id = stable_id(&v["id"])?;
     let (publisher, edition, terms) = match p {
+        Portal::OgcRecords | Portal::Dcat => return None,
         Portal::Canada => (
             label(&v["organization"]["title"], "Canada"),
             label(&v["metadata_modified"], "Unknown"),
@@ -109,6 +110,9 @@ fn record(p: Portal, v: &Value, now: u64) -> Option<PublicRecord> {
             format,
             hosts: vec![],
             saved: false,
+            publisher_id: None,
+            terms: None,
+            access: None,
         });
         if let Some(h) = h
             && !row.hosts.contains(&h)
@@ -118,6 +122,7 @@ fn record(p: Portal, v: &Value, now: u64) -> Option<PublicRecord> {
         }
     };
     match p {
+        Portal::OgcRecords | Portal::Dcat => return None,
         Portal::Canada => {
             for r in v["resources"].as_array().into_iter().flatten().take(64) {
                 let Some(key) = stable_id(&r["id"]) else {
@@ -149,6 +154,9 @@ fn record(p: Portal, v: &Value, now: u64) -> Option<PublicRecord> {
             format: "Publisher record".into(),
             hosts: vec![p.host().into()],
             saved: false,
+            publisher_id: None,
+            terms: None,
+            access: None,
         });
     }
     distributions.sort_by_key(|d| d.kind);
@@ -158,6 +166,9 @@ fn record(p: Portal, v: &Value, now: u64) -> Option<PublicRecord> {
         publisher_id: publisher_id.into(),
         publisher,
         title,
+        titles: BTreeMap::new(),
+        languages: vec![],
+        description: None,
         edition,
         terms,
         distributions,
@@ -171,6 +182,8 @@ pub(super) fn request(q: &DirectoryQuery, p: Portal, offset: u32) -> Url {
         Portal::Canada => "https://open.canada.ca/data/api/3/action/package_search",
         Portal::Arcgis => "https://www.arcgis.com/sharing/rest/search",
         Portal::EarthSearch => "https://earth-search.aws.element84.com/v1/collections",
+        Portal::OgcRecords => "https://demo.pygeoapi.io/master/collections/dutch-metadata/items",
+        Portal::Dcat => "https://data.gov.ie/catalog.jsonld",
     })
     .expect("fixed catalog endpoint");
     let mut pairs = url.query_pairs_mut();
@@ -188,14 +201,22 @@ pub(super) fn request(q: &DirectoryQuery, p: Portal, offset: u32) -> Url {
                 .append_pair("num", &PAGE_SIZE.to_string())
                 .append_pair("start", &(offset + 1).to_string());
         }
-        Portal::EarthSearch => {
+        Portal::Dcat => {
+            pairs.append_pair("page", &(offset + 1).to_string());
+        }
+        Portal::OgcRecords | Portal::EarthSearch => {
+            if p == Portal::OgcRecords {
+                pairs.append_pair("f", "json");
+            }
             pairs.append_pair("limit", &PAGE_SIZE.to_string());
             if offset > 0 {
                 pairs.append_pair("offset", &offset.to_string());
             }
         }
     }
-    if let Some(b) = q.bounds {
+    if let Some(b) = q.bounds
+        && !p.is_feed()
+    {
         let bounds = format!("{},{},{},{}", b.west, b.south, b.east, b.north);
         pairs.append_pair(
             if p == Portal::Canada {
@@ -212,11 +233,16 @@ pub(super) fn request(q: &DirectoryQuery, p: Portal, offset: u32) -> Url {
 
 /// Require forward numeric continuation at the reviewed endpoint.
 /// Reconstruct the entire request so a server cannot add private fields.
-fn continuation(q: &DirectoryQuery, offset: u32, link: &Value) -> Option<u32> {
+pub(super) fn continuation(
+    q: &DirectoryQuery,
+    p: Portal,
+    offset: u32,
+    link: &Value,
+) -> Option<u32> {
     if link.get("method").is_some_and(|m| m != "GET") {
         return None;
     }
-    let base = request(q, Portal::EarthSearch, offset);
+    let base = request(q, p, offset);
     let url = base.join(link["href"].as_str()?).ok()?;
     if url.origin() != base.origin()
         || url.path() != base.path()
@@ -227,7 +253,11 @@ fn continuation(q: &DirectoryQuery, offset: u32, link: &Value) -> Option<u32> {
         return None;
     }
     let mut next = None;
+    let mut seen = BTreeSet::new();
     for (key, value) in url.query_pairs() {
+        if !seen.insert(key.clone()) {
+            return None;
+        }
         if key == "offset" && next.is_none() {
             next = value.parse::<u32>().ok();
             next?;
@@ -251,6 +281,9 @@ pub(super) fn parse(
 ) -> Result<PortalPage, &'static str> {
     let v: Value =
         serde_json::from_slice(body).map_err(|_| "The portal did not return JSON metadata.")?;
+    if p.is_feed() {
+        return feeds::parse(q, p, offset, &v, now);
+    }
     let invalid = "The portal did not return a recognized catalog page.";
     let (values, total) = match p {
         Portal::Canada if v["success"] == true => {
@@ -277,7 +310,7 @@ pub(super) fn parse(
                 .into_iter()
                 .flatten()
                 .find(|l| l["rel"] == "next");
-            let result = next_link.and_then(|l| continuation(q, offset, l));
+            let result = next_link.and_then(|l| continuation(q, p, offset, l));
             partial = next_link.is_some() && result.is_none();
             result
         }

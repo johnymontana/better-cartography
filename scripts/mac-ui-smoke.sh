@@ -7,21 +7,54 @@ umask 077
 root=$(mktemp -d /private/tmp/better-cartography-smoke.XXXXXXXX)
 evidence="$root/evidence"
 mkdir "$evidence"
+cp -R ../testdata/gazetteer "$root/gazetteer"
 echo "Mac smoke evidence: $evidence" | tee "$evidence/smoke.log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
-mkdir "$root/source-test"
+# Synthetic WorldCover v200 sample, centred at (-105, 40) on the 1/12000° grid.
+python3 - "$root/synthetic-v200.tif" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+tiff = runpy.run_path("../scripts/catalog-fixtures.py")["tiff"]
+geokeys = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
+step = 1 / 12000
+codes = ([10] * 6 + [30] * 6) * 6 + ([50] * 6 + [80] * 6) * 6
+chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * step, 0],
+            geokeys, None, nodata=0, sample_format=1, bits=16)
+Path(sys.argv[1]).write_bytes(chip)
+PY
+
+cp ../testdata/overture-district.json "$root/overture-district.json"
+# Seed one public, immutable source without accessing any user cache.
+name=ne_110m_rivers_lake_centerlines.geojson
+fixture="../testdata/natural-earth-examples/$name"
+digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
+grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
+mkdir -p "$root/source-test/natural-earth-cache-v1"
+cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
 cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
+
+# The optional local Geofabrik copy stays outside the evidence directory.
+# Bound the copy even if the input grows. The host checks the release digest.
+cp ../testdata/osm/border-v1.osm.pbf "$root/border-v1.osm.pbf"
+if [[ -n "${CARTO_SMOKE_OSM_PBF:-}" ]]; then
+  [[ -f "$CARTO_SMOKE_OSM_PBF" ]] || { echo "Expected a local Liechtenstein PBF."; exit 1; }
+  head -c 3255784 < "$CARTO_SMOKE_OSM_PBF" > "$root/liechtenstein-260101.osm.pbf"
+fi
+
 xcodegen generate --spec project-smoke.yml
-python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" >"$root/ogc.log" 2>&1 &
 source_server_pid=$!
 # The connected imagery test stops its own listener before reopening.
 python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
 stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
-python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+../testdata/fetch.sh --census
+python3 ../scripts/catalog-fixture-serve.py --census --water --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
   if [[ -n "${stac_pid:-}" ]]; then
@@ -42,7 +75,7 @@ trap stop_catalog_fixtures EXIT
 # phase, a known exception type and the child status, never a traceback.
 fixture_failed() {
   local phase cause
-  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
   cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
   echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
   exit 1
@@ -91,6 +124,12 @@ fi
 xcrun xcresulttool get test-results summary --path "$result" > "$evidence/summary.json"
 if [[ ${status:-0} -ne 0 ]]; then
   echo "xcodebuild failed ($status)." | tee -a "$evidence/smoke.log"
+  # An independent app test can fail after the entire replay finished.
+  # Score only complete samples and keep the original test failure.
+  if [[ -s "$evidence/catalog-replay-50000.json" ]]; then
+    python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report" --failed-smoke ||
+      echo "Could not validate the replay measurements." | tee -a "$evidence/smoke.log"
+  fi
   exit "$status"
 fi
 python3 - "$evidence" <<'PY'
@@ -119,18 +158,54 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
+cover = ET.parse(evidence.parent / "catalog-worldcover-local-page.svg").getroot()
+labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
+required = {"10 · Tree cover", "30 · Grassland", "50 · Built-up", "80 · Permanent water bodies",
+            "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"}
+if required - labels:
+    sys.exit(f"Missing WorldCover legend labels or printed edition credit: {sorted(required - labels)}")
+
+# Verify the mode comparison independently of the domain journey below.
+for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
+    image = evidence / f"studio-{mode}.png"
+    if not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {image.name}")
+
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 17
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly seventeen passed Mac smoke tests, with no failures or skips")
+def require_capture(filename):
+    if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {filename}")
+
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
+             "overture-district", "overture-subset",
+             "catalog-hydrosheds", "catalog-hydro-compare", "catalog-hydro-add",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
              "visitor-plan", "visitor-plan-needs-elevation",
-             "workflow-catalog", "workflow-review", "workflow-continued",
+             "catalog-arcgis",
+             "catalog-boundaries", "catalog-gbopen",
+             "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add",
+             "catalog-water", "catalog-watershed-review", "catalog-watershed",
              "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
-             "catalog-intake", "catalog-intake-cancel", "catalog-directory", "catalog-arcgis"):
-    if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
-        sys.exit(f"Missing or invalid capture: {name}.png")
+             "catalog-landsat",
+             "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
+             "catalog-acs-join", "catalog-acs-applied",
+             "catalog-gebco-plan", "catalog-gebco",
+             "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
+             "catalog-intake", "catalog-intake-cancel", "catalog-refresh", "catalog-directory",
+             "catalog-records", "catalog-dcat",
+             "catalog-layer-200", "catalog-display-plan",
+             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
+             "catalog-opentopography",
+             "catalog-swissalti3d",
+             "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page",
+             "catalog-osm", "catalog-osm-add"):
+    require_capture(f"{name}.png")
+if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
+    require_capture("catalog-osm-pinned-add.png")
 PY
+python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report"

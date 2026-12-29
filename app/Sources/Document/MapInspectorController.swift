@@ -33,6 +33,11 @@ final class MapInspectorController: NSViewController {
     private(set) var selectedTab: MapInspectorTab
     private(set) var hosts: [MapInspectorTab: NSViewController] = [:]
     private var contexts: [MapInspectorTab: InspectorPresentationContext] = [:]
+    #if CARTO_MAC_UI_SMOKE
+    func previewStyle(_ options: CartoAccessibilityPreviewOptions) {
+        contexts[.style]?.smokeAppearance = options
+    }
+    #endif
     private var priorFocus: [MapInspectorTab: WeakShellResponder] = [:]
     private var tabs: InspectorTabControl?
     private var content: NSView?
@@ -79,7 +84,9 @@ final class MapInspectorController: NSViewController {
         let context = InspectorPresentationContext(document: document)
         context.isPresented = tab == selectedTab
         context.dismissFocus = { [weak self] in
-            guard let window = self?.view.window else { return }; window.makeFirstResponder(window)
+            guard let window = self?.view.window else { return }
+            if let owner = window.windowController as? MapWindowController { owner.dismissPanelField() }
+            else { window.makeFirstResponder(window) }
         }
         contexts[tab] = context
         let host = NSHostingController(rootView: root.environment(\.inspectorPresentationContext, context))
@@ -95,14 +102,14 @@ final class MapInspectorController: NSViewController {
     func setPresented(_ visible: Bool) {
         for (tab, context) in contexts { context.isPresented = visible && tab == selectedTab && workspaceOverride == nil }
     }
-    func prepareFocusMove() {
+    func prepareFocusMove(resign: Bool = true) {
         guard let context = contexts[selectedTab] else { return }
         if let responder = view.window?.firstResponder as? NSView,
            let host = hosts[selectedTab], responder.isDescendant(of: host.view) {
             priorFocus[selectedTab] = WeakShellResponder(responder)
         }
         context.withoutImplicitCommit {
-            guard let window = view.window else { return }; window.makeFirstResponder(window)
+            guard resign, let window = view.window else { return }; window.makeFirstResponder(window)
         }
     }
     func select(_ tab: MapInspectorTab, restoringFocus: Bool = true) {
@@ -167,7 +174,9 @@ private struct InspectorStyleContent: View {
                 RasterInspectorView(state: document.state, document: document, selectedLayerID: selected)
                 LayerSourceSection(document: document, selectedLayerID: selected)
             }
-        }.id(presentation?.incarnation)
+        }
+        .modifier(StudioPanel())
+        .id(presentation?.incarnation)
     }
 }
 

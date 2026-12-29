@@ -43,3 +43,54 @@ class OvertureParts(unittest.TestCase):
             pin(headers, headers)
         with self.assertRaises(SystemExit):
             pin({**headers, "Content-Range": "bytes 0-7/8"}, footer)
+
+    def test_stac_must_match_reviewed_edition_and_footer(self):
+        d = next(d for d in json.loads(parts.BUNDLE.read_text())["descriptors"] if d["id"] == "overture.building_parts")
+        assets = json.loads(parts.INDEX.read_text())["parts"][d["id"]]
+        area = list(assets[0]["bbox"].values())
+        url = f"https://stac.overturemaps.org/{d['release']['id']}/buildings/building_part/00000/00000.json"
+        collection = {"type": "Collection", "id": "building_part", "extent": {"spatial": {"bbox": [area]}},
+                      "links": [{"rel": "item", "href": url}]}
+
+        def check():
+            with patch.object(parts, "get", return_value=(json.dumps(collection).encode(), {})):
+                parts.check_collection(d, assets)
+
+        check()
+        collection["links"][0]["href"] = "https://elsewhere.invalid/"
+        with self.assertRaises(SystemExit):
+            check()
+        collection["links"][0]["href"] = url
+        area[0] += 0.01
+        with self.assertRaises(SystemExit):
+            check()
+
+    def test_district_files_are_pinned_and_match_their_geoparquet_coverage(self):
+        import base64
+        import hashlib
+        pins = json.loads((parts.INDEX.parent / "overture-district-pins.json").read_text())
+        fixture = json.loads((ROOT / "testdata/overture-district.json").read_text())
+        self.assertEqual(set(fixture["parts"]), {"west", "east", "points", "lines"})
+        self.assertEqual(set(fixture["parts"]), set(pins))
+        for name, encoded in fixture["parts"].items():
+            data = base64.b64decode(encoded, validate=True)
+            self.assertEqual(pins[name]["bytes"], len(data))
+            self.assertEqual(pins[name]["etag"], '"' + hashlib.sha256(data).hexdigest()[:16] + '"')
+            n = int.from_bytes(data[-8:-4], "little")
+            self.assertEqual(data[-4:], b"PAR1")
+            self.assertEqual(parts.geo_bbox(data[-8-n:-8]), pins[name]["bbox"])
+
+    def test_building_costs_bind_to_the_same_part_versions(self):
+        guide = json.loads((parts.INDEX.parent / "overture-building-costs.json").read_text())
+        index = json.loads(parts.INDEX.read_text())
+        self.assertEqual(guide["release"], index["release"])
+        buildings = next(d for d in json.loads(parts.BUNDLE.read_text())["descriptors"]
+                         if d["id"] == "overture.buildings")
+        self.assertEqual(set(guide["fields"]), {c["name"] for c in buildings["columns"]} |
+                         {"bbox.xmin", "bbox.ymin", "bbox.xmax", "bbox.ymax"})
+        for record, part in zip(guide["parts"], index["parts"]["overture.buildings"], strict=True):
+            etag, metadata, groups, sizes = record
+            self.assertEqual(etag, part["etag"])
+            self.assertEqual(len(sizes), len(guide["fields"]))
+            self.assertTrue(groups > 0 and metadata > 12 and all(n > 0 for n in sizes))
+            self.assertLessEqual(metadata + sum(sizes), part["bytes"])

@@ -28,7 +28,7 @@ pub struct CatalogConnections {
 }
 
 /// Disclosure only. The host must still start the operation and resolve this
-/// account against the installed destination. No paid requests are supported.
+/// account against the installed destination. A cost disclosure is never consent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionScope {
@@ -49,6 +49,7 @@ pub enum ConnectionUse {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionCost {
     NoCharge,
+    AwsRequesterPays,
 }
 
 /// Whether `id` is a profile id: 1 to 64 of `a-z 0-9 _ -`, starting with a

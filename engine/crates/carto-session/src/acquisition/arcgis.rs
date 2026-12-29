@@ -7,7 +7,6 @@ use carto_catalog::{
     AcquisitionPlan, ArcgisLayer, Completeness, DatasetDescriptor, GeographicBounds, Geometry,
     ResolvedAsset, ServiceEndpoint, Stage,
 };
-use carto_data::http::HttpRequest;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -43,25 +42,17 @@ impl Transfer<'_, '_> {
         if limit == 0 {
             return Err(fail("Download limit reached. Reduce the area."));
         }
-        let reply = self.cx.fetch_same_origin(HttpRequest {
-            url,
-            range: None,
-            if_match: None,
-            bearer: self.cx.bearer_for(url),
-            limit,
-            timeout: self.cx.limits().request_timeout,
-        })?;
+        let reply = self.cx.fetch_public_once(url, limit)?;
         self.size += reply.bytes.len() as u64;
         self.cx.bytes(self.size, None)?;
-        if self.cx.stage != Stage::Download
-            && let Some(cache) = self.cx.checkpoint
-        {
-            // Both roster checks and layer documents share the job's
-            // metadata allowance, including errors and repeated checks.
-            cache
-                .borrow_mut()
-                .metadata_payload(reply.bytes.len() as u64)
-                .map_err(super::transfer::failure)?;
+        if self.cx.stage != Stage::Download {
+            // Both roster checks and layer documents count as metadata.
+            self.cx.metadata_payload(reply.bytes.len() as u64)?;
+        }
+        if (300..400).contains(&reply.status) {
+            return Err(fail(
+                "The layer redirected. Inspect the new endpoint separately.",
+            ));
         }
         let body = response(&reply)?;
         let mut asset = document_asset(url, &reply);

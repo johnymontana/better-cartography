@@ -40,6 +40,7 @@ pub mod local {
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
+pub mod acs;
 pub mod capabilities;
 mod constraint_edits;
 use constraint_edits::EditIntent;
@@ -1726,6 +1727,9 @@ pub struct Session {
     context: host_context::ContextState,
     /// The job journal root (#538); `None` journals nothing.
     job_journal_root: Option<PathBuf>,
+    /// Only the most recent Add can match the current revision. For a plan
+    /// without checkpoint permission keep its IDs in memory, never its bytes.
+    add_without_checkpoint: Option<(String, JobId)>,
     /// Prepared and recent agent change-sets (#44): in memory only.
     changesets: changeset::ChangeSetLedger,
     proposals: proposal::ProposalLedger,
@@ -1748,8 +1752,11 @@ pub struct Session {
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    /// User-selected PBF paths for this document. Never persisted.
+    osm_selection: Option<acquisition::osm::LocalSelection>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
+    acs_pending: Option<acs::Pending>,
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
     /// The latest scene search of each STAC dataset (#347), session memory
     /// only: a plan naming its scenes pins their identity from it.
@@ -1757,6 +1764,8 @@ pub struct Session {
     /// The staged catalog refresh preview (#360): one per session, a newer
     /// one replaces it, applying takes it.
     staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
+    /// Only the most recently registered preview may replace the staged one.
+    latest_refresh_job: RefCell<Option<JobId>>,
     /// The National Map products URL the USGS search reads (#354); `None`:
     /// [`carto_catalog::TNM_PRODUCTS_URL`]. Set only by
     /// `set_catalog_usgs_base_url` (tests, the CLI's hidden flag).
@@ -1817,6 +1826,7 @@ impl Session {
             approvals: policy::Approvals::default(),
             context: host_context::ContextState::default(),
             job_journal_root: None,
+            add_without_checkpoint: None,
             changesets: changeset::ChangeSetLedger::default(),
             proposals: proposal::ProposalLedger::default(),
             label_visual: Default::default(),
@@ -1833,10 +1843,13 @@ impl Session {
             terrain_job_before_publication: None,
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
+            osm_selection: None,
             acquisition_catalog: None,
+            acs_pending: None,
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,
+            latest_refresh_job: RefCell::default(),
             tnm_api_url: None,
             tile_snapshot_facts: RefCell::default(),
         }
@@ -11810,7 +11823,12 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // bundled descriptors of `carto-catalog`.
 mod catalog;
 pub mod catalog_directory;
+mod water;
+pub use carto_catalog::water::{WaterReview, WaterSelection, product as is_water_product};
 mod catalog_library;
+mod catalog_places;
+pub use carto_catalog::places::{PlaceExtract, PlaceQuery};
+pub use catalog_places::PlaceStore;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{
@@ -11820,18 +11838,24 @@ pub use carto_catalog::{
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
 // The bundled Earth Search imagery (#835).
+pub use carto_catalog::census::{CensusRequest, CensusReview, CensusTable};
 pub use carto_catalog::{
-    EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
+    EARTH_SEARCH_API, LANDSAT_DATASET, LANDSAT_HOST, LANDSAT_PROFILE, SCENES_NOT_CHOSEN,
+    UNTIL_SCENES_CHOSEN,
 };
-pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
-pub use catalog::CatalogSearchRequest;
+pub use carto_catalog::{EditionRights, OvertureOptions, PublicationReview, UseDecision};
+pub use catalog::{CatalogReplay, CatalogSearchRequest};
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
+mod catalog_natural_earth;
+mod catalog_terrain;
+pub use carto_catalog::natural_earth::{NaturalEarthComparison, NaturalEarthRequest};
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
+pub use carto_catalog::{TerrainChoice, TerrainOptions, TerrainOptionsRequest};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
 mod catalog_registry;
-pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest};
+pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest, opentopography};
 // Connect a Service (#349): WFS 2.0.0 and OGC API Features descriptors,
 // described on request and kept in the session.
 mod catalog_service;
@@ -11847,6 +11871,8 @@ pub(crate) use catalog_service::arcgis;
 pub use catalog_service::{ServiceLicence, describe_service, inspect_arcgis, inspect_service};
 // STAC discovery and scene search (#347), reusable by #355.
 mod stac;
+pub use acquisition::swiss::SwissSearch;
+pub use carto_catalog::swiss;
 pub use carto_catalog::{
     DisplayStretch, IMAGERY_RECIPES, ImageryDelivered, ImageryRecipe, ImageryRequest,
     SceneCandidate, ScenePriority, SceneSearch, SceneSearchRequest, ServiceOptions, StacCollection,
@@ -11866,11 +11892,12 @@ pub use tnm::{
 };
 // Add to Map as a cancellable network job (#336).
 mod acquisition;
+pub use acquisition::osm::PreparedOsmFiles;
 pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,
 };
-pub use acquisition::{PreparedSceneRead, VerifiedSceneRead};
+pub use acquisition::{LocalCover, PreparedSceneRead, VerifiedSceneRead};
 pub use carto_catalog::{
     FIXTURE_ASSET_PATH, FixtureProvider, OVERTURE_RELEASE, overture_fixture_key, plan_id,
 };
@@ -12098,10 +12125,12 @@ pub use offline::{
 // Refresh a catalog layer with a preview (#360).
 pub use acquisition::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
-    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
-    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
-    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshSchema, RefreshSnapshot,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
+    RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
+    RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
+    RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
+    RefreshPreview, RefreshRecord, RefreshReference, RefreshResolution, RefreshSchema,
+    RefreshSnapshot, RefreshVersion,
 };
 pub use acquisition::{RefreshFeatureOverride, RefreshFeatureOverrides};
 

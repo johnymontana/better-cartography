@@ -13,10 +13,12 @@ struct CatalogServiceTests {
         #expect(AgentComposerPresentation.directoryTerms("Get public editable USFS trails") == nil)
         #expect(CatalogComposerRoute.query(from: "Find public editable USFS trails") == nil)
         #expect(CatalogComposerRoute.query(from: "Find editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Add data: editable USFS trails") == nil)
         #expect(CatalogComposerRoute.query(from: "Find “editable USFS trails”") == "“editable USFS trails”")
         #expect(CatalogComposerRoute.query(from: "Find USFS trails") == "USFS trails")
         let record = CatalogDirectoryPage.Record(id: "fixture", publisherId: String(repeating: "a", count: 32),
-            publisher: "USFS", title: "Synthetic trails", edition: "42", terms: "Public", stale: false, distributions: [])
+            publisher: "USFS", title: "Synthetic trails", titles: nil, languages: nil, description: nil,
+            edition: "42", terms: "Public", stale: false, distributions: [])
         let draft = CatalogArcGISReview(record: record, host: "example.invalid")
         #expect(draft.request?.layerId == nil)
         draft.layer = "-1"
@@ -28,6 +30,8 @@ struct CatalogServiceTests {
         #expect(ticket.isCancelled())
         let request = try #require(draft.request)
         #expect(request.layerId == 0 && request.fields == ["CLASS", "UPDATED"])
+        #expect(request.itemId == record.publisherId && request.owner == record.publisher)
+        #expect(request.modified == record.edition && request.host == draft.host)
         #expect(try CatalogJSON.encodeText(request).contains("item_id"))
         let engine = Engine()
         #expect(try engine.catalogArcgisAccess(terms: "USFS trails").contains("Unavailable"))
@@ -37,6 +41,10 @@ struct CatalogServiceTests {
     }
 
     @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
+        #expect(CatalogComposerRoute.query(from: "Find a downloadable version of this layer") == nil)
+        for title in ["“downloadable layer”", "`downloadable layer`", "‘Find a downloadable version of this layer’", "downloadable layer dataset"] {
+            #expect(CatalogComposerRoute.query(from: "Find " + title) == title)
+        }
         #expect(AgentComposerPresentation.directoryTerms("Get public trails here") == "trails")
         #expect(AgentComposerPresentation.directoryTerms("  Find public Forest Roads  ") == "Forest Roads")
         #expect(AgentComposerPresentation.directoryTerms("Get public https://secret.invalid") == nil)
@@ -58,6 +66,31 @@ struct CatalogServiceTests {
         #expect(review.pages.isEmpty)
     }
 
+    @Test func publicFeedChoiceIsExplicitAndRejectsMapBounds() throws {
+        let review = CatalogDirectoryReview()
+        #expect(review.portals == Set(PublicPortal.catalogs))
+        review.useArea = true
+        review.chooseDirectoryMode(feeds: true)
+        #expect(review.query.portals.isEmpty && !review.useArea)
+        #expect(review.control == nil)
+        review.terms = "trails"
+        review.portals = [.ogcRecords, .dcat]
+        #expect(review.query.bounds == nil)
+        let engine = Engine()
+        let json = try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(review.query),
+                                                     offset: 0, saved: false)
+        let page = try CatalogJSON.decode(CatalogDirectoryPage.self, from: json)
+        #expect(page.query == review.query)
+        #expect(page.pages.map(\.host) == ["demo.pygeoapi.io", "data.gov.ie"])
+        var bad = review.query
+        bad.bounds = CatalogGeographicBounds(west: -1, south: -1, east: 1, north: 1)
+        #expect(throws: (any Error).self) {
+            try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(bad), offset: 0, saved: false)
+        }
+        review.chooseDirectoryMode(feeds: true)
+        #expect(review.portals.isEmpty)
+    }
+
     @Test func publicCatalogEngineMatchesTheReviewedRequestAndRefusesURLs() throws {
         let engine = Engine()
         let before = engine.revision()
@@ -77,19 +110,7 @@ struct CatalogServiceTests {
     }
 
     @Test func servicesCollectionHoldsOnlyServiceDatasets() throws {
-        let engine = Engine()
-        // New providers can push imagery past the first page.
-        var hits: [CatalogSearchHit] = []
-        while true {
-            let request = #"{"text":"","offset":\#(hits.count)}"#
-            let page = try CatalogJSON.decode(CatalogSearchPage.self, from: try engine.catalogSearch(requestJson: request))
-            try #require(Int(page.offset) == hits.count && !page.hits.isEmpty)
-            hits.append(contentsOf: page.hits)
-            if hits.count >= Int(page.total) {
-                #expect(hits.count == Int(page.total))
-                break
-            }
-        }
+        let hits = try bundledCatalogPages(Engine()).flatMap(\.hits)
         #expect(hits.filter(CatalogCollection.services.contains).isEmpty)
         #expect(hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
                 == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-c1-l2a-a7f9cdcd", "stac.sentinel-2-l2a-01fccd95"])

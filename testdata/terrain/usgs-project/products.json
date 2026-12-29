@@ -1,0 +1,54 @@
+{
+  "total": 3,
+  "errors": [],
+  "items": [
+    {
+      "sourceId": "69c20ed7b66b01d6ebf33c9a",
+      "title": "USGS 1 Meter 13 x47y443 CO_ArapahoRooseveltPikeNF_D23",
+      "publicationDate": "2026-03-20",
+      "lastUpdated": "2026-03-23T22:16:51.185-06:00",
+      "sizeInBytes": 10425274,
+      "boundingBox": {
+        "minX": -105.35155443499997,
+        "maxX": -105.23406322399995,
+        "minY": 39.92957701500006,
+        "maxY": 40.019969985000046
+      },
+      "format": "GeoTIFF",
+      "downloadURL": "{{base}}/StagedProducts/Elevation/1m/Projects/CO_ArapahoRooseveltPikeNF_D23/TIFF/USGS_1M_13_x47y443_CO_ArapahoRooseveltPikeNF_D23.tif",
+      "metaUrl": "https://www.sciencebase.gov/catalog/item/69c20ed7b66b01d6ebf33c9a"
+    },
+    {
+      "sourceId": "620de541d34e6c7e83baa08a",
+      "title": "USGS 1 Meter 13 x47y443 CO_DRCOG_2020_B20",
+      "publicationDate": "2022-02-10",
+      "lastUpdated": "2022-02-16T23:03:46.820-07:00",
+      "sizeInBytes": 284525886,
+      "boundingBox": {
+        "minX": -105.35155443499997,
+        "maxX": -105.23406322399995,
+        "minY": 39.92957701500006,
+        "maxY": 40.019969985000046
+      },
+      "format": "GeoTIFF",
+      "downloadURL": "{{base}}/StagedProducts/Elevation/1m/Projects/CO_DRCOG_2020_B20/TIFF/USGS_1M_13_x47y443_CO_DRCOG_2020_B20.tif",
+      "metaUrl": "https://www.sciencebase.gov/catalog/item/620de541d34e6c7e83baa08a"
+    },
+    {
+      "sourceId": "69c20ed6b66b01d6ebf33c98",
+      "title": "USGS 1 Meter 13 x47y444 CO_ArapahoRooseveltPikeNF_D23",
+      "publicationDate": "2026-03-20",
+      "lastUpdated": "2026-03-23T22:16:47.899-06:00",
+      "sizeInBytes": 25810463,
+      "boundingBox": {
+        "minX": -105.35201784199995,
+        "maxX": -105.23437077999995,
+        "minY": 40.019673742000066,
+        "maxY": 40.11006624400005
+      },
+      "format": "GeoTIFF",
+      "downloadURL": "{{base}}/StagedProducts/Elevation/1m/Projects/CO_ArapahoRooseveltPikeNF_D23/TIFF/USGS_1M_13_x47y444_CO_ArapahoRooseveltPikeNF_D23.tif",
+      "metaUrl": "https://www.sciencebase.gov/catalog/item/69c20ed6b66b01d6ebf33c98"
+    }
+  ]
+}

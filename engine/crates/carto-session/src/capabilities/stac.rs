@@ -16,18 +16,111 @@ const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
-        id: "catalog.scene.get",
+        id: "catalog.legend.get",
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Inspect up to eight Collection 1 scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
-        arguments: &[opt(
-            "offset",
-            ValueType::Integer,
-            Unit::None,
-            "Use the returned next offset.",
-        )
-        .integer_range(0, 1000)],
+        summary: "Inspect raw codes, published colours and methods offline. Compare land cover or water editions without asserting a change or starting Add. Defaults to WorldCover 2021.",
+        arguments: &[
+            opt(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "One edition ID such as worldcover.map-2021-v200.",
+            ),
+            opt(
+                "compare_with",
+                ValueType::String,
+                Unit::None,
+                "Other edition ID such as worldcover.map-2020-v100.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/CoverReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1160",
+        tests: &[
+            "catalog_legend_checks_methods_offline",
+            "land_cover_profiles_preserve_domain_and_method",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_land_cover"],
+            ffi: &["Engine.catalog_land_cover"],
+            cli: &["catalog legend"],
+            native: &["CatalogLandCoverLegend"],
+        },
+    },
+    Capability {
+        id: "catalog.source.import_cover",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Add one local GeoTIFF as a managed land cover or water layer. The user declares the edition and chooses the file. The import validates the grid and raw values.",
+        arguments: &[
+            arg(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "The edition selected from the land cover or water legends.",
+            ),
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "The local single-band GeoTIFF chosen by the user.",
+            ),
+        ],
+        result: OBJECT_SUMMARY,
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#1160",
+        tests: &[
+            "land_cover_local_chip_pins_raw_values_and_declared_edition_without_path",
+            "land_cover_annual_water_keeps_zero_unobserved_dry_water_and_nodata_distinct",
+        ],
+        bindings: Bindings {
+            session: &["Session.add_local_cover"],
+            ffi: &[
+                "Engine.prepare_cover_chip",
+                "Engine.commit_cover_chip_native",
+            ],
+            cli: &["catalog import-cover"],
+            native: &["CatalogLocalCoverSheet"],
+        },
+    },
+    Capability {
+        id: "catalog.scene.get",
+        version: 2,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect up to eight Sentinel-2 Collection 1 or Landsat scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
+        arguments: &[
+            opt(
+                "landsat",
+                ValueType::Boolean,
+                Unit::None,
+                "Set true for Landsat. Report the host and AWS approval blocker. No payment or pixel reads.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Use the returned next offset.",
+            )
+            .integer_range(0, 1000),
+        ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/SceneEvidencePage",
         },
@@ -42,10 +135,62 @@ pub(super) const ROWS: &[Capability] = &[
             "clear_mask_counts_the_site_and_rejects_interpolated_classes",
         ],
         bindings: Bindings {
-            session: &["Session.catalog_scene_evidence"],
-            ffi: &["Engine.catalog_scene_evidence"],
+            session: &[
+                "Session.catalog_scene_evidence",
+                "Session.catalog_scene_evidence_for",
+            ],
+            ffi: &[
+                "Engine.catalog_scene_evidence",
+                "Engine.catalog_landsat_evidence",
+            ],
             cli: &["catalog stac search"],
             native: &["CatalogSceneActions"],
+        },
+    },
+    Capability {
+        id: "catalog.acquisition.run_paid",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Job,
+        summary: "Host only. The user names the AWS profile after reviewing the service, footprint and S3 billing for this one Add. A saved plan cannot authorize charges.",
+        arguments: &[
+            arg(
+                "aws_payer",
+                ValueType::String,
+                Unit::None,
+                "Approved AWS profile name. Never a secret.",
+            ),
+            arg(
+                "plan",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+                },
+                Unit::None,
+                "The reviewed plan.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "One acquisition job ID. No reusable billing grant.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Download,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Network,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: true,
+        undoable: true,
+        owner: "#834",
+        tests: &[
+            "landsat_approval_precedes_any_read_and_expired_access_stops_at_head",
+            "landsat_boulder_calibration_quality_and_lineage",
+        ],
+        bindings: Bindings {
+            session: &["Session.begin_acquisition"],
+            ffi: &["Engine.catalog_acquisition_run_with_approval"],
+            cli: &["catalog add"],
+            native: &["CatalogSearchModel"],
         },
     },
     Capability {
@@ -170,6 +315,96 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             cli: &["catalog stac search"],
             native: &["CatalogStacScenePicker"],
+        },
+    },
+    Capability {
+        id: "catalog.swiss.preview",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Build a swissALTI3D recipe from a selected area and survey or reopen a saved layer's choices for independent review. Planning is offline. Existing layers remain unchanged.",
+        arguments: &[
+            opt(
+                "area",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AreaKind",
+                },
+                Unit::None,
+                "Selected review area. The CLI defaults to the Matterhorn sample.",
+            ),
+            opt(
+                "choice",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/Choice",
+                },
+                Unit::None,
+                "Requested year, spacing and optional fallback year.",
+            ),
+            opt(
+                "layer_id",
+                ValueType::LayerId,
+                Unit::None,
+                "Reuse a saved layer's area and choices instead of supplying new ones.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/PlanRequest",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#355",
+        tests: &[
+            "catalog_cli_swiss_matterhorn_recipe_matches_engine_and_refuses_unavailable_spacing",
+            "catalog_ffi_swiss_review_and_preflight_are_offline",
+            "swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits",
+            "swiss_proposal_is_offline_and_does_not_echo_pasted_keys",
+        ],
+        bindings: Bindings {
+            session: &["Session.swiss_recipe", "Session.swiss_refresh_request"],
+            ffi: &["Engine.catalog_swiss_refresh"],
+            cli: &["catalog swiss"],
+            native: &["CatalogSwissReview", "CatalogSearchModel.reopenSurvey"],
+        },
+    },
+    Capability {
+        id: "catalog.swiss.query",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Find swissALTI3D surveys at data.geo.admin.ch only after the user approves sending the selected area and a two-cell halo. Review coverage and gaps before starting Add separately.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/PlanRequest",
+            },
+            Unit::None,
+            "Reviewed swissALTI3D recipe, including the year and spacing.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#355",
+        tests: &[
+            "catalog_ffi_swiss_review_and_preflight_are_offline",
+            "swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits",
+            "swiss_proposal_is_offline_and_does_not_echo_pasted_keys",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.prepare_swiss_search",
+                "Session.finish_swiss_search",
+            ],
+            ffi: &["Engine.catalog_swiss_find", "ServiceDescribeControl.cancel"],
+            cli: &["catalog swiss"],
+            native: &["CatalogSwissReview", "CatalogSearchModel.findSurveys"],
         },
     },
 ];

@@ -34,6 +34,24 @@ pub fn arcgis(server: &super::server::FaultServer, kind: &str) -> String {
     server.url(&root)
 }
 
+/// Synthetic USGS and USFWS pages keyed by exact request path and query.
+pub fn water_pages() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../../testdata/water/pages.json")).unwrap()
+}
+/// Register the same query-bound pages for CLI, FFI and session tests.
+pub fn serve_water(server: &super::server::FaultServer) {
+    for (route, page) in water_pages().as_object().unwrap() {
+        server.set_resource(
+            route,
+            super::server::Resource::new(
+                serde_json::to_vec(page).unwrap(),
+                "\"simulated\"",
+                "application/geo+json",
+            ),
+        );
+    }
+}
+
 /// Name of the pack in `manifest.json`.
 pub const PACK: &str = "catalog-fixture-pack";
 /// The pack version this module reads.

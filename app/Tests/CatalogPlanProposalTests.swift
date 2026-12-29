@@ -22,6 +22,90 @@ struct CatalogPlanProposalTests {
                             arguments: .object([:]), expectedRevision: nil, outcome: outcome)
     }
 
+    @Test func openTopographyCannotSilentlySubstituteAProvider() throws {
+        let engine = Engine()
+        let revision = engine.revision()
+        let (_, result) = try proposal(engine, text: "get a 1 m DEM via OpenTopography")
+        let candidate = try #require(result.candidates.first)
+        #expect(result.candidates.count == 1)
+        #expect(candidate.datasetId == CatalogOpenTopographyReview.dataset && !candidate.acquirable)
+        #expect(candidate.summary.contains("250 km²") && candidate.summary.contains("USGS direct"))
+        let text = try engine.catalogPlan(requestJson: CatalogJSON.encodeText(candidate.planRequest))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)
+        let review = try #require(plan.opentopography)
+        #expect(review.limitKm2 == 250 && review.directDatasetId == "usgs.3dep-1m")
+        #expect(!plan.acquirable && plan.transfer == nil && !review.eligible)
+        #expect(engine.revision() == revision)
+    }
+
+    @Test func directReviewReplacesOnlyThePinnedOpenTopographyResultAndKeepsTheArea() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let (_, result) = try proposal(document.engine, text: "get a 1 m DEM via OpenTopography",
+            area: #"{"kind":"typed_bounds","bounds":{"west":-105.27,"south":40,"east":-105.26,"north":40.01}}"#)
+        let launcher = RecordingLauncher()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: launcher)
+        CatalogPlanProposal.apply(result, to: catalog)
+        await catalog.settleInterpretation()
+        #expect(catalog.visibleHits.map(\.datasetId) == [CatalogOpenTopographyReview.dataset])
+        #expect(catalog.plan?.opentopography?.withinLimit == true)
+        #expect(catalog.add() == nil)
+        catalog.reviewDirectUSGS()
+        await catalog.settle()
+        #expect(catalog.visibleHits.map(\.datasetId) == [CatalogSurveyChoice.dataset])
+        #expect(catalog.plan?.datasetId == CatalogSurveyChoice.dataset)
+        #expect(catalog.areaKind == result.areaRequest)
+        #expect(catalog.surveySearch == nil && !catalog.findingSurveys)
+        #expect(catalog.add() == nil && launcher.planIds.isEmpty)
+        #expect(document.engine.revision() == revision && document.engine.jobList().isEmpty)
+    }
+
+    @Test func swissProposalShowsSurveyEvidenceAndRetainsItsOwnSpacing() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: RecordingLauncher())
+        let area = try CatalogJSON.encodeText(CatalogSwissSurvey.matterhorn)
+        for (text, spacing) in [("half-metre Alpine terrain", "0.5"), ("Find swissALTI3D 2m 2024", "2")] {
+            let (_, result) = try proposal(document.engine, text: text, area: area)
+            let candidate = try #require(result.candidates.first)
+            #expect(candidate.datasetId == CatalogSwissSurvey.dataset)
+            let detail = try #require(CatalogProposalCard.reviewText(candidate))
+            #expect(detail.contains("\(spacing) m posting") && detail.contains("2024-01-01"))
+            #expect(detail.contains("LN02") && detail.contains("0 gaps") && detail.contains("oversampled"))
+            CatalogPlanProposal.apply(result, to: catalog)
+            await catalog.settleInterpretation()
+            #expect(catalog.plan?.planId == candidate.planId)
+            #expect(catalog.plan?.serviceOptions?.survey?.choice.spacing == spacing)
+            #expect(catalog.surveySearch == nil && !catalog.isFindingSwissSurveys && catalog.canAdd)
+        }
+        catalog.select(CatalogSurveyChoice.dataset)
+        await catalog.settle()
+        #expect(catalog.plan?.serviceOptions?.survey == nil && !catalog.canAdd)
+        #expect(catalog.addDisabledReason?.contains("Find surveys") == true)
+        #expect(document.engine.revision() == revision && document.engine.jobList().isEmpty)
+    }
+
+    @Test func reviewTextIsLimitedToLocalGuidance() throws {
+        let (_, p) = try proposal(Engine())
+        var c = try #require(p.candidates.first)
+        c.datasetId = "census.county-2024-20m"
+        c.summary = "Check the GEOID"
+        #expect(CatalogProposalCard.reviewText(c) == c.summary)
+        c.datasetId = "wfs.untrusted"
+        c.detail = "Unsupported survey"
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+        c.datasetId = CatalogSwissSurvey.dataset
+        c.detail = "Untrusted\nadvice"
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+        c.datasetId = "opentopography.usgs-1m"
+        c.summary = String(repeating: "a", count: 2049)
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+    }
+
     @Test func retiredBuildingsAreOfferedAsAReviewOnly() throws {
         let engine = Engine()
         let revision = engine.revision()
@@ -38,6 +122,63 @@ struct CatalogPlanProposalTests {
         #expect(!land.acquirable && land.releaseReview == nil)
         #expect(engine.revision() == revision)
         #expect(engine.jobList().isEmpty)
+    }
+
+    @Test func retiredEditionNoticeSurvivesKeywordSearchAndOpenInCatalog() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        model.interpreter = nil
+        let text = "Show buildings from 2026-09-23.1."
+        model.submitQuery(text)
+        await model.settleInterpretation()
+        await model.settle()
+        let hit = try #require(model.visibleHits.first)
+        #expect(hit.datasetId == "overture.buildings" && hit.listing == "review")
+        let value = CatalogResultRow(hit: hit).accessibilityValueText
+        #expect(value.contains("2026-09-23.1 retired") && value.contains(hit.releaseId))
+
+        let (_, proposalValue) = try proposal(document.engine, text: text)
+        CatalogPlanProposal.apply(proposalValue, to: model)
+        await model.settleInterpretation()
+        await model.settle()
+        #expect(model.visibleHits.first?.retiredEditionNotice == hit.retiredEditionNotice)
+        #expect(model.plan?.planId == proposalValue.candidates.first?.planId)
+        #expect(document.engine.jobList().isEmpty)
+
+        model.submitQuery("Show buildings")
+        await model.settleInterpretation()
+        await model.settle()
+        #expect(model.visibleHits.first?.listing == "supported")
+        #expect(model.visibleHits.first?.retiredEditionNotice == nil)
+    }
+
+    @Test func editionDigitsCannotSupplyAMissingSubjectAndUnderscoresKeepTheReview() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: NotInThisBuildLauncher())
+        model.interpreter = nil
+        model.submitQuery("Show penguins from 2026-12-16.0")
+        await model.settleInterpretation()
+        #expect(model.page?.total == 0)
+
+        let text = "buildings_2026-09-23.1"
+        model.submitQuery(text)
+        await model.settleInterpretation()
+        let hit = try #require(model.visibleHits.first)
+        #expect(hit.datasetId == "overture.buildings" && hit.listing == "review")
+        let notice = try #require(hit.retiredEditionNotice)
+
+        let request = #"{"text":"buildings_2026-09-23.1","area":{"kind":"map_extent"},"filters":{"availability":"review"}}"#
+        let json = try document.engine.catalogPropose(requestJson: request)
+        let proposed = try CatalogJSON.decode(CatalogProposalValue.self, from: json)
+        CatalogPlanProposal.apply(proposed, to: model)
+        await model.settleInterpretation()
+        #expect(model.visibleHits.first?.retiredEditionNotice == notice)
+        #expect(model.plan?.planId == proposed.candidates.first?.planId)
+        #expect(document.engine.jobList().isEmpty)
     }
 
     /// The engine's JSON decodes into the mirror, field for field, and the
@@ -108,6 +249,17 @@ struct CatalogPlanProposalTests {
         #expect(catalog.areaKind == polygon.areaRequest, "the proposal's feature, not the current selection")
         #expect(catalog.interpretation?.unresolved.isEmpty == true)
         #expect(catalog.plan?.planId == polygon.candidates[0].planId, "\(catalog.planError ?? "no plan")")
+        let (_, district) = try proposal(document.engine, text: "Get building outlines for this district",
+                                         area: #"{"kind":"selected_polygon","feature":\#(feature)}"#)
+        let candidate = try #require(district.candidates.first)
+        #expect(candidate.summary.contains("256 MiB"))
+        CatalogPlanProposal.apply(district, to: catalog)
+        await catalog.settleInterpretation(); await catalog.settle()
+        #expect(catalog.plan?.planId == candidate.planId)
+        #expect(catalog.plan?.serviceOptions?.overture == CatalogOvertureOptions(fields: ["id", "geometry"], split: true))
+        catalog.select("overture.places")
+        await catalog.settle()
+        #expect(catalog.overture == nil && catalog.plan?.serviceOptions?.overture == nil)
         // The import's own job aside, applying starts none.
         #expect(!document.engine.jobList().contains { $0.operationId?.hasPrefix("catalog.") == true })
     }
