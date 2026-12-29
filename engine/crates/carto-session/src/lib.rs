@@ -11782,7 +11782,7 @@ mod catalog;
 mod catalog_area;
 pub use carto_catalog::{
     AcquisitionPlan, Area, AreaKind, Blocker, Catalog, CredentialRef, DatasetDescriptor, Estimates,
-    GeographicBounds, Licence, LicenceStatus, PLACE_PROVIDERS, PlanRequest, Release,
+    GeographicBounds, Licence, LicenceStatus, PLACE_PROVIDERS, PlanRequest, Release, SearchFilters,
     SearchPage as CatalogSearchPage, SourceSnapshot, Stage,
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
