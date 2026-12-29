@@ -278,7 +278,9 @@ struct ProposalRoutingTests {
                      "Download the map as a PNG", "Download the map as an image", "Get a PDF of this map",
                      "Download an SVG", "Get the feature count of Countries", "Get the attributes of the selected feature",
                      "Get the extent of Countries", "Fetch the column names", "Download the project",
-                     "Get the map in EPSG:3857", "Get rivers blue"] {
+                     "Get the map in EPSG:3857", "Get rivers blue",
+                     "Get editable layers", "Find editable features in the selected layer",
+                     "Get the editable snapping settings", "Make these trails editable"] {
             #expect(!PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
         let goal = "Get trails and huts for this valley"
