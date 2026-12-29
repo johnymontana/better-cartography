@@ -49,6 +49,29 @@ struct CatalogInspectionReport: Decodable, Sendable {
     var description: CatalogServiceDescription
     var uninspected: [Listed]
     var incomplete: [String]
+
+    struct Rows {
+        let datasets: [CatalogServiceDescription.Dataset]
+        let uninspected: [Listed]
+        let unsupported: [CatalogServiceDescription.Unsupported]
+
+        var isEmpty: Bool { datasets.isEmpty && uninspected.isEmpty && unsupported.isEmpty }
+    }
+
+    /// Filter the displayed rows only. Selection and inspection limits apply
+    /// to the full report, including collections hidden by the search.
+    func rows(matching query: String) -> Rows {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else {
+            return Rows(datasets: description.datasets, uninspected: uninspected, unsupported: description.unsupported)
+        }
+        func matches(_ value: String?) -> Bool { value?.localizedCaseInsensitiveContains(term) == true }
+        return Rows(
+            datasets: description.datasets.filter { matches($0.title) || matches($0.service?.collection ?? $0.id) },
+            uninspected: uninspected.filter { matches($0.name) || matches($0.title) },
+            unsupported: description.unsupported.filter { matches($0.name) || matches($0.reason) }
+        )
+    }
 }
 
 /// Present the existing bounded local reader only after the Add Source
@@ -132,6 +155,7 @@ struct CatalogServiceSheet: View {
     @State private var scanning = false
     @State private var savedFolder = false
     @State private var checkedGrant: LinkedImageGrant?
+    @FocusState private var searchFocused: Bool
 
     private var destination: String? {
         guard let parts = URLComponents(string: review.trimmed), let host = parts.host, !host.isEmpty,
@@ -141,6 +165,11 @@ struct CatalogServiceSheet: View {
         return "\(scheme)://\(host)" + (parts.port.map { ":\($0)" } ?? "")
     }
     private var busy: Bool { review.control != nil || scanning || saving }
+
+    static func inspectionDisclosure(_ destination: String) -> some View {
+        Label("Inspect contacts \(destination) for service metadata. Inspecting one collection may read its schema and one sample. No credentials or map data are sent.", systemImage: "lock.shield")
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -157,7 +186,7 @@ struct CatalogServiceSheet: View {
                 folderReview(folder)
             } else {
                 if let destination {
-                    Label("Inspect contacts \(destination) for service metadata. Inspecting one collection may read its schema and one sample. No credentials or map data are sent.", systemImage: "lock.shield")
+                    Self.inspectionDisclosure(destination)
                 } else if !review.trimmed.isEmpty {
                     Label("Enter an HTTPS service address without sign-in details or a fragment.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
@@ -213,6 +242,7 @@ struct CatalogServiceSheet: View {
     }
 
     @ViewBuilder private func collectionReview(_ result: CatalogInspectionReport) -> some View {
+        let rows = result.rows(matching: review.query)
         let service = result.description
         VStack(alignment: .leading, spacing: 4) {
             Text("\(service.kindTitle) · Checked \(CatalogText.date(service.retrievedOn))").font(.headline)
@@ -222,13 +252,26 @@ struct CatalogServiceSheet: View {
             Text("Save stores selected references. Browse opens them in this window. Neither adds a layer.")
                 .foregroundStyle(.secondary)
         }
-        TextField("Filter by collection title or identifier", text: $review.query).textFieldStyle(.roundedBorder)
+        HStack {
+            TextField("Find a layer by title or identifier", text: $review.query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+            if !review.query.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") {
+                    review.query = ""
+                    searchFocused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .help("Clear search")
+            }
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 9) {
                 ForEach(result.incomplete, id: \.self) { reason in
                     Text("Incomplete · \(reason)").foregroundStyle(.orange)
                 }
-                ForEach(service.datasets.filter { matches($0.title, $0.service?.collection) }, id: \.id) { dataset in
+                ForEach(rows.datasets, id: \.id) { dataset in
                     Toggle(isOn: Binding(get: { review.selected.contains(dataset.id) }, set: { value in
                         if value { review.selected.insert(dataset.id) } else { review.selected.remove(dataset.id) }
                     })) {
@@ -245,9 +288,9 @@ struct CatalogServiceSheet: View {
                     }
                     .disabled(review.selected.count >= 64 && !review.selected.contains(dataset.id))
                 }
-                if !result.uninspected.isEmpty {
-                    Text("Uninspected · \(result.uninspected.count)").font(.headline)
-                    ForEach(result.uninspected.filter { matches($0.name, $0.title) }, id: \.name) { item in
+                if !rows.uninspected.isEmpty {
+                    Text("Uninspected · \(rows.uninspected.count)").font(.headline)
+                    ForEach(rows.uninspected, id: \.name) { item in
                         HStack {
                             VStack(alignment: .leading) {
                                 if let title = item.title { Text(verbatim: title).lineLimit(2) }
@@ -260,29 +303,25 @@ struct CatalogServiceSheet: View {
                         }
                     }
                 }
-                if !service.unsupported.isEmpty {
-                    Text("Unsupported · \(service.unsupported.count)").font(.headline)
-                    ForEach(Array(service.unsupported.enumerated()), id: \.offset) { _, item in
-                        if matches(item.name, item.reason) {
-                            Text("\(item.name) · \(item.reason)").lineLimit(4).textSelection(.enabled)
-                        }
+                if !rows.unsupported.isEmpty {
+                    Text("Unsupported · \(rows.unsupported.count)").font(.headline)
+                    ForEach(Array(rows.unsupported.enumerated()), id: \.offset) { _, item in
+                        Text("\(item.name) · \(item.reason)").lineLimit(4).textSelection(.enabled)
                     }
                 }
-                if service.datasets.isEmpty && result.uninspected.isEmpty {
+                if rows.isEmpty && !review.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("No matches. Try another title or identifier, or clear the search.")
+                } else if service.datasets.isEmpty && result.uninspected.isEmpty {
                     Text("No compatible collections found. Check the address or choose a local file.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, 8)
         }
-        .frame(height: 255)
+        .frame(minHeight: 96, idealHeight: 255, maxHeight: 255)
         .disabled(busy)
         Text("\(review.selected.count) selected · \(service.datasets.count) inspected · Up to 64 per review")
             .foregroundStyle(.secondary)
-    }
-
-    private func matches(_ name: String, _ other: String?) -> Bool {
-        review.query.isEmpty || name.localizedCaseInsensitiveContains(review.query) || other?.localizedCaseInsensitiveContains(review.query) == true
     }
 
     private func browse() {
