@@ -36,6 +36,27 @@ impl Engine {
         self.with(|s| s.export_gebco(&layer_id, std::path::Path::new(&path)))
     }
 
+    pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
+        let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
+        encoded(serde_json::to_string(&report))
+    }
+
+    pub fn catalog_registry_review(
+        &self,
+        dataset_id: String,
+        file: Option<String>,
+        approval: Option<String>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| {
+            s.catalog_registry_review(
+                &dataset_id,
+                file.as_deref().map(std::path::Path::new),
+                approval.as_deref(),
+            )
+        })?;
+        encoded(serde_json::to_string(&report))
+    }
+
     pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
         let rows = self.with(|s| s.catalog_lookout_inventory(None))?;
         encoded(serde_json::to_string(&rows))
@@ -473,6 +494,22 @@ mod tests {
         assert!(
             engine
                 .catalog_layer_lookout_inventory("missing".into())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_ffi_registry_is_offline_and_refuses_unknown_products() {
+        let engine = Engine::new();
+        let id = "overture.buildings".to_string();
+        let cached = engine.catalog_registry_status(id.clone()).unwrap();
+        assert_eq!(
+            cached,
+            engine.catalog_registry_review(id, None, None).unwrap()
+        );
+        assert!(
+            engine
+                .catalog_registry_status("unknown.product".into())
                 .is_err()
         );
     }

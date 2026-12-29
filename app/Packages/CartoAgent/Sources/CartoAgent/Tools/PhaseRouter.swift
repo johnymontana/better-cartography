@@ -152,6 +152,11 @@ public struct PhaseRanking: Sendable {
         return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
     }
 
+    func adviceTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
+        let ranked = proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools)
+        return ranked.filter { $0.row.kind == "inspect" }
+    }
+
     func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int, labelOverlap: Bool = false) -> [ManifestTool] {
         if labelOverlap || PhaseRouter.isLabelOverlapRequest(request) {
             // A comparison inspection replaces one slot, never adds a sixth.
@@ -194,6 +199,9 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if StyleRequest(text).emphasis {
+            add("style.simple.get"); add("layer.style.get"); add("label.override.list")
+        }
         if needsLabelPlacement(words) {
             add("label.preview.render")
             add("label.placed.list")
@@ -380,13 +388,14 @@ extension PhaseRouter {
     }
 
     /// The trusted, unquoted question can request the selected layer's
-    /// source evidence. Acquisition verbs keep their ordinary review route.
+    /// source evidence. A paused source-type download needs transfer status.
     static func asksForGebcoEvidence(_ words: [String]) -> Bool {
         guard let first = words.first, !["get", "fetch", "add", "download", "export"].contains(first) else { return false }
         let terms = Set(words)
         return !terms.isDisjoint(with: ["gebco", "depth", "depths", "bathymetry", "seafloor"])
             && !terms.isDisjoint(with: ["measured", "measurements", "source", "sources", "tid", "navigation",
                                         "navigate", "safe", "coastline", "shoreline", "interpolated"])
+            && !asksForTransfer(words)
     }
 
     /// A data request (#362): "Get trails and huts for this valley", "Fetch
@@ -442,7 +451,7 @@ extension PhaseRanking {
     /// within the domain tool limit, including for a lookout transfer.
     static func catalogInspectionIDs(lookouts: Bool, transfer: Bool = false, gebco: Bool = false) -> [String] {
         if gebco { return ["catalog.gebco.describe"] }
-        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
+        var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get"]
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
@@ -481,7 +490,7 @@ extension PhaseRouter {
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
-        if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if StyleRequest(text).emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }

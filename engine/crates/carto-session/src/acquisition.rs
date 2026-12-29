@@ -1107,6 +1107,12 @@ impl Session {
             )
         })?;
         if descriptor.release.id != plan.release.id || descriptor.provider_id != plan.provider_id {
+            if descriptor.provider_id == plan.provider_id
+                && let Some(review) =
+                    carto_catalog::OvertureReleaseReview::for_release(descriptor, &plan.release.id)
+            {
+                return Err(problem("/plan/release", "stale", review.message));
+            }
             return Err(problem(
                 "/plan/release",
                 "stale",
@@ -1115,6 +1121,9 @@ impl Session {
                     plan.release.id, plan.dataset_id, descriptor.release.id
                 ),
             ));
+        }
+        if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
+            return Err(problem("/plan/release", "stale", reason));
         }
         self.check_plan_matches_catalog(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the

@@ -40,6 +40,23 @@ pub(crate) enum CatalogAction {
         layer: String,
         path: PathBuf,
     },
+    /// Inspect cached registry metadata, sample and export evidence as JSON.
+    Health { dataset: String },
+    /// Preview a signed local update. Repeat with --apply REVIEW_ID after review.
+    /// For rollback, supply --rollback with the review_id from health instead.
+    Registry {
+        dataset: String,
+        #[arg(
+            long,
+            required_unless_present = "rollback",
+            conflicts_with = "rollback"
+        )]
+        file: Option<PathBuf>,
+        #[arg(long, requires = "file")]
+        apply: Option<String>,
+        #[arg(long, conflicts_with = "apply")]
+        rollback: Option<String>,
+    },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
     /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
@@ -1371,6 +1388,21 @@ pub(crate) fn lines(
             open(&package)?.export_gebco(&layer, &path)?;
             Ok(vec!["Exported native GEBCO GeoTIFF".into()])
         }
+        CatalogAction::Health { dataset } => Ok(vec![serde_json::to_string(
+            &Session::new("Source health").catalog_registry_status(&dataset)?,
+        )?]),
+        CatalogAction::Registry {
+            dataset,
+            file,
+            apply,
+            rollback,
+        } => Ok(vec![serde_json::to_string(
+            &Session::new("Registry review").catalog_registry_review(
+                &dataset,
+                file.as_deref(),
+                apply.or(rollback).as_deref(),
+            )?,
+        )?]),
         CatalogAction::Transfer { package, plan_id } => {
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
@@ -2136,6 +2168,9 @@ fn source_lines(r: &carto_session::LayerSourceReport) -> Vec<String> {
         ),
         format!("retrieved {}", s.retrieved_on),
     ];
+    if let Some(review) = &r.release_review {
+        out.push(format!("edition review  {}", review.message));
+    }
     for a in &s.resolved_assets {
         out.push(format!(
             "asset {} {} sha256 {}",
@@ -2306,7 +2341,7 @@ fn estimate(value: Option<u64>, reason: Option<&str>, unit: &str) -> String {
     }
 }
 
-/// `2026-09-23.1 (pinned, verified 2026-10-21)`: whether a live check has
+/// `2026-12-16.0 (pinned, verified 2026-12-28)`: whether a live check has
 /// confirmed the release; `none fixed (unpinned)` when the data has no
 /// fixed release (never an invented date).
 fn release_text(r: &Release) -> String {
@@ -2700,6 +2735,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn catalog_cli_health_matches_the_engine() {
+        let id = "overture.buildings";
+        assert_eq!(
+            run_lines(&["health", id]),
+            [
+                serde_json::to_string(
+                    &Session::new("Catalog").catalog_registry_status(id).unwrap()
+                )
+                .unwrap()
+            ]
+        );
+        assert!(lines(action(&["health", "unknown.product"]), |_| unreachable!()).is_err());
+    }
+
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
     }
@@ -3024,11 +3074,11 @@ mod tests {
         assert!(out[7].starts_with("features unknown: Overture publishes no per-area counts"));
         assert!(out[10].starts_with("project disk unknown: "));
         assert!(
-            out[1].starts_with("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            out[1].starts_with("release 2026-12-16.0 (pinned, verified 2026-12-28)"),
             "{}",
             out[1]
         );
-        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-10-21)");
+        assert_eq!(out[11], "licence known: ODbL-1.0 (checked 2026-12-28)");
         assert!(out[14].contains("4096 requests"));
         assert!(out[14].contains("0 cents authorized"));
         assert_eq!(
@@ -4430,7 +4480,7 @@ mod tests {
         let has = |prefix: &str| out.iter().any(|l| l.starts_with(prefix));
         assert!(has("source Places (overture.places)"), "{out:?}");
         assert!(
-            has("release 2026-09-23.1 (pinned, verified 2026-10-21)"),
+            has("release 2026-12-16.0 (pinned, verified 2026-12-28)"),
             "{out:?}"
         );
         assert!(has("destination 127.0.0.1:"), "{out:?}");
@@ -4466,7 +4516,7 @@ mod tests {
         assert_eq!(layers[0].name, "Places");
         let source = lines(action(&["source", p, &layers[0].id]), open).unwrap();
         assert!(
-            source.iter().any(|l| l.starts_with("release 2026-09-23.1")),
+            source.iter().any(|l| l.starts_with("release 2026-12-16.0")),
             "{source:?}"
         );
         assert!(
