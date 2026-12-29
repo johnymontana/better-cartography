@@ -1102,6 +1102,7 @@ mod tests {
                 note: None,
             },
             licence: Licence {
+                publication: None,
                 status: LicenceStatus::Known,
                 name: Some("Copernicus Sentinel data terms".into()),
                 url: None,
