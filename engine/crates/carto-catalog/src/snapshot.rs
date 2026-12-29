@@ -80,6 +80,9 @@ pub struct AssetItem {
     /// Native survey identity and FGDC time period of a 3DEP 1 m tile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survey: Option<crate::SurveyTile>,
+    /// A seamless tile with verified object identity and native cell evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seamless: Option<crate::S1mTile>,
 }
 
 /// A source file kept in the project package (#359): its package-relative

@@ -37,6 +37,7 @@ mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+mod s1m;
 mod service;
 mod snapshot;
 mod stac;
@@ -103,6 +104,7 @@ pub use snapshot::{
 pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
+pub use s1m::*;
 pub use usgs::*;
 pub use usgs_project::*;
 // WFS 2.0.0 and OGC API Features service descriptors (#349).

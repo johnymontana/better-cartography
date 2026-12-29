@@ -246,7 +246,7 @@ impl Session {
                 .with_selection(selection)
                 .map_err(|e| invalid("/selection", "range", e.to_string()))?
         } else {
-            provider.without_project()
+            provider.without_selection(&search.dataset_id)
         };
         let base = match &self.acquisition_catalog {
             Some(catalog) => catalog.clone(),
@@ -892,6 +892,7 @@ fn classify(
                     updated: c.last_updated.clone(),
                     metadata_url: c.metadata_url.clone(),
                     survey: c.survey.clone(),
+                    seamless: None,
                 }),
                 published_checksum: None,
             })

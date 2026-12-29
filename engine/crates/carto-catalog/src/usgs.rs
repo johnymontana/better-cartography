@@ -113,6 +113,19 @@ pub const THREE_DEP_PRODUCTS: &[ThreeDepProduct] = &[
         addable: true,
     },
     ThreeDepProduct {
+        product: "3dep-s1m",
+        tnm_dataset: "Seamless 1-m DEM (S1M)",
+        url_segment: "S1M",
+        native_resolution: "1 m postings",
+        native_resolution_m: 1.0,
+        pixel_deg: None,
+        horizontal_crs: crate::S1M_CRS,
+        vertical_unit: "metres",
+        vertical_reference: crate::S1M_DATUM,
+        nodata: -999_999.0,
+        addable: true,
+    },
+    ThreeDepProduct {
         product: "3dep-1m",
         tnm_dataset: "Digital Elevation Model (DEM) 1 meter",
         url_segment: "1m",
@@ -280,6 +293,16 @@ pub fn tnm_release_id(assets: &[ResolvedAsset]) -> String {
                 // arc-second release ids must stay byte-for-byte stable.
                 line.push_str(&format!("@{}@{}", tile.metadata_sha256, tile.object_bytes));
             }
+            if let Some(tile) = a.item.as_ref().and_then(|i| i.seamless.as_ref()) {
+                line.push_str(&format!(
+                    "@{}@{}@{}@{}@{}",
+                    tile.tile_version,
+                    tile.spec,
+                    tile.verified_bytes,
+                    a.etag.as_deref().unwrap_or_default(),
+                    tile.footprint_sha256.as_deref().unwrap_or("unknown")
+                ));
+            }
             line
         })
         .collect();
@@ -391,11 +414,11 @@ impl UsgsProvider {
 
     /// Clear the session's previous project when a search requires a fresh
     /// choice. Other products keep their pinned releases.
-    pub fn without_project(&self) -> UsgsProvider {
+    pub fn without_selection(&self, dataset: &str) -> UsgsProvider {
         let mut next = self.clone();
-        next.selections.remove(crate::PROJECT_1M);
+        next.selections.remove(dataset);
         for (slot, base) in next.descriptors.iter_mut().zip(&self.base) {
-            if slot.id == crate::PROJECT_1M {
+            if slot.id == dataset {
                 *slot = base.clone();
             }
         }
@@ -456,6 +479,10 @@ impl UsgsProvider {
                 tile.footprint.project_id, tile.footprint.utm_zone
             );
         }
+        if base.id == crate::SEAMLESS_1M {
+            crate::selected_s1m(&base.source_location, &s.assets)
+                .map_err(|reason| CatalogError::InvalidRequest(reason.into()))?;
+        }
         d.pinned_assets = s.assets.clone();
         if s.accepted
             .iter()
@@ -510,7 +537,9 @@ impl Provider for UsgsProvider {
         let disk = "the managed copy holds each file cropped to the area; its size is measured \
                     during the job";
         if files.is_empty() {
-            let first = if descriptor.id == crate::PROJECT_1M {
+            let first = if descriptor.id == crate::SEAMLESS_1M {
+                "Show source footprints to check limited coverage and verify actual object sizes."
+            } else if descriptor.id == crate::PROJECT_1M {
                 "Find surveys for this area and choose one project and UTM zone. Object sizes and actual COG transfer sizes differ."
             } else {
                 "search The National Map for this area first (Find Products); sizes come from its sizeInBytes"
@@ -525,6 +554,22 @@ impl Provider for UsgsProvider {
             };
         }
         let n = files.len() as u64;
+        if descriptor.id == crate::SEAMLESS_1M {
+            return Estimates {
+                area_km2: None,
+                features: Estimate::unknown(raster),
+                download_bytes: Estimate::unknown(
+                    "Only validated ranges of the reviewed objects, capped at 256 MiB. Object lengths are not transfer costs.",
+                ),
+                disk_bytes: Estimate::unknown(
+                    "One native Float32 window, at most 16 MiB before compression.",
+                ),
+                requests: Estimate::unknown(
+                    "A fresh validator check per tile and conditional byte ranges.",
+                ),
+                tiles: Some(Estimate::known_with(n, crate::S1M_RULE)),
+            };
+        }
         if descriptor.id == crate::PROJECT_1M {
             return Estimates {
                 area_km2: None,
@@ -588,6 +633,22 @@ impl Provider for UsgsProvider {
             return blocked("This product has no acquisition runner in this build.".into());
         }
         let files = &descriptor.pinned_assets;
+        if descriptor.id == crate::SEAMLESS_1M {
+            if self
+                .selections
+                .get(&descriptor.id)
+                .is_none_or(|s| s.area != area.bounds)
+            {
+                return blocked(format!(
+                    "Show source footprints for this area first. {}",
+                    crate::S1M_ALTERNATIVES
+                ));
+            }
+            return match crate::selected_s1m(&descriptor.source_location, files) {
+                Ok(()) => Vec::new(),
+                Err(reason) => blocked(reason.into()),
+            };
+        }
         if files.is_empty() && descriptor.id == crate::PROJECT_1M {
             return blocked("Find surveys for this area and choose a project and UTM zone, or search usgs.3dep-13as separately.".into());
         }

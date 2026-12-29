@@ -112,6 +112,15 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // Land cover's licence stays unreviewed.
             let checked = d.licence.status == LicenceStatus::Known;
             assert_eq!(d.licence.checked_on.is_some(), checked, "{}", d.id);
+        } else if d.id == crate::SEAMLESS_1M {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert!(
+                d.elevation
+                    .as_ref()
+                    .unwrap()
+                    .vertical_reference
+                    .contains("GEOID18")
+            );
         } else if d.provider_id == USGS_PROVIDER_ID {
             // #354 checked The National Map's endpoint, dataset names and
             // the benchmark's file live on 2026-10-22.
@@ -239,6 +248,7 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
             "usgs.3dep-1m",
+            "usgs.3dep-s1m",
             // The Earth Search imagery (#835) is raster, not elevation.
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-l2a-01fccd95",
