@@ -5979,7 +5979,7 @@
           "$ref": "#/$defs/Geometry"
         },
         "summary": {
-          "description": "The descriptor's summary, verbatim.",
+          "description": "Source description or the engine's offline eligibility and join advice.",
           "type": "string"
         },
         "detail": {
