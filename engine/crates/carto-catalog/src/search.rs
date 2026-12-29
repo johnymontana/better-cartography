@@ -373,6 +373,7 @@ impl Catalog {
         // subject. Keep literal one-word and connector-only searches.
         let mut subjects = 0u64;
         let mut topics = 0u64;
+        let mut qualifiers = 0u64;
         for (i, term) in words.iter().enumerate() {
             if !crate::PROPOSAL_STOP_WORDS.contains(&term.as_str())
                 && !matches!(
@@ -381,6 +382,18 @@ impl Catalog {
                 )
             {
                 subjects |= 1 << i;
+                // Coverage and timeliness describe the requested data. They
+                // cannot by themselves identify its subject. Keep standalone
+                // column searches such as Res_time distinct from "real time".
+                if matches!(
+                    term.as_str(),
+                    "global" | "worldwide" | "regional" | "local" | "realtime"
+                ) {
+                    qualifiers |= 1 << i;
+                }
+                if term == "time" && i > 0 && words[i - 1] == "real" {
+                    qualifiers |= 3 << (i - 1);
+                }
                 // A request to list a provider's offerings has no extra topic.
                 if !matches!(
                     term.as_str(),
@@ -392,6 +405,8 @@ impl Catalog {
                         | "have"
                         | "offer"
                         | "offers"
+                        | "product"
+                        | "products"
                         | "provide"
                         | "provides"
                         | "what"
@@ -400,8 +415,9 @@ impl Catalog {
                 }
             }
         }
-        // A query may name several publishers without specifying a topic.
-        let independent = topics & !provider_words;
+        // A query can mention publishers or qualifiers without a topic.
+        let context = provider_words | qualifiers;
+        let independent = topics & !context;
         let question = subjects.count_ones() as usize != words.len() && subjects != 0;
         let mut rows = Vec::new();
         let all = self
@@ -413,9 +429,9 @@ impl Catalog {
             if (!words.is_empty() && matched == 0) || (question && matched & subjects == 0) {
                 continue;
             }
-            // A publisher match alone cannot establish that a requested
-            // subject is available. Preserve searches for the provider itself.
-            if provider_words != 0 && independent != 0 && matched & independent == 0 {
+            // Preserve context-only searches, but require a subject match
+            // when the request specifies an independent topic.
+            if context != 0 && independent != 0 && matched & independent == 0 {
                 continue;
             }
             let retired = retired_match(descriptor, requested_retired);

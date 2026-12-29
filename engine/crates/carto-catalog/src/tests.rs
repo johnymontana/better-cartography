@@ -56,12 +56,63 @@ fn search(text: &str) -> SearchPage {
 }
 
 #[test]
+fn coverage_and_time_alone_cannot_supply_a_missing_topic() {
+    let base = std::sync::Arc::new(Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap());
+    let mut descriptor = test_descriptor("map", LicenceStatus::Check, CredentialNeed::None);
+    descriptor.provider_id = "wms".into();
+    descriptor.provider_name = "Fixture".into();
+    descriptor.id = "wms.lakes".into();
+    descriptor.product = "lakes".into();
+    descriptor.geometry = Geometry::Raster { bands: 1 };
+    descriptor.title = "Global pour points".into();
+    descriptor.keywords = vec!["Res_time".into()];
+    descriptor.columns.clear();
+    descriptor.set_part_index(Vec::new());
+    let catalog = Catalog::with_service_providers(
+        &base,
+        vec![ServiceProvider::new(ServiceKind::Wms, vec![descriptor])],
+    )
+    .unwrap();
+    let count = |text: &str| {
+        let request: SearchRequest = serde_json::from_value(json!({
+            "text":text,"filters":{"provider":"wms"}
+        }))
+        .unwrap();
+        catalog.search(&request, None).unwrap().total
+    };
+    assert_eq!(count("global seafloor bathymetry"), 0);
+    assert_eq!(count("real time bus arrivals"), 0);
+    assert_eq!(count("global pour points"), 1);
+    assert_eq!(count("Res_time"), 1);
+    assert_eq!(count("global"), 1);
+}
+
+#[test]
 fn publisher_matches_do_not_supply_a_missing_topic() {
     assert!(search("What does Overture offer?").total > 0);
     assert!(search("What Natural Earth data is available?").total > 0);
-    let both = search("Show Overture and Natural Earth");
+    assert!(search("Which Overture products are available?").total > 0);
+    let mut request: SearchRequest = serde_json::from_value(json!({
+        "text":"Show Overture and Natural Earth", "limit":3
+    }))
+    .unwrap();
+    let mut providers = BTreeSet::new();
+    let catalog = Catalog::bundled();
+    let mut seen = 0;
+    loop {
+        let page = catalog.search(&request, None).unwrap();
+        assert_eq!(page.offset as usize, seen);
+        assert!(!page.hits.is_empty());
+        seen += page.hits.len();
+        providers.extend(page.hits.into_iter().map(|hit| hit.provider_name));
+        let Some(cursor) = page.next_cursor else {
+            assert_eq!(page.total as usize, seen);
+            break;
+        };
+        request.cursor = Some(cursor);
+    }
     for name in ["Natural Earth", "Overture Maps Foundation"] {
-        assert!(both.hits.iter().any(|hit| hit.provider_name == name));
+        assert!(providers.contains(name));
     }
     assert_eq!(search("Overture solar tariffs").total, 0);
     assert_eq!(search("Overture and Natural Earth solar tariffs").total, 0);
