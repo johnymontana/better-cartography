@@ -1743,6 +1743,7 @@ pub struct Session {
     database_query_test_configuration: Option<database_read::QueryTestConfiguration>,
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
+    osm_selection: Option<acquisition::osm::LocalSelection>,
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
@@ -1829,6 +1830,7 @@ impl Session {
             terrain_job_before_publication: None,
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
+            osm_selection: None,
             acquisition_catalog: None,
             credential_store: None,
             scene_searches: Default::default(),

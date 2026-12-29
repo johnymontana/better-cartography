@@ -7,6 +7,7 @@ import Observation
 enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
+    case openStreetMap
     case naturalEarth
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
@@ -21,6 +22,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
+        case .openStreetMap: "OpenStreetMap"
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
@@ -35,6 +37,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested, .mySources, .projectFolder: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
+        case .openStreetMap: result.provider = "osm"
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
         case .imagery: result.role = "imagery"
@@ -49,6 +52,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .openStreetMap: hit.datasetId.hasPrefix("osm.") || hit.datasetId.hasPrefix("osm-local.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
@@ -299,7 +303,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .openStreetMap, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -316,8 +320,12 @@ final class CatalogSearchModel {
         }
     }
 
+    /// A regional transfer must be confirmed at its full cost for this plan.
+    var confirmedOSMPlan: String?
+
     var canAdd: Bool {
         guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        if plan.providerId == "osm", confirmedOSMPlan != plan.planId { return false }
         return launcher.availability == .available
     }
 
@@ -328,6 +336,7 @@ final class CatalogSearchModel {
         if let planError { return planError }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if plan.providerId == "osm", confirmedOSMPlan != plan.planId { return "Confirm the whole regional PBF before Add." }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
         return nil
     }
@@ -488,6 +497,7 @@ final class CatalogSearchModel {
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        confirmedOSMPlan = nil
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence

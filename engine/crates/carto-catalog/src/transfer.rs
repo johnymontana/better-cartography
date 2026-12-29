@@ -20,7 +20,7 @@ pub enum TransferUnit {
 impl TransferUnit {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
-            "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" => Self::FileRange,
+            "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" | "osm" => Self::FileRange,
             "stac" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
             "wfs" | "ogc-features" => Self::ServicePage,

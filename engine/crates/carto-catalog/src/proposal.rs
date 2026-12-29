@@ -406,6 +406,15 @@ mod tests {
     }
 
     #[test]
+    fn editable_trails_prioritize_the_reviewable_pbf() {
+        let hits = search(&proposal_words("editable trails here"));
+        assert_eq!(
+            choose_candidates(&hits, 1)[0].dataset_id,
+            "osm.liechtenstein-trails"
+        );
+    }
+
+    #[test]
     fn candidates_cover_the_words_without_repeating_one() {
         let words = proposal_words("Get trails and huts for this valley");
         let hits = search(&words);

@@ -311,6 +311,40 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.osm.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Browse cached OpenStreetMap regions and inspect a regional PBF preset, whole-file bytes, footprint gaps, ODbL terms and budget blockers. Never opens files or contacts a service.",
+        arguments: &[opt(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/OsmRequest",
+            },
+            Unit::None,
+            "Region ID, trails, streets or water preset, WGS84 area and optional whole-download byte budget. Omit for top-level regions.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/OsmReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#342",
+        tests: &[
+            "catalog_osm_is_metadata_only",
+            "osm_cache_excludes_links_and_reports_whole_file_budget_and_border_risk",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_osm"],
+            ffi: &["Engine.catalog_osm"],
+            cli: &["catalog osm"],
+            native: &["CatalogOSMSection"],
+        },
+    },
+    Capability {
         id: "catalog.lookout.describe",
         version: 1,
         domain: Domain::Catalog,

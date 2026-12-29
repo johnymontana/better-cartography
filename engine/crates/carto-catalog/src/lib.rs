@@ -32,6 +32,7 @@ mod descriptor;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
+pub mod osm;
 mod overture;
 mod plan;
 mod proposal;
@@ -163,6 +164,8 @@ struct CatalogSchemas {
     transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
+    osm_request: osm::OsmRequest,
+    osm_review: osm::OsmReview,
     search_request: SearchRequest,
     search_page: SearchPage,
     estimates: Estimates,

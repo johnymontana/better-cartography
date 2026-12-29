@@ -91,7 +91,12 @@ struct CatalogWorkspaceView: View {
     private var results: some View {
         VStack(spacing: 0) {
             List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
-                Section(model.collection.title) {
+                if model.collection == .openStreetMap {
+                    Section("OpenStreetMap") {
+                        CatalogOSMChooser(model: model).selectionDisabled()
+                    }
+                }
+                Section(model.collection == .openStreetMap ? "Liechtenstein · Regional PBF" : model.collection.title) {
                     if model.collection == .suggested, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
@@ -110,7 +115,7 @@ struct CatalogWorkspaceView: View {
                     if model.collection != .projectFolder, let page = model.page {
                         HStack {
                             Text("\(page.hits.count) of \(page.total)").monospacedDigit()
-                                .help("Exact resolution first, then matched words, imagery support, matching fields, title and dataset ID.")
+                                .help("Exact resolution first, then matched words, imagery and regional relevance, matching fields, title and dataset ID.")
                             Spacer()
                             if model.searchError != nil {
                                 Button("Refresh") { model.search() }
@@ -237,6 +242,7 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.openStreetMap.title).tag(CatalogCollection.openStreetMap)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
@@ -430,6 +436,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.openStreetMap.title, systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(CatalogCollection.openStreetMap)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)

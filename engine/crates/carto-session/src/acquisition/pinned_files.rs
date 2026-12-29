@@ -56,6 +56,11 @@ impl AcquisitionRunner for PinnedFilesRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
+        if descriptor.provider_id == carto_catalog::osm::LOCAL {
+            return Err(SessionError::Other(
+                "Choose the local OSM files again and review a new Add.".into(),
+            ));
+        }
         let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
             vec![(descriptor.source_location.clone(), None)]
         } else {
@@ -78,6 +83,15 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .into());
         }
         let (location, digest) = &pinned[0];
+        let osm = descriptor.provider_id == "osm";
+        if osm
+            && (location != carto_catalog::osm::SOURCE
+                || digest.as_deref() != Some(carto_catalog::osm::DIGEST))
+        {
+            return Err(SessionError::Other(
+                "This OSM edition has no verified download.".into(),
+            ));
+        }
         let transport = location.as_str();
         // Preserve the real release identity in the GNIS fault-server fixture.
         // All HTTP operations, including a HEAD fallback or a range restart,
@@ -99,10 +113,16 @@ impl AcquisitionRunner for PinnedFilesRunner {
         cx.enter(Stage::ResolveRelease)?;
         let mut probe = client.probe(cx, transport)?;
 
+        if osm && probe.length != Some(carto_catalog::osm::BYTES) {
+            return Err(AcquisitionFailure::Changed {
+                location: location.clone(),
+            }
+            .into());
+        }
         cx.enter(Stage::Download)?;
         let file = cx.staging().join(file_name(location));
         let mut downloaded = match client.download(cx, transport, &probe, &file) {
-            Err(Fetch::Changed) => {
+            Err(Fetch::Changed) if !osm => {
                 // The file changed under us: start it again, once.
                 probe = client.probe(cx, transport)?;
                 match client.download(cx, transport, &probe, &file) {
@@ -133,6 +153,10 @@ impl AcquisitionRunner for PinnedFilesRunner {
                 ),
             }
             .into());
+        }
+        if osm {
+            downloaded.asset.sha256 = Some(sha256);
+            return super::osm::prepare(descriptor, vec![file], vec![downloaded.asset], cx);
         }
         if descriptor.id == carto_catalog::lookout::DATASET {
             #[cfg(test)]

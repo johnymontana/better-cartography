@@ -193,6 +193,7 @@ impl StageContext<'_> {
     // to HEAD and to the one-byte fallback as to the later range GETs.
     fn same_origin_only(&self) -> bool {
         self.checkpoint.is_some()
+            || self.provider_id == "osm"
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup

@@ -220,6 +220,13 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             },
             area_outline: None,
         };
+        if descriptor.provider_id == "osm" {
+            plan.result = format!("{} {}", plan.result, crate::osm::coverage(plan.area.bounds));
+        } else if descriptor.provider_id == crate::osm::LOCAL {
+            plan.transfer = None;
+            plan.estimates.download_bytes = Estimate::known_with(0, "Local files only");
+            plan.estimates.requests = Estimate::known(0);
+        }
         // The area rule (#778) is part of the id only when it cuts.
         plan.plan_id = plan.expected_id();
         plan
@@ -266,7 +273,7 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
+            "natural-earth" | "gnis" | "ffla" | "osm" | "osm-local" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
             "aws" => Some(Family::AwsTerrain),
             _ => None,

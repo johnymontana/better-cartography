@@ -102,6 +102,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.id == crate::lookout::FFLA_DATASET {
             assert!(d.release.verified_on.is_none() && d.unavailable.is_some());
             assert_eq!(d.licence.status, LicenceStatus::Check);
+        } else if d.provider_id == "osm" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert!(d.attribution_required);
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
@@ -765,7 +768,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "natural-earth" | "gnis" | "ffla" | "osm" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,

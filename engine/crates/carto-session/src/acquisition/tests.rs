@@ -1719,3 +1719,105 @@ fn process_death_never_replays_an_add_without_review() {
         reviewed.plan_id
     );
 }
+
+fn osm_source(session: &mut Session) -> AcquisitionPlan {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/osm/border-v1.osm.pbf");
+    assert!(
+        session
+            .select_osm_files(
+                vec![fixture.clone()],
+                carto_catalog::osm::OsmPreset::Trails,
+                false
+            )
+            .is_err()
+    );
+    let descriptor = session
+        .select_osm_files(vec![fixture], carto_catalog::osm::OsmPreset::Trails, true)
+        .unwrap();
+    assert!(
+        !serde_json::to_string(&descriptor)
+            .unwrap()
+            .contains("border-v1")
+    );
+    let plan = session
+        .catalog_plan(PlanRequest {
+            dataset_id: descriptor.id,
+            area: AreaKind::TypedBounds {
+                bounds: GeographicBounds {
+                    west: 9.50,
+                    south: 47.10,
+                    east: 9.60,
+                    north: 47.20,
+                },
+            },
+            clip: true,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    assert_eq!(plan.estimates.download_bytes.value, Some(0));
+    assert_eq!(plan.estimates.requests.value, Some(0));
+    plan
+}
+
+#[test]
+fn osm_local_acquisition_replays_once_and_preserves_credit_and_gaps() {
+    let mut session = Session::new("Local PBF");
+    session.set_crs("EPSG:4326").unwrap();
+    let plan = osm_source(&mut session);
+    let request = JobRequest {
+        idempotency_key: Some("osm-add-1".into()),
+        label: None,
+    };
+    let first = session
+        .run_acquisition(plan.clone(), request.clone(), AcquisitionOptions::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(first.snapshot.delivered_count, Some(2));
+    assert!(
+        first
+            .snapshot
+            .delivered_detail
+            .as_deref()
+            .unwrap()
+            .contains("1 incomplete")
+    );
+    let snapshot = serde_json::to_string(&first.snapshot).unwrap();
+    assert!(snapshot.contains("OpenStreetMap contributors") && snapshot.contains("urn:sha256:"));
+    assert!(!snapshot.contains("border-v1") && !snapshot.contains("never.invalid"));
+    assert!(matches!(
+        session
+            .run_acquisition(plan, request, AcquisitionOptions::default())
+            .unwrap(),
+        Started::Existing(_)
+    ));
+    assert_eq!(session.list_layers().len(), 1);
+    session.undo().unwrap();
+    assert!(session.list_layers().is_empty());
+}
+
+#[test]
+fn osm_cancel_discards_output_and_private_table() {
+    let mut session = Session::new("Local PBF");
+    session.set_crs("EPSG:4326").unwrap();
+    let plan = osm_source(&mut session);
+    let job = Arc::new(OnceLock::new());
+    let staging = tempfile::tempdir().unwrap();
+    let opts = options(
+        &session,
+        staging.path(),
+        Some(Stage::ClipWrite),
+        job.clone(),
+    );
+    assert!(run_split(&mut session, plan, opts, &job).is_err());
+    assert!(staged(staging.path()).is_empty());
+    assert!(session.list_layers().is_empty());
+    assert!(session.database().is_none());
+}

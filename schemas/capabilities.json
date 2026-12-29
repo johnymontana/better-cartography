@@ -10098,6 +10098,53 @@
       }
     },
     {
+      "id": "catalog.osm.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Browse cached OpenStreetMap regions and inspect a regional PBF preset, whole-file bytes, footprint gaps, ODbL terms and budget blockers. Never opens files or contacts a service.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/OsmRequest",
+          "unit": "none",
+          "required": false,
+          "doc": "Region ID, trails, streets or water preset, WGS84 area and optional whole-download byte budget. Omit for top-level regions."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/OsmReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#342",
+      "tests": [
+        "catalog_osm_is_metadata_only",
+        "osm_cache_excludes_links_and_reports_whole_file_budget_and_border_risk"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_osm"
+        ],
+        "ffi": [
+          "Engine.catalog_osm"
+        ],
+        "cli": [
+          "catalog osm"
+        ],
+        "native": [
+          "CatalogOSMSection"
+        ]
+      }
+    },
+    {
       "id": "catalog.proposal.get",
       "version": 1,
       "domain": "catalog",

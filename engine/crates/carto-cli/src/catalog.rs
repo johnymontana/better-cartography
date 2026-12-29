@@ -51,6 +51,12 @@ pub(crate) enum CatalogAction {
     },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
+    /// Review cached Geofabrik hierarchy, footprint and whole PBF cost. No network.
+    Osm {
+        /// OsmRequest JSON. Omit for root regions.
+        #[arg(long, default_value = "{}")]
+        request: String,
+    },
     /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
     Lookouts {
         #[arg(long, requires = "layer")]
@@ -124,6 +130,12 @@ pub(crate) enum CatalogAction {
     /// nothing; exits 0 either way.
     Plan {
         package: PathBuf,
+        /// Local OSM v0.6 snapshot. Repeat for up to four overlapping extracts.
+        #[arg(long, requires = "confirm_odbl", conflicts_with = "service")]
+        pbf: Vec<PathBuf>,
+        /// Confirm the selected local snapshots are OpenStreetMap data under ODbL.
+        #[arg(long, requires = "pbf")]
+        confirm_odbl: bool,
         dataset_id: String,
         #[arg(long, value_enum, default_value_t = PlanArea::MapExtent)]
         area: PlanArea,
@@ -183,6 +195,12 @@ pub(crate) enum CatalogAction {
     /// or cancelled job exits 1 with its diagnostic and saves nothing.
     Add {
         package: PathBuf,
+        /// Local OSM v0.6 snapshot. Repeat for up to four overlapping extracts.
+        #[arg(long, requires = "confirm_odbl", conflicts_with = "service")]
+        pbf: Vec<PathBuf>,
+        /// Confirm the selected local snapshots are OpenStreetMap data under ODbL.
+        #[arg(long, requires = "pbf")]
+        confirm_odbl: bool,
         #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         dataset_id: Option<String>,
         /// Recheck and resume the exact paused job after reviewing the same plan.
@@ -1070,6 +1088,18 @@ type Sink = Arc<dyn Fn(String) + Send + Sync>;
 /// What `--area place` reads: `--place-name` and `--place-bounds`.
 type PlaceArgs = (Option<String>, Option<Bbox>);
 
+fn mount_pbf(s: &mut Session, id: &str, paths: Vec<PathBuf>, confirmed: bool) -> Result<()> {
+    if paths.is_empty() && !id.starts_with("osm-local.") {
+        return Ok(());
+    }
+    let Some(preset) = id.strip_prefix("osm-local.") else {
+        bail!("Use --pbf with osm-local.trails, osm-local.streets or osm-local.water.")
+    };
+    let preset = serde_json::from_value(serde_json::Value::String(preset.into()))?;
+    s.select_osm_files(paths, preset, confirmed)?;
+    Ok(())
+}
+
 /// The area of `--area`, `--view-extent` and, for a place,
 /// `--place-name` and `--place-bounds` (lon/lat). A place typed on the
 /// command line is `manual`: the CLI never contacts a geocoder.
@@ -1185,6 +1215,8 @@ pub(crate) fn add(
 ) -> Result<()> {
     let CatalogAction::Add {
         package,
+        pbf,
+        confirm_odbl,
         resume,
         restart,
         dataset_id,
@@ -1212,6 +1244,14 @@ pub(crate) fn add(
     else {
         unreachable!("add runs CatalogAction::Add")
     };
+    if plan.is_none()
+        && (!pbf.is_empty()
+            || dataset_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("osm.") || id.starts_with("osm-local.")))
+    {
+        bail!("Review catalog plan --json first and pass the approved PBF plan with --plan.");
+    }
     let mut session = open(&package)?;
     if let Some(url) = &fixture_base_url {
         session
@@ -1251,6 +1291,7 @@ pub(crate) fn add(
             };
             let plan: AcquisitionPlan =
                 serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?;
+            mount_pbf(&mut session, &plan.dataset_id, pbf, confirm_odbl)?;
             // The saved plan never supplies a URL or authorizes discovery.
             describe_into(
                 &mut session,
@@ -1441,6 +1482,10 @@ pub(crate) fn lines(
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
         }
+        CatalogAction::Osm { request } => {
+            let review = carto_catalog::osm::review(serde_json::from_str(&request)?)?;
+            Ok(vec![serde_json::to_string(&review)?])
+        }
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
                 Some(path) => open(&path)?,
@@ -1493,6 +1538,8 @@ pub(crate) fn lines(
         }
         CatalogAction::Plan {
             package,
+            pbf,
+            confirm_odbl,
             dataset_id,
             area,
             view_extent,
@@ -1517,6 +1564,7 @@ pub(crate) fn lines(
                     .set_catalog_fixture_base_url(Some(url))
                     .context("adding the fixture provider")?;
             }
+            mount_pbf(&mut session, &dataset_id, pbf, confirm_odbl)?;
             load_credentials(&mut session)?;
             describe_into(
                 &mut session,
@@ -2771,6 +2819,28 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_cli_osm_matches_regional_review_and_requires_local_consent() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let req = r#"{"region":"liechtenstein","budget_bytes":10}"#;
+        let report: carto_catalog::osm::OsmReview =
+            serde_json::from_str(&run_lines(&["osm", "--request", req])[0]).unwrap();
+        assert!(report.blocker.is_some());
+        assert_eq!(report.whole_file_bytes, Some(carto_catalog::osm::BYTES));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/osm/border-v1.osm.pbf");
+        let mut s = Session::new("Local");
+        assert!(mount_pbf(&mut s, "osm-local.trails", vec![path.clone()], false).is_err());
+        mount_pbf(&mut s, "osm-local.trails", vec![path], true).unwrap();
+        assert_eq!(
+            s.catalog_describe("osm-local.trails")
+                .unwrap()
+                .pinned_assets
+                .len(),
+            1
+        );
     }
 
     #[test]

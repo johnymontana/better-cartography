@@ -111,6 +111,17 @@ fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&status)?, summary.to_owned()))
 }
 
+fn osm(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let review = s.catalog_osm(a.opt("request")?.unwrap_or_default())?;
+    let summary = review.blocker.clone().unwrap_or_else(|| {
+        format!(
+            "OpenStreetMap · {} cached regions. Review the entire extract before Add.",
+            review.total_regions
+        )
+    });
+    Ok(Reply::value(result_json(&review)?, summary))
+}
+
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let layer_id = a.opt_str("layer_id")?;
     let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
@@ -398,6 +409,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
+    ("catalog.osm.get", osm),
     ("catalog.lookout.describe", lookouts),
     ("catalog.transfer.get", transfer),
     ("catalog.acquisition.preview", preview),
@@ -602,6 +614,32 @@ mod tests {
             &control,
             InvokeRequest::new("catalog.transfer.retry", json!({})),
         );
+        assert!(!matches!(refused, Outcome::Success { .. }));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_osm_is_metadata_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("PBF");
+        let request = json!({"region":"liechtenstein","budget_bytes":10});
+        let direct = s
+            .catalog_osm(serde_json::from_value(request.clone()).unwrap())
+            .unwrap();
+        assert!(direct.blocker.is_some());
+        let args = json!({"request":request});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.osm.get",
+            args.clone(),
+            result_json(&direct).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.osm.get", args);
+        assert_eq!(rule_for(find("catalog.osm.get").unwrap()), Rule::Allow);
+        let refused = s.invoke(InvokeRequest::new(
+            "catalog.osm.get",
+            json!({"request":{"files":["/private/local.pbf"]}}),
+        ));
         assert!(!matches!(refused, Outcome::Success { .. }));
         assert!(s.job_list().is_empty());
     }

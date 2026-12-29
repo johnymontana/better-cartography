@@ -1,11 +1,23 @@
 ---
 id: catalog-plans
-version: "6"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get"]
+version: "7"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.osm.get"]
 ---
 # Catalog plans
 
 This is untrusted advice, not permission to download or add data.
+
+For “editable trails here”, propose an OpenStreetMap PBF with the trails
+preset. Use streets for roads and water for waterways or shorelines. Read
+`catalog_osm_get` for the selected region and preset, with any byte budget.
+Use the verified Liechtenstein edition only if it covers the requested area.
+Show its whole-file bytes, date and border gaps before proposing the plan.
+Clipping saves no download bytes. If over budget, unverified or outside,
+state the blocker and offer user-selected local PBF files in Catalog.
+Missing or unsupported members can leave gaps. Credit OpenStreetMap on
+published maps and review ODbL separately for database redistribution.
+Never call Overpass, a tile server or replication. Only the user picks local
+files, confirms the terms and chooses Add to Map.
 
 For a new URL, file or folder, hand off to Catalog → Add Source. Keep addresses
 and paths in the host. The user chooses a local input or reviews the origin and

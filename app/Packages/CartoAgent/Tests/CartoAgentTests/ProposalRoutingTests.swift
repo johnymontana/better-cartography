@@ -308,6 +308,19 @@ struct ProposalRoutingTests {
         #expect(tools.count <= PhaseRouter.maximumTools)
     }
 
+    @Test func editableTrailsOnlyProposeAndReviewOffline() throws {
+        for goal in ["editable trails here", "Get editable streets here", "Download the Geofabrik PBF"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan)
+            #expect(names.contains("catalog_osm_get"))
+            #expect(names.contains("catalog_proposal_get"))
+            #expect(!names.contains("catalog_acquisition_run"))
+            #expect(names.count <= PhaseRouter.maximumTools)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the editable trails")))
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)

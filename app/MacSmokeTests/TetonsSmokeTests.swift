@@ -211,6 +211,26 @@ private struct Journey {
             throw error
         }
         try capture(window, "catalog-health")
+
+        // Regional planning is offline. The host never starts a download.
+        catalog.browse(.openStreetMap)
+        await catalog.settle()
+        let trails = "osm.liechtenstein-trails"
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == trails })
+        catalog.select(trails)
+        catalog.chooseArea(.typedBounds(bounds: .init(west: 9.50, south: 47.10, east: 9.55, north: 47.15)))
+        await catalog.settle()
+        let regional = try XCTUnwrap(catalog.plan)
+        XCTAssertEqual(regional.datasetId, trails)
+        XCTAssertEqual(regional.estimates.downloadBytes.value, 3_255_783)
+        XCTAssertTrue(regional.acquirable)
+        XCTAssertFalse(catalog.canAdd)
+        XCTAssertEqual(sample.engine.revision(), beforeRegistry)
+        try await Task.sleep(for: .milliseconds(550))
+        try capture(window, "catalog-osm")
+        catalog.chooseArea(.mapExtent)
+        catalog.browse(.suggested)
+        await catalog.settle()
         controller.showMap()
         window.setFrame(healthFrame, display: true)
 

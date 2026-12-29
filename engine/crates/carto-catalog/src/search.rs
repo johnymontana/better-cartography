@@ -242,7 +242,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool),
+    rank: (bool, u32, bool, bool, u32, bool, bool),
 }
 
 impl Ranked<'_> {
@@ -327,6 +327,14 @@ impl Catalog {
                 _ => {}
             }
         }
+        // A single verified region should not displace worldwide trails
+        // for generic requests without matching geography.
+        let wants_osm = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "osm" | "editable" | "openstreetmap" | "pbf" | "geofabrik" | "liechtenstein"
+            )
+        });
         let imagery = words
             .iter()
             .any(|w| matches!(w.as_str(), "imagery" | "satellite"));
@@ -344,6 +352,10 @@ impl Catalog {
                 fields[6] != 0,
                 matched.count_ones(),
                 imagery && listing(descriptor) == ListingStatus::Supported,
+                descriptor.provider_id != "osm"
+                    || wants_osm
+                    || words.is_empty()
+                    || matches!(coverage(descriptor, area), CoverageMatch::Contains),
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,
