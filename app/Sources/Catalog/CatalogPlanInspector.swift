@@ -170,6 +170,8 @@ struct CatalogPlanForm: View {
         // #56: the place was looked up before this plan; say what went where.
         if case .place(_, "apple_maps", _) = plan.area.kind {
             rows.append(("Place lookup", placeLookup))
+        } else if case .place(_, let provider, _) = plan.area.kind, ["gnis", "geonames"].contains(provider) {
+            rows.append(("Place lookup", "Offline · approximate point window. No name was sent."))
         }
         return rows
     }

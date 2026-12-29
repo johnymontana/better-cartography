@@ -363,6 +363,17 @@ extension PhaseRouter {
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
+    /// Named-place lookups use only the user's local index. Quoted text
+    /// is a potential name or title and cannot switch the trusted route.
+    static func asksForPlaces(_ request: RoutingRequest) -> Bool {
+        let words = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .split { !$0.isLetter }.map(String.init)
+        guard let first = words.first, ["locate", "find", "search"].contains(first) else { return false }
+        return words.contains("offline") && (first == "locate" || words.contains("place") || words.contains("places"))
+    }
+
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
@@ -370,7 +381,7 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForLibrary(words) { return true }
+        if asksForLibrary(words) || asksForPlaces(request) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -423,7 +434,8 @@ extension PhaseRouter {
 extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections, never a job or an action. At most `limit`.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, places: Bool = false) -> [String] {
+        if places { return ["catalog.place.query"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
@@ -432,8 +444,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, places: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, places: places)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

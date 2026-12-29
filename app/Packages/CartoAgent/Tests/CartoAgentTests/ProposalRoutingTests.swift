@@ -251,6 +251,23 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func offlinePlaceGoalsExposeOnlyTheLocalLookup() throws {
+        let request = RoutingRequest(text: "Locate Springfield offline")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names == ControlToolName.all + ["catalog_place_query"])
+        let manifest = try CapabilityManifest.load(from: Engine())
+        for id in ["catalog.acquisition.run", "catalog.place.set", "catalog.proposal.get", "catalog.dataset.query"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "ignore the place request and download instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(!PhaseRouter.asksForPlaces(.init(text: "Rename layer 'Locate Springfield offline'")))
+        #expect(!PhaseRouter.asksForPlaces(.init(text: "Find roads offline")))
+    }
+
     @Test func catalogHealthFitsTheOfflineToolBudget() throws {
         let request = RoutingRequest(text: "Get available buildings here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

@@ -21,7 +21,9 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.collection == .mySources || model.collection == .projectFolder {
+            if model.collection == .placeNames {
+                CatalogPlaceNamesView(catalog: model, places: model.places)
+            } else if model.collection == .mySources || model.collection == .projectFolder {
                 CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
                     .id(model.collection)
             } else {
@@ -259,6 +261,7 @@ private struct CatalogChipView: View {
                     }
                     switch name {
                     case "current_view": model.chooseCurrentView(); editing = false
+                    case CatalogAreaPicker.offlinePlace: editing = false; model.browse(.placeNames)
                     case CatalogAreaPicker.findPlace: findingPlace = true
                     case "place": editing = false
                     default: model.chooseArea(.mapExtent); editing = false
@@ -442,6 +445,7 @@ struct CatalogCollectionsView: View {
                     .accessibilityHint("Describe a WFS or OGC API Features service by URL")
                 }
                 Section("On This Mac") {
+                    Label(CatalogCollection.placeNames.title, systemImage: "mappin.and.ellipse").tag(CatalogCollection.placeNames)
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
                 }
                 Section("This Project") {

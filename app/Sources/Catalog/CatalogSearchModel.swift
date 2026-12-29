@@ -13,6 +13,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// any STAC collection described in this window.
     case imagery
     case mySources
+    case placeNames
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -25,6 +26,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .mySources: "My Sources"
+        case .placeNames: "Place names"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
@@ -33,7 +35,7 @@ enum CatalogCollection: Hashable, Sendable {
     func applying(to filters: CatalogSearchFilters) -> CatalogSearchFilters {
         var result = filters
         switch self {
-        case .suggested, .mySources, .projectFolder: break
+        case .suggested, .mySources, .projectFolder, .placeNames: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
@@ -53,7 +55,7 @@ enum CatalogCollection: Hashable, Sendable {
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
-        case .mySources, .projectFolder: false
+        case .mySources, .projectFolder, .placeNames: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
@@ -105,6 +107,8 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 @MainActor @Observable
 final class CatalogSearchModel {
     let document: MapDocument
+    let places: CatalogPlacesModel
+    private var placeTargetDatasetId: String?
     @ObservationIgnored private let client: any CatalogEngineClient
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
 
@@ -172,18 +176,19 @@ final class CatalogSearchModel {
     init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher,
          pageSize: UInt32 = 50) {
         self.pageSize = pageSize
+        places = CatalogPlacesModel(engine: document.engine)
         self.document = document; self.client = client; self.launcher = launcher
     }
 
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { showingLibrary ? [] : page?.hits ?? [] }
+    var visibleHits: [CatalogSearchHit] { showingLocalCollection ? [] : page?.hits ?? [] }
 
-    private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
+    private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
     func chooseCollection(_ value: CatalogCollection) {
-        if value == .mySources || value == .projectFolder { browse(value); return }
+        if value == .mySources || value == .projectFolder || value == .placeNames { browse(value); return }
         interpretationState.userEdited = true
         collection = value
         manualCollection = value != .suggested
@@ -327,12 +332,15 @@ final class CatalogSearchModel {
     /// cleared, so a collection is never emptied by an earlier query), then
     /// select its first dataset as the engine ordered them.
     func browse(_ collection: CatalogCollection) {
+        if collection == .placeNames, self.collection != collection {
+            placeTargetDatasetId = selectedDatasetId
+        }
         self.collection = collection
         manualCollection = collection != .suggested
         filters.datasetIds = []; filters.role = nil
         query = ""; categoryWords = ""
         resetInterpretation()
-        if showingLibrary {
+        if showingLocalCollection {
             searchSequence &+= 1
             isSearching = false
             select(nil)
@@ -364,8 +372,8 @@ final class CatalogSearchModel {
     }
 
     func search() {
-        if showingLibrary {
-            // The library has its own search field. A submitted catalog
+        if showingLocalCollection {
+            // Local collections have their own search fields. A submitted catalog
             // query here comes from the command bar.
             guard !query.isEmpty else { return }
             collection = .suggested
@@ -531,6 +539,16 @@ final class CatalogSearchModel {
     /// sends nothing.
     func choosePlace(_ candidate: PlaceCandidate) {
         chooseArea(.place(name: candidate.title, provider: "apple_maps", bounds: candidate.bounds))
+    }
+
+    /// Return from local label review to the dataset whose area picker
+    /// opened it. No plan or provider request runs until the user chooses.
+    func useOfflineArea(_ area: CatalogAreaKind) {
+        guard collection == .placeNames else { return }
+        chooseArea(area)
+        if let id = placeTargetDatasetId { reviewSavedSource(id) }
+        else { browse(.suggested) }
+        placeTargetDatasetId = nil
     }
 
     /// The document moved on: a plan is frozen at a revision, so plan again

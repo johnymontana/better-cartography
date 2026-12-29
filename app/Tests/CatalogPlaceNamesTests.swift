@@ -1,0 +1,33 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import Testing
+
+@MainActor
+struct CatalogPlaceNamesTests {
+    @Test func offlinePlaceTextDoesNotSearchDatasetsOrSelectAnArea() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let catalog = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        catalog.browse(.placeNames)
+        catalog.places.text = "Springfield"
+        await catalog.settle()
+        #expect(catalog.visibleHits.isEmpty)
+        #expect(client.calls.isEmpty)
+        #expect(catalog.places.page == nil)
+        #expect(catalog.areaKind == .mapExtent)
+        #expect(catalog.selectedDatasetId == nil)
+    }
+
+    @Test func placeRequestsUseTheEngineWireAndRefuseFileArguments() throws {
+        let extract = CatalogPlaceExtract(path: "aliases.txt", format: .aliases, edition: "2026-11-02")
+        let input = try CatalogJSON.encodeText([extract])
+        #expect(input.contains("geonames_aliases"))
+        let request = CatalogPlaceQuery(text: "慕尼黑", sourceId: "geonames:1001")
+        #expect(try CatalogJSON.encodeText(request).contains("source_id"))
+        #expect(throws: (any Error).self) {
+            _ = try Engine().catalogPlaceQuery(queryJson: #"{"text":"Springfield","path":"aliases.txt"}"#)
+        }
+    }
+}

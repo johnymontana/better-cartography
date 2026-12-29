@@ -1,0 +1,1 @@
+- Prepare GNIS and GeoNames extracts in Catalog → Place names to find original, alternate and historical spellings offline. Compare same-name locations, save local labels across refreshes and choose an approximate search area. The local Assistant can list matching IDs and jurisdictions without contacting a geocoder.

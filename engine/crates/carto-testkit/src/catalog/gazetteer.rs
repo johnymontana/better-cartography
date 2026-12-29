@@ -5,8 +5,20 @@ use std::path::Path;
 
 pub fn extracts() -> Vec<Value> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/gazetteer");
-    [("gnis","gnis"),("geonames","geonames"),("geonames_aliases","aliases")]
-        .iter().map(|(format,file)| json!({"path":dir.join(format!("{file}.txt")),"format":format,"edition":"2026-11-02"})).collect()
+    [
+        ("gnis", "gnis"),
+        ("geonames", "geonames"),
+        ("geonames_aliases", "aliases"),
+    ]
+    .into_iter()
+    .map(|(format, file)| {
+        json!({
+            "path": dir.join(format!("{file}.txt")),
+            "format": format,
+            "edition": "2026-11-02",
+        })
+    })
+    .collect()
 }
 
 pub fn isolated(root: &Path, run: impl FnOnce()) {
