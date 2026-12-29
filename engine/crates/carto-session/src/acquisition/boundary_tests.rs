@@ -74,6 +74,8 @@ fn acquire(id: &str, file: Vec<u8>, synthetic: bool) {
         .trim_end_matches('/')
         .into();
     let catalog = Catalog::from_bundle(DescriptorBundle {
+        include_census: false,
+        include_hydrosheds: false,
         schema_version: carto_catalog::BUNDLE_SCHEMA_VERSION,
         cached_on: "2026-12-29".into(),
         descriptors: vec![d.clone()],
@@ -170,6 +172,8 @@ fn acquire(id: &str, file: Vec<u8>, synthetic: bool) {
         assert!(boundary::review_refresh(old, &changed).is_err());
         s.set_acquisition_catalog(Arc::new(
             Catalog::from_bundle(DescriptorBundle {
+                include_census: false,
+                include_hydrosheds: false,
                 schema_version: carto_catalog::BUNDLE_SCHEMA_VERSION,
                 cached_on: "2026-12-29".into(),
                 descriptors: vec![changed],

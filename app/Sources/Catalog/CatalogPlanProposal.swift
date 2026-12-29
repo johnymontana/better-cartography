@@ -38,6 +38,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var title: String
     var providerName: String
     var geometry: CatalogGeometry
+    var serviceUse: String?
     var summary: String
     var detail: String?
     var matched: [CatalogMatchReason]
@@ -64,6 +65,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
 /// no dataset matched them, and the card names them.
 enum CatalogProposalChips {
     static func interpretation(of proposal: CatalogProposalValue) -> CatalogQueryInterpretation {
+        let editions = CatalogKeywordInterpreter.editions(in: proposal.text)
         let matched = Set(proposal.candidates.flatMap { $0.matched.map(\.term) })
         let words = proposal.words.filter(matched.contains)
         let data = words.filter(CatalogKeywordInterpreter.collectionWords.contains)
@@ -72,7 +74,9 @@ enum CatalogProposalChips {
             query: proposal.text, source: .model,
             dataTerms: CatalogQueryInterpretation.terms(data, limit: CatalogQueryInterpretation.maxDataTerms),
             categories: CatalogQueryInterpretation.terms(categories, limit: CatalogQueryInterpretation.maxCategories),
-            area: area(proposal.areaRequest), releaseHint: nil, unresolved: [])
+            area: area(proposal.areaRequest),
+            releaseHint: proposal.candidates.compactMap { $0.releaseReview?.retired }
+                .first { editions.contains($0) }, unresolved: [])
     }
 
     /// The area hint of the proposal's area: only the map extent, which the
@@ -180,7 +184,11 @@ final class CatalogPlanProposal {
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
             catalog.select(nil)
             catalog.resetImagery()
-            catalog.select(first.datasetId)
+            catalog.select(first.datasetId, water: first.planRequest.serviceOptions?.water)
+            if let survey = first.planRequest.serviceOptions?.survey, first.datasetId == CatalogSwissSurvey.dataset {
+                catalog.chooseSurvey(survey.choice)
+            }
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }

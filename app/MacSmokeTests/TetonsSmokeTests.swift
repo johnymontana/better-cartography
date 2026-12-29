@@ -11,6 +11,20 @@ import XCTest
 /// the screen, send keystrokes or manipulate somebody else's document.
 final class TetonsSmokeTests: XCTestCase {
     @MainActor
+    func testOpenStreetMapAdd() async throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              NSApp.delegate is AppDelegate else { return XCTFail("Expected isolated smoke host") }
+        let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let journey = Journey(root: root)
+        try await journey.addOSMTrails(file: root.appending(path: "border-v1.osm.pbf"), pinnedRegion: false)
+        let region = root.appending(path: "liechtenstein-260101.osm.pbf")
+        if FileManager.default.fileExists(atPath: region.path) {
+            try await journey.addOSMTrails(file: region, pinnedRegion: true)
+        }
+    }
+
+    @MainActor
     func testWelcomeToExport() async throws {
         // Only the app-hosted test sees the generated application's type declarations.
         let types = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations") as? [[String: Any]])
@@ -36,7 +50,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -62,7 +76,8 @@ private struct Journey {
         let item = try XCTUnwrap(submenu.item(withTitle: title))
         let action = try XCTUnwrap(item.action)
         guard item.isEnabled, NSApp.sendAction(action, to: item.target, from: item) else {
-            throw Failure("Menu action unavailable: \(menu) → \(title)")
+            throw Failure("Menu action unavailable: \(menu) → \(title), enabled \(item.isEnabled), "
+                + "active \(NSApp.isActive), document key \(NSApp.keyWindow?.windowController is MapWindowController)")
         }
     }
 
@@ -104,6 +119,95 @@ private struct Journey {
         guard try Data(contentsOf: output).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
             throw Failure("Invalid capture: \(name).png")
         }
+    }
+
+    /// Exercise the real offline page and bridge with the same extracts as
+    /// the session and CLI. Refuse to write outside this isolated QA root.
+    func offlinePlaces(_ catalog: CatalogSearchModel, window: NSWindow) async throws {
+        guard ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"] == root.appending(path: "source-test").path else {
+            throw Failure("Expected the smoke-only place library")
+        }
+        let revision = catalog.document.engine.revision()
+        let initialArea = catalog.areaKind
+        let initialDataset = catalog.selectedDatasetId
+        let inputs = root.appending(path: "gazetteer")
+        let places = catalog.places
+        catalog.browse(.placeNames)
+        try await wait("Place names did not mount") { places.page != nil && !places.busy }
+        XCTAssertTrue(catalog.visibleHits.isEmpty)
+        let selected: [CatalogPlacesModel.Input] = [
+            .init(url: inputs.appending(path: "gnis.txt"), format: .gnis, edition: "2026-11-02"),
+            .init(url: inputs.appending(path: "geonames.txt"), format: .geonames, edition: "2026-11-02"),
+            .init(url: inputs.appending(path: "aliases.txt"), format: .aliases, edition: "2026-11-02")
+        ]
+        places.files = selected
+        await places.prepare()
+        XCTAssertNil(places.error)
+        XCTAssertEqual(places.page?.sources.count, 3)
+        func findPlace(_ text: String) async throws -> CatalogPlacePage.Hit {
+            places.text = text
+            await places.search()
+            return try XCTUnwrap(places.page?.hits.first, places.error ?? "No local match for \(text)")
+        }
+        let first = try await findPlace("Springfield")
+        XCTAssertEqual(places.page?.hits.map(\.id), ["gnis:1001", "gnis:1002"])
+        XCTAssertEqual(first.candidate.jurisdiction, "US · Illinois · River")
+        let accent = try await findPlace("Munchen")
+        XCTAssertEqual(accent.title, "München")
+        let chinese = try await findPlace("慕尼黑")
+        XCTAssertEqual(chinese.matched.script, "Han")
+        XCTAssertEqual(chinese.matched.language, "zh")
+        let historical = try await findPlace("Monachium")
+        XCTAssertEqual(historical.matched.status, "historical")
+        places.select(historical)
+        places.label = "Field notes"
+        await places.saveLabel()
+        XCTAssertEqual(places.selected?.manualLabel, "Field notes")
+        let saved = places.page?.version
+        places.files = selected + [.init(url: inputs.appending(path: "aliases.txt"), format: .aliases, edition: "2026-11-02")]
+        await places.prepare()
+        XCTAssertNotNil(places.error)
+        XCTAssertEqual(places.page?.version, saved)
+        let preserved = try await findPlace("Monachium")
+        XCTAssertEqual(preserved.matched.status, "historical")
+        XCTAssertEqual(preserved.manualLabel, "Field notes")
+        places.files = [.init(url: inputs.appending(path: "refused.txt"), format: .gnis, edition: "2026-11-02")]
+        await places.prepare()
+        XCTAssertNotNil(places.error)
+        XCTAssertEqual(places.page?.version, saved)
+        let next = inputs.appending(path: "aliases.txt")
+        let changed = try String(contentsOf: next, encoding: .utf8).replacingOccurrences(of: "Monachium", with: "Monachia")
+        try changed.write(to: next, atomically: true, encoding: .utf8)
+        places.files = selected
+        await places.prepare()
+        XCTAssertNil(places.error)
+        XCTAssertEqual(places.page?.total, 0)
+        let refreshed = try await findPlace("Monachia")
+        XCTAssertEqual(refreshed.manualLabel, "Field notes")
+        XCTAssertEqual(refreshed.id, historical.id)
+        XCTAssertEqual(refreshed.credit, historical.credit)
+        let result = try await findPlace("慕尼黑")
+        places.select(result)
+        XCTAssertEqual(places.page?.total, 1)
+        guard case let .place(name, provider, bounds) = result.reviewArea else {
+            throw Failure("Missing local search bounds")
+        }
+        XCTAssertEqual(provider, "geonames")
+        XCTAssertTrue(name.contains(result.id))
+        XCTAssertFalse(name.contains("Field notes"))
+        XCTAssertTrue(bounds.west <= result.longitude && result.longitude <= bounds.east)
+        XCTAssertTrue(bounds.south <= result.latitude && result.latitude <= bounds.north)
+        XCTAssertEqual(catalog.areaKind, initialArea)
+        try await Task.sleep(for: .milliseconds(450))
+        try capture(window, "catalog-places")
+        await places.chooseArea(in: catalog)
+        await catalog.settle()
+        XCTAssertEqual(catalog.areaKind, result.reviewArea)
+        XCTAssertEqual(catalog.selectedDatasetId, initialDataset)
+        XCTAssertEqual(catalog.document.engine.revision(), revision)
+        catalog.chooseArea(initialArea)
+        await catalog.settle()
+        try log("Verified original, alternate and historical place names, ambiguous matches, refusal and label retention.")
     }
 
     /// Exercise Show More's model action separately from the mounted 50-row search.
@@ -292,6 +396,227 @@ private struct Journey {
         }
     }
 
+    /// Use a separate document for each reviewed file so a previous selection
+    /// or a layer already in the Tetons sample cannot satisfy the assertions.
+    func addOSMTrails(file: URL, pinnedRegion: Bool) async throws {
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        let engine = document.engine
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: .init(minX: 9.50, minY: 47.10, maxX: 9.55, maxY: 47.15))
+        engine.setJobJournalDirectory(path: root.appending(path: pinnedRegion ? "osm-pinned-jobs" : "osm-jobs").path)
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        document.showWindows()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        // The initial display can constrain the window to the runner's screen.
+        // Keep both the regional consent and the acquisition plan visible.
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        XCTAssertGreaterThanOrEqual(window.frame.width, MapShellLayout.inspectorCollapseWidth)
+        document.catalogJobs.attach()
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        controller.showCatalog()
+        guard controller.isCatalogVisible else { throw Failure("Catalog did not open") }
+        await catalog.settle()
+        let original = engine.revision()
+
+        // Regional planning is offline. The host never starts a download.
+        catalog.browse(.openStreetMap)
+        await catalog.settle()
+        let trails = "osm.liechtenstein-trails"
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == trails })
+        catalog.select(trails)
+        catalog.chooseArea(.typedBounds(bounds: .init(west: 9.50, south: 47.10, east: 9.55, north: 47.15)))
+        await catalog.settle()
+        let regional = try XCTUnwrap(catalog.plan)
+        XCTAssertEqual(regional.datasetId, trails)
+        let regionalBytes = try XCTUnwrap(regional.estimates.downloadBytes.value)
+        XCTAssertEqual(regionalBytes, 3_255_783)
+        XCTAssertTrue(regional.acquirable)
+        XCTAssertFalse(catalog.canAdd)
+        XCTAssertEqual(engine.revision(), original)
+        let regionDigest = try XCTUnwrap(catalog.descriptor?.pinnedAssets.first?.sha256)
+        XCTAssertNil(document.catalogJobs.live)
+        XCTAssertNil(document.catalogJobs.last)
+        if !pinnedRegion {
+            try await Task.sleep(for: .milliseconds(550))
+            try capture(window, "catalog-osm")
+        }
+        catalog.confirmedOSMPlan = regional.planId
+        XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Regional consent was not accepted")
+        catalog.select(nil)
+        XCTAssertNil(catalog.confirmedOSMPlan)
+
+        // Exercise the file chooser's host calls, including refusal without
+        // consent. A local copy of the annual file must match the selected pin.
+        let path = file.path
+        XCTAssertThrowsError(try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: false))
+        XCTAssertThrowsError(try engine.catalogDescribe(datasetId: "osm-local.trails"))
+        let text = try await Task.detached {
+            try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: true)
+        }.value
+        let descriptor = try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: text)
+        let digest = pinnedRegion ? regionDigest : "5eb7afe994caa0ab5716d25659810dc7d9e17a69e1b63d2712e539c728537b50"
+        guard descriptor.id == "osm-local.trails", descriptor.pinnedAssets.count == 1,
+              let asset = descriptor.pinnedAssets.first, asset.sha256 == digest,
+              asset.bytes == (pinnedRegion ? regionalBytes : 374) else {
+            throw Failure("The selected PBF does not match the reviewed size and digest")
+        }
+        catalog.select(descriptor.id)
+        await catalog.settle()
+        let plan = try XCTUnwrap(catalog.plan, catalog.planError ?? "No local trail plan")
+        guard plan.providerId == "osm-local", plan.datasetId == descriptor.id, plan.clip,
+              plan.area.bounds == regional.area.bounds, plan.release == descriptor.release,
+              plan.estimates.downloadBytes.value == 0, plan.estimates.requests.value == 0,
+              catalog.confirmedOSMPlan == nil, catalog.canAdd else {
+            throw Failure(catalog.addDisabledReason ?? "Expected a reviewed offline trail plan")
+        }
+        XCTAssertEqual(engine.revision(), original)
+        XCTAssertTrue(engine.listLayers().isEmpty)
+        let reviewedJSON = try XCTUnwrap(catalog.planJSON)
+        let job = try XCTUnwrap(catalog.add(), catalog.addError ?? "Local Add did not start")
+        try await wait("Local OSM Add did not finish") { document.catalogJobs.last?.id == job }
+        let finished = try XCTUnwrap(document.catalogJobs.last)
+        guard finished.state == .completed else { throw Failure(finished.diagnostic ?? "Local Add failed") }
+        let stages = plan.stages.map(\.rawValue)
+        let receipt = try XCTUnwrap(document.catalogJobs.presentation(for: finished, stages: stages))
+        XCTAssertEqual(receipt.sourceLabel, "Local files")
+        XCTAssertEqual(receipt.title, plan.layerName)
+        XCTAssertEqual(receipt.detail, "Added to the map")
+        XCTAssertTrue(receipt.liveStages.isEmpty)
+        XCTAssertFalse(receipt.canCancel)
+        // A journal replay has only the engine record, without the live launch.
+        let restored = CatalogJobModel(document: document)
+        restored.observe(finished)
+        XCTAssertEqual(restored.presentation(for: finished, stages: stages), receipt)
+        XCTAssertGreaterThan(engine.revision(), original)
+        let layers = engine.listLayers()
+        XCTAssertEqual(layers.count, 1)
+        let layer = try XCTUnwrap(layers.first)
+        XCTAssertEqual(layer.kind, "vector")
+        XCTAssertFalse(layer.locked)
+        try await wait("Added trail layer did not appear in the document") {
+            document.state.layers.map(\.id) == [layer.id]
+        }
+        let rows = try engine.describeLayer(layerId: layer.id).rowCount
+        XCTAssertGreaterThan(rows, 0)
+        let source = try XCTUnwrap(engine.layerSource(layerId: layer.id))
+        let record = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source)
+        XCTAssertEqual(record.snapshot.planId, plan.planId)
+        XCTAssertEqual(record.snapshot.datasetId, descriptor.id)
+        XCTAssertEqual(record.snapshot.deliveredCount, UInt64(exactly: rows))
+        XCTAssertEqual(record.snapshot.resolvedAssets, [asset])
+        XCTAssertTrue(record.attributionText?.contains("OpenStreetMap contributors") == true)
+        for json in [text, reviewedJSON, source] {
+            XCTAssertFalse(json.contains(file.lastPathComponent) || json.contains("never.invalid"))
+        }
+        if !pinnedRegion {
+            XCTAssertEqual(rows, 2)
+            XCTAssertTrue(record.snapshot.deliveredDetail?.contains("1 incomplete") == true)
+        }
+        await catalog.settle()
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertTrue(controller.isCatalogVisible)
+        XCTAssertEqual(catalog.plan?.datasetId, descriptor.id)
+        try capture(window, pinnedRegion ? "catalog-osm-pinned-add" : "catalog-osm-add")
+        try log("Verified local OSM Add for \(rows) trail rows and digest \(digest).")
+    }
+
+    /// Exercise the isolated cache through the visible sheet. This replay
+    /// has no authority to use a real account or contact a portal.
+    func inspectDirectory(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        let config = try XCTUnwrap(ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"])
+        guard URL(fileURLWithPath: config).standardizedFileURL.path == root.appending(path: "source-test").standardizedFileURL.path else {
+            throw Failure("Public catalogs require the isolated smoke configuration")
+        }
+        let engine = sample.engine
+        let before = engine.revision()
+        let review = model.directory
+        model.openDirectory(terms: "trails")
+        try await wait("Open cached public catalogs") { window.attachedSheet != nil && review.control == nil }
+        XCTAssertTrue(review.online.isEmpty)
+        XCTAssertEqual(review.pages.map(\.portal), [.canada, .arcgis, .earthSearch])
+        XCTAssertEqual(review.pages.map { $0.records.count }, [1, 1, 0])
+        let record = try XCTUnwrap(review.pages.first?.records.first, review.error ?? "Missing cached record")
+        let item = try XCTUnwrap(record.distributions.first)
+        XCTAssertEqual(item.format, "MapServer")
+        XCTAssertFalse(item.saved)
+        review.selected = item.id
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-directory")
+        review.save(engine, distribution: item)
+        try await wait("Save public reference") { !review.saving }
+        XCTAssertNil(review.error)
+        review.search(engine, saved: true)
+        try await wait("Read saved public reference") { review.control == nil }
+        let saved = try XCTUnwrap(review.pages.first?.records.first?.distributions.first)
+        XCTAssertTrue(saved.saved)
+        XCTAssertEqual(saved.id, item.id)
+        review.selected = saved.id
+        review.save(engine, distribution: saved)
+        try await wait("Remove public reference") { !review.saving && review.control == nil }
+        XCTAssertTrue(review.pages.allSatisfy { $0.records.isEmpty })
+        XCTAssertNil(review.error)
+        XCTAssertEqual(engine.revision(), before)
+        model.showingDirectory = false
+        try await wait("Close public catalogs") { window.attachedSheet == nil }
+    }
+
+    func inspectFeeds(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        // Called immediately after inspectDirectory verified the isolated
+        // configuration. Never authorize an online request.
+        let engine = sample.engine
+        let prior = engine.revision()
+        let review = model.directory
+        model.addingSource = true
+        try await wait("Open Add Source before Public directories") { window.attachedSheet != nil }
+        model.choosePublicDirectories()
+        try await wait("Open Public directories") {
+            model.showingDirectory && review.browsingFeeds && window.attachedSheet != nil
+        }
+        XCTAssertTrue(review.portals.isEmpty)
+        XCTAssertNil(review.control)
+        review.terms = "trails"
+        for (portal, expected, format, captureName) in [
+            (PublicPortal.ogcRecords, "trails-nl", "GeoJSON", "catalog-records"),
+            (PublicPortal.dcat, "greenways", "CSV", "catalog-dcat")
+        ] {
+            review.portals = [portal]
+            review.search(engine)
+            try await wait("Review cached feed") { review.control == nil }
+            let page = try XCTUnwrap(review.pages.first, review.error ?? "Missing feed")
+            XCTAssertTrue(review.online.isEmpty)
+            XCTAssertEqual(page.records.count, 1)
+            let record = try XCTUnwrap(page.records.first)
+            XCTAssertEqual(record.publisherId, expected)
+            XCTAssertEqual(record.languages?.count, 2)
+            XCTAssertTrue(record.distributions.contains { $0.kind == "service" })
+            let choice = try XCTUnwrap(record.distributions.first)
+            XCTAssertEqual(choice.format, format)
+            XCTAssertEqual(choice.kind, "file")
+            XCTAssertEqual(choice.access, "external_review")
+            XCTAssertFalse(choice.saved)
+            review.selected = choice.id
+            try await Task.sleep(for: .milliseconds(450))
+            try capture(XCTUnwrap(window.attachedSheet), captureName)
+            review.save(engine, distribution: choice)
+            try await wait("Save selected source") { !review.saving }
+            XCTAssertNil(review.error)
+            review.search(engine, saved: true)
+            try await wait("Reopen saved distribution") { review.control == nil }
+            let saved = try XCTUnwrap(review.pages.first?.records.first)
+            XCTAssertEqual(saved.id, record.id)
+            XCTAssertEqual(saved.distributions.map(\.id), [choice.id])
+        }
+        XCTAssertEqual(engine.revision(), prior)
+        model.showingDirectory = false
+        try await wait("Close Public directories") { window.attachedSheet == nil }
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -322,13 +647,27 @@ private struct Journey {
         let lakes = try XCTUnwrap(sample.state.layers.first { $0.name == "Lakes" && $0.kind == "vector" })
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        // Observe the same live renderer both before leaving Workbench and
+        // after returning. A stale or missing drawable on return fails here.
+        try await rendered(sample, "studio-before", terrainIDs: [relief.id])
+        try await studioRoundTrip(sample, controller: controller, window: window)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
         // GitHub's display can open an 800 × 500 document. Give the live
         // inspector room for the question, Skill receipt and engine result.
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
         window.setContentSize(NSSize(width: 1320, height: 1260))
-        try await projectionSkill(sample, controller: controller, window: window)
-        try await riverWeight(sample, controller: controller, window: window)
+        do {
+            // The scripted actions run without separate AppKit input events.
+            // Let NativeDocumentUndoManager group each agent edit itself so
+            // the page and the later style change cannot share an Undo.
+            let undo = try XCTUnwrap(sample.undoManager)
+            try await wait("Previous event group to finish") { undo.groupingLevel == 0 }
+            let automatic = undo.groupsByEvent
+            undo.groupsByEvent = false
+            defer { undo.groupsByEvent = automatic }
+            try await projectionSkill(sample, controller: controller, window: window)
+            try await riverWeight(sample, controller: controller, window: window)
+        }
         window.setContentSize(initialSize)
 
         do {
@@ -439,12 +778,14 @@ private struct Journey {
             await catalog.settleInterpretation()
             let first = try XCTUnwrap(catalog.visibleHits.first)
             XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
-            XCTAssertEqual(first.listing, "blocked")
+            XCTAssertEqual(first.listing, "supported")
             catalog.select(first.datasetId)
             await catalog.settle()
             XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
             XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
             XCTAssertEqual(catalog.plan?.acquirable, false)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertTrue(catalog.addDisabledReason?.contains("Find surveys") == true)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
             try await wait("Catalog coverage map") { coverage.image != nil || coverage.error != nil }
@@ -454,9 +795,132 @@ private struct Journey {
             try capture(window, "catalog-search")
             try await verifyOfflineCatalogPaging(sample)
             try await compareElevation(sample, controller: controller, window: window)
+            // Returning from place lookup pins the selected dataset, so
+            // compare all three results before leaving the DEM search.
+            try await offlinePlaces(catalog, window: window)
             try await inspectSource(sample, model: catalog, window: window)
+            try await inspectDirectory(sample, model: catalog, window: window)
+            try await inspectFeeds(sample, model: catalog, window: window)
+
+            // The first Collection 1 review must be usable without an account
+            // or a public request. The network path has separate fixture tests.
+            XCTAssertTrue(controller.showCatalog(query: "Sentinel-2 Collection 1"))
+            await catalog.settleInterpretation()
+            let c1 = "stac.sentinel-2-c1-l2a-a7f9cdcd"
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == c1 })
+            catalog.select(c1)
+            await catalog.settle()
+            // The full sample exceeds the pixel cap. Use the small Tetons area
+            // from CatalogStacTests so only scene selection blocks this plan.
+            catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.70, east: -110.75, north: 43.80)))
+            let c1Dates = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z"
+            catalog.setSceneDates(c1Dates)
+            await catalog.settle()
+            let c1Plan = try XCTUnwrap(catalog.plan, catalog.planError ?? "Missing Collection 1 plan")
+            XCTAssertEqual(c1Plan.datasetId, c1)
+            XCTAssertEqual(c1Plan.serviceOptions?.imagery?.datetime, c1Dates)
+            XCTAssertEqual(c1Plan.blockers, [.scenesNotChosen])
+            XCTAssertEqual(CatalogImagerySection.scenesText(catalog.imagery, plan: c1Plan), "Choose in Find Scenes")
+            XCTAssertNil(catalog.sceneSearch)
+            XCTAssertNil(catalog.sceneRead)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertEqual(catalog.descriptor?.title, "Sentinel-2 Collection 1 Level-2A")
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-sentinel-c1")
+
+            XCTAssertTrue(controller.showCatalog(query: "Landsat"))
+            await catalog.settleInterpretation()
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == CatalogStac.landsatID })
+            catalog.select(CatalogStac.landsatID)
+            await catalog.settle()
+            let landsatDates = "2026-06-01T00:00:00Z/2026-08-31T23:59:59Z"
+            catalog.setSceneDates(landsatDates)
+            await catalog.settle()
+            let reviewed = try XCTUnwrap(catalog.plan)
+            XCTAssertEqual(reviewed.datasetId, CatalogStac.landsatID)
+            XCTAssertEqual(reviewed.serviceOptions?.imagery?.datetime, landsatDates)
+            XCTAssertEqual(reviewed.destination.destinationHost, "usgs-landsat.s3.us-west-2.amazonaws.com")
+            XCTAssertTrue(reviewed.blockers.contains(.scenesNotChosen))
+            XCTAssertNil(catalog.sceneSearch)
+            XCTAssertNil(catalog.sceneRead)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertNil(catalog.add())
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-landsat")
+
+            // Board 14. Review the cached production seam without sending a request.
+            catalog.browse(.elevation)
+            await catalog.settle()
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == CatalogSwissSurvey.dataset })
+            catalog.select(CatalogSwissSurvey.dataset)
+            catalog.chooseArea(CatalogSwissSurvey.matterhorn)
+            await catalog.settle()
+            catalog.chooseSurvey(.init(year: 2024, spacing: "2"))
+            await catalog.settle()
+            XCTAssertEqual(catalog.plan?.serviceOptions?.survey?.tiles.count, 2)
+            XCTAssertEqual(catalog.plan?.serviceOptions?.survey?.choice.spacing, "2")
+            XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "No approved plan")
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-swissalti3d")
+
+            // A text search respects the previous board's manual collection.
+            catalog.browse(.landCover)
+            await catalog.settle()
+            XCTAssertTrue(controller.showCatalog(query: "WorldCover"))
+            await catalog.settleInterpretation()
+            let landCover = "worldcover.map-2021-v200"
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == landCover })
+            catalog.reviewAlternative(landCover)
+            await catalog.settle()
+            XCTAssertEqual(catalog.descriptor?.id, landCover)
+            XCTAssertEqual(catalog.plan?.datasetId, landCover)
+            XCTAssertEqual(catalog.plan?.transfer?.unit, "cog_window")
+            XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Missing WorldCover plan")
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-worldcover")
             controller.showMap()
             window.setFrame(searchFrame, display: true)
+        }
+
+        do {
+            let prior = sample.engine.revision()
+            let hydroFrame = window.frame
+            window.setContentSize(NSSize(width: 1440, height: 960))
+            controller.showCatalog()
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            // Review the real publisher metadata. This test authorizes no downloads.
+            let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
+            catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.65, east: -110.70, north: 43.8)))
+            catalog.browse(.hydrosheds)
+            await catalog.settle()
+            catalog.chooseHydro(.na, level: "12")
+            await catalog.settle()
+            XCTAssertEqual(catalog.plan?.datasetId, "hydrosheds.rivers-na")
+            XCTAssertEqual(catalog.visibleHits.map(\.datasetId), catalog.hydroIDs)
+            XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "HydroRIVERS is not ready")
+            XCTAssertTrue(catalog.canCompareHydro)
+            try await Task.sleep(for: .milliseconds(400))
+            try capture(window, "catalog-hydrosheds")
+            catalog.compareHydro(using: comparison)
+            await comparison.settle()
+            XCTAssertEqual(comparison.comparison?.entries.map(\.datasetId), catalog.hydroIDs)
+            try await wait("HydroSHEDS comparison did not open") { window.attachedSheet?.isVisible == true }
+            try await Task.sleep(for: .milliseconds(400))
+            try capture(XCTUnwrap(window.attachedSheet), "catalog-hydro-compare")
+            comparison.isPresented = false
+            try await wait("HydroSHEDS comparison did not dismiss") { window.attachedSheet == nil }
+            comparison.clear()
+            XCTAssertEqual(sample.engine.revision(), prior)
+            catalog.select(nil)
+            catalog.chooseArea(.mapExtent)
+            catalog.browse(.suggested)
+            await catalog.settle()
+            controller.showMap()
+            window.setFrame(hydroFrame, display: true)
         }
 
         try await inspectConnections(sample, window)
@@ -800,8 +1264,24 @@ private struct Journey {
         let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.featureId == label.featureId })
         XCTAssertEqual(pin.labelOverride.position?.x, label.labelOverride.position?.x)
         XCTAssertEqual(pin.labelOverride.position?.y, label.labelOverride.position?.y)
-        document.undoManager?.undo()
-        try await wait("Undo river weight") { engine.revision() == revision + 2 }
+        // Applying a proposal publishes engine history before the mounted
+        // document finishes its native refresh. Never undo the previous edit.
+        let undo = try XCTUnwrap(document.undoManager)
+        let action = "Assistant: Stronger rivers"
+        do {
+            try await wait("River proposal in native history") {
+                document.state.revision == Int(clamping: revision + 1)
+                    && undo.canUndo && undo.undoActionName == action && undo.groupingLevel == 0
+            }
+            XCTAssertEqual(engine.revision(), revision + 1)
+            undo.undo()
+            try await wait("Undo river weight") {
+                engine.revision() == revision + 2 && document.state.revision == Int(clamping: revision + 2)
+            }
+        } catch {
+            try log("River Undo: base=\(revision), engine=\(engine.revision()), view=\(document.state.revision), ready=\(undo.canUndo), target=\(undo.undoActionName == action), groups=\(undo.groupingLevel).")
+            throw error
+        }
         XCTAssertEqual(try engine.getStyle(layerId: rivers), before)
         try log("Scripted river proposal applied once, retained the town pin and restored the original style on Undo.")
         controller.showStyle(nil)
@@ -927,7 +1407,7 @@ private struct Journey {
         XCTAssertTrue(controller.openCatalogPlan(document.catalogPlanProposal))
         await catalog.settleInterpretation()
         await catalog.settle()
-        guard catalog.plan?.datasetId == "fixture.places", catalog.canAdd else {
+        guard let reviewedPlan = catalog.plan, reviewedPlan.datasetId == "fixture.places", catalog.canAdd else {
             throw Failure("Expected the reviewed loopback plan: \(catalog.addDisabledReason ?? "no plan")")
         }
         try capture(window, "workflow-catalog")
@@ -949,8 +1429,7 @@ private struct Journey {
         duplicate.acquired(terminal, engine: engine)
         XCTAssertEqual(duplicate, added)
         var delayed = review
-        delayed.added(proposalID: try XCTUnwrap(review.catalogProposalID), planID: planID,
-                      datasetID: "fixture.places", jobID: job)
+        delayed.added(proposalID: try XCTUnwrap(review.catalogProposalID), plan: reviewedPlan, jobID: job)
         XCTAssertEqual(delayed.phase, .adding)
         var unproven = delayed
         var missingSnapshot = terminal
@@ -1175,5 +1654,58 @@ private extension Journey {
             }
             try log("Verified \(format.rawValue) export (\(data.count) bytes).")
         }
+    }
+}
+
+private extension Journey {
+    func captureStudio(_ window: NSWindow, _ name: String) async throws {
+        try await write(StudioWindowCapture.capture(window), name)
+    }
+
+    /// Exercise the real View menu through the responder chain. Capture the
+    /// app's own frame, including the native toolbar, once the engine has
+    /// returned the sample's current image. Never capture another window.
+    func studioRoundTrip(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let revision = document.engine.revision()
+        let selected = document.state.selectedLayerIDs
+        let history = document.undoManager?.undoActionName
+        let center = try XCTUnwrap(controller.catalogWorkspace?.mapCenter)
+        // On a developer desktop Xcode can start the isolated smoke host
+        // in the background. Ask Launch Services to foreground this exact
+        // instance. Do not bypass the menu's native enablement or target.
+        if !NSApp.isActive {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+            guard app.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+                throw Failure("Expected the isolated smoke host")
+            }
+        }
+        window.makeKeyAndOrderFront(nil)
+        try await wait("Studio document must own the View menu", timeout: .seconds(30)) {
+            NSApp.keyWindow === window && window.attachedSheet == nil
+        }
+        try await captureStudio(window, "studio-workbench")
+        try menu("View", "Drawing Board")
+        guard controller.studio.mode == .drawing && !controller.isLayersVisible else {
+            throw Failure("Drawing Board did not focus the existing editor")
+        }
+        try await captureStudio(window, "studio-drawing-board")
+        try menu("View", "Proof Room")
+        try await wait("No current map preview in Proof Room") {
+            guard let review = center.review else { return false }
+            return find(review.view) { (view: NSImageView) in
+                view.accessibilityLabel() == "Current map preview" && view.image != nil
+            } != nil
+        }
+        try await captureStudio(window, "studio-map-review")
+        try menu("View", "Workbench")
+        guard controller.studio.mode == .workbench, center.review == nil, center.workspace == .map,
+              document.engine.revision() == revision, document.state.selectedLayerIDs == selected,
+              document.undoManager?.undoActionName == history else {
+            throw Failure("Studio changed the sample's editor, history or selection")
+        }
+        try log("Studio returned from a real map preview to the same editor.")
     }
 }

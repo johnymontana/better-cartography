@@ -52,7 +52,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Prepare Offline: pin the exact source files a catalog layer's source record lists into the project package as one cancellable network job (stages resolve_assets, download, verify, pin), each verified against its recorded SHA-256 and size, fetched only from the catalog dataset's declared host. Files without a recorded digest or on another host are reported as gaps, never fetched. Publishes the pinned files and the updated source record as one Undo step; nothing new to pin adds no Undo step; Cancel or any failure (404, changed digest, size cap, timeout) pins nothing. Remote terrain is terrain.offline.run (#318).",
+        summary: "Prepare Offline: pin the exact source files a catalog layer's source record lists into the project package as one cancellable network job (stages resolve_assets, download, verify, pin), each verified against its recorded SHA-256 and size, fetched only from the catalog dataset's declared host. Verify stored WMS and WMTS images locally without fetching any tiles. Files without a recorded digest or on another host are reported as gaps, never fetched. Publishes the pinned files and the updated source record as one Undo step; nothing new to pin adds no Undo step; Cancel or any failure (404, changed digest, size cap, timeout) pins nothing. Remote terrain is terrain.offline.run (#318).",
         arguments: &[arg(
             "layer_id",
             ValueType::LayerId,

@@ -19,6 +19,20 @@ struct CatalogConnectSheet: View {
     let onConnected: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
+    @State private var accessId = ""
+    @State private var sessionToken = ""
+    @State private var account = ""
+    private var paid: Bool { providerProfile == CatalogStac.landsatProfile }
+
+    private var profileID: String {
+        replacing?.profileId ?? (paid ? account : providerProfile)
+    }
+
+    private func clearKeys() {
+        key = ""
+        accessId = ""
+        sessionToken = ""
+    }
     @State private var error: String?
     @State private var ready = false
 
@@ -53,14 +67,27 @@ struct CatalogConnectSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Form {
-                SecureField("API key", text: $key)
-                    .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
-                LabeledContent("Saved as", value: Self.savedAs(replacing?.profileId ?? providerProfile))
-                LabeledContent("Sent to", value: Self.sentTo(destinationHost))
-                LabeledContent("Purpose", value: "Acquire a snapshot · no charges")
+                if paid {
+                    if replacing == nil {
+                        TextField("Payer profile", text: $account, prompt: Text("e.g. survey-team"))
+                        Text("Use a local name with lowercase letters, digits, _ or -. It appears in your project. Keep account numbers and keys out of it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    SecureField("Access key ID", text: $accessId)
+                    SecureField("Secret access key", text: $key)
+                    SecureField("Session token", text: $sessionToken, prompt: Text("For temporary keys"))
+                    Text("AWS Requester Pays charges this account for S3 requests and transfer after you approve Add. Connecting sends no request.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    SecureField("API key", text: $key)
+                        .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
+                }
+                LabeledContent("Saved as", value: Self.savedAs(profileID))
+                LabeledContent(paid ? "Signs requests to" : "Sent to", value: Self.sentTo(destinationHost))
+                LabeledContent("Purpose", value: paid ? "Acquire a snapshot · approval required" : "Acquire a snapshot · no charges")
             }
             .formStyle(.grouped)
-            .frame(height: 184)
+            .frame(height: paid ? 386 : 184)
             Label(Self.note, systemImage: "lock.shield")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -76,7 +103,7 @@ struct CatalogConnectSheet: View {
                 Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!ready || key.isEmpty)
+                    .disabled(!ready || key.isEmpty || profileID.isEmpty || (paid && accessId.isEmpty))
             }
         }
         .padding(24)
@@ -85,15 +112,20 @@ struct CatalogConnectSheet: View {
             await connections.primeOnce(engine: engine)
             ready = true
         }
-        .onDisappear { key = "" }
+        .onDisappear { clearKeys() }
     }
 
     private func connect() {
         do {
             let destination = replacing == nil ? destinationHost : replacing?.destinationHost
-            try connections.connect(providerProfile: providerProfile, profileId: replacing?.profileId,
-                                    destinationHost: destination, secret: key, engine: engine)
-            key = ""
+            let value = paid ? [accessId, key, sessionToken].filter { !$0.isEmpty }.joined(separator: ":") : key
+            if paid && replacing == nil && connections.profiles.contains(where: { $0.profileId == profileID }) {
+                error = "Choose a different profile name or use Replace Key in Connections."
+                return
+            }
+            try connections.connect(providerProfile: providerProfile, profileId: profileID,
+                                    destinationHost: destination, secret: value, engine: engine)
+            clearKeys()
             onConnected()
             dismiss()
         } catch {
@@ -103,7 +135,7 @@ struct CatalogConnectSheet: View {
     }
 
     private func close() {
-        key = ""
+        clearKeys()
         dismiss()
     }
 }

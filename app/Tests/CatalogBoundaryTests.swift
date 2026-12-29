@@ -12,6 +12,48 @@ struct CatalogBoundaryTests {
         #expect(CatalogComposerRoute.query(from: "Find “GADM”") == "“GADM”")
     }
 
+    @Test func namedGADMStaysBlockedWhenOpeningACommercialProposal() async throws {
+        typealias Edition = CatalogBoundaryEdition
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: document.engine, launcher: launcher)
+        func proposal(_ text: String) throws -> CatalogProposalValue {
+            let request = #"{"text":"\#(text)","area":{"kind":"typed_bounds","bounds":{"west":-106,"south":39,"east":-104,"north":41}}}"#
+            return try CatalogJSON.decode(CatalogProposalValue.self, from: document.engine.catalogPropose(requestJson: request))
+        }
+        let eligible = try proposal("US state boundaries for a commercial map")
+        #expect(eligible.candidates.map(\.datasetId) == [Edition.full, Edition.simplified])
+        for choice in eligible.candidates {
+            let edition = try #require(choice.boundary)
+            #expect(choice.acquirable && edition.level == "ADM1" && edition.year == 2018)
+            #expect(edition.viewpoint == .census && edition.credit?.contains("geoBoundaries") == true)
+        }
+        let restricted = try proposal("GADM US state boundaries for a commercial map")
+        #expect(restricted.candidates.map(\.datasetId) == [Edition.restricted, Edition.simplified])
+        CatalogPlanProposal.apply(restricted, to: model)
+        await model.settleInterpretation()
+        #expect(model.areaKind == restricted.areaRequest)
+        #expect(Set(model.visibleHits.map(\.datasetId)) == [Edition.restricted, Edition.simplified])
+        #expect(model.plan?.planId == restricted.candidates.first?.planId)
+        #expect(model.descriptor?.unavailable?.contains("permission") == true)
+        #expect(!model.canRecordServiceLicence && !model.canAdd && model.add() == nil)
+        model.reviewAlternative(Edition.simplified)
+        #expect(!model.canAdd)
+        await model.settle()
+        #expect(model.canAdd && model.plan?.planId == restricted.candidates.last?.planId)
+        // Full geometry falls outside the proposal's pinned pair.
+        model.reviewAlternative(Edition.full)
+        #expect(!model.canAdd)
+        await model.settle()
+        #expect(model.visibleHits.map(\.datasetId) == [Edition.full])
+        #expect(model.canAdd && model.plan?.planId == eligible.candidates.first?.planId)
+        #expect(model.areaKind == restricted.areaRequest)
+        #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
+        #expect(document.engine.revision() == revision)
+    }
+
     @Test func gbOpenComparisonAndRestrictedGADMMatchTheEngine() async throws {
         let document = MapDocument()
         defer { document.close() }

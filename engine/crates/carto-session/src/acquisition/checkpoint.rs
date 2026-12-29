@@ -840,6 +840,36 @@ mod tests {
     }
 
     #[test]
+    fn catalog_replay_refuses_overflow_and_a_checkpoint_evicted_after_review() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut transfer = request(root, None).start(first.clone()).unwrap();
+        let key = transfer
+            .bind("https://example.test/a", "\"v1\"", 16)
+            .unwrap();
+        transfer.store(&key, 0, b"abcdefgh").unwrap();
+        // The first block already occupies both staging and checkpoint space.
+        // Neither rejected overflow may charge or erase those bytes.
+        let before = transfer.ledger.attempt.usage.clone();
+        assert_eq!(before.staged_bytes, 8);
+        assert_eq!(before.checkpoint_bytes, 8);
+        assert!(transfer.staged(u64::MAX).is_err());
+        assert_eq!(transfer.ledger.attempt.usage, before);
+        assert!(transfer.store(&key, u64::MAX, b"abcdefgh").is_err());
+        assert_eq!(transfer.ledger.attempt.usage, before);
+        let saved = Ledger::inspect(root, &digest("plan")).unwrap().unwrap();
+        assert_eq!(saved.attempt.usage, before);
+        drop(transfer);
+
+        let reviewed = request(root, Some(&first)).preflight().unwrap();
+        let directory = root.join(digest("plan"));
+        fs::rename(&directory, root.join("evicted")).unwrap();
+        assert!(reviewed.start(id()).is_err());
+        assert!(!directory.exists(), "no silent fallback to a fresh Add");
+    }
+
+    #[test]
     fn only_locked_matching_attempts_reuse_verified_bytes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

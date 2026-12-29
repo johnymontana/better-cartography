@@ -240,6 +240,9 @@ pub struct OgcImageryRequest {
     pub resolution: Option<f64>,
     #[serde(default)]
     pub tile_matrix_set: Option<String>,
+    /// Select a named WMTS matrix instead of choosing by resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_matrix: Option<String>,
     #[serde(default)]
     pub transparent: Option<bool>,
     #[serde(default)]

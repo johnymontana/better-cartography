@@ -42,6 +42,8 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     }
     /// Asks the view for a frame; set by the view.
     var requestDisplay: (() -> Void)?
+    /// Review surfaces must distinguish missing artwork from an empty sheet.
+    var onRenderFailure: ((String) -> Void)?
     /// Frames drawn so far (engine draws and clears), for tests and
     /// diagnostics.
     private(set) var framesDrawn = 0
@@ -59,10 +61,14 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
-        guard let queue, view.bounds.width >= 1, view.bounds.height >= 1, let drawable = view.currentDrawable
-        else { return }
+        guard view.bounds.width >= 1, view.bounds.height >= 1 else { return }
+        guard let queue, let drawable = view.currentDrawable else {
+            onRenderFailure?("The Metal drawing surface is unavailable.")
+            return
+        }
         do {
             guard try renderArtwork(into: drawable.texture, viewSize: view.bounds.size) else {
+                onRenderFailure?("The page could not be fitted to the preview.")
                 clear(drawable, queue: queue)
                 return
             }
@@ -71,6 +77,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
             // Nothing stale stays on the page: an undrawable page is blank,
             // and its failure is logged once.
             let message = String(describing: error)
+            onRenderFailure?(message)
             if message != lastError {
                 Self.log.error("page canvas render failed: \(message, privacy: .public)")
                 lastError = message
@@ -78,7 +85,10 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
             clear(drawable, queue: queue)
             return
         }
-        guard let commands = queue.makeCommandBuffer() else { return }
+        guard let commands = queue.makeCommandBuffer() else {
+            onRenderFailure?("Metal could not present the page.")
+            return
+        }
         commands.present(drawable)
         commands.commit()
         framesDrawn += 1

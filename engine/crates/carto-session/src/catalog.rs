@@ -49,7 +49,65 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
     }])
 }
 
+/// Isolated QA search index. No attached credentials, document access,
+/// service endpoints, mutation methods or acquisition launcher.
+pub struct CatalogReplay {
+    session: Session,
+    rejected: u64,
+}
+
+impl CatalogReplay {
+    pub const QUESTIONS: &'static str = carto_catalog::replay::QUESTIONS;
+
+    pub fn new(rows: u32) -> Result<Self, SessionError> {
+        let index = carto_catalog::replay::index(rows)
+            .map_err(|e| invalid("/rows", "range", e.to_string()))?;
+        let mut session = Session::new("Catalog replay");
+        session.set_acquisition_catalog(std::sync::Arc::new(index));
+        Ok(Self {
+            session,
+            rejected: 0,
+        })
+    }
+
+    pub fn search(
+        &mut self,
+        request: CatalogSearchRequest,
+    ) -> Result<CatalogSearchPage, SessionError> {
+        use carto_data::http::NetworkDenied;
+        let _guard = NetworkDenied::enter();
+        let before = NetworkDenied::rejected_requests();
+        let result = self.session.catalog_search(request);
+        self.rejected = self
+            .rejected
+            .saturating_add(NetworkDenied::rejected_requests().saturating_sub(before));
+        result
+    }
+
+    pub fn rejected_requests(&self) -> u64 {
+        self.rejected
+    }
+}
+
 impl Session {
+    /// Compare boundary editions and a proposed statistics key without any I/O.
+    pub fn catalog_census_review(
+        &self,
+        request: carto_catalog::census::CensusRequest,
+    ) -> Result<carto_catalog::census::CensusReview, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let review = carto_catalog::census::review(&request)
+            .map_err(|error| invalid("/request", "incompatible", error.to_string()))?;
+        if self.catalog().describe(&review.selected_id).is_none() {
+            return Err(invalid(
+                "/request",
+                "missing_target",
+                "Census edition unavailable in this catalog.",
+            ));
+        }
+        Ok(review)
+    }
+
     /// Inspect the frozen statewide source, or reparse the exact extract retained by an acquired layer.
     pub fn catalog_lookout_inventory(
         &self,
@@ -126,9 +184,19 @@ impl Session {
         Ok(page)
     }
 
+    /// Offline edition and class review. Unknown product IDs are never echoed.
+    pub fn catalog_land_cover(
+        &self,
+        id: &str,
+        other: Option<&str>,
+    ) -> Result<carto_catalog::land_cover::CoverReview, SessionError> {
+        carto_catalog::land_cover::review(id, other)
+            .map_err(|reason| invalid("/dataset_id", "missing_target", reason))
+    }
+
     /// One bundled descriptor; `no catalog dataset <id>` for an unknown id.
     pub fn catalog_describe(&self, dataset_id: &str) -> Result<DatasetDescriptor, SessionError> {
-        self.catalog()
+        self.catalog_for_dataset(dataset_id)
             .describe(dataset_id)
             .cloned()
             .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))
@@ -167,6 +235,9 @@ impl Session {
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
         let mut request = self.with_connected_profile(request);
+        if request.dataset_id == carto_catalog::swiss::ID {
+            crate::acquisition::swiss::offline_options(&mut request, &area)?;
+        }
         // Explicit STAC scenes pin the identity the latest search reported
         // (#347): the job refuses an item that no longer matches it.
         if let Some(imagery) = request
@@ -176,16 +247,29 @@ impl Session {
             && !imagery.scenes.is_empty()
             && imagery.selection.is_none()
         {
-            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes);
+            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes, &area);
         }
-        let plan = self.catalog().plan(&request, area).map_err(|e| match e {
-            CatalogError::UnknownDataset(id) => {
-                SessionError::Other(format!("no catalog dataset {id}"))
-            }
-            CatalogError::InvalidRequest(message) => SessionError::Other(message),
-        })?;
+        let plan = self
+            .catalog_for_dataset(&request.dataset_id)
+            .plan(&request, area)
+            .map_err(|e| match e {
+                CatalogError::UnknownDataset(id) => {
+                    SessionError::Other(format!("no catalog dataset {id}"))
+                }
+                CatalogError::InvalidRequest(message) => SessionError::Other(message),
+            })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
+        self.review_water(&mut plan)?;
+        self.check_scene_previews(&plan)?;
+        if let Some(review) = &mut plan.opentopography {
+            // Profile names are the only local evidence. Never retrieve a
+            // key or infer entitlement from a name or a previous connection.
+            review.profile_present = Some(
+                self.connected_profile_for(carto_catalog::opentopography::PROVIDER)
+                    .is_some(),
+            );
+        }
         if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
             plan.acquirable = false;
             plan.blockers
@@ -587,6 +671,68 @@ mod tests {
             }
             other => panic!("expected a /view_extent range error: {other:?}"),
         }
+    }
+
+    #[test]
+    fn opentopography_never_resolves_personal_or_expired_keys_or_starts_a_job() {
+        use crate::{ConnectionProfile, CredentialError, CredentialStore, Secret};
+        use carto_catalog::opentopography::{DATASET, PROVIDER};
+        struct Expired;
+        impl CredentialStore for Expired {
+            fn profiles(&self) -> Vec<ConnectionProfile> {
+                vec![ConnectionProfile {
+                    profile_id: "private-expired".into(),
+                    provider_profile: PROVIDER.into(),
+                }]
+            }
+            fn resolve(&self, _: &str) -> Result<Secret, CredentialError> {
+                panic!("unexpected key lookup")
+            }
+            fn resolve_for(
+                &self,
+                _: &ConnectionProfile,
+                _: &str,
+            ) -> Result<Secret, CredentialError> {
+                panic!("unexpected credential dispatch")
+            }
+        }
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Eligibility");
+        let area = AreaKind::TypedBounds {
+            bounds: carto_catalog::GeographicBounds {
+                west: -105.27,
+                south: 40.,
+                east: -105.26,
+                north: 40.01,
+            },
+        };
+        let before = s.revision();
+        let initial = plan(&s, DATASET, area.clone()).unwrap();
+        assert_eq!(initial.opentopography.unwrap().profile_present, Some(false));
+        s.set_credential_store(Some(std::sync::Arc::new(Expired)));
+        let mut p = plan(&s, DATASET, area).unwrap();
+        let review = p.opentopography.as_ref().unwrap();
+        assert_eq!(review.profile_present, Some(true));
+        assert_eq!(review.within_limit, Some(true));
+        assert!(!p.acquirable && !review.eligible);
+        assert!(
+            !serde_json::to_string(&p)
+                .unwrap()
+                .contains("private-expired")
+        );
+        assert!(
+            s.run_acquisition(p.clone(), Default::default(), Default::default())
+                .is_err()
+        );
+        p.blockers.clear();
+        p.acquirable = true;
+        p.opentopography.as_mut().unwrap().eligible = true;
+        assert!(
+            s.run_acquisition(p, Default::default(), Default::default())
+                .is_err()
+        );
+        assert_eq!(s.revision(), before);
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
     }
 
     /// The frozen area is the rectangle the user saw, not a padded query

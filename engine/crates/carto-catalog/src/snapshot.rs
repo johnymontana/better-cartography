@@ -77,6 +77,12 @@ pub struct AssetItem {
     pub updated: Option<String>,
     /// The item's metadata page, without a query.
     pub metadata_url: Option<String>,
+    /// Native survey identity and FGDC time period of a 3DEP 1 m tile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::SurveyTile>,
+    /// A seamless tile with verified object identity and native cell evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seamless: Option<crate::S1mTile>,
 }
 
 /// A source file kept in the project package (#359): its package-relative
@@ -95,6 +101,12 @@ pub struct PinnedCopy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSnapshot {
+    /// Original band-one class definitions, separate from editable colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_legend: Option<carto_core::raster_style::ClassLegend>,
+    /// Local verification receipt for the portable working copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overture: Option<crate::OvertureSubset>,
     pub dataset_id: String,
     pub provider_id: String,
     pub release: Release,
@@ -122,6 +134,9 @@ pub struct SourceSnapshot {
     /// The WMS/WMTS request identity and what it delivered (#348).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ogc_imagery: Option<crate::ogc_imagery::OgcImageryDelivery>,
+    /// Reviewed production tile identities, year priority and known gaps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::swiss::Survey>,
     /// Source-exact selected GNIS lines, their archive positions, release hashes and acquisition time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookout: Option<crate::lookout::LookoutDelivery>,

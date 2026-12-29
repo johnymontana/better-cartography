@@ -14,6 +14,7 @@ use gdal::{
 };
 use std::{ffi::CString, path::Path};
 
+pub mod cover;
 pub mod sampling;
 #[cfg(test)]
 mod tests;

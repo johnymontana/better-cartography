@@ -65,7 +65,7 @@ struct CatalogBoundaryControls: View {
                     .font(.callout).foregroundStyle(.secondary)
                 Picker("Viewpoint", selection: Binding(
                     get: { edition.viewpoint },
-                    set: { model.select($0 == .gadm ? CatalogBoundaryEdition.restricted : CatalogBoundaryEdition.full) }
+                    set: { model.reviewAlternative($0 == .gadm ? CatalogBoundaryEdition.restricted : CatalogBoundaryEdition.full) }
                 )) {
                     Text("US Census Bureau").tag(CatalogBoundaryEdition.Viewpoint.census)
                     Text("GADM 4.1 · Restricted").tag(CatalogBoundaryEdition.Viewpoint.gadm)
@@ -73,7 +73,7 @@ struct CatalogBoundaryControls: View {
                 if edition.viewpoint == .census {
                     Picker("Geometry", selection: Binding(
                         get: { edition.geometry },
-                        set: { model.select($0 == .full ? CatalogBoundaryEdition.full : CatalogBoundaryEdition.simplified) }
+                        set: { model.reviewAlternative($0 == .full ? CatalogBoundaryEdition.full : CatalogBoundaryEdition.simplified) }
                     )) {
                         Text("Full").tag(CatalogBoundaryEdition.Geometry.full)
                         Text("Simplified").tag(CatalogBoundaryEdition.Geometry.simplified)
@@ -90,7 +90,7 @@ struct CatalogBoundaryControls: View {
                 } else if let reason = model.descriptor?.unavailable {
                     Label(reason, systemImage: "exclamationmark.triangle")
                         .font(.caption).fixedSize(horizontal: false, vertical: true)
-                    Button("Review gbOpen Instead") { model.select(CatalogBoundaryEdition.full) }
+                    Button("Review gbOpen Instead") { model.reviewAlternative(CatalogBoundaryEdition.full) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -157,6 +157,20 @@ impl Session {
             }
             return Ok(None);
         };
+        // A global extent can describe a request for numeric terrain.
+        // Do not force a land/ocean polygon or a rendered relief instead.
+        let terrain = has(&["gebco", "copernicus", "terrarium", "3dep"])
+            || has(&["bathymetry", "depth", "depths", "elevation", "elevations"])
+            || has(&["dem", "dtm", "dsm"]);
+        if !explicit
+            && terrain
+            && matches!(
+                theme,
+                Theme::Land | Theme::Ocean | Theme::Coastline | Theme::ShadedRelief
+            )
+        {
+            return Ok(None);
+        }
         if scales.len() > 1 {
             return Err(invalid(
                 "/text",
@@ -199,6 +213,49 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{AreaKind, ProposalRequest};
+
+    #[test]
+    fn terrain_requests_do_not_select_natural_earth_from_world_context() {
+        let s = Session::new("World");
+        let propose = |text: &str, dataset_ids| {
+            s.catalog_propose(ProposalRequest {
+                text: text.into(),
+                area: AreaKind::MapExtent,
+                dataset_ids,
+                filters: Default::default(),
+            })
+            .unwrap()
+        };
+        for (text, id) in [
+            (
+                "Get global ocean bathymetry from GEBCO",
+                "gebco.2026-surface",
+            ),
+            (
+                "Get global land elevation from Copernicus",
+                "copernicus.glo-30",
+            ),
+        ] {
+            let found = propose(text, vec![]);
+            assert!(found.natural_earth.is_none());
+            let (provider, _) = id.split_once('.').unwrap();
+            assert!(found.candidates[0].dataset_id.starts_with(provider));
+            let named = propose(text, vec![id.into()]);
+            assert!(named.natural_earth.is_none());
+            assert_eq!(named.candidates.len(), 1);
+            assert_eq!(named.candidates[0].dataset_id, id);
+        }
+        for (text, id) in [
+            ("Get Natural Earth ocean here", "natural-earth.ne_10m_ocean"),
+            ("Get land for a world map", "natural-earth.ne_110m_land"),
+        ] {
+            let p = propose(text, vec![]);
+            assert!(p.natural_earth.is_some());
+            assert_eq!(p.candidates[0].dataset_id, id);
+        }
+        assert!(s.job_list().is_empty());
+    }
+
     #[test]
     fn natural_earth_proposals_explain_print_scale_and_refuse_an_unavailable_policy() {
         let s = Session::new("World");

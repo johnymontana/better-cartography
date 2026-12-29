@@ -1,0 +1,1 @@
+- Catalog → Add Source → Public directories now offers OGC API Records and DCAT metadata feeds. Inspect multilingual records, distinguish downloads from services and save a source reference without contacting its destination.
