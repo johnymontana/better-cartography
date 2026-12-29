@@ -5,7 +5,10 @@ use std::path::PathBuf;
 pub const DATASET: &str = "usgs.3dep-1m";
 pub const PROJECT: &str = "CO_ArapahoRooseveltPikeNF_D23";
 pub const OTHER: &str = "CO_DRCOG_2020_B20";
-pub const NEAR: [f64; 4] = [-105.34254, 39.99389, -105.34105, 39.99503];
+// Center the projected edges inside their metre cells. A NAD83 operation
+// differing by centimetres can otherwise shift an edge across a grid line.
+// The native 128 × 128 window gains six cells of halo on every side.
+pub const NEAR: [f64; 4] = [-105.342537, 39.993888, -105.341055, 39.995027];
 pub const SEAM: [f64; 4] = [-105.29308, 40.019746, -105.292846, 40.019927];
 pub const TNM: &str = "Digital Elevation Model (DEM) 1 meter";
 
