@@ -79,6 +79,19 @@ extension StudioSmokeTests {
             return try Data(contentsOf: url)
         }
         let original = try await export("before")
+        try await settle()
+        let rows = try doc.engine.queryTable(layerId: id, query: TableQuery(offset: 0, limit: 10, sort: nil, filter: nil)).rows
+        let feature = try XCTUnwrap(rows.first?.featureId)
+        doc.state.selectedFeatureLayerID = id
+        doc.state.selectedFeatureIDs = [feature]
+        try await settle()
+        XCTAssertTrue(editor.canPickSelection)
+        editor.inspectSelection()
+        await editor.pending?.value
+        XCTAssertEqual(editor.inspection?.drawing?.key, "Marsh", editor.message ?? "Missing key")
+        XCTAssertTrue(editor.cancel())
+        doc.state.selectedFeatureIDs = []
+        doc.state.selectedFeatureLayerID = nil
         let start = try await pick()
         XCTAssertEqual(start.drawing?.key, "Marsh")
         XCTAssertEqual(start.drawing?.edited, false)
