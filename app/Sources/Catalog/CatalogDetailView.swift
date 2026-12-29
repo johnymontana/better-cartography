@@ -264,10 +264,19 @@ struct CatalogActionBar: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { areaControls; Spacer(); addButton }
+                HStack(spacing: 12) { areaPicker; clipControls; Spacer(); addButton }
+                // The area menu can be as wide as its longest choice. Moving
+                // only Add to another row still clipped the rule picker next
+                // to the inspector, even in a 1440 pt window.
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 12) { areaControls }
-                    addButton
+                    areaPicker
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { clipControls; Spacer(); addButton }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) { clipControls }
+                            HStack(spacing: 12) { addButton }
+                        }
+                    }
                 }
             }
         }
@@ -276,7 +285,7 @@ struct CatalogActionBar: View {
         .background(.bar)
     }
 
-    @ViewBuilder private var areaControls: some View {
+    private var areaPicker: some View {
         Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
             if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
             switch name {
@@ -288,13 +297,16 @@ struct CatalogActionBar: View {
         })) {
             CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
         }
-        .fixedSize()
         .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
         .popover(isPresented: $findingPlace, arrowEdge: .top) {
             PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
         }
         .catalogAreaChoicePopovers(model: model, choosing: $choosingArea)
+    }
+
+    @ViewBuilder private var clipControls: some View {
         Toggle("Clip to area", isOn: $model.clip)
+            .fixedSize()
         CatalogAreaRulePicker(model: model)
     }
 
