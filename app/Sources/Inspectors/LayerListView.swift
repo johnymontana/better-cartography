@@ -74,7 +74,7 @@ struct LayerListView: View {
             if state.layers.isEmpty {
                 ContentUnavailableView(
                     "No Layers", systemImage: "square.3.layers.3d",
-                    description: Text("Import data with File › Import Data… (⌘I)"))
+                    description: Text("Drop a local file on the map to review it, or use File › Import Data… (⌘I)."))
             }
             if nodes.isEmpty && !state.layers.isEmpty {
                 ContentUnavailableView.search(text: query)
@@ -91,6 +91,10 @@ struct LayerListView: View {
                         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                         .help("Clear layer filter")
                 }
+                Button("Inspect Local Data…", systemImage: "folder.badge.plus") { document.inspectLocalData(nil) }
+                    .buttonStyle(.borderless).labelStyle(.iconOnly)
+                    .disabled(document.isLocked)
+                    .help("Inspect a local file before importing")
             }
             .padding(.horizontal, 8).frame(height: 26)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))

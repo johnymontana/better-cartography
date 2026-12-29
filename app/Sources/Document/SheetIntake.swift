@@ -56,10 +56,14 @@ struct TableReadControls: View {
         HStack {
             if model.isWorkbook {
                 TextField("Sheet", text: $model.table.worksheet, prompt: Text("First"))
+                    .accessibilityLabel("Worksheet")
                 if !model.worksheets.isEmpty {
                     Menu("Sheets") {
                         ForEach(model.worksheets, id: \.self) { name in
-                            Button(name) { model.table.worksheet = name }
+                            Button(name) {
+                                model.table.worksheet = name
+                                model.inspect()
+                            }
                         }
                     }.fixedSize()
                 }
@@ -78,8 +82,8 @@ struct TableReadControls: View {
                     Text("Semicolon").tag(";")
                 }
             }
-            TextField("Range", text: $model.table.range, prompt: Text("A1:F50")).frame(width: 112)
-            TextField("Header", text: $model.table.header, prompt: Text("First")).frame(width: 95)
+            TextField("Range", text: $model.table.range, prompt: Text("A1:F50")).frame(width: 112).accessibilityLabel("Cell range")
+            TextField("Header", text: $model.table.header, prompt: Text("First")).frame(width: 95).accessibilityLabel("Header row")
         }
         if model.table != model.inspectedForm {
             Text("Choose Inspect Again to review these settings.").foregroundStyle(.secondary)
@@ -162,8 +166,9 @@ extension LocalIntakeModel {
             }
             let engine = document.engine
             let job = engine.localInspector(path: path.path)
-            return request.start(cancelPreparation: { job.cancel() }, prepare: {
-                try engine.reviewSheetJoin(layerId: destination, job: job, mappingJson: mapping)
+            return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+                defer { withExtendedLifetime(access) {} }
+                return try engine.reviewSheetJoin(layerId: destination, job: job, mappingJson: mapping)
             }, apply: { [self] text in
                 joinResult = SheetJoinResult(text: text, review: try CatalogJSON.decode(SheetJoinReview.self, from: text))
             }, failure: { [self] error in message = tableErrorMessage(error) })
@@ -181,8 +186,9 @@ extension LocalIntakeModel {
         let engine = document.engine
         let job = engine.localInspector(path: path.path)
         let report = result.text
-        return request.start(cancelPreparation: { job.cancel() }, prepare: {
-            try engine.prepareSheetJoin(layerId: destination, job: job, reportJson: report)
+        return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+            defer { withExtendedLifetime(access) {} }
+            return try engine.prepareSheetJoin(layerId: destination, job: job, reportJson: report)
         }, apply: { [self] prepared in
             let ok = document.performScopedEngineEdit("Join Spreadsheet", changesSchema: true,
                 expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
@@ -221,7 +227,7 @@ struct JoinControls: View {
                 }
                 TextField("Prefix", text: $model.join.prefix)
                 Button("Review Join…") { model.reviewJoin(refresh: false) }
-                    .disabled(model.report == nil || model.table != model.inspectedForm ||
+                    .disabled(!model.canImport ||
                               model.join.key.isEmpty || model.join.otherKey.isEmpty)
             }
         }

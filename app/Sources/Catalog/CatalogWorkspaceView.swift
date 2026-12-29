@@ -23,11 +23,15 @@ struct CatalogWorkspaceView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            HStack(spacing: 0) {
-                results.frame(width: 320)
-                Divider()
-                CatalogDetailView(model: model, preview: preview)
-                    .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+            if model.collection == .projectFolder {
+                projectFolder
+            } else {
+                HStack(spacing: 0) {
+                    results.frame(width: 320)
+                    Divider()
+                    CatalogDetailView(model: model, preview: preview)
+                        .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                }
             }
         }
         .onAppear {
@@ -42,6 +46,28 @@ struct CatalogWorkspaceView: View {
         .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
         .onChange(of: model.focusRequest) { searchFocused = true }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
+    }
+
+    private var projectFolder: some View {
+        let folder = model.document.fileURL?.deletingLastPathComponent()
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(folder?.lastPathComponent ?? "Project Folder", systemImage: "folder")
+                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text(folder == nil
+                     ? "This map has no saved folder yet. Choose a file or geodatabase to inspect locally."
+                     : "Start beside this map. Choose a file or geodatabase to inspect locally.")
+                Button("Choose Local Data…") {
+                    model.document.chooseLocalInput(inspect: true, inProjectFolder: true)
+                }.disabled(model.document.isLocked)
+                Divider()
+                Label("Only the chosen source and its required sidecars are read. Folder access isn’t saved.",
+                      systemImage: "lock").font(.callout).foregroundStyle(.secondary)
+                Text("Review layers, sheets and fields before copying data or linking a TIFF. For other raster formats, use File → Import Data.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }.frame(maxWidth: 460, alignment: .leading)
+                .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     // MARK: Search
@@ -90,11 +116,7 @@ struct CatalogWorkspaceView: View {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
-                    if model.collection == .projectFolder {
-                        Text("Files in the project folder appear here in a later build. Use File › Import Data… meanwhile.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .selectionDisabled()
-                    } else if let error = model.searchError {
+                    if let error = model.searchError {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                             .selectionDisabled()
                     } else if model.page != nil, model.visibleHits.isEmpty {

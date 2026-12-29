@@ -74,6 +74,7 @@ struct LocalInspection: Decodable {
 final class LocalIntakeModel {
     let document: MapDocument
     let path: URL
+    let access: StudioFileAccess
     let owner: DocumentLifecycleControl
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
@@ -98,6 +99,7 @@ final class LocalIntakeModel {
     init(document: MapDocument, path: URL, joinDestination: String? = nil) {
         self.document = document
         self.path = path
+        access = StudioFileAccess(path)
         destination = joinDestination ?? document.state.selectedLayerID
         owner = document.engine.documentLifecycleControl()
     }
@@ -117,7 +119,8 @@ final class LocalIntakeModel {
         let form = table
         let workbook = isWorkbook
         let tableSource = isTable
-        return request.start(cancelPreparation: { job.cancel() }, prepare: {
+        return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+            defer { withExtendedLifetime(access) {} }
             if tableSource {
                 let options = try form.options(workbook: workbook)
                 return (try job.inspectSheet(options: CatalogJSON.encodeText(options)), "[]")
@@ -131,15 +134,39 @@ final class LocalIntakeModel {
             imports = try CatalogJSON.decode([KMLImport].self, from: payload.1)
             if let preview = read.sheet {
                 worksheets = preview.worksheets
-                table.worksheet = preview.options.worksheet ?? ""
+                // Keep the automatic preview distinct from an explicit
+                // worksheet choice when Inspect Again changes the range.
+                if !form.worksheet.isEmpty || worksheets.count <= 1 {
+                    table.worksheet = preview.options.worksheet ?? ""
+                }
                 inspectedForm = table
             }
             drafts = read.layers.map(LocalSelectionDraft.init(layer:))
-            if isParquet, drafts.count > 1 {
+            if drafts.count > 1 || (isWorkbook && worksheets.count > 1 && form.worksheet.isEmpty) {
                 for index in drafts.indices { drafts[index].include = false }
             }
             report = read
         }, failure: { [self] error in message = tableErrorMessage(error) })
+    }
+
+    var selectedCount: Int { drafts.filter(\.include).count }
+
+    var canImport: Bool {
+        guard report != nil, !request.isLoading, !document.isLocked, !owner.isClosed(),
+              owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId(),
+              table == inspectedForm, joinResult == nil else { return false }
+        if revisionPreview != nil { return true }
+        return selectedCount > 0 && drafts.allSatisfy {
+            !$0.include || ($0.layer.blocked == nil && ($0.layer.warnings.isEmpty || $0.accepted))
+        }
+    }
+
+    var storageHint: String {
+        switch path.pathExtension.lowercased() {
+        case "tif", "tiff": "Link original raster · Keep this file and its sidecars in place."
+        case "gpx": "Copy selected layers and archive the entire GPX file, including unselected locations."
+        default: "Copy selected data into this map · Original file unchanged."
+        }
     }
 
     func choices(_ report: LocalInspection) -> IntakeSelection {
@@ -153,13 +180,14 @@ final class LocalIntakeModel {
 
     @discardableResult
     func add() -> Task<Void, Never>? {
-        guard let report, !request.isLoading, table == inspectedForm else { return nil }
+        guard let report, canImport else { return nil }
         do {
             message = nil
             let input = try revisionPreview?.selection ?? selection(report)
             let job = try document.engine.localImport(path: path.path, selectionJson: input)
-            return request.start(cancelPreparation: { job.cancel() }, prepare: {
-                try job.prepare()
+            return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+                defer { withExtendedLifetime(access) {} }
+                return try job.prepare()
             }, apply: { [self] _ in
                 var id: String?
                 let title = prior == nil ? "Import Local Data" : "Refresh KML"
@@ -266,13 +294,24 @@ struct IntakeLayerView: View {
     }
 }
 
-private struct LocalIntakeView: View {
+struct LocalIntakeView: View {
     @Bindable var model: LocalIntakeModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Import Local Data").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text(model.path.lastPathComponent).font(.headline)
+            HStack(spacing: 12) {
+                Image(systemName: model.isTable ? "tablecells" : "square.3.layers.3d")
+                    .font(.title).foregroundStyle(.tint).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: model.path.lastPathComponent).font(.title3.weight(.semibold))
+                        .lineLimit(1).truncationMode(.middle).accessibilityAddTraits(.isHeader)
+                        .help(model.path.lastPathComponent)
+                    Text(model.storageHint).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Label("Local only", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
             if model.isParquet, model.destination != nil, model.report != nil {
                 HStack {
                     if model.revisionPreview == nil {
@@ -286,20 +325,34 @@ private struct LocalIntakeView: View {
                 TableReadControls(model: model).disabled(model.request.isLoading || model.joinResult != nil)
             }
             if let report = model.report {
-                Text("\(report.layers.count) available · \(report.bytes) bytes").foregroundStyle(.secondary)
+                if model.revisionPreview == nil && model.joinResult == nil {
+                    HStack {
+                        Text("\(model.selectedCount) of \(report.layers.count) selected")
+                            .font(.headline).monospacedDigit()
+                        if model.selectedCount == 0 {
+                            Text(model.isWorkbook ? "Choose a sheet or select the preview below." : "Choose layers to import.")
+                        } else if model.drafts.contains(where: { $0.include && !$0.layer.warnings.isEmpty && !$0.accepted }) {
+                            Label("Review warnings to continue.", systemImage: "exclamationmark.triangle")
+                        }
+                        Spacer()
+                        Text(report.bytes.formatted(.byteCount(style: .file))).monospacedDigit()
+                    }.foregroundStyle(.secondary).font(.callout)
+                }
                 ScrollView {
                     if let revised = model.revisionPreview {
                         ParquetSummary(review: revised)
                     } else {
                     LazyVStack(alignment: .leading) {
                         if report.kml != nil { KMLRefreshPicker(model: model, report: report) }
-                        if let preview = report.sheet {
-                            TableSamples(preview: preview)
-                        }
                         ForEach(model.drafts) { draft in
                             Divider()
                             IntakeLayerView(layer: draft.layer, draft: draft,
                                             mapping: report.kml?.dropFirst(draft.layer.index).first)
+                        }
+                        if let preview = report.sheet {
+                            Divider()
+                            Text("Sample rows").font(.headline)
+                            TableSamples(preview: preview)
                         }
                     }.disabled(model.request.isLoading || model.table != model.inspectedForm || model.joinResult != nil)
                         .padding(.horizontal, 4)
@@ -308,6 +361,7 @@ private struct LocalIntakeView: View {
             } else {
                 Spacer()
             }
+            Divider()
             if model.isTable, model.destination != nil {
                 JoinControls(model: model).disabled(model.request.isLoading)
             }
@@ -327,16 +381,16 @@ private struct LocalIntakeView: View {
                     model.host?.dismiss(nil)
                 }.keyboardShortcut(.cancelAction)
                 if model.revisionPreview != nil {
-                    Button("Add Revision") { model.add() }.disabled(model.request.isLoading)
+                    Button("Add Revision") { model.add() }.disabled(!model.canImport)
                 } else if let result = model.joinResult {
                     Button("Apply Join") { model.applyJoin() }
                         .disabled(!result.review.diagnostics.allowed || model.request.isLoading)
                 } else {
                     Button(model.prior == nil ? "Import" : "Refresh KML") { model.add() }.keyboardShortcut(.defaultAction)
-                        .disabled(model.request.isLoading || model.table != model.inspectedForm || !model.drafts.contains(where: \.include))
+                        .disabled(!model.canImport)
                 }
             }
-        }.padding(20).frame(width: 640, height: model.isTable ? 650 : 590)
+        }.padding(20).frame(width: 660, height: model.isTable ? 620 : 536)
             .onAppear { model.inspect() }
             .onDisappear { model.request.cancel() }
     }
@@ -344,13 +398,7 @@ private struct LocalIntakeView: View {
 
 extension MapDocument {
     @IBAction func inspectLocalData(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.title = "Inspect and Import Local Data"
-        panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, GPX, KML, KMZ, Parquet or GeoTIFF."
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        guard panel.runModal() == .OK, let file = panel.url else { return }
-        inspectLocalFile(file)
+        chooseLocalInput(inspect: true)
     }
 
     func inspectLocalFile(_ file: URL) {

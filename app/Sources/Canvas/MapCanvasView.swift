@@ -10,6 +10,20 @@ import MetalKit
 final class MapCanvasView: MTKView {
     /// Scroll deltas in points (natural direction already applied by AppKit).
     var onPan: ((CGFloat, CGFloat) -> Void)?
+    var onDropFiles: (([URL]) -> Bool)?
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard permitsInput?() == true, onDropFiles != nil,
+              sender.draggingSourceOperationMask.contains(.copy),
+              !StudioLocalInput.files(on: sender.draggingPasteboard).isEmpty else { return [] }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard draggingEntered(sender) == .copy else { return false }
+        return onDropFiles?(StudioLocalInput.files(on: sender.draggingPasteboard)) == true
+    }
+
     var permitsInput: (() -> Bool)?
     /// Magnification delta and the anchor point in points from the top left.
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
@@ -79,6 +93,7 @@ final class MapCanvasView: MTKView {
 
     override init(frame frameRect: CGRect, device: (any MTLDevice)?) {
         super.init(frame: frameRect, device: device)
+        registerForDraggedTypes([.fileURL])
         colorPixelFormat = .bgra8Unorm
         // Skia may read the render target back (blend modes, layers).
         framebufferOnly = false
