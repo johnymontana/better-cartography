@@ -91,6 +91,8 @@ struct CatalogConnectionsTests {
         #expect(plan.rights?.printing == .allowed)
         #expect(plan.connectionScope?.cost == "no_charge")
         #expect(plan.connectionScope?.destinationHost == "127.0.0.1:9")
+        let transfer = try #require(plan.transfer)
+        #expect(transfer.checkpointBudget == nil)
         #expect(CatalogText.credential(plan.credential) == "Profile “fixture” · key hidden")
         #expect(!plan.blockers.contains(.credentialMissing(providerProfile: "fixture")))
     }

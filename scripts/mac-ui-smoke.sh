@@ -7,16 +7,41 @@ umask 077
 root=$(mktemp -d /private/tmp/better-cartography-smoke.XXXXXXXX)
 evidence="$root/evidence"
 mkdir "$evidence"
+cp -R ../testdata/gazetteer "$root/gazetteer"
 echo "Mac smoke evidence: $evidence" | tee "$evidence/smoke.log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+cp ../testdata/overture-district.json "$root/overture-district.json"
+# Seed one public, immutable source without accessing any user cache.
+name=ne_110m_rivers_lake_centerlines.geojson
+fixture="../testdata/natural-earth-examples/$name"
+digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
+grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
+mkdir -p "$root/source-test/natural-earth-cache-v1"
+cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
+cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
+
 xcodegen generate --spec project-smoke.yml
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
+source_server_pid=$!
+# The connected imagery test stops its own listener before reopening.
+python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
+stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
-python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+../testdata/fetch.sh --census
+python3 ../scripts/catalog-fixture-serve.py --census --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
+  if [[ -n "${stac_pid:-}" ]]; then
+    kill "$stac_pid" 2>/dev/null || true
+    wait "$stac_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${source_server_pid:-}" ]]; then
+    kill "$source_server_pid" 2>/dev/null || true
+    wait "$source_server_pid" 2>/dev/null || true
+  fi
   if [[ -n "${fixture_pid:-}" ]]; then
     kill "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
@@ -27,7 +52,7 @@ trap stop_catalog_fixtures EXIT
 # phase, a known exception type and the child status, never a traceback.
 fixture_failed() {
   local phase cause
-  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
   cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
   echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
   exit 1
@@ -39,10 +64,26 @@ for _ in {1..300}; do
     fixture_pid=""
     fixture_failed "exit $fixture_status"
   fi
-  [[ -s "$root/fixture-port" ]] && break
+  if [[ -n "${source_server_pid:-}" ]] && ! kill -0 "$source_server_pid" 2>/dev/null; then
+    source_status=0
+    wait "$source_server_pid" || source_status=$?
+    source_server_pid=""
+    echo "Add Source fixture exited before launch (status $source_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  if [[ -n "${stac_pid:-}" ]] && ! kill -0 "$stac_pid" 2>/dev/null; then
+    stac_status=0
+    wait "$stac_pid" || stac_status=$?
+    stac_pid=""
+    echo "Connected STAC fixture exited before launch (status $stac_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  [[ -s "$root/fixture-port" && -s "$root/ogc-address" && -s "$root/stac-port" ]] && break
   sleep 0.1
 done
 [[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
+[[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
+[[ -s "$root/stac-port" ]] || { echo "Connected STAC fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -88,16 +129,33 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
+# Verify the mode comparison independently of the domain journey below.
+for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
+    image = evidence / f"studio-{mode}.png"
+    if not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {image.name}")
+
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 14
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly fourteen passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
+             "overture-district", "overture-subset",
+             "catalog-hydrosheds", "catalog-hydro-compare", "catalog-hydro-add",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
              "visitor-plan", "visitor-plan-needs-elevation",
-             "workflow-catalog", "workflow-review", "workflow-continued", "catalog-opentopography"):
+             "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
+             "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
+             "catalog-acs-join", "catalog-acs-applied",
+             "catalog-gebco-plan", "catalog-gebco",
+             "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
+             "catalog-intake", "catalog-intake-cancel", "catalog-refresh", "catalog-directory",
+             "catalog-records", "catalog-dcat",
+             "catalog-layer-200", "catalog-display-plan",
+             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
+             "catalog-opentopography"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

@@ -471,10 +471,11 @@ pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &Servi
         // GetCapabilities read again (#348).
         ServiceKind::Wms | ServiceKind::Wmts => 1,
         ServiceKind::OgcFeatures => {
-            let typed = descriptor
-                .columns
-                .iter()
-                .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
+            let typed = !descriptor.columns.is_empty()
+                && descriptor
+                    .columns
+                    .iter()
+                    .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
             3 + u64::from(typed)
         }
         // The first search page (API) or the collection (static).
@@ -550,8 +551,8 @@ impl Provider for Forwarding {
     fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
         self.inner().estimate(descriptor, area)
     }
-    fn tile_index(&self) -> Option<Arc<crate::CopernicusTileIndex>> {
-        self.inner().tile_index()
+    fn tile_index(&self, dataset_id: &str) -> Option<Arc<crate::CopernicusTileIndex>> {
+        self.inner().tile_index(dataset_id)
     }
     fn forwarded_from(&self) -> Option<&Arc<Catalog>> {
         Some(&self.base)
@@ -673,6 +674,7 @@ mod tests {
     ) -> DatasetDescriptor {
         let product = service_product_id(URL, "usa:states");
         DatasetDescriptor {
+            natural_earth: None,
             id: format!("wfs.{product}"),
             provider_id: "wfs".into(),
             provider_name: "example.org".into(),
@@ -996,4 +998,24 @@ mod tests {
                 .unwrap()
         );
     }
+}
+
+/// A provider's listing, before asking for a schema or sampling a feature.
+/// Neither field is an instruction, an address, or evidence of compatibility.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListedCollection {
+    pub name: String,
+    pub title: Option<String>,
+}
+
+/// A single read-only Add Source response. Only inspected descriptors can
+/// be selected for registration. A partial list is never interpreted as a
+/// replacement for a previously saved source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceInspection {
+    pub description: ServiceDescription,
+    pub uninspected: Vec<ListedCollection>,
+    pub incomplete: Vec<String>,
 }

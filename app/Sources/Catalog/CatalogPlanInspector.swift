@@ -40,7 +40,22 @@ struct CatalogPlanInspector: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let plan = model.plan, let review = plan.opentopography {
+        if model.collection == .placeNames {
+            Form {
+                Section("Catalog Search Area") {
+                    LabeledContent("Current area", value: model.areaKind.title)
+                    if let hit = model.places.selected, case let .place(name, _, bounds) = hit.reviewArea {
+                        LabeledContent("Proposed area", value: name)
+                        Text(CatalogText.bounds(bounds))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("Choose Use Area for Catalog Search to apply these bounds. Saving a label leaves the area unchanged.")
+                            .font(.callout)
+                    } else {
+                        Text("Choose a place to preview its search bounds.").foregroundStyle(.secondary)
+                    }
+                }
+            }.formStyle(.grouped)
+        } else if let plan = model.plan, let review = plan.opentopography {
             CatalogOpenTopographyInspector(plan: plan, review: review)
         } else if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
@@ -55,11 +70,16 @@ struct CatalogPlanInspector: View {
                                                                  advertised: model.descriptor?.licence.note,
                                                                  releaseId: plan.release.id)
                             } : nil,
-                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil)
+                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil,
+                            overture: plan.providerId == "overture" ? model : nil)
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
-            } description: { Text(error) }
+            } description: { Text(error) } actions: {
+                if !model.ogcImagery.isEmpty {
+                    Button("Reset Imagery Options") { model.ogcImagery = .init() }
+                }
+            }
         } else if model.selectedDatasetId != nil {
             ProgressView("Planning…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -91,6 +111,7 @@ struct CatalogPlanForm: View {
     var recordLicence: (() -> Void)? = nil
     /// A STAC dataset's model (#347): the Imagery section edits its choices.
     var imagery: CatalogSearchModel? = nil
+    var overture: CatalogSearchModel? = nil
     @State private var draftName = ""
 
     var body: some View {
@@ -123,6 +144,9 @@ struct CatalogPlanForm: View {
             if let imageryLayer { CatalogImageryOptionsView(layer: imageryLayer, plan: plan.ogcImagery, request: ogcImagery) }
             if let imagery {
                 CatalogImagerySection(model: imagery)
+            }
+            if let overture, let descriptor = overture.descriptor, descriptor.id == plan.datasetId {
+                CatalogOvertureFields(model: overture, descriptor: descriptor, plan: plan)
             }
             Section("Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }
@@ -158,6 +182,9 @@ struct CatalogPlanForm: View {
                 }
             } else if plan.transfer != nil {
                 Section("Transfer") {
+                    if let limit = plan.transfer?.maxDownloadBytes {
+                        LabeledContent("Download limit", value: CatalogText.bytes(limit))
+                    }
                     Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -175,6 +202,10 @@ struct CatalogPlanForm: View {
                     if let notice = rights.notice {
                         Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                if plan.providerId == "hydrosheds", let note = plan.licence.note {
+                    Label(note, systemImage: "doc.text")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let checked = plan.licence.checkedOn {
                     LabeledContent("Terms reviewed", value: CatalogText.date(checked))
@@ -216,11 +247,14 @@ struct CatalogPlanForm: View {
     }
 
     static func networkRows(_ plan: CatalogAcquisitionPlan) -> [(title: String, value: String)] {
-        var rows = [("Destination", plan.destination.destinationHost), ("Sends", plan.destination.sends),
+        let destination = plan.usesBundledSolent ? "On this Mac · Solent sample" : plan.destination.destinationHost
+        var rows = [("Destination", destination), ("Sends", plan.destination.sends),
                     ("Credentials", CatalogText.credential(plan.credential))]
         // #56: the place was looked up before this plan; say what went where.
         if case .place(_, "apple_maps", _) = plan.area.kind {
             rows.append(("Place lookup", placeLookup))
+        } else if case .place(_, let provider, _) = plan.area.kind, ["gnis", "geonames"].contains(provider) {
+            rows.append(("Place lookup", "Offline · approximate point window. No name was sent."))
         }
         return rows
     }
@@ -228,7 +262,8 @@ struct CatalogPlanForm: View {
     static let placeLookup = "Apple Maps · the name you typed was sent when you searched; acquiring sends nothing to Apple"
 
     static func networkNote(_ plan: CatalogAcquisitionPlan) -> String {
-        plan.destination.canRevealArea
+        if plan.usesBundledSolent { return "Adding this sample makes no network requests." }
+        return plan.destination.canRevealArea
             ? "The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved."
             : "The requests do not depend on your area. No project data or prompts are sent, and the on-device assistant is not involved."
     }

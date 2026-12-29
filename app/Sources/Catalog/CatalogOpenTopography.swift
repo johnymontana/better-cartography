@@ -24,10 +24,24 @@ struct CatalogOpenTopographyReview: Codable, Equatable, Sendable {
     var apiDocumentation: String
 }
 
+extension CatalogSearchModel {
+    /// An Assistant proposal pins the result list to OpenTopography. Only
+    /// the explicit direct-provider action can replace that scope here.
+    func reviewDirectUSGS() {
+        guard selectedDatasetId == CatalogOpenTopographyReview.dataset,
+              let id = plan?.opentopography?.directDatasetId, id == CatalogSurveyChoice.dataset else { return }
+        if !isSearching, visibleHits.contains(where: { $0.datasetId == id }) {
+            select(id)
+        } else {
+            reviewSavedSource(id)
+        }
+    }
+}
+
 @MainActor
 struct CatalogOpenTopographyCard: View {
     let review: CatalogOpenTopographyReview
-    let select: (String) -> Void
+    let reviewDirect: () -> Void
 
     var body: some View {
         GroupBox {
@@ -51,7 +65,7 @@ struct CatalogOpenTopographyCard: View {
                 Divider()
                 Text(review.quota)
                 Text(review.processing)
-                Button("Review USGS direct separately") { select(review.directDatasetId) }
+                Button("Review USGS direct separately") { reviewDirect() }
                     .help("Keep the area and review the direct provider. Nothing is sent.")
                 Text("Offline review · 0 calls · No charges or sign-up").font(.caption).foregroundStyle(.secondary)
             }

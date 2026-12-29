@@ -35,6 +35,16 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
             object.removeValue(forKey: "alternative_png_base64")
             presentedOutcome = .success(revision: revision, result: .object(object), summary: summary)
         }
+        // Keep all reviewed survey choices together within the model's
+        // presentation budget. Tile records and URLs stay in native evidence.
+        if operationID == "catalog.elevation_products.query",
+           case .success(let revision, let payload, let summary) = outcome,
+           let dataset = payload["dataset_id"]?.stringValue,
+           ["usgs.3dep-1m", "usgs.3dep-s1m"].contains(dataset), let object = payload.objectValue {
+            let fields = ["dataset_id", "surveys", "seamless_evidence", "coarser_alternative", "conflicts", "stored"]
+            presentedOutcome = .success(revision: revision,
+                result: .object(object.filter { fields.contains($0.key) }), summary: summary)
+        }
         delivery = ResultDelivery(outcome: presentedOutcome)
         if let text = delivery.presentedJSON {
             result = Untrusted(text, origin: "\(operationID) result")

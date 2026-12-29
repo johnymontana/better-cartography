@@ -32,6 +32,12 @@ struct CatalogProposalCard: View {
                     Text("“\(proposal.text)”").font(.callout).foregroundStyle(.secondary).lineLimit(2)
                         .help(proposal.text)
                     Text(Self.areaLine(proposal)).font(.caption).foregroundStyle(.secondary)
+                    if let comparison = proposal.naturalEarth {
+                        Text(comparison.rationale).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        if let edition = comparison.selected?.edition {
+                            Text("Layer edition \(edition) · 1:\(comparison.selectedMillions)M").font(.caption.weight(.medium))
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(proposal.candidates) { candidate in row(candidate) }
@@ -73,8 +79,22 @@ struct CatalogProposalCard: View {
                 Text(CatalogText.inArea(c.estimates)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .help(CatalogText.inArea(c.estimates))
             }
+            if let usage = c.serviceUse {
+                Text(verbatim: c.datasetId).font(.caption.monospaced()).textSelection(.enabled)
+                Text(verbatim: usage).font(.caption).foregroundStyle(.secondary)
+            }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if c.datasetId.hasPrefix("hydrosheds.") {
+                Text(c.summary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = c.attribution {
+                    DisclosureGroup("Source credit") {
+                        ScrollView {
+                            Text(verbatim: credit).font(.caption2).textSelection(.enabled)
+                        }.frame(maxHeight: 84)
+                    }
+                }
+            }
             if let review = Self.reviewText(c) {
                 ScrollView {
                     Text(verbatim: review).font(.callout)
@@ -82,6 +102,14 @@ struct CatalogProposalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 160).scrollBounceBehavior(.basedOnSize)
+            }
+            if c.planRequest.serviceOptions?.overture != nil {
+                Text("Release \(c.releaseId) · \(c.summary)")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let reason = c.estimates.downloadBytes.reason {
+                    Text(reason).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let review = c.releaseReview {
                 Label(review.message, systemImage: "clock.arrow.circlepath")

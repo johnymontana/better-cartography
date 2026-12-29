@@ -38,6 +38,30 @@ struct CatalogPlanProposalTests {
         #expect(engine.revision() == revision)
     }
 
+    @Test func directReviewReplacesOnlyThePinnedOpenTopographyResultAndKeepsTheArea() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let (_, result) = try proposal(document.engine, text: "get a 1 m DEM via OpenTopography",
+            area: #"{"kind":"typed_bounds","bounds":{"west":-105.27,"south":40,"east":-105.26,"north":40.01}}"#)
+        let launcher = RecordingLauncher()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: launcher)
+        CatalogPlanProposal.apply(result, to: catalog)
+        await catalog.settleInterpretation()
+        #expect(catalog.visibleHits.map(\.datasetId) == [CatalogOpenTopographyReview.dataset])
+        #expect(catalog.plan?.opentopography?.withinLimit == true)
+        #expect(catalog.add() == nil)
+        catalog.reviewDirectUSGS()
+        await catalog.settle()
+        #expect(catalog.visibleHits.map(\.datasetId) == [CatalogSurveyChoice.dataset])
+        #expect(catalog.plan?.datasetId == CatalogSurveyChoice.dataset)
+        #expect(catalog.areaKind == result.areaRequest)
+        #expect(catalog.surveySearch == nil && !catalog.findingSurveys)
+        #expect(catalog.add() == nil && launcher.planIds.isEmpty)
+        #expect(document.engine.revision() == revision && document.engine.jobList().isEmpty)
+    }
+
     @Test func reviewTextIsLimitedToLocalGuidance() throws {
         let (_, p) = try proposal(Engine())
         var c = try #require(p.candidates.first)
@@ -137,6 +161,17 @@ struct CatalogPlanProposalTests {
         #expect(catalog.areaKind == polygon.areaRequest, "the proposal's feature, not the current selection")
         #expect(catalog.interpretation?.unresolved.isEmpty == true)
         #expect(catalog.plan?.planId == polygon.candidates[0].planId, "\(catalog.planError ?? "no plan")")
+        let (_, district) = try proposal(document.engine, text: "Get building outlines for this district",
+                                         area: #"{"kind":"selected_polygon","feature":\#(feature)}"#)
+        let candidate = try #require(district.candidates.first)
+        #expect(candidate.summary.contains("256 MiB"))
+        CatalogPlanProposal.apply(district, to: catalog)
+        await catalog.settleInterpretation(); await catalog.settle()
+        #expect(catalog.plan?.planId == candidate.planId)
+        #expect(catalog.plan?.serviceOptions?.overture == CatalogOvertureOptions(fields: ["id", "geometry"], split: true))
+        catalog.select("overture.places")
+        await catalog.settle()
+        #expect(catalog.overture == nil && catalog.plan?.serviceOptions?.overture == nil)
         // The import's own job aside, applying starts none.
         #expect(!document.engine.jobList().contains { $0.operationId?.hasPrefix("catalog.") == true })
     }

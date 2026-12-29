@@ -141,6 +141,7 @@ pub(crate) struct StacClient<'a> {
     /// The landing already read (describe's dispatch read it): a static
     /// walk starts from it instead of reading it again.
     seed: Option<(Object, HttpResponse)>,
+    intake: bool,
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -225,6 +226,7 @@ impl<'a> StacClient<'a> {
             requests: 0,
             documents: Vec::new(),
             seed: None,
+            intake: false,
         }
     }
 
@@ -381,6 +383,17 @@ impl<'a> StacClient<'a> {
     /// Item Search (API: GET `/search`; static: the collection's items,
     /// filtered here).
     pub fn search(&mut self, q: &ItemSearch) -> Result<SearchTraversal, ServiceFault> {
+        self.search_pages(q, false)
+    }
+
+    /// Only the interactive picker may recover earlier candidates on
+    /// page failure. An automatic selection must retain the original
+    /// failure (including sign-in, cancellation and budget errors).
+    fn search_pages(
+        &mut self,
+        q: &ItemSearch,
+        keep_earlier: bool,
+    ) -> Result<SearchTraversal, ServiceFault> {
         if let Some(datetime) = &q.datetime {
             validate_datetime(datetime).map_err(ServiceFault::Unsupported)?;
         }
@@ -393,7 +406,7 @@ impl<'a> StacClient<'a> {
         let max_items = q.max_items.clamp(1, MAX_SEARCH_ITEMS) as usize;
         let max_pages = q.max_pages.clamp(1, MAX_SEARCH_PAGES) as usize;
         match self.mode {
-            StacMode::Api => self.search_api(q, limit, max_items, max_pages),
+            StacMode::Api => self.search_api(q, limit, max_items, max_pages, keep_earlier),
             StacMode::Static => self.search_static(q, max_items),
         }
     }
@@ -404,6 +417,7 @@ impl<'a> StacClient<'a> {
         limit: u32,
         max_items: usize,
         max_pages: usize,
+        keep_earlier: bool,
     ) -> Result<SearchTraversal, ServiceFault> {
         let b = q.bbox;
         let mut url = format!(
@@ -442,7 +456,20 @@ impl<'a> StacClient<'a> {
                 ));
                 break;
             }
-            let (page, response) = self.get(&at)?;
+            let (page, response) = match self.get(&at) {
+                Ok(v) => v,
+                Err(ServiceFault::Session(SessionError::Cancelled)) => {
+                    return Err(ServiceFault::Session(SessionError::Cancelled));
+                }
+                Err(_) if keep_earlier && !out.pages.is_empty() => {
+                    out.truncated = Some(format!(
+                        "Page {} could not be read. Earlier scenes are incomplete. Retry Find Scenes or narrow the dates.",
+                        out.pages.len() + 1
+                    ));
+                    break;
+                }
+                Err(e) => return Err(e),
+            };
             out.pages.push(document_asset(&at, &response));
             if out.matched.is_none() {
                 out.matched = page
@@ -555,6 +582,31 @@ impl<'a> StacClient<'a> {
         Ok(out)
     }
 
+    /// Discovery is limited to plain JSON metadata under the selected
+    /// catalog directory. A provider cannot turn a link into permission to
+    /// visit a page, relay a query or browse an unrelated service.
+    fn static_metadata(&self, href: &str) -> bool {
+        if !self.intake {
+            return true;
+        }
+        let Ok(base) = url::Url::parse(&self.base) else {
+            return false;
+        };
+        let Ok(folder) = base.join(".") else {
+            return false;
+        };
+        url::Url::parse(href).is_ok_and(|u| {
+            u.origin() == base.origin()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.path().starts_with(folder.path())
+                && !u.path().contains('%')
+                && (u.path().ends_with(".json") || u.path().ends_with(".geojson"))
+        })
+    }
+
     /// The collections of a static catalog (`only`: just that one), by
     /// `rel=child` links from `catalog.json`.
     fn walk_collections(&mut self, only: Option<&str>) -> Result<StaticWalk, ServiceFault> {
@@ -565,6 +617,12 @@ impl<'a> StacClient<'a> {
         while let Some((at, depth)) = queue.pop() {
             if !seen.insert(at.clone()) {
                 continue;
+            }
+            if self.intake && walk.documents >= 60 {
+                walk.truncated = Some(
+                    "Stopped after 60 metadata documents. Inspect a smaller static catalog.".into(),
+                );
+                break;
             }
             if walk.documents >= MAX_STATIC_DOCUMENTS {
                 walk.truncated = Some(format!(
@@ -608,7 +666,8 @@ impl<'a> StacClient<'a> {
                     continue;
                 };
                 match usable(&href, &own) {
-                    Ok(href) => queue.push((href, depth + 1)),
+                    Ok(href) if self.static_metadata(&href) => queue.push((href, depth + 1)),
+                    Ok(_) => walk.truncated = Some("A child was outside the reviewed static metadata directory or required a query. Inspect it separately.".into()),
                     Err(why) => {
                         walk.truncated = Some(format!("a child link is not followed: {why}"))
                     }
@@ -919,6 +978,7 @@ pub(crate) fn live_href(asset: &Object, base: Option<&str>) -> Option<String> {
 
 fn scene_asset(key: &str, role: &str, asset: &Object, base: Option<&str>) -> SceneAsset {
     SceneAsset {
+        radiometry: None,
         key: key.to_string(),
         role: role.to_string(),
         href: live_href(asset, base)
@@ -929,6 +989,20 @@ fn scene_asset(key: &str, role: &str, asset: &Object, base: Option<&str>) -> Sce
         published_checksum: text(asset.get("file:checksum")),
         published_size: asset.get("file:size").and_then(Value::as_u64),
     }
+}
+
+/// Resolve item overrides exactly once for both preview and delivery.
+pub(crate) fn effective_band(item: &Object, band: &BandRef) -> BandRef {
+    let mut facts = band.clone();
+    if let Some(own) = item_band(item, &band.asset_key, band.band_index) {
+        facts.scale = own.scale.unwrap_or(band.scale);
+        facts.offset = own.offset.unwrap_or(band.offset);
+        facts.nodata = own.nodata.or(band.nodata);
+        if let Some(kind) = own.data_type {
+            facts.data_type = kind;
+        }
+    }
+    facts
 }
 
 /// The live (query-kept) href of `item`'s asset `key`.
@@ -1007,6 +1081,7 @@ pub fn scene_candidate(
         covers_area: false,
         epsg: item_epsg(item),
         thumbnail,
+        coverage: None,
         assets: Vec::new(),
         problem: None,
     };
@@ -1018,6 +1093,16 @@ pub fn scene_candidate(
             .and_then(Value::as_object)
         {
             assets.push(scene_asset(key, "info", asset, base.as_deref()));
+        }
+    }
+    if collection.collection_id == "sentinel-2-c1-l2a" {
+        for band in [&collection.red, &collection.green, &collection.blue] {
+            if let Some(asset) = assets
+                .iter_mut()
+                .find(|a| a.key == band.asset_key && a.role != "info")
+            {
+                asset.radiometry = Some(effective_band(item, band));
+            }
         }
     }
     candidate.problem = band_hosts_problem(&assets[..3], &collection.asset_host);
@@ -1084,7 +1169,7 @@ pub(crate) fn describe_stac(
 ) -> Result<ServiceDescription, ServiceFault> {
     let mut client = StacClient::new(canonical, StacMode::Api, fetch);
     let landing = client.landing()?;
-    describe_landing(&mut client, landing, only, today)
+    describe_landing(&mut client, landing, only, today, None)
 }
 
 /// [`describe_stac`] with the landing already read (describe's dispatch
@@ -1094,9 +1179,8 @@ pub(crate) fn describe_stac_from(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
-    object: Object,
-    response: &HttpResponse,
-    at: &str,
+    (object, response, at): (Object, &HttpResponse, &str),
+    index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let landing = landing_from(at, object, response).ok_or_else(|| ServiceFault::Malformed {
         location: without_query(at),
@@ -1104,8 +1188,9 @@ pub(crate) fn describe_stac_from(
     })?;
     let mut client = StacClient::new(canonical, landing.mode, fetch);
     client.requests = 1;
+    client.intake = index.is_some();
     client.seed = Some((landing.object.clone(), response.clone()));
-    describe_landing(&mut client, landing, only, today)
+    describe_landing(&mut client, landing, only, today, index)
 }
 
 fn describe_landing(
@@ -1113,6 +1198,7 @@ fn describe_landing(
     landing: StacLanding,
     only: Option<&str>,
     today: &str,
+    mut index: Option<&mut crate::catalog_service::intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     client.mode = landing.mode;
     let base = client.base.clone();
@@ -1126,6 +1212,16 @@ fn describe_landing(
             stac_conformance_check(&conformance).map_err(ServiceFault::Unsupported)?;
             let ids: Vec<String> = match only {
                 Some(id) => vec![id.to_string()],
+                None if index.is_some() => {
+                    if let Some(list) = index.as_deref_mut() {
+                        for entry in
+                            crate::catalog_service::intake::collections(&base, client.fetch, list)?
+                        {
+                            list.list(entry.id, entry.title);
+                        }
+                    }
+                    Vec::new()
+                }
                 None => {
                     let url = format!("{}/collections", base.trim_end_matches('/'));
                     let (list, _) = client.get(&url)?;
@@ -1172,7 +1268,11 @@ fn describe_landing(
             } else {
                 let walk = client.walk_collections(only)?;
                 collections = walk.collections;
-                if let Some(why) = walk.truncated {
+                if let Some(ref why) = walk.truncated
+                    && let Some(list) = index.as_deref_mut()
+                {
+                    list.partial(why);
+                } else if let Some(why) = walk.truncated {
                     unsupported.push(UnsupportedCollection {
                         name: "(catalog)".into(),
                         reason: why,
@@ -1182,9 +1282,20 @@ fn describe_landing(
         }
     }
     let mut datasets = Vec::new();
-    for (doc, at) in collections.into_iter().take(MAX_COLLECTIONS) {
+    let count = if index.is_some() {
+        collections.len()
+    } else {
+        MAX_COLLECTIONS
+    };
+    for (doc, at) in collections.into_iter().take(count) {
         let id = text(doc.get("id")).unwrap_or_else(|| "(no id)".into());
         if only.is_some_and(|o| o != id) {
+            continue;
+        }
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            list.list(id, text(doc.get("title")));
             continue;
         }
         match describe_collection(client, &landing, &conformance, doc, &at, today)? {
@@ -1212,8 +1323,9 @@ fn licence_text(object: &Object) -> Option<String> {
         parts.push(format!("license: {l}"));
     }
     for link in links(object, "license") {
-        if let Some(href) = text(link.get("href")) {
-            let href = without_query(&href);
+        if let Some(href) = text(link.get("href"))
+            .and_then(|url| crate::catalog_service::intake::licence_href(&url))
+        {
             parts.push(match text(link.get("title")) {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1254,6 +1366,7 @@ fn sample_item(
                 .and_then(|l| text(l.get("href")))
                 .and_then(|h| resolve(at, &h))
                 .and_then(|h| usable(&h, &own).ok())
+                .filter(|href| client.static_metadata(href))
             else {
                 return Ok(None);
             };
@@ -1623,6 +1736,7 @@ fn describe_collection(
     keywords.dedup();
     let title = text(doc.get("title")).unwrap_or_else(|| id.clone());
     let descriptor = DatasetDescriptor {
+        natural_earth: None,
         id: format!("{}.{product}", ServiceKind::Stac.provider_id()),
         provider_id: ServiceKind::Stac.provider_id().into(),
         provider_name: match &landing.title {
@@ -1810,9 +1924,10 @@ pub(crate) fn stac_search_with(
     search.limit = limit;
     let mut client = StacClient::new(&endpoint.service_url, collection.mode, fetch);
     let traversal = client
-        .search(&search)
+        .search_pages(&search, true)
         .map_err(ServiceFault::into_describe_error)?;
     let mut candidates = Vec::with_capacity(traversal.items.len());
+    let mut seen = BTreeSet::new();
     for item in &traversal.items {
         let mut candidate = match scene_candidate(item, collection) {
             Ok(c) => c,
@@ -1825,6 +1940,7 @@ pub(crate) fn stac_search_with(
                 covers_area: false,
                 epsg: item_epsg(item),
                 thumbnail: None,
+                coverage: None,
                 assets: Vec::new(),
                 problem: Some(e.to_string()),
             },
@@ -1846,9 +1962,13 @@ pub(crate) fn stac_search_with(
         {
             candidate.thumbnail = None;
         }
-        candidates.push(candidate);
+        if seen.insert(candidate.item_id.clone()) {
+            candidates.push(candidate);
+        }
     }
-    Ok(SceneSearch {
+    let mut result = SceneSearch {
+        search_id: String::new(),
+        area_key: area_key(area),
         dataset_id: String::new(),
         searched_on: today.into(),
         request: SearchRequestRecord {
@@ -1861,7 +1981,22 @@ pub(crate) fn stac_search_with(
         candidates,
         truncated: traversal.truncated,
         requests: client.requests,
-    })
+    };
+    result.search_id = crate::catalog_service::sha256_hex(&serde_json::to_vec(&result)?);
+    Ok(result)
+}
+
+pub(crate) fn area_key(area: &Area) -> String {
+    crate::catalog_service::sha256_hex(crate::catalog_area::clip_shape_wkt(area).as_bytes())
+}
+
+/// The generation separates even two identical search responses. Only
+/// finish_scene_read can populate the RGB identities, never a serialized search.
+#[derive(Clone)]
+pub(crate) struct CachedSceneSearch {
+    pub(crate) search: SceneSearch,
+    pub(crate) generation: uuid::Uuid,
+    pub(crate) previews: std::collections::BTreeMap<String, [String; 3]>,
 }
 
 /// A scene search checked and frozen under the lock: the dataset's
@@ -1948,8 +2083,14 @@ impl crate::Session {
     /// scenes pins their identity from it). Short, under the lock; nothing
     /// reaches the document.
     pub fn catalog_add_scene_search(&mut self, search: SceneSearch) {
-        self.scene_searches
-            .insert(search.dataset_id.clone(), search);
+        self.scene_searches.insert(
+            search.dataset_id.clone(),
+            CachedSceneSearch {
+                search,
+                generation: uuid::Uuid::new_v4(),
+                previews: Default::default(),
+            },
+        );
     }
 
     /// Search a STAC dataset's scenes for the area, inline: what
@@ -1967,6 +2108,46 @@ impl crate::Session {
         Ok(search)
     }
 
+    /// Cached review only. Unknown masks are never inferred from
+    /// scene-wide eo:cloud_cover. Do not send provider titles or links.
+    pub fn catalog_scene_evidence(&self, offset: u32) -> carto_catalog::SceneEvidencePage {
+        use carto_catalog::{SENTINEL_C1_DATASET, SceneEvidence, SceneEvidencePage};
+        let Some(search) = self
+            .scene_searches
+            .get(SENTINEL_C1_DATASET)
+            .map(|c| &c.search)
+        else {
+            return SceneEvidencePage{area_key:None,date_filter:None,scenes:vec![],next:None,incomplete:true,
+                guidance:"No reviewed Collection 1 search. Confirm the trail or view and the year, then use Find Scenes. Only the user can approve pixel reads.".into()};
+        };
+        let scenes = search
+            .candidates
+            .iter()
+            .skip(offset as usize)
+            .take(8)
+            .map(|c| {
+                let evidence = c
+                    .coverage
+                    .as_ref()
+                    .filter(|e| e.area_key == search.area_key && e.scene_id == c.item_id);
+                SceneEvidence {
+                    item_id: c.item_id.clone(),
+                    datetime: c.datetime.clone(),
+                    global_cloud_percent: c.cloud_cover,
+                    local_clear_percent: evidence.and_then(|e| e.clear_percent),
+                    observed_cells: evidence.map(|e| e.observed),
+                    area_cells: evidence.map(|e| e.inside),
+                    mask_available: c.assets.iter().any(|a| a.key == "scl" && a.role == "info"),
+                    usable: c.problem.is_none(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let end = offset.saturating_add(scenes.len() as u32);
+        SceneEvidencePage{area_key:Some(search.area_key.clone()),date_filter:search.request.datetime.clone(),scenes,
+            incomplete:search.truncated.is_some(),next:((end as usize)<search.candidates.len()).then_some(end),
+            guidance:"Only the last reviewed footprint and dates are covered. Confirm they match. Local percentages use SCL classes 4–6. Null is unknown. Ask the user to choose Check Mask for any missing evidence. Add remains a separate user action.".into()}
+    }
+
     /// The scene identity a STAC plan's explicit scenes pin: each from the
     /// dataset's latest search, `None` when one is not in it (the job then
     /// reads the item and records what it finds).
@@ -1974,8 +2155,10 @@ impl crate::Session {
         &self,
         dataset_id: &str,
         scenes: &[String],
+        area: &Area,
     ) -> Option<carto_catalog::ImagerySelection> {
-        let search = self.scene_searches.get(dataset_id)?;
+        let cached = self.scene_searches.get(dataset_id)?;
+        let search = &cached.search;
         let records = scenes
             .iter()
             .map(|id| {
@@ -1987,11 +2170,68 @@ impl crate::Session {
                     cloud_cover: c.cloud_cover,
                     processing_level: None,
                     epsg: c.epsg,
+                    coverage: c.coverage.clone().filter(|r| r.area_key == area_key(area)),
                     assets: c.assets.clone(),
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(carto_catalog::ImagerySelection { scenes: records })
+        let mut preview_keys = std::collections::BTreeMap::new();
+        if !cached.previews.is_empty() && search.area_key == area_key(area) {
+            for id in scenes {
+                if let Some(keys) = cached.previews.get(id) {
+                    preview_keys.insert(id.clone(), keys.clone());
+                }
+            }
+        }
+        Some(carto_catalog::ImagerySelection {
+            scenes: records,
+            preview_keys,
+        })
+    }
+
+    /// A saved plan can claim a preview, but cannot establish one. A matching
+    /// fresh read restores the same identities for Resume. Reject a removed
+    /// key too, including a mosaic that mixes reviewed and unknown items.
+    pub(crate) fn check_scene_previews(
+        &self,
+        plan: &carto_catalog::AcquisitionPlan,
+    ) -> Result<(), SessionError> {
+        let Some(imagery) = plan
+            .service_options
+            .as_ref()
+            .and_then(|o| o.imagery.as_ref())
+        else {
+            return Ok(());
+        };
+        let claimed = imagery
+            .selection
+            .as_ref()
+            .is_some_and(|s| !s.preview_keys.is_empty());
+        let reviewed = self
+            .scene_searches
+            .get(&plan.dataset_id)
+            .is_some_and(|cache| {
+                imagery
+                    .scenes
+                    .iter()
+                    .any(|id| cache.previews.contains_key(id))
+                    && cache.search.area_key == area_key(&plan.area)
+            });
+        if !claimed && !reviewed {
+            return Ok(());
+        }
+        if !reviewed
+            || !claimed
+            || self.scene_selection(&plan.dataset_id, &imagery.scenes, &plan.area)
+                != imagery.selection
+        {
+            return Err(invalid(
+                "/service_options/imagery/selection",
+                "stale",
+                "The RGB preview changed or expired. Find scenes, preview the chosen bands and review the plan again.",
+            ));
+        }
+        Ok(())
     }
 }
 

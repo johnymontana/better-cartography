@@ -237,7 +237,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let request = RoutingRequest(text: reason)
         turn.requireProposal(for: request, ranking: ranking)
         if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
-        let domain = turn.catalogRightsTools(ranking) ?? (turn.requiresCatalogPlan ? ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer)
+        let domain = turn.catalogRightsTools(ranking) ?? (turn.requiresCatalogPlan ? ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, survey: turn.catalogSurvey, terrain: turn.catalogTerrain, gebco: turn.catalogGebco, naturalEarth: turn.catalogNaturalEarth, census: turn.catalogCensus, acs: turn.catalogACS, places: turn.catalogPlaces, directory: turn.catalogDirectory, downloadableLayer: turn.catalogDownloadableLayer, scenes: turn.catalogScenes, refresh: turn.catalogRefresh)
             : turn.requiresAdviceOnly ? ranking.adviceTools(for: phase, request: request)
             : turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap) : ranking.domainTools(for: phase, request: request))
         let names = skillState?.pendingID != nil ? SkillReadState.toolNames : ControlToolName.all + domain.map(\.name)

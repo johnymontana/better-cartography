@@ -27,6 +27,8 @@ tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# The same pinned loopback archives exercised by session and UniFFI tests.
+carto-session = { workspace = true, features = ["test-support"] }
 carto-terrain = { workspace = true }
 carto-testkit = { workspace = true, features = ["catalog"] }
 # A WMS GetMap answer in the imagery loopback test (#348); already in the lock.

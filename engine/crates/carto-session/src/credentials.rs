@@ -138,7 +138,11 @@ type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 /// No eligible commercial or requester-pays endpoint has been approved.
 /// Legacy unscoped keys can only be exercised by a local fixture. A future
 /// provider must declare a reviewed origin and its own charging policy.
+/// U.S. Census ACS is free, with exactly one HTTPS origin for API calls.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == carto_catalog::acs::PROFILE {
+        return destination == carto_catalog::acs::HOST;
+    }
     matches!(
         profile.provider_profile.as_str(),
         "fixture" | "fixture-stac"

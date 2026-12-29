@@ -14,17 +14,17 @@ struct AgentActivityToolbarView: View {
 
     var body: some View {
         let activity = AgentActivityPresentation(document: document)
-        // #336: a catalog download shows here while the assistant is idle,
-        // labelled as a network job, never as Assistant activity.
+        // #336: keep catalog jobs distinct from Assistant activity.
         if activity.kind == .idle, let live = document.catalogJobs.live,
-           let job = NetworkJobPresentation(record: live, stages: []) {
-            CartoActivityPill(title: job.title, detail: "Network · " + job.detail, systemImage: job.systemImage,
+           let job = document.catalogJobs.presentation(for: live, stages: []) {
+            CartoActivityPill(title: job.title, detail: job.sourceLabel + " · " + job.detail, systemImage: job.systemImage,
                               progress: job.progress, isBusy: true, onShow: onShow,
                               onStop: { document.catalogJobs.cancel() },
-                              showAccessibilityLabel: "Network job: " + job.title,
-                              stopAccessibilityLabel: "Cancel Download", isStopEnabled: job.canCancel,
-                              showHelp: "Network job, not the assistant",
-                              stopHelp: "Cancel Download. Nothing is added to the map.")
+                              showAccessibilityLabel: job.sourceLabel + " job: " + job.title,
+                              stopAccessibilityLabel: job.bundled ? "Cancel Import" : "Cancel Download",
+                              isStopEnabled: job.canCancel,
+                              showHelp: job.sourceLabel + " catalog job",
+                              stopHelp: "Cancel this job. Nothing is added to the map.")
                 .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
                 .frame(height: 32)
         } else {
@@ -41,7 +41,9 @@ struct AgentActivityToolbarView: View {
                          onShow: onShow, onStop: stopAction,
                          showAccessibilityLabel: "Show Assistant", stopAccessibilityLabel: "Stop Assistant",
                          isStopEnabled: activity.canStop)
-            .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
+            .frame(minWidth: activity.kind == .idle ? 94 : 150,
+                   idealWidth: activity.kind == .idle ? 94 : 220,
+                   maxWidth: activity.kind == .idle ? 94 : 260)
             .frame(height: 32)
             .onAppear { document.catalogJobs.attach() }
     }

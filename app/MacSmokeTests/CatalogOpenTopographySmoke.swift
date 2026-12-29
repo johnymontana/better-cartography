@@ -51,9 +51,12 @@ final class CatalogOpenTopographySmoke: XCTestCase {
         XCTAssertEqual(catalog.plan?.opentopography?.withinLimit, false)
         XCTAssertNil(catalog.add())
         let area = catalog.areaKind
-        catalog.select(review.directDatasetId)
+        catalog.reviewDirectUSGS()
         await catalog.settle()
         XCTAssertEqual(catalog.selectedDatasetId, "usgs.3dep-1m")
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == review.directDatasetId })
+        XCTAssertNil(catalog.surveySearch)
+        XCTAssertFalse(catalog.canAdd)
         XCTAssertEqual(catalog.areaKind, area)
         XCTAssertNil(catalog.plan?.opentopography)
         XCTAssertEqual(document.engine.revision(), revision)
