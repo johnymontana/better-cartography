@@ -29,6 +29,7 @@ mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod gebco;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
