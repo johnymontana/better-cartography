@@ -532,6 +532,13 @@ mod tests {
             assert!(!text.contains(secret));
         }
         assert_inspect_matches(&mut s, id, args.clone(), result_json(&direct).unwrap());
+        assert!(matches!(
+            s.invoke(InvokeRequest::new("catalog.terrain.preview", json!({
+                "request":{"dataset_id":"copernicus.glo-30", "area":{"kind":"map_extent"}},
+                "max_download_bytes":33554432
+            }))),
+            Outcome::Unavailable{ref state,..} if state == "host-only"
+        ));
         assert_reads_every_argument(&mut s, id, args);
         assert!(s.job_list().is_empty());
     }

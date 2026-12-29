@@ -143,6 +143,50 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.terrain.preview",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Freeze a reviewed Copernicus or Terrarium plan with the user's HTTP body limit. Changing the limit changes the plan ID. This offline preview starts no download.",
+        arguments: &[
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/PlanRequest",
+                },
+                Unit::None,
+                "Selected global terrain source and area.",
+            ),
+            arg(
+                "max_download_bytes",
+                ValueType::Integer,
+                Unit::Bytes,
+                "Maximum total response body bytes.",
+            )
+            .integer_range(1, 268435456),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1155",
+        tests: &[
+            "catalog_terrain_budget_gaps_and_two_reviews_match_the_mac",
+            "catalog_terrain_ffi_matches_session",
+            "catalog_terrain_inspection_preserves_limits_and_redaction",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_plan_with_limit"],
+            ffi: &["Engine.catalog_terrain_plan"],
+            cli: &["catalog plan"],
+            native: &["CatalogSearchModel"],
+        },
+    },
+    Capability {
         id: "catalog.terrain.get",
         version: 1,
         domain: Domain::Catalog,

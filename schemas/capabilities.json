@@ -10895,6 +10895,65 @@
       }
     },
     {
+      "id": "catalog.terrain.preview",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Freeze a reviewed Copernicus or Terrarium plan with the user's HTTP body limit. Changing the limit changes the plan ID. This offline preview starts no download.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/PlanRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Selected global terrain source and area."
+        },
+        {
+          "name": "max_download_bytes",
+          "type": "integer",
+          "unit": "bytes",
+          "required": true,
+          "doc": "Maximum total response body bytes.",
+          "minimum": 1,
+          "maximum": 268435456
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/AcquisitionPlan"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1155",
+      "tests": [
+        "catalog_terrain_budget_gaps_and_two_reviews_match_the_mac",
+        "catalog_terrain_ffi_matches_session",
+        "catalog_terrain_inspection_preserves_limits_and_redaction"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_plan_with_limit"
+        ],
+        "ffi": [
+          "Engine.catalog_terrain_plan"
+        ],
+        "cli": [
+          "catalog plan"
+        ],
+        "native": [
+          "CatalogSearchModel"
+        ]
+      }
+    },
+    {
       "id": "catalog.transfer.get",
       "version": 1,
       "domain": "catalog",
