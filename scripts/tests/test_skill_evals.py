@@ -46,6 +46,24 @@ class SkillEvals(unittest.TestCase):
             self.assertTrue(types & {"verified_tool", "verified_outcome"}, name)
             self.assertTrue(types & {"engine", "file", "image"}, name)
 
+    def test_countries_schema_does_not_crowd_out_the_next_phase(self):
+        # The 168 attributes produce about 7 KB of schema JSON. Handoff can
+        # drop older prompts, but must keep the latest prompt and all its
+        # tool outputs. Isolate this read if another phase follows it.
+        for path in SOURCE.glob("*.yaml"):
+            if READ(path)["fixture"] != "countries":
+                continue
+            script = READ(SOURCE / "mocks" / (path.stem + ".mock.json"))["script"]
+            calls = []
+            for group in script:
+                for step in group:
+                    if (tool := step.get("tool")) in {"read_skill", "switch_phase"}:
+                        if "data_layer_describe" in calls:
+                            self.assertEqual(calls, ["data_layer_describe"], path.stem)
+                        calls = []
+                    elif tool:
+                        calls.append(tool)
+
     def test_exact_numbers_match_their_evidence_source(self):
         # Swift archives tool results through JSONValue, which writes 9.0
         # as 9. Engine inspections retain the Rust field type. Exact checks
