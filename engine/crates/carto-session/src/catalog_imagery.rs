@@ -670,8 +670,31 @@ pub(crate) fn same_authority(service: &str, url: &str) -> Option<String> {
     if authority.contains('@') || authority != authority_of(service) {
         return None;
     }
-    let path_and_more = &rest[rest.find('/').unwrap_or(rest.len())..];
+    let path_and_more = &rest[authority.len()..];
     if !public_path(path_and_more) || path_and_more.contains('#') {
+        return None;
+    }
+    // ResourceURL templates are retained for later requests. Only public
+    // protocol fields may survive in a query, including percent-encoded keys.
+    if let Some((_, query)) = path_and_more.split_once('?')
+        && url::form_urlencoded::parse(query.as_bytes()).any(|(name, value)| {
+            !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "service"
+                    | "version"
+                    | "request"
+                    | "layer"
+                    | "style"
+                    | "format"
+                    | "tilematrixset"
+                    | "tilematrix"
+                    | "tilerow"
+                    | "tilecol"
+                    | "time"
+                    | "elevation"
+            ) || value.contains(['?', '#', '&', '=', ';'])
+        })
+    {
         return None;
     }
     let scheme = match (scheme.to_ascii_lowercase().as_str(), service_scheme) {
@@ -1219,7 +1242,7 @@ fn describe_wmts(
         };
         if let Some(other) = foreign {
             unsupported.push(skip(format!(
-                "its tile address {} is on another host than {}; it is not followed",
+                "its tile address {} is on another host than {} or contains private parameters; it is not followed",
                 licence_href(&other).unwrap_or_else(|| "withheld".into()),
                 authority_of(base)
             )));

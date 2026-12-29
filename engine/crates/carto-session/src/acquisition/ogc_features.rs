@@ -26,14 +26,13 @@
 //!   with changed content is reported in `duplicate_ids`. Any repeated
 //!   feature ID means the snapshot cannot be verified as complete.
 //!
-//! An incomplete traversal (fewer features than `numberMatched`, or fewer
+//! An incomplete traversal (a count differing from `numberMatched`, or fewer
 //! distinct ones, a cap reached, a next-link cycle or an unusable next
 //! link, a page the same as the one before, unstable paging)
 //! is `Completeness::Partial` internally and is never returned as
 //! complete: the runner fails `Verify { reason: "incomplete: <missing>" }`
 //! itself, so its reason reaches the job's diagnostic, and nothing is
-//! published. More features than `numberMatched` is complete, with a
-//! transformation saying so.
+//! published. A declared count must match both the delivered and distinct totals.
 //!
 //! A capabilities digest identifies the service description, and a page
 //! ETag identifies just that response. Neither pins a collection revision
@@ -228,6 +227,15 @@ pub(crate) fn traverse(
             pages.push(page);
             break;
         }
+        if let Some(m) = matched
+            && received > m
+        {
+            partial = Some(format!(
+                "received {received} features, more than the {m} the service matched"
+            ));
+            pages.push(page);
+            break;
+        }
         // A continuation on an empty page is not evidence of completion.
         if page.returned == 0 && page.next.is_some() {
             partial = Some("the service returned an empty page with a continuation".into());
@@ -263,7 +271,7 @@ pub(crate) fn traverse(
     }
     let completeness = match (partial, matched) {
         (Some(missing), _) => Completeness::Partial { missing },
-        (None, Some(m)) if received < m && error.is_none() => Completeness::Partial {
+        (None, Some(m)) if received != m && error.is_none() => Completeness::Partial {
             missing: format!(
                 "received {received} of the {m} features the service matched in {} pages",
                 pages.len()
@@ -550,6 +558,15 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             .into());
         }
         let merged = merge(cx, descriptor, endpoint, &area, &traversal.pages, &optional)?;
+        if merged.count != traversal.received {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!(
+                    "incomplete: merged {} of {} received features",
+                    merged.count, traversal.received
+                ),
+            }
+            .into());
+        }
         if let Some(unstable) = &merged.unstable {
             return Err(AcquisitionFailure::Verify {
                 reason: format!("incomplete: {unstable}"),
@@ -559,21 +576,20 @@ impl AcquisitionRunner for OgcFeaturesRunner {
         // A repeated id must not count towards the number of distinct
         // matches. An edit while paging can hide a missing feature.
         if let Some(m) = traversal.matched
-            && merged.distinct < m
+            && merged.distinct != m
         {
             return Err(AcquisitionFailure::Verify {
                 reason: format!(
                     "incomplete: received {} distinct features of the {m} the service matched ({} with \
-                     a repeated id: {})",
+                     a repeated id)",
                     merged.distinct,
-                    merged.count - merged.distinct,
-                    merged.duplicates.join(", ")
+                    merged.count - merged.distinct
                 ),
             }.into());
         }
-        if !merged.duplicates.is_empty() {
+        if merged.duplicates > 0 {
             return Err(AcquisitionFailure::Verify {
-                reason: format!("incomplete: {} repeated feature IDs. The service changed while paging. Start over.", merged.duplicates.len()),
+                reason: format!("incomplete: {} repeated feature IDs. The service changed while paging. Start over.", merged.duplicates),
             }.into());
         }
         if merged.count == 0 {
@@ -629,14 +645,6 @@ impl AcquisitionRunner for OgcFeaturesRunner {
                 _ => unreachable!("not a features service"),
             });
         }
-        if let Some(m) = traversal.matched
-            && traversal.received > m
-        {
-            transformations.push(format!(
-                "received {} features, more than the {m} the service matched",
-                traversal.received
-            ));
-        }
         if merged.swapped {
             transformations.push(
                 "turned the service's latitude/longitude coordinates round to longitude/latitude"
@@ -664,7 +672,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
             assets,
             delivered_detail: None,
             delivered_count: Some(merged.count),
-            duplicate_ids: merged.duplicates,
+            duplicate_ids: Vec::new(),
             transformations,
             completeness: Completeness::Complete,
         })
@@ -1104,7 +1112,7 @@ struct Merged {
     /// is compared with `numberMatched`, so a repeated id never makes up
     /// for a feature that did not arrive.
     distinct: u64,
-    duplicates: Vec<String>,
+    duplicates: usize,
     /// Unstable paging: the reason, when a feature repeats across pages.
     unstable: Option<String>,
     /// Every property name delivered.
@@ -1330,7 +1338,7 @@ fn merge(
     // Keep the duplicate flag in the index so many duplicate IDs cannot
     // turn a bounded traversal into a quadratic scan of all reported IDs.
     let mut seen: BTreeMap<String, (usize, String, bool)> = BTreeMap::new();
-    let mut duplicates: Vec<String> = Vec::new();
+    let mut duplicates = 0;
     let mut without_id = 0u64;
     let mut unstable: Option<String> = None;
     let mut properties: BTreeSet<String> = BTreeSet::new();
@@ -1360,7 +1368,7 @@ fn merge(
                         Some((first, d, _)) if *d == digest && *first != p => {
                             unstable.get_or_insert_with(|| {
                                 format!(
-                                    "unstable paging: {id} on pages {} and {}",
+                                    "unstable paging: the same feature on pages {} and {}",
                                     *first + 1,
                                     p + 1
                                 )
@@ -1368,7 +1376,7 @@ fn merge(
                         }
                         Some((_, _, reported)) => {
                             if !*reported {
-                                duplicates.push(id.clone());
+                                duplicates += 1;
                                 *reported = true;
                             }
                         }

@@ -355,6 +355,25 @@ fn ogc_next_link_cycle_is_partial() {
     );
 }
 
+#[test]
+fn map_service_surplus_features_are_incomplete_even_when_zero_matched() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    for matched in [0, 1] {
+        let plan = describe_and_plan(&mut s, &base);
+        let first = ogc_first_route(&plan, &s);
+        let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+        page["numberMatched"] = matched.into();
+        server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+        refused_and_nothing_added(
+            &mut s,
+            plan,
+            &format!("more than the {matched} the service matched"),
+        );
+    }
+}
+
 /// Duplicate feature IDs, including edits during a traversal, never
 /// publish two rows under one key or claim completeness.
 #[test]
@@ -364,29 +383,39 @@ fn ogc_duplicate_ids_are_reported_but_repeats_are_unstable_paging() {
     let (mut s, _dir) = session();
     let plan = describe_and_plan(&mut s, &base);
     let first = ogc_first_route(&plan, &s);
-    serve_items(&server, &first);
-    let with_feature = |n: usize, next: Option<String>, feature: serde_json::Value| {
+    // Unknown total. Refuse both ID reuse and an exact replay independently
+    // of the service count. IDs are untrusted and must stay out of diagnostics.
+    let unknown = |n, next: Option<String>| {
         let mut page: serde_json::Value =
             serde_json::from_slice(&page_with_next(n, next.as_deref())).unwrap();
-        page["features"].as_array_mut().unwrap().push(feature);
-        page["numberReturned"] = (page["features"].as_array().unwrap().len()).into();
+        page.as_object_mut().unwrap().remove("numberMatched");
+        page
+    };
+    let mut p1 = unknown(1, Some(server.url("/ogc/next/2")));
+    p1["features"][0]["id"] = "https://service.test/query?key=private".into();
+    let p2 = unknown(2, Some(server.url("/ogc/next/3")));
+    server.set_resource(&first, json(serde_json::to_vec(&p1).unwrap()));
+    server.set_resource("/ogc/next/2", json(serde_json::to_vec(&p2).unwrap()));
+    let with_feature = |feature: serde_json::Value| {
+        let mut page = unknown(3, None);
+        page["features"][0] = feature;
         json(serde_json::to_vec(&page).unwrap())
     };
-    let p1: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
     let mut changed = p1["features"][0].clone();
     changed["properties"]["name"] = "Another P1".into();
-    server.set_resource("/ogc/next/3", with_feature(3, None, changed));
+    server.set_resource("/ogc/next/3", with_feature(changed));
     refused_and_nothing_added(&mut s, plan, "incomplete: 1 repeated feature IDs");
 
     // The same P1, byte for byte, again on page 3.
     let plan = describe_and_plan(&mut s, &base);
     let identical = p1["features"][0].clone();
-    server.set_resource("/ogc/next/3", with_feature(3, None, identical));
-    refused_and_nothing_added(
+    server.set_resource("/ogc/next/3", with_feature(identical));
+    let detail = refused_and_nothing_added(
         &mut s,
         plan,
-        "incomplete: unstable paging: P1 on pages 1 and 3",
+        "incomplete: unstable paging: the same feature on pages 1 and 3",
     );
+    assert!(!detail.contains("private"));
 }
 
 /// Review of #820: an edit while paging shifts P1 onto page 3 (other
@@ -400,18 +429,22 @@ fn ogc_duplicate_ids_never_make_up_for_a_missing_feature() {
     let plan = describe_and_plan(&mut s, &base);
     let first = ogc_first_route(&plan, &s);
     serve_items(&server, &first);
-    let p1: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+    let mut p1: serde_json::Value =
+        serde_json::from_slice(&page_with_next(1, Some(&server.url("/ogc/next/2")))).unwrap();
+    p1["features"][0]["id"] = "https://service.test/query?key=private".into();
+    server.set_resource(&first, json(serde_json::to_vec(&p1).unwrap()));
     let mut changed = p1["features"][0].clone();
     changed["properties"]["name"] = "Edited P1".into();
     let mut p3: serde_json::Value = serde_json::from_slice(&page_with_next(3, None)).unwrap();
     p3["features"] = serde_json::Value::Array(vec![changed]);
     server.set_resource("/ogc/next/3", json(serde_json::to_vec(&p3).unwrap()));
-    refused_and_nothing_added(
+    let detail = refused_and_nothing_added(
         &mut s,
         plan,
         "incomplete: received 6 distinct features of the 7 the service matched (1 with a \
-         repeated id: P1)",
+         repeated id)",
     );
+    assert!(!detail.contains("private"));
 }
 
 /// Review of #820: a page redirected to another host is refused before
@@ -1637,13 +1670,13 @@ fn ogc_traversal_caps_are_partial_never_complete() {
         "{}",
         missing(&t)
     );
-    // More than numberMatched is complete.
+    // More than numberMatched is inconsistent too.
     let t = traverse(
         |url| Ok(page(url, 5, Some(3), None)),
         first(),
         paging(10, 100, 10_000),
     );
-    assert_eq!(t.completeness, Completeness::Complete);
+    assert!(missing(&t).contains("more than the 3"));
 }
 
 // --- Conformance --------------------------------------------------------
