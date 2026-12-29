@@ -3003,15 +3003,12 @@ mod tests {
                 "{bad:?}"
             );
         }
-        // A known estimate keeps its qualifier.
+        // Natural Earth quotes the full download only for a cache miss.
         let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
-        assert!(
-            ne[9].starts_with("download ")
-                && ne[9].ends_with(
-                    " bytes (the whole pinned file, measured; downloaded whatever the area)"
-                ),
-            "{}",
-            ne[9]
+        assert_eq!(
+            ne[9],
+            "download 838726 bytes (the full pinned file on a cache miss. \
+             A verified local copy needs no transfer)"
         );
         let land = run_lines(&["plan", p, "overture.land_cover"]);
         assert!(
