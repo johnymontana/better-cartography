@@ -13,6 +13,15 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 ## What it checks
 
+- Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
+  viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
+  preverified cache and use Prepare Offline. Check the edition, credit and
+  retained digest. Compare the regional recommendation without changing
+  the chosen edition and verify river strokes in the fitted Metal canvas.
+  See `natural-earth-scales.png`, `natural-earth-inset.png`,
+  `natural-earth-offline.png` and `natural-earth-rivers.png`.
+  The test uses no public endpoints.
+
 - Search the Tetons map for **1 m DEM** with local interpretation disabled.
   Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
   Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
@@ -24,6 +33,9 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- In **Catalog → Elevation**, add GEBCO 2026 with source types for the bundled Solent coast.
+  Check the 1,152 category assignments and credit, capture `catalog-gebco.png`, then require
+  identical native GeoTIFF exports and source evidence before and after reopening offline.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

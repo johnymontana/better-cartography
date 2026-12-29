@@ -111,6 +111,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas.beforeComposerFocusMove = { [weak self] in self?.preparePanelFocusMove() }
         composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
         composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
+        composerPresentation.onAddSource = { [weak self] url in
+            guard let self, self.window?.attachedSheet == nil else { return false }
+            self.showCatalog()
+            guard self.isCatalogVisible, let model = self.catalogWorkspace?.model, !model.addingSource else { return false }
+            model.sourceCandidate = url
+            model.addingSource = true
+            return true
+        }
         composerPresentation.onOpenCatalogPlan = { [weak self] plan in self?.openCatalogPlan(plan) ?? false }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
         let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160

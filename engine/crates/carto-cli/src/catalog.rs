@@ -32,6 +32,14 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Read the native GEBCO source categories for a layer, offline, as JSON.
+    GebcoEvidence { package: PathBuf, layer: String },
+    /// Export the native GEBCO numeric raster to a new GeoTIFF, without resampling or overwrite.
+    ExportGebco {
+        package: PathBuf,
+        layer: String,
+        path: PathBuf,
+    },
     /// Compare global terrain within a byte budget, offline. Returns JSON.
     Terrain {
         package: PathBuf,
@@ -466,6 +474,11 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: StacAction,
     },
+    /// Compare Natural Earth source scales for a given print size, offline.
+    NaturalEarth {
+        #[command(flatten)]
+        args: crate::catalog_natural_earth::Args,
+    },
     /// Two or three datasets side by side for the package's map extent (or
     /// a view snapshot, a typed place, or #778's typed bounds, route
     /// corridor or selected polygon), offline (#779): one line per
@@ -659,6 +672,13 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
 /// `carto catalog service …`.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServiceAction {
+    /// List collections without registering any. Add --collection to inspect
+    /// one. This explicitly contacts the named service, never a credential.
+    Inspect {
+        url: String,
+        #[arg(long)]
+        collection: Option<String>,
+    },
     /// Describe a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service:
     /// `service <kind> <version> <url>  <title>`, `retrieved <date>`, one
     /// line per dataset (`<dataset_id>  <title>  <geometry>  licence
@@ -1380,6 +1400,23 @@ pub(crate) fn add(
     )
 }
 
+fn transfer_failure_context(dataset: &str, id: &str) -> String {
+    let (action, review) = match dataset {
+        "usgs.3dep-1m" => (
+            "adding the survey",
+            "review the same project, zone and area before using `catalog 3dep add`",
+        ),
+        "usgs.3dep-s1m" => (
+            "adding the seamless grid",
+            "review the same area and layer name before using `catalog 3dep add <PACKAGE> --dataset usgs.3dep-s1m`",
+        ),
+        _ => ("adding to the map", "review --plan for the paused job"),
+    };
+    format!(
+        "{action} (inspect with `carto catalog transfer <PACKAGE> {id}`, then {review} with --resume <JOB_ID> or --restart <JOB_ID>)"
+    )
+}
+
 /// Both generic Add and 3DEP invoke the same reviewed transfer entry point.
 /// For 3DEP the search has just re-pinned the explicit survey in this session.
 pub(crate) fn add_session(
@@ -1392,7 +1429,6 @@ pub(crate) fn add_session(
     review: (Option<String>, Option<String>),
 ) -> Result<()> {
     let (resume, restart) = review;
-    let is_survey = plan.dataset_id == "usgs.3dep-1m";
     if !plan.acquirable {
         let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
         bail!("the plan cannot be acquired: {}", reasons.join("; "));
@@ -1405,11 +1441,11 @@ pub(crate) fn add_session(
     if !json {
         session.set_job_observer(Some(stages.clone()));
     }
-    let transfer_plan_id = plan
+    let transfer_review = plan
         .transfer
         .as_ref()
         .and_then(|t| t.checkpoint_budget.as_ref())
-        .map(|_| plan.plan_id.clone());
+        .map(|_| (plan.dataset_id.clone(), plan.plan_id.clone()));
     let result = match (resume, restart) {
         (Some(prior), None) => session
             .resume_acquisition(plan, &prior, AcquisitionOptions::default())
@@ -1424,9 +1460,8 @@ pub(crate) fn add_session(
     };
     session.set_job_observer(None);
     stages.flush();
-    let outcome = match result.with_context(|| match transfer_plan_id {
-        Some(id) if is_survey => format!("adding the survey (inspect with `carto catalog transfer <PACKAGE> {id}`, then review the same project, zone and area before using `catalog 3dep add` with --resume <JOB_ID> or --restart <JOB_ID>)"),
-        Some(id) => format!("adding to the map (inspect with `carto catalog transfer <PACKAGE> {id}`, then review --plan and choose --resume <JOB_ID> or --restart <JOB_ID> for a paused job)"),
+    let outcome = match result.with_context(|| match transfer_review {
+        Some((dataset, id)) => transfer_failure_context(&dataset, &id),
         None => "adding to the map".to_owned(),
     })? {
         Started::New(outcome) => outcome,
@@ -1452,6 +1487,17 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::GebcoEvidence { package, layer } => Ok(vec![serde_json::to_string(
+            &open(&package)?.gebco_evidence(&layer)?,
+        )?]),
+        CatalogAction::ExportGebco {
+            package,
+            layer,
+            path,
+        } => {
+            open(&package)?.export_gebco(&layer, &path)?;
+            Ok(vec!["Exported native GEBCO GeoTIFF".into()])
+        }
         CatalogAction::Terrain {
             package,
             bounds,
@@ -1824,6 +1870,17 @@ pub(crate) fn lines(
             Ok(scene_lines(&search))
         }
         CatalogAction::Service {
+            action: ServiceAction::Inspect { url, collection },
+        } => {
+            let report = carto_session::inspect_service(
+                &url,
+                collection.as_deref(),
+                &carto_session::AcquisitionLimits::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            Ok(vec![serde_json::to_string(&report)?])
+        }
+        CatalogAction::Service {
             action: ServiceAction::Describe { url, json },
         } => {
             let mut session = Session::new("Catalog");
@@ -1875,6 +1932,7 @@ pub(crate) fn lines(
             );
             Ok(out)
         }
+        CatalogAction::NaturalEarth { args } => crate::catalog_natural_earth::lines(args),
         CatalogAction::Compare { args } => crate::catalog_compare::lines(args, open),
         CatalogAction::Propose { args } => crate::catalog_propose::lines(args, open),
         refresh_action @ CatalogAction::Refresh { .. } => {
@@ -2853,6 +2911,31 @@ mod tests {
     use crate::{Cli, Command};
 
     #[test]
+    fn seamless_recovery_points_to_the_supported_command() {
+        let advice = transfer_failure_context("usgs.3dep-s1m", "plan123");
+        assert!(advice.contains("transfer <PACKAGE> plan123"));
+        assert!(advice.contains("3dep add <PACKAGE> --dataset usgs.3dep-s1m"));
+        assert!(!advice.contains("--plan") && !advice.contains("project"));
+        for flag in ["--resume", "--restart"] {
+            assert!(advice.contains(flag));
+            Cli::try_parse_from([
+                "carto",
+                "catalog",
+                "3dep",
+                "add",
+                "map.carto",
+                "--dataset",
+                "usgs.3dep-s1m",
+                flag,
+                "job123",
+            ])
+            .unwrap();
+        }
+        assert!(transfer_failure_context("usgs.3dep-1m", "id").contains("project, zone"));
+        assert!(transfer_failure_context("fixture.places", "id").contains("--plan"));
+    }
+
+    #[test]
     fn saved_plan_rejects_even_explicit_area_defaults() {
         for option in [
             ["--area-rule", "clip"],
@@ -2916,6 +2999,36 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_gebco_cli_and_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("coast.bcarto");
+        let mut s = Session::new("Solent");
+        let plan=s.catalog_plan(serde_json::from_value(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}})).unwrap()).unwrap();
+        let layer = s
+            .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .layer
+            .id;
+        let expected = s.gebco_evidence(&layer).unwrap();
+        assert!(expected.matched);
+        s.save_package(&package).unwrap();
+        drop(s);
+        let p = package.to_str().unwrap();
+        let evidence = run_lines(&["gebco-evidence", p, &layer]);
+        assert_eq!(
+            serde_json::from_str::<carto_catalog::gebco::GebcoEvidence>(&evidence[0]).unwrap(),
+            expected
+        );
+        let path = dir.path().join("coast.tif");
+        let args = ["export-gebco", p, &layer, path.to_str().unwrap()];
+        run_lines(&args);
+        assert!(path.is_file());
+        assert!(lines(action(&args), |p| crate::open_cli_session_in(p, None)).is_err());
     }
 
     #[test]
@@ -3391,15 +3504,12 @@ mod tests {
                 "{bad:?}"
             );
         }
-        // A known estimate keeps its qualifier.
+        // Natural Earth quotes the full download only for a cache miss.
         let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
-        assert!(
-            ne[9].starts_with("download ")
-                && ne[9].ends_with(
-                    " bytes (the whole pinned file, measured; downloaded whatever the area)"
-                ),
-            "{}",
-            ne[9]
+        assert_eq!(
+            ne[9],
+            "download 838726 bytes (the full pinned file on a cache miss. \
+             A verified local copy needs no transfer)"
         );
         let land = run_lines(&["plan", p, "overture.land_cover"]);
         assert!(
@@ -4427,6 +4537,23 @@ mod tests {
         let p = package.to_str().unwrap();
         let open = |p: &Path| crate::open_cli_session_in(p, None);
 
+        let listing: carto_session::ServiceInspection =
+            serde_json::from_str(&run_lines(&["service", "inspect", &base])[0]).unwrap();
+        assert_eq!(listing.uninspected[0].name, "places");
+        assert!(listing.description.datasets.is_empty());
+        let target: carto_session::ServiceInspection = serde_json::from_str(
+            &run_lines(&["service", "inspect", &base, "--collection", "places"])[0],
+        )
+        .unwrap();
+        assert_eq!(target.description.datasets.len(), 1);
+        let before = server.requests().len();
+        let error = lines(
+            action(&["service", "inspect", &format!("{base}?key=bad-secret")]),
+            open,
+        )
+        .unwrap_err();
+        assert!(!error.to_string().contains("bad-secret"));
+        assert_eq!(before, server.requests().len());
         let out = run_lines(&["service", "describe", &base]);
         assert_eq!(
             out[0],

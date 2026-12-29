@@ -51,7 +51,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
@@ -105,6 +105,21 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 /// nothing and starts nothing: Add goes to `launcher`, the single call site.
 @MainActor @Observable
 final class CatalogSearchModel {
+    // Ephemeral host-only handoff. Never part of Catalog search, map state,
+    // a model prompt or a request until the user chooses Inspect.
+    var sourceCandidate = ""
+    var addingSource = false {
+        didSet {
+            guard oldValue && !addingSource else { return }
+            // Invalidate the ticket when the presenter closes, even if
+            // AppKit is still animating a change in sheet height.
+            sourceReview.clearReport()
+            sourceReview.url = ""
+            sourceCandidate = ""
+        }
+    }
+    let sourceReview = CatalogSourceReview()
+
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
     @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
@@ -162,6 +177,16 @@ final class CatalogSearchModel {
     @ObservationIgnored private var indexLoad: Task<Void, Never>?
     private(set) var searchError: String?
     private(set) var descriptor: CatalogDatasetDescriptor?
+    // Print intent lives on the document's workspace, independent of canvas
+    // zoom and of asynchronous plan refreshes for another map extent.
+    var earth = CatalogNaturalEarthIntent()
+    var earthReviewReason: String? {
+        guard let edition = descriptor?.naturalEarth else { return nil }
+        if earth.theme != edition.theme || (edition.theme == "boundaries" && earth.boundary != edition.boundary) {
+            return "Choose an available layer in Compare scales before adding."
+        }
+        return nil
+    }
     private(set) var describeError: String?
     private(set) var plan: CatalogAcquisitionPlan?
     /// The plan exactly as the engine returned it: what Add hands on.
@@ -226,7 +251,12 @@ final class CatalogSearchModel {
     /// A service was described (#349): its datasets are in the engine's
     /// catalog now; browse them. A STAC catalog's collections are imagery
     /// (#835), listed under Open Data → Imagery beside the bundled ones.
-    func servicesDescribed(kind: String? = nil) {
+    func servicesDescribed(kind: String? = nil, selected: String? = nil) {
+        if let selected {
+            if kind != "stac" { hasServices = true }
+            reviewSavedSource(selected)
+            return
+        }
         if kind == "stac" {
             browse(.imagery)
             return
@@ -337,7 +367,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
-        guard !requiresSurveyChoice else { return false }
+        guard earthReviewReason == nil, !requiresSurveyChoice else { return false }
         guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return terrainReviewReason(plan) == nil && launcher.availability == .available
     }
@@ -346,6 +376,7 @@ final class CatalogSearchModel {
     /// build's missing acquisition job; `nil` when Add is enabled or nothing
     /// is selected.
     var addDisabledReason: String? {
+        if let earthReviewReason { return earthReviewReason }
         if let planError { return planError }
         if requiresSurveyChoice {
             return selectedDatasetId == CatalogSeamlessTile.dataset
@@ -543,7 +574,12 @@ final class CatalogSearchModel {
             } catch { reply = .failure(error) }
             guard let self, sequence == self.selectSequence else { return }
             switch reply {
-            case .success(let descriptor): self.descriptor = descriptor
+            case .success(let descriptor):
+                self.descriptor = descriptor
+                if let edition = descriptor.naturalEarth {
+                    self.earth.theme = edition.theme
+                    if edition.theme == "boundaries" { self.earth.boundary = edition.boundary }
+                }
             case .failure(let error): self.describeError = CatalogText.message(error)
             }
             await self.performPlan()
@@ -681,6 +717,7 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
             if let source = workflowSource {
                 document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
                     plan: plan, jobID: jobID, document: document)
@@ -694,9 +731,14 @@ final class CatalogSearchModel {
     /// job. A stale reply must never turn into an ordinary Add.
     @discardableResult
     func resume(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
+        do {
+            addError = nil
+            let jobID = try launcher.resume(planJson: planJSON, priorJobId: id)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 
@@ -704,9 +746,14 @@ final class CatalogSearchModel {
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.restartJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
+        do {
+            addError = nil
+            let jobID = try launcher.restart(planJson: planJSON, priorJobId: id)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 

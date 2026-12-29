@@ -478,6 +478,8 @@ impl OfflineSnapshot {
             cancel: &cancel,
             staging: staging.path(),
             limits: &options.limits,
+            #[cfg(test)]
+            natural_earth_cache: options.natural_earth_cache.as_deref(),
             sleeper: options
                 .sleeper
                 .as_deref()
@@ -495,7 +497,7 @@ impl OfflineSnapshot {
         let client = Client {
             credential: &credential_ref,
         };
-        let result = run_stages(&mut cx, &client, &wanted, &cancel);
+        let result = run_stages(&mut cx, &client, &wanted, &cancel, &snapshot.dataset_id);
         drop(cx);
         drop(staging);
         match result {
@@ -558,15 +560,40 @@ fn run_stages(
     client: &Client<'_>,
     wanted: &[Wanted],
     cancel: &Arc<AtomicBool>,
+    dataset: &str,
 ) -> Result<(TerrainAssetStore, Vec<(usize, ManagedTerrainFile, String)>), SessionError> {
     let n = wanted.len() as u64;
     let cap = cx.limits().max_download_bytes;
 
     enter_named(cx, "resolve_assets", Stage::ResolveRelease)?;
+    let mut cache = None;
+    let mut cache_hit = None;
+    if let [want] = wanted
+        && let Some(entry) = super::natural_earth_cache::Entry::open(
+            cx,
+            dataset,
+            &want.location,
+            Some(&want.sha256),
+            client.credential,
+        )?
+    {
+        let path = cx
+            .staging()
+            .join(format!("0-{}", file_name(&want.location)));
+        cache_hit = entry.restore(&want.location, &path)?;
+        cache = Some(entry);
+    }
     let mut probes: Vec<Probe> = Vec::with_capacity(wanted.len());
     let mut declared: u64 = 0;
     for (i, want) in wanted.iter().enumerate() {
-        let probe = client.probe(cx, &want.location)?;
+        let probe = match &cache_hit {
+            Some(hit) => Probe {
+                length: hit.bytes,
+                etag: None,
+                last_modified: None,
+            },
+            None => client.probe(cx, &want.location)?,
+        };
         if let (Some(recorded), Some(length)) = (want.bytes, probe.length)
             && recorded != length
         {
@@ -604,6 +631,11 @@ fn run_stages(
             .staging()
             .join(format!("{i}-{}", file_name(&want.location)));
         cx.set_progress_offset(done, total);
+        if let Some(hit) = &cache_hit {
+            cx.bytes(hit.bytes.unwrap_or_default(), hit.bytes)?;
+            staged.push(path);
+            continue;
+        }
         let downloaded = match client.download(cx, &want.location, &probes[i], &path) {
             Err(Fetch::Changed) => {
                 let probe = client.probe(cx, &want.location)?;
@@ -657,6 +689,11 @@ fn run_stages(
                 ),
             }
             .into());
+        }
+        if let Some(cache) = &cache
+            && cache_hit.is_none()
+        {
+            cache.publish(path)?;
         }
         verified.push(ManagedTerrainFile {
             path: pinned_path(&want.location, &sha256),

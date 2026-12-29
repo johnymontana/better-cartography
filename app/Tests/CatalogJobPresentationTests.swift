@@ -38,6 +38,24 @@ struct CatalogJobPresentationTests {
         #expect(recipe.cardRecord(for: nil, operations: [NetworkJobPresentation.recipeOperationID])?.state == .completed)
     }
 
+    @Test func bundledSolentLabelFollowsOnlyTheLaunchedJob() throws {
+        let document = MapDocument(); defer { document.close() }
+        let request = CatalogPlanRequest(datasetId: "gebco.2026-surface-tid", area: CatalogGebco.solent)
+        let json = try document.engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: json)
+        let jobs = document.catalogJobs
+        let running = record(.running, stage: "download")
+        jobs.rememberLaunch("different", plan: plan)
+        #expect(jobs.presentation(for: running, stages: stages)?.sourceLabel == "Network")
+        jobs.rememberLaunch(running.id, plan: plan)
+        let local = try #require(jobs.presentation(for: running, stages: stages))
+        #expect(local.sourceLabel == "Offline" && local.canCancel)
+        #expect(local.detail.hasPrefix("Reading bundled cells"))
+        #expect(local.displayedStage("download") == "Reading bundled cells")
+        let recipe = record(.running, stage: "download", operation: NetworkJobPresentation.recipeOperationID)
+        #expect(jobs.presentation(for: recipe, stages: stages)?.sourceLabel == "Network")
+    }
+
     @Test func transferInspectionRejectsWrongPlanAndNeverStartsAdd() throws {
         let engine = Engine()
         let id = String(repeating: "a", count: 64)

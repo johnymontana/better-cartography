@@ -587,35 +587,7 @@ impl Part {
                 .metadata_payload(response.bytes.len() as u64)
                 .map_err(failure)?;
         }
-        if response.status == 412
-            || (response.status == 206 && strong(response.header("etag")) != Some(&self.etag))
-        {
-            return Err(AcquisitionFailure::Changed {
-                location: without_query(&self.url),
-            }
-            .into());
-        }
-        if response.status != 206 {
-            return Err(Client::failed(&self.url, &response).into());
-        }
-        let expected = format!("bytes {at}-{last}/{}", self.bytes);
-        if response.header("content-range") != Some(expected.as_str())
-            || response.bytes.len() as u64 != len
-            || (response.headers.contains_key("content-length")
-                && response
-                    .header("content-length")
-                    .and_then(|v| v.parse::<u64>().ok())
-                    != Some(len))
-            || (response.headers.contains_key("content-encoding")
-                && !response
-                    .header("content-encoding")
-                    .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
-        {
-            return Err(AcquisitionFailure::Verify {
-                reason: "Invalid Overture byte range or encoding.".into(),
-            }
-            .into());
-        }
+        super::pinned_files::check_interval(&response, &self.url, &self.etag, self.bytes, at, len)?;
         if let Some((cache, key)) = checkpoint {
             cache
                 .borrow_mut()
