@@ -162,6 +162,113 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.terrain.preview",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Freeze a reviewed Copernicus or Terrarium plan with the user's HTTP body limit. Changing the limit changes the plan ID. This offline preview starts no download.",
+        arguments: &[
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/PlanRequest",
+                },
+                Unit::None,
+                "Selected global terrain source and area.",
+            ),
+            arg(
+                "max_download_bytes",
+                ValueType::Integer,
+                Unit::Bytes,
+                "Maximum total response body bytes.",
+            )
+            .integer_range(1, 268435456),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1155",
+        tests: &[
+            "catalog_terrain_budget_gaps_and_two_reviews_match_the_mac",
+            "catalog_terrain_ffi_matches_session",
+            "catalog_terrain_inspection_preserves_limits_and_redaction",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_plan_with_limit"],
+            ffi: &["Engine.catalog_terrain_plan"],
+            cli: &["catalog plan"],
+            native: &["CatalogSearchModel"],
+        },
+    },
+    Capability {
+        id: "catalog.terrain.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Compare Copernicus GLO-30, GLO-90 and Terrarium for a download budget. Reports gaps, surface, datum, spacing, zoom and byte estimates. Offline. Use bare_earth for ground-only requests. Only the user can start Add.",
+        arguments: &[
+            opt(
+                "bounds",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/GeographicBounds",
+                },
+                Unit::Degrees,
+                "Optional west, south, east, north bounds. Default to the map extent. A local date-line crossing yields two separate review areas.",
+            ),
+            opt(
+                "max_download_bytes",
+                ValueType::Integer,
+                Unit::Bytes,
+                "HTTP body budget. Defaults to the build limit, 256 MiB.",
+            )
+            .integer_range(1, 268435456),
+            opt(
+                "zoom",
+                ValueType::Integer,
+                Unit::ZoomLevel,
+                "Terrarium zoom. Without it choose the finest zoom that fits.",
+            )
+            .integer_range(0, 15),
+            opt(
+                "bare_earth",
+                ValueType::Boolean,
+                Unit::None,
+                "True when the user requires bare earth. Never substitute surface or mixed elevations.",
+            ),
+            opt(
+                "require_known_datum",
+                ValueType::Boolean,
+                Unit::None,
+                "Exclude sources without one verified vertical datum.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/TerrainOptions",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1155",
+        tests: &[
+            "catalog_terrain_inspection_preserves_limits_and_redaction",
+            "catalog_terrain_ffi_matches_session",
+            "catalog_terrain_cli_matches_session",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_terrain_options"],
+            ffi: &["Engine.catalog_terrain_options"],
+            cli: &["catalog terrain"],
+            native: &["CatalogTerrainReview"],
+        },
+    },
+    Capability {
         id: "catalog.registry.get",
         version: 1,
         domain: Domain::Catalog,
@@ -308,6 +415,40 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             cli: &["catalog add"],
             native: &["CatalogActionBar"],
+        },
+    },
+    Capability {
+        id: "catalog.census.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Compare US Census boundaries offline for a level, vintage and product. Check a separate statistics table's GEOID level, vintage, text width and measure before proposing a population map. Sends nothing and starts no join.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/CensusRequest",
+            },
+            Unit::None,
+            "Use level county or state, vintage as a year and product tiger, 500k, 5m or 20m. For known table metadata include table with level, vintage, geoid_text_width and has_measure. Omit personal data and sample values.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/CensusReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#344",
+        tests: &[
+            "catalog_census_describe_is_offline_and_rejects_a_vintage_mismatch",
+            "census_preflight_names_the_failed_key_without_echoing_untrusted_values",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_census_review"],
+            ffi: &["Engine.catalog_census_review"],
+            cli: &["catalog census"],
+            native: &["CatalogCensusSection"],
         },
     },
     Capability {
@@ -475,6 +616,14 @@ pub(super) const ROWS: &[Capability] = &[
                 "STAC: the stretch's high end: a percentile, or a physical value with fixed.",
             ),
             opt(
+                "overture",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/OvertureOptions",
+                },
+                Unit::None,
+                "Overture fields from the reviewed schema. The id and geometry are always kept. Split divides local work without raising any limit or authorizing transfer.",
+            ),
+            opt(
                 "ogc_imagery",
                 ValueType::Json {
                     schema: "catalog.schema.json#/$defs/OgcImageryRequest",
@@ -525,6 +674,8 @@ pub(super) const ROWS: &[Capability] = &[
             "aws_plan_at_z13_counts_requests_and_bounds_bytes",
             "too_many_tiles_blocks_with_remedy",
             "catalog_acquisition_preview_passes_the_zoom",
+            "overture_district_preview_matches_the_offline_plan_and_redacts_bad_fields",
+            "overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan",
             "catalog_acquisition_preview_passes_stac_imagery",
             "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
             "stac_pixel_cap_is_a_blocker",
@@ -627,6 +778,8 @@ pub(super) const ROWS: &[Capability] = &[
             "runner_for_matches_each_stage_shape",
             "overture_fixture_constants_match_the_manifest",
             "overture_add_is_one_undo_step_with_snapshot",
+            "overture_district_all_reviewed_types_use_their_own_credit_and_schema",
+            "overture_district_stops_before_overrun_and_resumes_the_narrow_projection",
             "overture_cancel_at_each_stage_commits_nothing",
             "overture_area_outside_every_part_sends_nothing",
             "overture_missing_and_changed_part_fail_before_download",
@@ -697,6 +850,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.run_acquisition",
                 "Session.set_acquisition_catalog",
                 "Session.set_catalog_fixture_base_url",
+                "Session.set_catalog_census_base_url",
                 "Session.set_catalog_natural_earth_base_url",
                 "Session.set_catalog_copernicus_base_url",
                 "Session.set_catalog_terrain_tiles_base_url",
@@ -705,6 +859,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.catalog_acquisition_run",
                 "Engine.set_catalog_fixture_base_url",
+                "Engine.set_catalog_census_base_url",
             ],
             cli: &["catalog add"],
             native: &["CatalogJobModel", "CatalogJobCard"],
@@ -738,6 +893,78 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["Engine.catalog_connections"],
             cli: &["catalog connections"],
             native: &["CatalogConnections"],
+        },
+    },
+    Capability {
+        id: "catalog.place.query",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Locate a place offline in selected GNIS and GeoNames extracts. Return ranked source IDs, jurisdictions, classes and dates. Ask which candidate to use. Never geocode, select an area or change a label.",
+        arguments: &[
+            arg(
+                "text",
+                ValueType::String,
+                Unit::None,
+                "Only the place spelling, without request words. For Locate Springfield offline use Springfield.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Skip this many matches, ten per page.",
+            )
+            .integer_range(0, 200000),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/PlaceCandidates",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1163",
+        tests: &[
+            "catalog_place_query_is_a_redacted_offline_inspection",
+            "catalog_cli_places_are_offline",
+            "catalog_ffi_places_match_local_index",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_place_store"],
+            ffi: &["Engine.catalog_place_query"],
+            cli: &["catalog places"],
+            native: &["CatalogPlaceNamesView"],
+        },
+    },
+    Capability {
+        id: "catalog.place.set",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Only the host can replace the local place index with selected extracts or edit a reviewed label. No paths or labels are accepted from tools.",
+        arguments: &[arg(
+            "version",
+            ValueType::String,
+            Unit::None,
+            "Version shown to the user by the host.",
+        )],
+        result: ValueType::String,
+        availability: Availability::HostOnly,
+        effect: Effect::HostMediated,
+        prerequisites: &[Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#1163",
+        tests: &[
+            "places_replace_atomically_and_keep_the_reviewed_label",
+            "catalog_place_query_is_a_redacted_offline_inspection",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_place_store"],
+            ffi: &["Engine.catalog_place_prepare", "Engine.catalog_place_label"],
+            cli: &["catalog places-prepare", "catalog places-label"],
+            native: &["CatalogPlaceNamesView"],
         },
     },
     Capability {

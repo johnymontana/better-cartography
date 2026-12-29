@@ -25,15 +25,18 @@
 
 mod area;
 mod catalog;
+pub mod census;
 mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
 pub mod directory;
+pub mod gebco;
 pub mod lookout;
-mod natural_earth;
+pub mod natural_earth;
 mod ogc_imagery;
 mod overture;
+pub mod places;
 mod plan;
 mod proposal;
 mod provider;
@@ -41,12 +44,15 @@ mod recipe;
 pub mod registry;
 mod rights;
 pub use rights::{EditionRights, PublicationReview, UseDecision};
+mod s1m;
 mod search;
 mod service;
 mod snapshot;
 mod stac;
+mod terrain_options;
 mod transfer;
 mod usgs;
+mod usgs_project;
 mod xyz;
 
 use schemars::JsonSchema;
@@ -69,9 +75,10 @@ pub use connection::{
     is_profile_id,
 };
 pub use copernicus::{
-    COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
-    COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,
-    copernicus_rebased_with_index, copernicus_tile_base, copernicus_tile_name, copernicus_tile_url,
+    COPERNICUS_GLO30_BASE, COPERNICUS_GLO90_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES,
+    COPERNICUS_PROVIDER_ID, COPERNICUS_TILE_INDEX, CopernicusProduct, CopernicusTileIndex,
+    TileCell, copernicus_rebased, copernicus_rebased_with_index, copernicus_tile_base,
+    copernicus_tile_name, copernicus_tile_url,
 };
 pub use descriptor::{
     Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,
@@ -83,8 +90,9 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
-    overture_fixture_parts, overture_part_url, overture_rebased,
+    OvertureOptions, OvertureReleaseReview, OvertureSubset, RETIRED_OVERTURE_RELEASE,
+    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
+    overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
@@ -108,10 +116,13 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use terrain_options::*;
 pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
+pub use s1m::*;
 pub use usgs::*;
+pub use usgs_project::*;
 // WFS 2.0.0 and OGC API Features service descriptors (#349).
 pub use service::*;
 // STAC collections and the imagery a plan asks of them (#347).
@@ -162,15 +173,24 @@ struct CatalogSchemas {
     registry_record: registry::Record,
     registry_review: registry::Review,
     descriptor: DatasetDescriptor,
+    natural_earth_request: natural_earth::NaturalEarthRequest,
+    natural_earth_comparison: natural_earth::NaturalEarthComparison,
     area: Area,
     area_kind: AreaKind,
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
     transfer_status: TransferStatus,
+    gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
+    census_request: census::CensusRequest,
+    census_review: census::CensusReview,
     search_request: SearchRequest,
     search_page: SearchPage,
+    place_extract: places::PlaceExtract,
+    place_query: places::PlaceQuery,
+    place_page: places::PlacePage,
+    place_candidates: places::PlaceCandidates,
     estimates: Estimates,
     stage: Stage,
     blocker: Blocker,
@@ -197,6 +217,8 @@ struct CatalogSchemas {
     area_footprint: AreaFootprint,
     area_rule: AreaRule,
     area_outline: AreaOutline,
+    terrain_options_request: TerrainOptionsRequest,
+    terrain_options: TerrainOptions,
     compare_request: CompareRequest,
     comparison: Comparison,
     library_page: library::LibraryPage,

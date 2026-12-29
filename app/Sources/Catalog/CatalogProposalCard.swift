@@ -32,6 +32,12 @@ struct CatalogProposalCard: View {
                     Text("“\(proposal.text)”").font(.callout).foregroundStyle(.secondary).lineLimit(2)
                         .help(proposal.text)
                     Text(Self.areaLine(proposal)).font(.caption).foregroundStyle(.secondary)
+                    if let comparison = proposal.naturalEarth {
+                        Text(comparison.rationale).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        if let edition = comparison.selected?.edition {
+                            Text("Layer edition \(edition) · 1:\(comparison.selectedMillions)M").font(.caption.weight(.medium))
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(proposal.candidates) { candidate in row(candidate) }
@@ -75,6 +81,22 @@ struct CatalogProposalCard: View {
             }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if let review = Self.reviewText(c) {
+                ScrollView {
+                    Text(verbatim: review).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160).scrollBounceBehavior(.basedOnSize)
+            }
+            if c.planRequest.serviceOptions?.overture != nil {
+                Text("Release \(c.releaseId) · \(c.summary)")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let reason = c.estimates.downloadBytes.reason {
+                    Text(reason).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let review = c.releaseReview {
                 Label(review.message, systemImage: "clock.arrow.circlepath")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -88,6 +110,15 @@ struct CatalogProposalCard: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Only engine-generated guidance. Never render a connected service's
+    /// abstract as trusted advice or parse the content as Markdown.
+    static func reviewText(_ c: CatalogProposalCandidate) -> String? {
+        guard c.datasetId.hasPrefix("census.") || c.datasetId == "opentopography.usgs-1m",
+              !c.summary.isEmpty, c.summary.utf8.count <= 2048,
+              c.summary.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return c.summary
     }
 
     /// The words the plan leaves out (none matched, past the dataset cap,

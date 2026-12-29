@@ -22,14 +22,20 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.collection == .mySources || model.collection == .projectFolder {
+            if model.collection == .placeNames {
+                CatalogPlaceNamesView(catalog: model, places: model.places)
+            } else if model.collection == .mySources || model.collection == .projectFolder {
                 CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
                     .id(model.collection)
             } else {
                 header
                 Divider()
                 HStack(spacing: 0) {
-                    results.frame(width: 320)
+                    if model.comparingCensus {
+                        CatalogCensusSection(model: model).frame(width: 320)
+                    } else {
+                        results.frame(width: 320)
+                    }
                     Divider()
                     CatalogDetailView(model: model, preview: preview)
                         .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
@@ -244,9 +250,11 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.placeNames.title).tag(CatalogCollection.placeNames)
                 Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
@@ -267,6 +275,7 @@ private struct CatalogChipView: View {
                     }
                     switch name {
                     case "current_view": model.chooseCurrentView(); editing = false
+                    case CatalogAreaPicker.offlinePlace: editing = false; model.browse(.placeNames)
                     case CatalogAreaPicker.findPlace: findingPlace = true
                     case "place": editing = false
                     default: model.chooseArea(.mapExtent); editing = false
@@ -438,6 +447,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
@@ -456,6 +466,7 @@ struct CatalogCollectionsView: View {
                     .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
+                    Label(CatalogCollection.placeNames.title, systemImage: "mappin.and.ellipse").tag(CatalogCollection.placeNames)
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
                 }
                 Section("This Project") {

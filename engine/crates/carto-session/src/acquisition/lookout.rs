@@ -123,6 +123,7 @@ mod tests {
                 schema_version: 1,
                 cached_on: "2026-11-01".into(),
                 descriptors: vec![descriptor],
+                include_census: false,
             })
             .unwrap(),
         ));

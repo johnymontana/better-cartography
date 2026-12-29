@@ -295,6 +295,15 @@ impl Session {
             .iter()
             .map(|asset| {
                 let location = asset.location.as_str();
+                if snapshot.provider_id == "gebco"
+                    || carto_catalog::gebco::Product::for_id(&snapshot.dataset_id).is_some()
+                {
+                    return AssetPlan::Gap(OfflineGap::new(
+                        Some(location),
+                        OfflineGapCode::AoiWindow,
+                        "The native GEBCO window is stored in the project. The global NetCDF is never requested as an offline copy.".into(),
+                    ));
+                }
                 let mut repin = false;
                 if let Some(copy) = &asset.pinned {
                     let file = pinned_file(copy);

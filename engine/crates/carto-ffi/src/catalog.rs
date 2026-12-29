@@ -76,6 +76,15 @@ impl Engine {
         )?)
     }
 
+    pub fn catalog_gebco_evidence(&self, layer_id: String) -> Result<String, EngineError> {
+        let evidence = self.with(|s| s.gebco_evidence(&layer_id))?;
+        encoded(serde_json::to_string(&evidence))
+    }
+
+    pub fn catalog_export_gebco(&self, layer_id: String, path: String) -> Result<(), EngineError> {
+        self.with(|s| s.export_gebco(&layer_id, std::path::Path::new(&path)))
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -95,6 +104,22 @@ impl Engine {
             )
         })?;
         encoded(serde_json::to_string(&report))
+    }
+
+    /// Offline product and statistics key review. Never contacts the provider.
+    pub fn catalog_census_review(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(|_| {
+            EngineError::Failed(
+                "Expected a Census boundary request and optional table metadata.".into(),
+            )
+        })?;
+        let result = self.with(|s| s.catalog_census_review(request))?;
+        encoded(serde_json::to_string(&result))
+    }
+
+    /// Only the QA loopback origin is accepted. Digest checks always run.
+    pub fn set_catalog_census_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_census_base_url(url.as_deref()))
     }
 
     pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
@@ -123,6 +148,26 @@ impl Engine {
         encoded(serde_json::to_string(&descriptor))
     }
 
+    /// Inspect global terrain choices and split review bounds without downloading.
+    pub fn catalog_terrain_options(&self, request_json: String) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain options", e))?;
+        let options = self.with(|s| s.catalog_terrain_options(request))?;
+        encoded(serde_json::to_string(&options))
+    }
+
+    /// Freeze a reviewed terrain transfer with an explicit body ceiling.
+    pub fn catalog_terrain_plan(
+        &self,
+        request_json: String,
+        max_download_bytes: u64,
+    ) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain plan", e))?;
+        let plan = self.with(|s| s.catalog_plan_with_limit(request, Some(max_download_bytes)))?;
+        encoded(serde_json::to_string(&plan))
+    }
+
     /// An `AcquisitionPlan` for `request_json`, a `PlanRequest`
     /// (`{"dataset_id": …, "area": {"kind": "current_view", "extent": …}}`);
     /// the area is frozen at the document's current revision.
@@ -131,6 +176,36 @@ impl Engine {
             serde_json::from_str(&request_json).map_err(|e| invalid("catalog plan request", e))?;
         let plan = self.with(|s| s.catalog_plan(request))?;
         encoded(serde_json::to_string(&plan))
+    }
+
+    /// Offline names use their own index. Hold no engine lock during disk I/O.
+    pub fn catalog_place_query(&self, query_json: String) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid place query.".into()))?;
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        encoded(serde_json::to_string(&store.query(&query)?))
+    }
+
+    /// Called only after the host grants the selected extracts.
+    pub fn catalog_place_prepare(
+        &self,
+        version: String,
+        extracts_json: String,
+    ) -> Result<String, EngineError> {
+        let files: Vec<carto_session::PlaceExtract> = serde_json::from_str(&extracts_json)
+            .map_err(|_| EngineError::Failed("Invalid extract selection.".into()))?;
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        encoded(serde_json::to_string(&store.prepare(&version, &files)?))
+    }
+
+    pub fn catalog_place_label(
+        &self,
+        version: String,
+        source_id: String,
+        label: Option<String>,
+    ) -> Result<String, EngineError> {
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        Ok(store.label(&version, &source_id, label)?)
     }
 
     /// Offline library references. No grant, path, URL or credential.
@@ -255,6 +330,17 @@ impl Engine {
                 .into_new()
         })?;
         self.spawn_catalog_transfer(snapshot)
+    }
+
+    /// Explicit QA fixture, restricted to this process's loopback
+    /// interface. The host supplies only the ephemeral server port.
+    pub fn set_catalog_overture_fixture_port(&self, port: u16) -> Result<(), EngineError> {
+        self.with(|s| {
+            if port == 0 {
+                return Err(SessionError::Other("Missing loopback fixture port.".into()));
+            }
+            s.set_catalog_overture_base_url(Some(&format!("http://127.0.0.1:{port}/district-v1")))
+        })
     }
 
     /// Debug QA only: add the loopback fixture provider served from `url`
@@ -686,6 +772,64 @@ mod tests {
     }
 
     #[test]
+    fn catalog_gebco_ffi_and_export() {
+        let engine = Engine::new();
+        let plan=engine.catalog_plan(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}}).to_string()).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        assert_eq!(plan.estimates.requests.value, Some(0));
+        let layer = engine
+            .with(|s| {
+                Ok(
+                    s.run_acquisition(plan, Default::default(), Default::default())?
+                        .into_new()
+                        .unwrap()
+                        .layer
+                        .id,
+                )
+            })
+            .unwrap();
+        let expected = engine.with(|s| s.gebco_evidence(&layer)).unwrap();
+        assert!(expected.matched);
+        assert_eq!(
+            serde_json::from_str::<carto_catalog::gebco::GebcoEvidence>(
+                &engine.catalog_gebco_evidence(layer.clone()).unwrap()
+            )
+            .unwrap(),
+            expected
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("numeric.tif").to_str().unwrap().to_owned();
+        engine
+            .catalog_export_gebco(layer.clone(), out.clone())
+            .unwrap();
+        assert!(engine.catalog_export_gebco(layer, out).is_err());
+    }
+
+    #[test]
+    fn catalog_terrain_ffi_matches_session() {
+        let engine = Engine::new();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":7.52,"south":46.10,"east":7.62,"north":46.22}});
+        for bare in [true, false] {
+            let req = json!({"area":area,"max_download_bytes":33554432,"zoom":11,"bare_earth":bare,"require_known_datum":true});
+            let direct = engine
+                .with(|s| s.catalog_terrain_options(serde_json::from_value(req.clone()).unwrap()))
+                .unwrap();
+            assert_eq!(
+                engine.catalog_terrain_options(req.to_string()).unwrap(),
+                serde_json::to_string(&direct).unwrap()
+            );
+            assert_eq!(direct.recommended_dataset_id.is_none(), bare);
+        }
+        let req = json!({"area":area,"dataset_id":"copernicus.glo-90"});
+        let capped = engine
+            .catalog_terrain_plan(req.to_string(), 33554432)
+            .unwrap();
+        let plan: carto_session::AcquisitionPlan = serde_json::from_str(&capped).unwrap();
+        assert_eq!(plan.transfer.unwrap().max_download_bytes, Some(33554432));
+        assert!(engine.catalog_terrain_plan(req.to_string(), 0).is_err());
+    }
+
+    #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {
         let engine = Engine::new();
         let plan_id = "a".repeat(64);
@@ -707,6 +851,55 @@ mod tests {
                 .catalog_acquisition_restart("{}".into(), "other".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn catalog_ffi_census_matches_review_refusal_and_visible_delivery() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let engine = Engine::new();
+        let mut input = json!({"level":"county","vintage":2025,"product":"20m"});
+        let reply = engine.catalog_census_review(input.to_string()).unwrap();
+        let expected =
+            carto_catalog::census::review(&serde_json::from_value(input.clone()).unwrap()).unwrap();
+        assert_eq!(reply, serde_json::to_string(&expected).unwrap());
+        input["table"] =
+            json!({"level":"county","vintage":2024,"geoid_text_width":5,"has_measure":true});
+        assert!(
+            engine
+                .catalog_census_review(input.to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("GEOID")
+        );
+        assert!(
+            engine
+                .set_catalog_census_base_url(Some("https://invalid.example/?token=secret".into()))
+                .is_err()
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2025_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for the Add check");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2025_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2025""#, "application/zip"),
+        );
+        engine
+            .set_catalog_census_base_url(Some(server.base_url()))
+            .unwrap();
+        let plan=engine.catalog_plan(json!({"dataset_id":expected.selected_id,"area":{"kind":"typed_bounds","bounds":{"west":-86.70,"south":32.47,"east":-86.65,"north":32.51}}}).to_string()).unwrap();
+        assert!(server.requests().is_empty());
+        let id = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let done = wait_for(&engine, &id);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        assert_eq!(result["snapshot"]["dataset_id"], expected.selected_id);
+        assert_eq!(result["snapshot"]["delivered_count"], 1);
+        assert_eq!(result["snapshot"]["feature_key"]["column"], "GEOID");
     }
 
     #[test]
@@ -741,6 +934,28 @@ mod tests {
     }
 
     #[test]
+    fn overture_district_ffi_matches_the_projected_plan_and_refuses_unknown_columns() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/overture-district.json"))
+                .unwrap();
+        let e = Engine::new();
+        let mut request = fixture["request"].clone();
+        let plan = e.catalog_plan(request.to_string()).unwrap();
+        let direct = e
+            .with(|s| s.catalog_plan(serde_json::from_value(request.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(serde_json::to_string(&direct).unwrap(), plan);
+        assert_eq!(
+            direct.overture_options().unwrap().fields,
+            ["id", "height", "geometry"]
+        );
+        request["service_options"]["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let err = e.catalog_plan(request.to_string()).unwrap_err().to_string();
+        assert!(!err.contains("not-a-field"));
+        assert!(e.set_catalog_overture_fixture_port(0).is_err());
+    }
+
+    #[test]
     fn catalog_ffi_search_filters_and_cursor_refusals() {
         let engine = Engine::new();
         let revision = engine.revision();
@@ -759,6 +974,49 @@ mod tests {
         assert!(engine.catalog_search(request.to_string()).is_err());
         assert_eq!(engine.revision(), revision);
         assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_ffi_places_match_local_index() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let e = Engine::new();
+            let files = serde_json::to_string(&gazetteer::extracts()).unwrap();
+            let query = |text: &str| {
+                serde_json::from_str::<carto_catalog::places::PlacePage>(
+                    &e.catalog_place_query(json!({"text":text}).to_string())
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            let version = query("").version;
+            e.catalog_place_prepare(version.clone(), files.clone())
+                .unwrap();
+            assert_eq!(query("Springfield").total, 2);
+            let page = query("Munchen");
+            assert_eq!(page.hits[0].title, "München");
+            assert_eq!(
+                query("慕尼黑").hits[0].matched.language.as_deref(),
+                Some("zh")
+            );
+            assert_eq!(query("Monachium").hits[0].matched.status, "historical");
+            assert!(
+                e.catalog_place_label(version, "gnis:1001".into(), None)
+                    .is_err()
+            );
+            let latest = e
+                .catalog_place_label(page.version, "geonames:1001".into(), Some("Home".into()))
+                .unwrap();
+            assert_eq!(
+                query("Munchen").hits[0].manual_label.as_deref(),
+                Some("Home")
+            );
+            let refused = files.replace("gnis.txt", "refused.txt");
+            assert!(e.catalog_place_prepare(latest, refused).is_err());
+            assert_eq!(query("Springfield").total, 2);
+        });
     }
 
     #[test]

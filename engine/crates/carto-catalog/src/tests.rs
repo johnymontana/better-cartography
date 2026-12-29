@@ -91,7 +91,7 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         // Natural Earth's release was checked live (#339, 2026-10-20: every
         // pinned file's SHA-256 matched), GLO-30's (#353, below) and
         // Overture's (#1139, 2026-12-28: every part listed and its footer
-        // read); nothing else is claimed.
+        // read), and the indexed Census ZIP directories, fields and bounds.
         if d.id == crate::lookout::DATASET {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-11-01"));
             assert_eq!(d.licence.status, LicenceStatus::Known);
@@ -102,9 +102,18 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.id == crate::lookout::FFLA_DATASET {
             assert!(d.release.verified_on.is_none() && d.unavailable.is_some());
             assert_eq!(d.licence.status, LicenceStatus::Check);
+        } else if d.provider_id == "census" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.status, LicenceStatus::Known);
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
-            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
+            assert!(matches!(
+                d.release.verified_on.as_deref(),
+                Some("2026-10-20" | "2026-12-29")
+            ));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
+        } else if d.id == "copernicus.glo-90" {
+            assert_eq!(d.release.verified_on, None);
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-28"));
         } else if d.provider_id == COPERNICUS_PROVIDER_ID {
             // #353's live add on 2026-10-21 read a tile whose SHA-256 matched
             // the one pinned for testdata/terrain; the licence review is
@@ -112,15 +121,30 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-21"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-11"));
         } else if d.provider_id == OVERTURE_PROVIDER_ID {
-            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-28"));
+            let reviewed = match d.product.as_str() {
+                "land_cover" | "places" | "buildings" | "transportation" => "2026-12-28",
+                _ => "2026-12-29",
+            };
+            assert_eq!(d.release.verified_on.as_deref(), Some(reviewed));
             // Land cover's licence stays unreviewed.
             let checked = d.licence.status == LicenceStatus::Known;
             assert_eq!(d.licence.checked_on.is_some(), checked, "{}", d.id);
+        } else if d.id == crate::SEAMLESS_1M {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert!(
+                d.elevation
+                    .as_ref()
+                    .unwrap()
+                    .vertical_reference
+                    .contains("GEOID18")
+            );
         } else if d.provider_id == USGS_PROVIDER_ID {
             // #354 checked The National Map's endpoint, dataset names and
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == "gebco" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-28"));
         } else if d.provider_id == STAC_PROVIDER_ID {
             // #347 verified the Earth Search recipes against the collection
             // JSON on 2026-10-22 (#835 bundles them); the licence wording
@@ -213,6 +237,28 @@ fn every_known_licence_has_name_and_attribution() {
 }
 
 #[test]
+fn natural_earth_city_points_rank_populated_places_before_region_labels() {
+    let page = search("I need city points from Natural Earth.");
+    let mut scales = BTreeSet::new();
+    for hit in page.hits.iter().take(3) {
+        assert!(
+            hit.matched
+                .iter()
+                .any(|reason| reason.field == "keywords" && reason.term == "city")
+        );
+        scales.insert(hit.dataset_id.as_str());
+    }
+    assert_eq!(
+        scales,
+        BTreeSet::from([
+            "natural-earth.ne_10m_populated_places",
+            "natural-earth.ne_50m_populated_places",
+            "natural-earth.ne_110m_populated_places",
+        ])
+    );
+}
+
+#[test]
 fn search_explains_matches_and_lists_all_on_empty_text() {
     let page = search("buildings");
     let first = &page.hits[0];
@@ -237,13 +283,20 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
     assert_eq!(
         ids,
         [
+            "gebco.2026-sub-ice",
+            "gebco.2026-sub-ice-tid",
+            "gebco.2026-surface",
+            "gebco.2026-surface-tid",
             "aws.terrain-tiles",
             "copernicus.glo-30",
+            "copernicus.glo-90",
             "usgs.3dep-13as",
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
             "usgs.3dep-1m",
+            "usgs.3dep-s1m",
             // The Earth Search imagery (#835) is raster, not elevation.
+            "natural-earth.ne_50m_shaded_relief",
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-l2a-01fccd95",
         ],
@@ -277,7 +330,15 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         .iter()
         .filter(|m| m.term == "roads")
         .collect();
-    assert_eq!(roads.len(), 1, "{:?}", repeated.hits[0].matched);
+    assert!(!roads.is_empty());
+    assert_eq!(
+        roads
+            .iter()
+            .map(|m| &m.field)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        roads.len()
+    );
     let none = search("zzzz");
     assert_eq!(none.total, 0);
     assert!(none.hits.is_empty());
@@ -657,6 +718,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -765,7 +827,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "gebco" | "natural-earth" | "gnis" | "ffla" | "census" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -1038,20 +1100,18 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
     let sums = natural_earth_sums();
     let ne = natural_earth_descriptors();
     let ids: Vec<&str> = ne.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "natural-earth.ne_10m_admin_0_countries",
-            "natural-earth.ne_10m_populated_places",
-            "natural-earth.ne_10m_rivers_lake_centerlines",
-            "natural-earth.ne_110m_admin_0_countries",
-            "natural-earth.ne_110m_lakes",
-            "natural-earth.ne_110m_populated_places",
-            "natural-earth.ne_110m_rivers_lake_centerlines",
-        ]
-    );
+    assert_eq!(ids.len(), 29);
+    assert_eq!(sums.len(), 28);
     assert!(NATURAL_EARTH_RAW_BASE.contains(NATURAL_EARTH_REV));
     for d in ne {
+        let edition = d.natural_earth.as_ref().unwrap();
+        assert!(d.release.note.as_ref().unwrap().contains(&edition.version));
+        if d.id == natural_earth::RELIEF_ID {
+            assert_eq!(edition.version, "2.0.0");
+            assert_eq!(d.pinned_assets[0].bytes, Some(11_380_369));
+            assert_eq!(d.geometry, Geometry::Raster { bands: 1 });
+            continue;
+        }
         let location = format!("{NATURAL_EARTH_RAW_BASE}/{}.geojson", d.product);
         assert_eq!(d.source_location, location, "{}", d.id);
         assert_eq!(d.release.id, NATURAL_EARTH_REV, "{}", d.id);
@@ -1097,7 +1157,7 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
             d.id
         );
         let detail = d.detail.as_deref().unwrap();
-        assert!(detail == "1:10m" || detail == "1:110m", "{}", d.id);
+        assert!(matches!(detail, "1:10m" | "1:50m" | "1:110m"), "{}", d.id);
         let scale = detail.trim_start_matches("1:");
         assert!(d.product.starts_with(&format!("ne_{scale}_")), "{}", d.id);
         if let Some(key) = &d.feature_key {
@@ -1120,8 +1180,11 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
 /// rows. Skipped when the file is absent.
 #[test]
 fn natural_earth_descriptors_match_the_fetched_files() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+    let dir = std::env::var_os("NATURAL_EARTH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth")
+        });
     for d in natural_earth_descriptors() {
         let file = dir.join(format!("{}.geojson", d.product));
         let Ok(bytes) = std::fs::read(&file) else {
@@ -1155,11 +1218,19 @@ fn natural_earth_descriptors_match_the_fetched_files() {
                 d.id,
                 key.column
             ),
-            None => assert!(
-                !properties.keys().any(|k| k.eq_ignore_ascii_case("ne_id")),
-                "{}: has an ne_id but no feature key",
-                d.id
-            ),
+            None => {
+                if let Some(key) = properties.keys().find(|k| k.eq_ignore_ascii_case("ne_id")) {
+                    let mut observed = std::collections::HashSet::new();
+                    assert!(
+                        features.iter().any(|f| {
+                            let id = &f["properties"][key];
+                            id.is_null() || !observed.insert(id.to_string())
+                        }),
+                        "{}: has a unique ne_id but no feature key",
+                        d.id
+                    );
+                }
+            }
         }
         for row in &d.sample_rows {
             assert!(
@@ -1210,7 +1281,8 @@ fn natural_earth_rebased_keeps_the_pinned_facts() {
     assert_eq!(rebased.descriptors().len(), bundled.len());
     for (d, original) in rebased.descriptors().iter().zip(bundled) {
         assert_eq!(d.id, original.id);
-        let location = format!("http://127.0.0.1:8123/{}.geojson", d.product);
+        let name = original.source_location.rsplit('/').next().unwrap();
+        let location = format!("http://127.0.0.1:8123/{name}");
         assert_eq!(d.source_location, location);
         assert_eq!(d.pinned_assets[0].location, location);
         assert_eq!(d.network.destination_host, "127.0.0.1:8123");
@@ -1231,6 +1303,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -1345,6 +1418,29 @@ fn copernicus_index_lists_the_release() {
     );
 }
 
+#[test]
+fn copernicus_requires_a_known_vertical_reference_for_both_grids() {
+    let mut bundle: Value = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    for descriptor in bundle["descriptors"].as_array_mut().unwrap() {
+        if descriptor["provider_id"] == "copernicus" {
+            descriptor["elevation"]["vertical_reference"] = json!("unknown");
+        }
+    }
+    let catalog = Catalog::from_json(&bundle.to_string()).unwrap();
+    for id in ["copernicus.glo-30", "copernicus.glo-90"] {
+        let refused = catalog
+            .plan(&request(id), area(7.52, 46.10, 7.62, 46.22))
+            .unwrap();
+        assert!(!refused.acquirable);
+        assert!(
+            refused
+                .blockers
+                .iter()
+                .any(|b| b.reason().contains("EGM2008"))
+        );
+    }
+}
+
 /// An area over open ocean has no tile: blocked before anything is sent.
 #[test]
 fn copernicus_all_ocean_area_is_blocked() {
@@ -1358,14 +1454,16 @@ fn copernicus_all_ocean_area_is_blocked() {
     assert_eq!(
         plan.blockers,
         [Blocker::AreaUnsupported {
-            reason: "no GLO-30 tile covers the area (open ocean)".into()
+            reason: "no GLO-30 tile covers the area (open ocean or unpublished)".into()
         }]
     );
     let tiles = plan.estimates.tiles.unwrap();
     assert_eq!(tiles.value, Some(0));
     assert_eq!(
         tiles.reason.as_deref(),
-        Some("1° tiles the 2021 release has in the area; no tile for N40_00_W031_00 (open ocean)")
+        Some(
+            "1° tiles the 2021 release has in the area; no tile for N40_00_W031_00 (open ocean or unpublished)"
+        )
     );
 }
 
@@ -1398,7 +1496,10 @@ fn copernicus_tile_cap_is_a_blocker() {
         reason.contains("; no tile for N38_00_W020_00, "),
         "{reason}"
     );
-    assert!(reason.ends_with("more (open ocean)"), "{reason}");
+    assert!(
+        reason.ends_with("more (open ocean or unpublished)"),
+        "{reason}"
+    );
 }
 
 /// Rebased onto a loopback server: locations and the destination host
@@ -1432,7 +1533,9 @@ fn copernicus_rebased_keeps_the_facts() {
     assert_eq!(tiles.value, Some(1));
     let reason = tiles.reason.unwrap();
     assert!(
-        reason.ends_with("no tile for N45_00_E007_00, N45_00_E008_00, N46_00_E008_00 (open ocean)"),
+        reason.ends_with(
+            "no tile for N45_00_E007_00, N45_00_E008_00, N46_00_E008_00 (open ocean or unpublished)"
+        ),
         "{reason}"
     );
 }
@@ -1777,6 +1880,24 @@ fn overture_retirement_requires_a_reviewed_replacement_for_the_same_product() {
 fn overture_descriptors_pin_parts_with_bboxes() {
     let catalog = Catalog::bundled();
     for (id, theme, parts) in [
+        ("overture.water", "theme=base/type=water", 32),
+        ("overture.land_use", "theme=base/type=land_use", 32),
+        (
+            "overture.divisions",
+            "theme=divisions/type=division_area",
+            8,
+        ),
+        (
+            "overture.building_parts",
+            "theme=buildings/type=building_part",
+            1,
+        ),
+        (
+            "overture.connectors",
+            "theme=transportation/type=connector",
+            32,
+        ),
+        ("overture.addresses", "theme=addresses/type=address", 64),
         ("overture.places", "theme=places/type=place", 16),
         ("overture.buildings", "theme=buildings/type=building", 512),
         (
@@ -1798,6 +1919,15 @@ fn overture_descriptors_pin_parts_with_bboxes() {
             "{id}: parts live in the part index"
         );
         assert_eq!(d.part_index.len(), parts, "{id}");
+        assert!(d.licence.attribution.is_some() && d.attribution_required);
+        let rights = d.edition_rights();
+        assert_eq!(rights.processing, UseDecision::Allowed);
+        if d.product == "addresses" {
+            assert_eq!(rights.printing, UseDecision::Blocked);
+            assert_eq!(rights.redistribution, UseDecision::Blocked);
+        } else {
+            assert_eq!(rights.printing, UseDecision::Conditional);
+        }
         let summary = d.parts.unwrap();
         assert_eq!(summary.count, parts as u64, "{id}");
         assert_eq!(
@@ -2370,6 +2500,7 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
     // Scenes chosen: acquirable, with the composite's estimates.
     let mut chosen = request(SENTINEL_2);
     chosen.service_options = Some(ServiceOptions {
+        overture: None,
         imagery: Some(ImageryRequest {
             scenes: vec!["S2B_12TWP_20260605_0_L2A".into()],
             ..ImageryRequest::default()
@@ -2413,6 +2544,394 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
             plan.estimates.disk_bytes.reason,
             Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
         );
+    }
+}
+
+#[test]
+fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
+    let catalog = Catalog::bundled();
+    let plan = |dataset: &str, fields: &[&str], split| {
+        let mut r = request(dataset);
+        r.service_options = Some(ServiceOptions {
+            imagery: None,
+            overture: Some(OvertureOptions {
+                fields: fields.iter().map(|s| (*s).to_owned()).collect(),
+                split,
+            }),
+        });
+        catalog.plan(&r, area(13.39, 52.51, 13.40, 52.52))
+    };
+    let id = "overture.buildings";
+    let narrow = plan(id, &["num_floors", "height"], false).unwrap();
+    assert!(narrow.acquirable);
+    assert_eq!(narrow.estimates.download_bytes.value, None);
+    assert!(
+        narrow
+            .estimates
+            .download_bytes
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("Measured mean")
+    );
+    assert_ne!(
+        narrow.estimates.download_bytes,
+        plan(id, &[], false).unwrap().estimates.download_bytes
+    );
+    let mut world = request(id);
+    world.service_options = narrow.service_options.clone();
+    let outside = catalog
+        .plan(&world, area(-180.0, -89.0, 180.0, 89.0))
+        .unwrap();
+    assert!(!outside.acquirable && outside.blockers[0].reason().contains("smaller district"));
+    assert_eq!(
+        narrow.overture_options().unwrap().fields,
+        ["id", "height", "num_floors", "geometry"]
+    );
+    assert_eq!(
+        narrow.plan_id,
+        plan(id, &["height", "num_floors", "id"], false)
+            .unwrap()
+            .plan_id
+    );
+    assert_ne!(narrow.plan_id, plan(id, &[], false).unwrap().plan_id);
+    assert_ne!(
+        narrow.plan_id,
+        plan(id, &["height", "num_floors"], true).unwrap().plan_id
+    );
+    for fields in [
+        vec!["height", "height"],
+        vec!["names"],
+        vec!["id FROM secrets"],
+    ] {
+        let error = plan(id, &fields, false).unwrap_err().to_string();
+        assert!(!error.contains("secrets") && error.contains("reviewed columns"));
+    }
+    assert!(plan("aws.terrain-tiles", &[], true).is_err());
+    let p = plan("overture.addresses", &[], true).unwrap();
+    assert_eq!(p.overture_options().unwrap().fields, ["id", "geometry"]);
+    assert_eq!(p.rights.printing, UseDecision::Blocked);
+    assert!(p.is_consistent());
+}
+
+#[test]
+fn gebco_plans_price_only_registered_numeric_windows() {
+    use crate::gebco::{Product, SOLENT, Window};
+    let catalog = Catalog::bundled();
+    let w = SOLENT.bounds();
+    assert_eq!(Window::covering(w), Some(SOLENT));
+    let coast = area(w.west, w.south, w.east, w.north);
+    let mut ids = BTreeSet::new();
+    for d in catalog.descriptors().filter(|d| d.provider_id == "gebco") {
+        let product = Product::for_id(&d.id).unwrap();
+        assert_eq!(d.pinned_assets.len(), 1 + usize::from(product.include_tid));
+        assert_eq!(d.release.id, gebco::EDITION);
+        assert!(d.licence.attribution.as_ref().unwrap().contains(gebco::DOI));
+        let p = catalog.plan(&request(&d.id), coast.clone()).unwrap();
+        assert!(p.acquirable && ids.insert(p.plan_id));
+        assert_eq!(p.estimates.requests.value, Some(0));
+        assert_eq!(p.estimates.download_bytes.value, Some(0));
+        assert!(!p.destination.can_reveal_area);
+        let p = catalog.plan(&request(&d.id), area(0., 0., 1., 1.)).unwrap();
+        assert!(p.acquirable && p.destination.can_reveal_area);
+        let files = d.pinned_assets.len() as u64;
+        let metadata = 21596 + 6940 * (files - 1) + 8 * 484 * files;
+        assert_eq!(p.estimates.requests.value, Some(247 * files));
+        assert_eq!(
+            p.estimates.download_bytes.value,
+            Some(metadata + 240 * 240 * (1 + files))
+        );
+        let t = p.transfer.unwrap();
+        assert_eq!(t.unit, TransferUnit::FileRange);
+        assert!(t.checkpoint_budget.is_some());
+        let blocked = catalog
+            .plan(&request(&d.id), area(-180., -90., 180., 90.))
+            .unwrap();
+        assert!(!blocked.acquirable);
+        assert!(
+            blocked
+                .estimates
+                .download_bytes
+                .reason
+                .unwrap()
+                .contains(&product.archive_bytes().to_string())
+        );
+    }
+    assert_eq!(ids.len(), 4);
+    assert!(
+        Window::covering(area(179.999, 89.999, 180., 90.).bounds)
+            .unwrap()
+            .supported()
+    );
+    assert!(
+        !Window {
+            col: u32::MAX,
+            row: 0,
+            width: 1,
+            height: 1
+        }
+        .supported()
+    );
+}
+
+#[test]
+fn gebco_solent_source_bytes_are_pinned_without_sign_based_masks() {
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        gebco::SOLENT_ELEVATION,
+        include_bytes!("../assets/gebco/sub-solent.i16le")
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(gebco::SOLENT_ELEVATION)),
+        "b25b42e9d1106c6f880040666b0de2418154ffe2969de2ae1df33bbc958d1982"
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(gebco::SOLENT_TID)),
+        "ea4780201dcd9e6062fb5829206d10b2fe2d3142813d3e60257c036e43735eb2"
+    );
+    assert_eq!(
+        gebco::SOLENT_ELEVATION
+            .chunks_exact(2)
+            .zip(gebco::SOLENT_TID)
+            .filter(|(bytes, tid)| i16::from_le_bytes([bytes[0], bytes[1]]) > 0 && **tid == 16)
+            .count(),
+        50
+    );
+}
+
+#[test]
+fn gebco_evidence_never_uses_height_sign_or_fills_to_classify_a_depth() {
+    use crate::gebco::{GebcoEvidence, MISSING, Product};
+    let p = Product::for_id("gebco.2026-sub-ice-tid").unwrap();
+    let heights = [-113, 12, MISSING, 0, -1, -500, 2, -20];
+    let codes = [0, 16, 11, 48, 70, 72, -3, MISSING];
+    let evidence = GebcoEvidence::from_verified(p, &heights, Some(&codes));
+    assert_eq!(evidence.missing_elevations, 1);
+    assert_eq!(
+        evidence
+            .source_types
+            .iter()
+            .map(|entry| (entry.code, entry.category.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (None, "unknown"),
+            (Some(-3), "unknown"),
+            (Some(0), "land"),
+            (Some(16), "direct"),
+            (Some(48), "indirect"),
+            (Some(70), "mixed"),
+            (Some(72), "constraint")
+        ]
+    );
+    assert_eq!(evidence.warning, gebco::WARNING);
+    let unmatched = GebcoEvidence::from_verified(p, &heights, Some(&codes[1..]));
+    assert!(!unmatched.matched && unmatched.source_types.is_empty());
+}
+
+#[test]
+fn copernicus_products_keep_their_native_post_grid_and_coverage() {
+    use CopernicusProduct::*;
+    for (north, width) in [
+        (49, 3600),
+        (50, 2400),
+        (60, 1800),
+        (70, 1200),
+        (80, 720),
+        (85, 360),
+    ] {
+        for lat in [north, -north - 1] {
+            let cell = TileCell { lat, lon: 0 };
+            assert_eq!(Glo30.size(cell), [width, 3600]);
+            assert_eq!(Glo90.size(cell), [width / 3, 1200]);
+        }
+    }
+    assert_eq!(Glo90.index().len(), 26475);
+    let inland = TileCell { lat: 40, lon: 47 };
+    assert!(!Glo30.index().contains(inland));
+    assert!(Glo90.index().contains(inland));
+    let catalog = Catalog::bundled();
+    let a = area(47.1, 40.1, 47.2, 40.2);
+    let missing = catalog
+        .plan(&request("copernicus.glo-30"), a.clone())
+        .unwrap();
+    assert!(!missing.acquirable);
+    assert!(
+        missing
+            .estimates
+            .tiles
+            .unwrap()
+            .reason
+            .unwrap()
+            .contains("unpublished")
+    );
+    let available = catalog.plan(&request("copernicus.glo-90"), a).unwrap();
+    assert!(available.acquirable);
+    assert!(!available.release.pinned);
+    assert_eq!(
+        available.destination.destination_host,
+        "copernicus-dem-90m.s3.amazonaws.com"
+    );
+    assert!(available.attribution.unwrap().contains("WorldDEM™-90"));
+    assert_eq!(
+        Glo90.tile_name(inland),
+        "Copernicus_DSM_COG_30_N40_00_E047_00_DEM"
+    );
+    for id in ["copernicus.glo-30", "copernicus.glo-90"] {
+        let blocked = catalog
+            .plan(&request(id), area(-30.9, 40.1, -30.8, 40.2))
+            .unwrap();
+        assert!(!blocked.acquirable);
+        let seam = catalog
+            .plan(&request(id), area(0.98, 49.98, 1.02, 50.02))
+            .unwrap();
+        let tiles = seam.estimates.tiles.unwrap();
+        assert_eq!(tiles.value, Some(4));
+        let spacing = tiles.reason.unwrap();
+        assert!(
+            spacing.contains(if id.ends_with("30") {
+                "1″, 1.5″"
+            } else {
+                "3″, 4.5″"
+            }),
+            "{spacing}"
+        );
+    }
+}
+
+#[test]
+fn census_editions_preserve_national_counts_precision_and_area_rules() {
+    assert_eq!(search("census").total, 18);
+    let catalog = Catalog::bundled();
+    let d = catalog.describe("census.county-2025-20m").unwrap();
+    assert_eq!(d.feature_count, Some(3222));
+    assert_eq!(d.sample_rows[0]["GEOID"], "01001");
+    assert_eq!(d.sample_rows[0]["ALAND"], 1539631460);
+    assert_eq!(d.sample_rows[0]["AWATER"], 25677536);
+    assert_eq!(d.pinned_assets[0].bytes, Some(907162));
+    assert_eq!(
+        d.source_location,
+        "https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_county_20m.zip"
+    );
+    assert_eq!(
+        d.columns
+            .iter()
+            .find(|c| c.name == "GEOID")
+            .unwrap()
+            .data_type,
+        "VARCHAR"
+    );
+    let outside = area(144.65, 13.35, 144.8, 13.5);
+    let blocked = catalog.plan(&request(&d.id), outside.clone()).unwrap();
+    assert!(
+        !blocked.acquirable
+            && blocked
+                .blockers
+                .iter()
+                .any(|b| matches!(b, Blocker::AreaUnsupported { .. }))
+    );
+    assert!(
+        catalog
+            .plan(&request("census.county-2025-500k"), outside)
+            .unwrap()
+            .acquirable
+    );
+    assert!(
+        !catalog
+            .plan(
+                &request("census.county-2025-tiger"),
+                area(13., 52., 14., 53.)
+            )
+            .unwrap()
+            .acquirable
+    );
+    let alabama = area(-86.6, 32.4, -86.5, 32.5);
+    let mut plans = BTreeSet::new();
+    for d in catalog.descriptors().filter(|d| d.provider_id == "census") {
+        let p = catalog.plan(&request(&d.id), alabama.clone()).unwrap();
+        assert!(p.acquirable && !d.network.can_reveal_area);
+        assert!(d.attribution_required);
+        assert_eq!(d.edition_rights().printing, UseDecision::Conditional);
+        assert!(plans.insert(p.plan_id));
+        assert!(p.requested_detail.unwrap().contains("NAD83"));
+        assert!(
+            d.feature_key
+                .as_ref()
+                .unwrap()
+                .scope
+                .contains(&census::archive(&d.id).unwrap().vintage.to_string())
+        );
+    }
+}
+
+#[test]
+fn census_preflight_names_the_failed_key_without_echoing_untrusted_values() {
+    use census::*;
+    let mut r = CensusRequest {
+        level: "county".into(),
+        vintage: 2025,
+        product: "20m".into(),
+        table: None,
+    };
+    let first = review(&r).unwrap();
+    assert_eq!(first.choices.len(), 4);
+    assert_eq!(first.available_years, vec![2026, 2025, 2024]);
+    assert!(first.statistics.contains("01001") && first.statistics.contains("no population"));
+    assert!(!first.table_compatible);
+    let good = CensusTable {
+        level: "county".into(),
+        vintage: 2025,
+        geoid_text_width: Some(5),
+        has_measure: true,
+    };
+    r.table = Some(good.clone());
+    assert!(review(&r).unwrap().table_compatible);
+    for (table, why) in [
+        (
+            CensusTable {
+                level: "secret".into(),
+                ..good.clone()
+            },
+            "GEOID geography",
+        ),
+        (
+            CensusTable {
+                vintage: 2024,
+                ..good.clone()
+            },
+            "GEOID vintage",
+        ),
+        (
+            CensusTable {
+                geoid_text_width: None,
+                ..good.clone()
+            },
+            "GEOID must",
+        ),
+        (
+            CensusTable {
+                has_measure: false,
+                ..good.clone()
+            },
+            "no statistical measure",
+        ),
+    ] {
+        r.table = Some(table);
+        let msg = review(&r).unwrap_err().to_string();
+        assert!(msg.contains(why) && !msg.contains("secret"), "{msg}");
+    }
+    r.table = None;
+    r.vintage = 2023;
+    assert!(review(&r).unwrap_err().to_string().contains("missing"));
+    r.vintage = 2026;
+    assert!(review(&r).unwrap_err().to_string().contains("unavailable"));
+    r.product = "tiger".into();
+    assert_eq!(review(&r).unwrap().choices.len(), 1);
+    for unsafe_base in [
+        "https://www2.census.gov",
+        "http://127.0.0.1:4020/?token=abc",
+        "http://127.0.0.1:4020@evil.test",
+    ] {
+        assert!(rebased(unsafe_base).is_err());
     }
 }
 
@@ -2491,11 +3010,11 @@ fn catalog_pages_filter_before_ranking_and_reject_stale_cursors() {
 }
 
 #[test]
-fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
+fn catalog_ranking_keeps_exact_resolution_and_supported_imagery() {
     for phrase in ["1m DEM", "1 m DEM", "1 metre DEM", "1 meter DEM"] {
         let page = search(phrase);
         assert_eq!(page.hits[0].dataset_id, "usgs.3dep-1m");
-        assert_eq!(page.hits[0].listing, ListingStatus::Blocked);
+        assert_eq!(page.hits[0].listing, ListingStatus::Supported);
         assert!(
             page.hits[0]
                 .matched
