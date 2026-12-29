@@ -49,7 +49,7 @@ struct CanvasStatusBar: View {
         guard let selected = model.selection else { return "" }
         if model.checking { return "Locating…" }
         guard model.box != nil else { return "Bounds unavailable" }
-        return "\(selected.ids.count) selected"
+        return "\(selected.ids.count) selected" + (model.painted == nil ? " · not visible" : "")
     }
 
     var body: some View {
@@ -79,7 +79,7 @@ struct CanvasStatusBar: View {
                 .accessibilityAddTraits(.isStaticText)
                 .accessibilityLabel(model.pointer == nil ? "Map center" : "Pointer coordinates")
                 .accessibilityValue(coordinates + ", " + crs)
-                .help("\(coordinates) · \(crs). Option-click with Pan to inspect imported features.")
+                .help("\(coordinates) · \(crs). Option-click with Pan to inspect painted features.")
             }
             Spacer(minLength: 0)
             if model.selection != nil {
@@ -109,7 +109,7 @@ struct CanvasStatusBar: View {
                                 Text("\(name) · \(selected.ids.count) selected")
                                 Text("Solid outline shows selection bounds. Dashed outline shows inspected bounds.")
                             }
-                            Text("Option-click with Pan to inspect imported features without changing the selection.")
+                            Text("Option-click with Pan to inspect painted features without changing the selection.")
                             Divider()
                             if status.isEmpty { Text(model.frame == nil ? "Updating map…" : "Map ready") }
                             ForEach(status.indices, id: \.self) { index in Text(status[index]) }

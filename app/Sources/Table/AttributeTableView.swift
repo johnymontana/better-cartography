@@ -144,15 +144,17 @@ struct AttributeTableView: View {
         Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
             zoomToSelection(layerID: layer.id)
         }
-        .disabled(model.hostSelection.isEmpty)
+        .disabled(CanvasSelection.fromTable(model, state: document.state) == nil ||
+                  document.proposalModel.hasComparison || model.hasPendingFilter)
     }
 
     /// Frame the selected rows, as one Undo step. A tile layer's rows are
     /// framed through their snapshot: only features still current are.
     private func zoomToSelection(layerID: String) {
-        guard model.layerID == layerID,
-              let current = CanvasSelection.current(document.state, table: model),
-              current.layer == layerID, current.ids == model.hostSelection else { return }
+        guard model.layerID == layerID, !model.hasPendingFilter,
+              let owner = document.windowForSheet?.windowController as? MapWindowController,
+              owner.allowsViewportCommand, !owner.isLayoutVisible,
+              let current = CanvasSelection.fromTable(model, state: document.state) else { return }
         current.zoom(in: document)
     }
 

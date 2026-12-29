@@ -68,6 +68,39 @@ final class MapCanvasViewController: NSViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The strip lives outside the fitted map. A narrow table split cannot
+    /// hide a selected feature behind it or pan the map through its controls.
+    func makeSurface() -> NSViewController {
+        let surface = NSViewController()
+        surface.view = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 628))
+        surface.addChild(self)
+        loadViewIfNeeded()
+        let map = self.view
+        map.translatesAutoresizingMaskIntoConstraints = false
+        surface.view.addSubview(map)
+        let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection,
+            zoom: { [weak self] step in
+                if step == 0 { self?.zoomToFit(nil) }
+                else if step < 0 { self?.zoomOut(nil) }
+                else { self?.zoomIn(nil) }
+            }, locate: { [weak self] in self?.zoomToSelection() }, retry: { [weak self] in self?.redraw() }))
+        hud.sizingOptions = []
+        hud.translatesAutoresizingMaskIntoConstraints = false
+        hud.setAccessibilityIdentifier("map-status")
+        surface.view.addSubview(hud)
+        NSLayoutConstraint.activate([
+            map.topAnchor.constraint(equalTo: surface.view.topAnchor),
+            map.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
+            map.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            map.bottomAnchor.constraint(equalTo: hud.topAnchor),
+            hud.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
+            hud.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            hud.bottomAnchor.constraint(equalTo: surface.view.bottomAnchor),
+            hud.heightAnchor.constraint(equalToConstant: CanvasStatusBar.height),
+        ])
+        return surface
+    }
+
     override func loadView() {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
@@ -141,7 +174,7 @@ final class MapCanvasViewController: NSViewController {
         v.addSubview(resourceStatus)
         NSLayoutConstraint.activate([
             resourceStatus.centerXAnchor.constraint(equalTo: v.centerXAnchor),
-            resourceStatus.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -12 - CanvasStatusBar.height),
+            resourceStatus.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -12),
             resourceStatus.leadingAnchor.constraint(greaterThanOrEqualTo: v.leadingAnchor, constant: 12),
             resourceStatus.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -12),
             resourceStatus.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
@@ -201,8 +234,7 @@ final class MapCanvasViewController: NSViewController {
             if allowsInput { commitExtent() } else { cancelCanvasGesture() }
         }
         let assistantOverlay = AgentCanvasOverlayHostingView(rootView: AgentCanvasOverlay(document: document, presentation: composerPresentation))
-        assistantOverlay.frame = NSRect(x: 0, y: CanvasStatusBar.height, width: v.bounds.width,
-                                        height: v.bounds.height - CanvasStatusBar.height)
+        assistantOverlay.frame = v.bounds
         assistantOverlay.autoresizingMask = [.width, .height]
         assistantOverlay.beforeFocusMove = { [weak self] in self?.beforeComposerFocusMove?() }
         // Keep existing resource recovery and its real Retry control above
@@ -216,17 +248,6 @@ final class MapCanvasViewController: NSViewController {
         permissionOverlay.frame = v.bounds
         permissionOverlay.autoresizingMask = [.width, .height]
         v.addSubview(permissionOverlay, positioned: .below, relativeTo: resourceStatus)
-        let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection,
-            zoom: { [weak self] step in
-                if step == 0 { self?.zoomToFit(nil) }
-                else if step < 0 { self?.zoomOut(nil) }
-                else { self?.zoomIn(nil) }
-            }, locate: { [weak self] in self?.zoomToSelection() }, retry: { [weak self] in self?.redraw() }))
-        hud.sizingOptions = []
-        hud.frame = NSRect(x: 0, y: 0, width: v.bounds.width, height: CanvasStatusBar.height)
-        hud.autoresizingMask = [.width, .maxYMargin]
-        hud.setAccessibilityIdentifier("map-status")
-        v.addSubview(hud, positioned: .below, relativeTo: resourceStatus)
         canvas = v
         view = v
         observeProposalState()
@@ -589,7 +610,7 @@ final class MapCanvasViewController: NSViewController {
     /// trackpad pan with momentum, a pinch and a burst of mouse-wheel ticks,
     /// one step per display refresh, and log the frame times of each gesture
     /// and the number of view commits (see `CanvasFrameStats`). Scrolls go
-    /// through `MapCanvasView.scrollWheel(with:)` as synthesized events with
+    /// through `MapCanvasView.handleScroll(_:overMap:)` as synthesized events with
     /// real phases, so the deferred commits and the rebuilds after them are
     /// measured too. Runs once per canvas, on its first appearance.
     private func startBenchmarkIfRequested() {
@@ -656,7 +677,7 @@ final class MapCanvasViewController: NSViewController {
         }
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
         guard let event = NSEvent(cgEvent: cg) else { return }
-        canvas.scrollWheel(with: event)
+        canvas.handleScroll(event, overMap: true)
     }
     #endif
 }

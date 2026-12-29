@@ -585,6 +585,12 @@ class MapDocument: DraftAwareDocument {
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
         viewportRevision = receipt.document == [.view] && receipt.layers.isEmpty &&
             !receipt.integrityFailure ? receipt.revision : nil
+        if let layer = state.selectedFeatureLayerID,
+           receipt.integrityFailure || receipt.document.contains(.data) ||
+            receipt.layers.contains(where: { $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree)) }) {
+            state.selectedFeatureLayerID = nil
+            state.selectedFeatureIDs = []
+        }
         inspectorHistory.append(receipt)
         if receipt.document.contains(.page) { state.pagesChanged(); state.pruneSelectedArt(engine) }
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
@@ -606,6 +612,8 @@ class MapDocument: DraftAwareDocument {
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
         viewportRevision = nil
+        state.selectedFeatureLayerID = nil
+        state.selectedFeatureIDs = []
         studioActivity.detach()
         studioActivity.attach()
         agentChat?.refreshBinding()

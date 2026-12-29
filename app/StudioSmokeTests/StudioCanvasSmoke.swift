@@ -40,7 +40,12 @@ extension StudioSmokeTests {
         XCTAssertEqual(table.hostSelection, [row.id])
         XCTAssertEqual(doc.undoManager?.undoActionName, "Zoom to Selection")
         let frame = try XCTUnwrap(inspector.frame)
-        XCTAssertEqual(inspector.overlay?.selection, frame.marquee(bounds))
+        let painted = try XCTUnwrap(try doc.engine.canvasSelectionBounds(width: frame.width, height: frame.height,
+                                                                        layerId: sample.rivers, featureIds: [row.id]))
+        XCTAssertEqual(inspector.overlay?.selection, frame.marquee(painted))
+        XCTAssertEqual(inspector.painted, painted)
+        XCTAssertThrowsError(try doc.engine.canvasSelectionBounds(width: frame.width - 10, height: frame.height,
+                                                                  layerId: sample.rivers, featureIds: [row.id]))
         XCTAssertEqual(frame.backing, sample.window.backingScaleFactor)
         XCTAssertEqual(doc.state.scaleDenominator,
                        doc.engine.viewScaleDenominator(width: UInt32(frame.size.width.rounded()),
@@ -52,13 +57,14 @@ extension StudioSmokeTests {
         view.onMagnify?(0.25, CGPoint(x: 120, y: 80))
         XCTAssertNil(inspector.overlay?.selection)
         XCTAssertNil(inspector.frame)
-        XCTAssertTrue(canvas.cancelCanvasGesture())
+        view.cancelViewportGesture()
+        XCTAssertFalse(canvas.hasActiveCanvasGesture)
         try await wait({ inspector.frame != nil }, "Restored frame")
         try await sample.resize(800, 500)
         try await wait({ inspector.frame?.size == view.bounds.size }, "Compact frame")
         XCTAssertEqual(doc.engine.revision(), revision)
         XCTAssertTrue(sample.controller.switchStudio(to: .drawing))
-        try await sample.settle()
+        try await wait({ inspector.frame != nil && inspector.selection?.ids == [row.id] }, "Drawing Board selection")
         try await sample.capture("map-compact")
         XCTAssertEqual(doc.engine.revision(), revision)
         canvas.zoomToFit(nil)

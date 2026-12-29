@@ -24,14 +24,14 @@ struct CanvasInspectionTests {
     }
 
     @Test func boundsUseTheSettledTransformAndDisappearOffscreen() {
-        let point = ViewExtent(minX: 100, minY: 90, maxX: 100, maxY: 90)
+        let point = ViewExtent(minX: 400, minY: 60, maxX: 400, maxY: 60)
         let rect = frame().marquee(point)
         #expect(rect == CGRect(x: 392, y: 52, width: 16, height: 16))
-        #expect(frame().marquee(ViewExtent(minX: 444, minY: 0, maxX: 455, maxY: 10)) == nil)
+        #expect(frame().marquee(ViewExtent(minX: 644, minY: 0, maxX: 655, maxY: 10)) == nil)
         #expect(frame().marquee(point) == frame(1).marquee(point))
     }
 
-    @Test func mapProbeReadsRealImportedFeaturesWithoutChangingHistory() async throws {
+    @Test func mapProbeRefusesSourceGeometryWhenThereIsNoSettledFrame() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).geojson")
         try Data(#"{"type":"Feature","properties":{"town":"Center"},"geometry":{"type":"Point","coordinates":[0,0]}}"#.utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -39,13 +39,11 @@ struct CanvasInspectionTests {
         let layer = try engine.importVector(path: url.path, name: "Towns")
         let before = engine.revision()
         let current = frame(revision: Int(before))
-        let probe = try #require(try CanvasProbe.query(engine, frame: current, point: CGPoint(x: 300, y: 150), layers: [layer.id]))
-        #expect(probe.hit?.layerId == layer.id)
-        #expect(probe.hit?.featureId == 0)
+        #expect(throws: (any Error).self) {
+            try engine.canvasFeatureAt(width: 600, height: 300, x: 300, y: 150)
+        }
         let selection = CanvasSelection(layer: layer.id, ids: [0], snapshot: nil)
         let box = try #require(try selection.bounds(engine))
-        #expect(probe.bounds == box)
-        #expect(try CanvasProbe.query(engine, frame: current, point: .zero, layers: [layer.id])?.hit == nil)
         let state = CanvasInspection()
         let overlay = CanvasMarquee(frame: .zero)
         state.overlay = overlay
@@ -55,7 +53,8 @@ struct CanvasInspectionTests {
         #expect(!state.canZoom && overlay.selection == nil)
         state.settle(current, selected: selection, engine: engine) { true }
         await state.resolve?.value
-        #expect(state.canZoom && overlay.selection == current.marquee(box))
+        #expect(state.canZoom && state.box == box)
+        #expect(state.painted == nil && overlay.selection == nil)
         state.inspect(CGPoint(x: 300, y: 150), engine: engine, visible: [layer]) { true }
         state.suspend()
         await state.lookup?.value
