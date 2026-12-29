@@ -35,6 +35,7 @@ fn setup(server: &FaultServer, product: &str, altered: bool) -> (Session, PlanRe
     );
     s.set_acquisition_catalog(Arc::new(
         Catalog::from_bundle(DescriptorBundle {
+            include_hydrosheds: false,
             schema_version: 1,
             cached_on: "2026-12-29".into(),
             descriptors: vec![d],

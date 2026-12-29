@@ -34,6 +34,9 @@ pub struct DescriptorBundle {
     /// When the descriptors were cached, `YYYY-MM-DD`.
     pub cached_on: String,
     pub descriptors: Vec<DatasetDescriptor>,
+    /// Include the compact HydroSHEDS regional archive index.
+    #[serde(default)]
+    pub include_hydrosheds: bool,
 }
 
 fn default_limit() -> u32 {
@@ -146,10 +149,8 @@ impl Catalog {
     pub fn bundled() -> &'static Catalog {
         static BUNDLED: OnceLock<Catalog> = OnceLock::new();
         BUNDLED.get_or_init(|| {
-            let mut bundle: DescriptorBundle =
-                serde_json::from_str(BUNDLED_DESCRIPTORS).expect("assets/descriptors.json");
-            bundle.descriptors.extend(crate::hydrosheds::descriptors());
-            Catalog::from_bundle(bundle).unwrap_or_else(|e| panic!("bundled catalog: {e}"))
+            Catalog::from_json(BUNDLED_DESCRIPTORS)
+                .unwrap_or_else(|e| panic!("bundled catalog: {e}"))
         })
     }
 
@@ -170,7 +171,11 @@ impl Catalog {
         }
         let mut by_provider: BTreeMap<String, Vec<DatasetDescriptor>> = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
-        for d in bundle.descriptors {
+        let mut entries = bundle.descriptors;
+        if bundle.include_hydrosheds {
+            entries.extend(crate::hydrosheds::descriptors());
+        }
+        for d in entries {
             if !crate::is_dataset_id(&d.id) || d.id != format!("{}.{}", d.provider_id, d.product) {
                 return Err(CatalogError::InvalidRequest(format!(
                     "descriptor id {:?} is not <provider_id>.<product>",

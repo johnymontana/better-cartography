@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "cached_on": "2026-12-28",
+  "include_hydrosheds": true,
   "descriptors": [
     {
       "id": "ffla.montana-lookouts",

@@ -2448,3 +2448,20 @@ fn hydro_products_have_independent_coverage_identity_and_print_credit() {
             .any(|v| v.name == "PFAF_ID" && v.data_type == "text")
     );
 }
+
+#[test]
+fn hydrosheds_survives_service_catalog_rebuilds() {
+    let rebuilt = Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap();
+    for product in hydrosheds::archives().keys() {
+        let id = format!("hydrosheds.{product}");
+        assert_eq!(
+            rebuilt.describe(&id).unwrap(),
+            Catalog::bundled().describe(&id).unwrap()
+        );
+    }
+    // Custom bundles do not inherit external providers implicitly.
+    let custom =
+        Catalog::from_json(r#"{"schema_version":1,"cached_on":"2026-12-29","descriptors":[]}"#)
+            .unwrap();
+    assert!(custom.describe("hydrosheds.lakes").is_none());
+}
