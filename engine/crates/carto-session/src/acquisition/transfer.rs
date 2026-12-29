@@ -208,12 +208,6 @@ impl Session {
                 "use the plan ID from the acquisition preview",
             ));
         }
-        let ledger = self
-            .transfer_root()
-            .map(|root| checkpoint::Ledger::inspect(&root, plan_id))
-            .transpose()
-            .map_err(failure)?
-            .flatten();
         let mut status = TransferStatus {
             plan_id: plan_id.to_string(),
             budget: limits(&AcquisitionLimits::default()),
@@ -221,6 +215,22 @@ impl Session {
             can_resume: false,
             delivery: None,
         };
+        // Storage permission can change without changing the plan ID. A
+        // previous pause must not mask a fresh Add without checkpoints.
+        // Prefer it only while the completed job and live source still match.
+        if let Some((plan, job)) = &self.add_without_checkpoint
+            && plan == plan_id
+            && let Some(receipt) = self.committed_delivery(plan_id, job.as_str())
+        {
+            status.delivery = Some(receipt);
+            return Ok(status);
+        }
+        let ledger = self
+            .transfer_root()
+            .map(|root| checkpoint::Ledger::inspect(&root, plan_id))
+            .transpose()
+            .map_err(failure)?
+            .flatten();
         if let Some(ledger) = ledger {
             status.can_resume = ledger.resumable(self.revision());
             if ledger.attempt.state == TransferState::Committed {
@@ -228,12 +238,6 @@ impl Session {
             }
             status.budget = ledger.budget;
             status.attempt = Some(ledger.attempt);
-        } else if let Some((plan, job)) = &self.add_without_checkpoint
-            && plan == plan_id
-        {
-            // The IDs only locate a candidate. Recheck the completed job,
-            // live source and revision just as for a committed checkpoint.
-            status.delivery = self.committed_delivery(plan_id, job.as_str());
         }
         Ok(status)
     }
