@@ -65,6 +65,8 @@ struct CatalogConnectionsTests {
         #expect(!text.contains("fixture-key"))
         let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)
         #expect(plan.credential == .profile(profileId: "fixture"))
+        let transfer = try #require(plan.transfer)
+        #expect(transfer.checkpointBudget == nil)
         #expect(CatalogText.credential(plan.credential) == "Profile “fixture” · key hidden")
         #expect(!plan.blockers.contains(.credentialMissing(providerProfile: "fixture")))
     }
