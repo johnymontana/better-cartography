@@ -17,6 +17,12 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let transfer = model.document.catalogJobs.transfer(for: d.id),
+                       let record = transfer.record {
+                        CatalogJobCard(model: model.document.catalogJobs,
+                                       stages: transfer.plan.stages.map(\.rawValue), transferRecord: record)
+                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind,
@@ -45,13 +51,6 @@ struct CatalogDetailView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .trailing, spacing: 0) {
-                    // Board 05: the running (or last) acquisition's stages
-                    // above the Area/Clip/Add bar; empty until a job exists.
-                    if d.unavailable == nil, let plan = model.plan {
-                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue))
-                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                            .padding(.horizontal, 20).padding(.bottom, 8)
-                    }
                     CatalogActionBar(model: model)
                 }
             }
@@ -347,11 +346,13 @@ struct CatalogActionBar: View {
                                         onConnected: { model.replan() })
                 }
         } else {
-            Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
+            Button { model.reviewingTransfer = model.offer() } label: {
+                Label("Review Add…", systemImage: "plus")
+            }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(!model.canAdd)
                 .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+                .accessibilityHint(model.addDisabledReason ?? "Review provider access, cost and destination before adding")
         }
     }
 

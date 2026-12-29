@@ -340,11 +340,43 @@ final class CatalogSearchModel {
         }
     }
 
+    var reviewingTransfer: StudioTransferOffer?
+    private(set) var reviewRequest = 0
+    private var issuedPlan: (id: UUID, sequence: UInt64, document: String, revision: Int)?
+
+    func offer() -> StudioTransferOffer? {
+        guard canAdd, let plan else { return nil }
+        let sheet = StudioTransferOffer(plan: plan, raster: CatalogAreaChoices.isRaster(descriptor),
+                                        attributionRequired: descriptor?.attributionRequired)
+        issuedPlan = (sheet.id, planSequence, document.engine.documentLifecycleControl().documentId(), document.state.revision)
+        addError = nil
+        return sheet
+    }
+
+    func endReview() { issuedPlan = nil }
+
+    func isCurrent(_ offer: StudioTransferOffer) -> Bool {
+        guard let issuedPlan, issuedPlan.id == offer.id, issuedPlan.sequence == planSequence,
+              issuedPlan.revision == document.state.revision, offer.plan == plan, canAdd else { return false }
+        let lifecycle = document.engine.documentLifecycleControl()
+        return !lifecycle.isClosed() && issuedPlan.document == lifecycle.documentId()
+    }
+
+    func confirm(_ offer: StudioTransferOffer) -> String? {
+        guard isCurrent(offer) else { return nil }
+        return add()
+    }
+
+    private var transferNotice: String? {
+        guard let plan, let item = document.catalogJobs.transfer(for: plan.datasetId) else { return nil }
+        return item.notice(for: plan, present: document.state.layers.contains { $0.id == item.layerID })
+    }
+
     var canAdd: Bool {
         guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
-        return launcher.availability == .available
+        return launcher.availability == .available && transferNotice == nil
     }
 
     /// Why Add is disabled: the plan's refusal, its first blocker, or this
@@ -357,6 +389,7 @@ final class CatalogSearchModel {
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if let transferNotice { return transferNotice }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
         return nil
     }
@@ -629,6 +662,8 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let id = try launcher.run(planJson: planJSON, planId: plan.planId)
+            issuedPlan = nil
+            document.catalogJobs.remember(id: id, plan: plan)
             let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
                                 clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
                                 collection: collection, query: query, category: categoryWords)
@@ -654,6 +689,7 @@ final class CatalogSearchModel {
     /// Return to the original inputs. A fresh inspection is mandatory, and
     /// never sends a request to a provider or automatically presses Add.
     func review(_ inputs: Review) {
+        reviewRequest &+= 1
         cancelSceneSearch()
         select(nil)
         collection = inputs.collection

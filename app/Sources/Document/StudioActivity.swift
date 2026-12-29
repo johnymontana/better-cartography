@@ -204,7 +204,11 @@ final class StudioActivity {
                 recent.removeAll { $0.kind == .terrainRender && $0.needsReview == job.needsReview }
             }
             recent.insert(job, at: 0)
-            if recent.count > 16 { reviews[recent.removeLast().id] = nil }
+            if recent.count > 16 {
+                let expired = recent.removeLast().id
+                reviews[expired] = nil
+                document?.catalogJobs.forget(expired)
+            }
         }
     }
 

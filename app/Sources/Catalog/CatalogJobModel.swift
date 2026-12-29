@@ -10,6 +10,24 @@ import Observation
 final class CatalogJobModel {
     /// The running acquisition, if any.
     private(set) var live: JobRecord?
+    private(set) var transfers: [String: StudioTransfer] = [:]
+    private var latest: [String: String] = [:]
+
+    func remember(id: String, plan: CatalogAcquisitionPlan) {
+        guard transfers[id] == nil else { return }
+        transfers[id] = StudioTransfer(id: id, plan: plan)
+        latest[plan.datasetId] = id
+    }
+
+    func transfer(for dataset: String?) -> StudioTransfer? {
+        guard let dataset, let id = latest[dataset] else { return nil }
+        return transfers[id]
+    }
+
+    func forget(_ id: String) {
+        guard let old = transfers.removeValue(forKey: id) else { return }
+        if latest[old.plan.datasetId] == id { latest[old.plan.datasetId] = nil }
+    }
     /// The last one that ended.
     private(set) var last: JobRecord?
     @ObservationIgnored private weak var document: MapDocument?
@@ -30,15 +48,17 @@ final class CatalogJobModel {
     func detach() {
         sequences.removeAll()
         terminalStates.removeAll()
+        transfers.removeAll()
+        latest.removeAll()
         live = nil
         last = nil
     }
 
     /// Cancel the running acquisition through the engine's registry.
     func cancel(id: String) {
-        guard let document, let live, live.id == id, !live.cancelRequested,
-              live.state == .queued || live.state == .running else { return }
-        _ = try? document.agentJobBridge?.cancel(jobID: id)
+        guard let activity = document?.studioActivity,
+              let job = activity.active.first(where: { $0.id == id && $0.network }) else { return }
+        activity.stop(job)
     }
 
     /// Apply `record`. An event (`sequence` set) older than one already
@@ -54,6 +74,7 @@ final class CatalogJobModel {
         } else if sequences[record.id] != nil {
             return
         }
+        transfers[record.id]?.accept(record)
         switch record.state {
         case .queued, .running, .cancelling:
             live = record

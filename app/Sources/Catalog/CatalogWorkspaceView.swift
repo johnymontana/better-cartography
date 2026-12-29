@@ -81,6 +81,10 @@ struct CatalogWorkspaceView: View {
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .onChange(of: model.reviewRequest) { showsDetails = true }
+        .sheet(item: $model.reviewingTransfer, onDismiss: model.endReview) { offer in
+            StudioTransferSheet(model: model, offer: offer)
+        }
         .sheet(isPresented: $recipes.reviewing) { StudioBasemapPlan(model: recipes) }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
     }
