@@ -320,6 +320,7 @@ impl Session {
             },
         };
         let raster = RasterExportJob {
+            preview_only: false,
             agent: self.agent_export_binding(),
             dl,
             options: RasterExportOptions {

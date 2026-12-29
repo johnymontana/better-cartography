@@ -22,6 +22,24 @@ struct CatalogPlanProposalTests {
                             arguments: .object([:]), expectedRevision: nil, outcome: outcome)
     }
 
+    @Test func retiredBuildingsAreOfferedAsAReviewOnly() throws {
+        let engine = Engine()
+        let revision = engine.revision()
+        let (_, p) = try proposal(engine, text: "Get buildings from 2026-09-23.1 here")
+        let candidate = try #require(p.candidates.first)
+        let review = try #require(candidate.releaseReview)
+        #expect(candidate.datasetId == "overture.buildings")
+        #expect(review.retired == "2026-09-23.1")
+        #expect(review.replacement == candidate.releaseId)
+        #expect(review.replacementLicence == "ODbL-1.0")
+        #expect(review.message.contains("Preview Refresh"))
+        let (_, gated) = try proposal(engine, text: "Get land cover here")
+        let land = try #require(gated.candidates.first { $0.datasetId == "overture.land_cover" })
+        #expect(!land.acquirable && land.releaseReview == nil)
+        #expect(engine.revision() == revision)
+        #expect(engine.jobList().isEmpty)
+    }
+
     /// The engine's JSON decodes into the mirror, field for field, and the
     /// chips are the matched words with the proposal's area.
     @Test func proposalDecodesAndMapsOntoTheChips() throws {

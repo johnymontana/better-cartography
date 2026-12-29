@@ -193,6 +193,71 @@ fn bearer_for_matches_only_the_declared_authority() {
 }
 
 #[test]
+fn signed_add_rechecks_the_reviewed_area_before_sending() {
+    let server = FaultServer::start();
+    require_key(&server, Fault::Ok(places()));
+    let (mut s, _dir) = session(&server, store(true));
+    let mut plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+    assert!(plan.transfer.as_ref().unwrap().checkpoint_budget.is_none());
+    plan.area.bounds.east += 0.01;
+    plan.plan_id = plan.expected_id();
+    let sent = server.requests().len();
+    let revision = s.revision();
+    let layers = s.list_layers().len();
+    let result = run(&mut s, plan);
+    assert_eq!(server.requests().len(), sent);
+    assert!(matches!(result, Err(SessionError::Validation(ref problems))
+        if problems[0].path == "/plan/area" && problems[0].code == "stale"));
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.list_layers().len(), layers);
+}
+
+#[test]
+fn profile_add_proves_delivery_without_writing_a_checkpoint() {
+    let server = FaultServer::start();
+    require_key(&server, Fault::Ok(places()));
+    let profiles = store(true);
+    let (mut s, _dir) = session(&server, profiles.clone());
+    let journal = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(journal.path().to_path_buf()));
+    let plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+    let id = plan.plan_id.clone();
+    assert!(plan.transfer.as_ref().unwrap().checkpoint_budget.is_none());
+    assert!(s.catalog_transfer_status(&id).unwrap().delivery.is_none());
+    let added = run(&mut s, plan).unwrap();
+    let sent = server.requests().len();
+    assert!(profiles.remove("fixture"));
+    let status = s.catalog_transfer_status(&id).unwrap();
+    assert!(!status.can_resume && status.attempt.is_none());
+    assert!(!serde_json::to_string(&status).unwrap().contains(SECRET));
+    let delivered = status.delivery.unwrap();
+    assert_eq!(delivered.plan_id, id);
+    assert_eq!(delivered.job_id, added.job_id.as_str());
+    assert_eq!(delivered.layer_id, added.layer.id);
+    assert_eq!(delivered.role_id, FIXTURE_KEYED_DATASET_ID);
+    assert_eq!(delivered.revision, s.revision());
+    assert!(!delivered.snapshot_id.is_empty());
+    assert!(
+        s.catalog_transfer_status(&"0".repeat(64))
+            .unwrap()
+            .delivery
+            .is_none()
+    );
+    assert!(
+        !journal
+            .path()
+            .join(s.document_id().to_string())
+            .join("transfers-v1")
+            .exists()
+    );
+    s.undo().unwrap();
+    assert!(s.catalog_transfer_status(&id).unwrap().delivery.is_none());
+    s.redo().unwrap();
+    assert!(s.catalog_transfer_status(&id).unwrap().delivery.is_none());
+    assert_eq!(server.requests().len(), sent);
+}
+
+#[test]
 fn connected_plan_names_the_profile() {
     let server = FaultServer::start();
     let profiles = store(false);
@@ -262,6 +327,41 @@ fn connected_plan_names_the_profile() {
         serde_json::json!({"kind": "profile", "profile_id": "fixture"})
     );
     assert!(server.requests().is_empty());
+}
+
+#[test]
+fn revoking_or_rotating_after_prepare_refuses_publication_without_a_new_request() {
+    for rotate in [false, true] {
+        let server = FaultServer::start();
+        require_key(&server, Fault::Ok(places()));
+        let profiles = store(true);
+        let (mut s, _dir) = session(&server, profiles.clone());
+        let plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+        let before = s.project_json().unwrap();
+        let prepared = s
+            .begin_acquisition(plan, JobRequest::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let sent = server.requests().len();
+        assert!(profiles.remove("fixture"));
+        if rotate {
+            profiles
+                .set(
+                    ConnectionProfile {
+                        profile_id: "fixture".into(),
+                        provider_profile: "fixture".into(),
+                    },
+                    Secret::new("rotated-test-credential".into()).unwrap(),
+                )
+                .unwrap();
+        }
+        assert!(s.commit_acquisition(prepared).is_err());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(server.requests().len(), sent);
+    }
 }
 
 #[test]
@@ -612,4 +712,97 @@ fn secret_absent_everywhere() {
     for r in server.requests() {
         assert_absent(&format!("{r:?}"), &secrets);
     }
+}
+
+#[test]
+fn connection_check_requires_the_reviewed_destination() {
+    let server = FaultServer::start();
+    let other = FaultServer::start();
+    require_key(&server, Fault::Ok(places()));
+    let profiles = store(false);
+    let (mut s, _dir) = session(&server, profiles.clone());
+    let host = server.base_url().trim_start_matches("http://").to_string();
+    let profile = ConnectionProfile {
+        profile_id: "fixture".into(),
+        provider_profile: "fixture".into(),
+    };
+    profiles
+        .set_scoped(
+            profile.clone(),
+            Secret::new(SECRET.into()).unwrap(),
+            Some(host.clone()),
+        )
+        .unwrap();
+    let mut plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+    let scope = plan.connection_scope.as_mut().unwrap();
+    assert_eq!(scope.destination_host, host);
+    assert_eq!(scope.cost, carto_catalog::ConnectionCost::NoCharge);
+    scope.destination_host = "public.example".into();
+    assert!(run(&mut s, plan).is_err());
+    assert!(
+        s.prepare_connection_check("fixture", "public.example")
+            .is_err()
+    );
+    assert!(
+        s.set_catalog_fixture_base_url(Some("https://public.example"))
+            .is_err()
+    );
+    assert!(server.requests().is_empty());
+
+    let pending = s.prepare_connection_check("fixture", &host).unwrap();
+    profiles.remove("fixture");
+    assert!(pending.run().is_err());
+    assert!(server.requests().is_empty());
+    profiles
+        .set_scoped(
+            profile,
+            Secret::new(SECRET.into()).unwrap(),
+            Some(host.clone()),
+        )
+        .unwrap();
+    assert!(
+        s.prepare_connection_check("fixture", &host)
+            .unwrap()
+            .run()
+            .unwrap()
+    );
+    server.expire_auth();
+    assert!(
+        !s.prepare_connection_check("fixture", &host)
+            .unwrap()
+            .run()
+            .unwrap()
+    );
+    s.set_catalog_fixture_base_url(Some(&other.base_url()))
+        .unwrap();
+    let wrong_host = other.base_url().trim_start_matches("http://").to_string();
+    assert!(
+        s.prepare_connection_check("fixture", &wrong_host)
+            .unwrap()
+            .run()
+            .is_err()
+    );
+    assert!(other.requests().is_empty());
+}
+
+#[test]
+fn connection_test_refuses_a_cross_host_redirect_without_revealing_its_url() {
+    let server = FaultServer::start();
+    let other = FaultServer::start();
+    require_key(
+        &server,
+        Fault::Redirect {
+            code: 307,
+            location: other.url(&format!("/key/{SECRET}")),
+        },
+    );
+    let (s, _dir) = session(&server, store(true));
+    let base = server.base_url();
+    let error = s
+        .prepare_connection_check("fixture", base.trim_start_matches("http://"))
+        .unwrap()
+        .run()
+        .unwrap_err();
+    assert_absent(&format!("{error:?}"), &[SECRET]);
+    assert!(other.requests().is_empty());
 }
