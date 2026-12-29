@@ -16,6 +16,21 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    /// The saved source and any current staged summary. Never sends a request.
+    pub fn catalog_refresh_review(&self, layer_id: String) -> Result<String, EngineError> {
+        let review = self.with(|s| s.refresh_review(&layer_id))?;
+        encoded(serde_json::to_string(&review))
+    }
+
+    /// The last published comparison and choices, retained in this package.
+    pub fn catalog_refresh_history(&self, layer_id: String) -> Result<Option<String>, EngineError> {
+        let history = self.with(|s| s.refresh_history(&layer_id))?;
+        history
+            .as_ref()
+            .map(|h| encoded(serde_json::to_string(h)))
+            .transpose()
+    }
+
     /// Preview refreshing layer `layer_id`: the reply is the job id. A
     /// layer that cannot be refreshed (no catalog source, no feature key, a
     /// terrain or raster layer) fails at once and starts nothing.
@@ -203,7 +218,19 @@ mod tests {
         let preview: Value = serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
         assert_eq!(preview["counts"]["changed"], 0);
         assert_eq!(preview["counts"]["unchanged"], 4);
-        assert_eq!(preview["edits"]["detection"], "unknown");
+        assert_eq!(preview["edits"]["detection"], "three_way");
+        let report: Value =
+            serde_json::from_str(&engine.catalog_refresh_review(layer.clone()).unwrap()).unwrap();
+        assert_eq!(
+            report["staged"]["review_id"],
+            preview["analysis"]["review_id"]
+        );
+        assert_eq!(report["staged"]["requires_review"], true);
+        assert!(
+            engine
+                .catalog_refresh_apply(json!({"refresh_id":preview["refresh_id"]}).to_string())
+                .is_err()
+        );
         let staged: Value =
             serde_json::from_str(&engine.catalog_refresh_preview_staged().unwrap().unwrap())
                 .unwrap();
@@ -219,11 +246,19 @@ mod tests {
         let outcome: Value = serde_json::from_str(
             &engine
                 .catalog_refresh_apply(
-                    json!({"refresh_id": preview["refresh_id"], "edits": "keep_mine"}).to_string(),
+                    json!({"refresh_id": preview["refresh_id"], "edits": "keep_mine","review":{"review_id":preview["analysis"]["review_id"],"decisions":[]}}).to_string(),
                 )
                 .unwrap(),
         )
         .unwrap();
+        let history: Value = serde_json::from_str(
+            &engine
+                .catalog_refresh_history(layer.clone())
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(history["review_id"], preview["analysis"]["review_id"]);
         assert_eq!(outcome["layer_id"], layer.as_str());
         assert_eq!(outcome["previous_release"]["id"], "v1");
         assert_eq!(

@@ -47,6 +47,22 @@ struct CatalogImageryTests {
         }
     }
 
+    @Test func aNamedMatrixEncodesItsIdentifierAndOmitsAutomaticResolution() throws {
+        let request = CatalogOgcImageryRequest(tileMatrixSet: "lv95", tileMatrix: "24")
+        let encoded = try CatalogJSON.encodeText(request)
+        let raw = try #require(try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
+        #expect(raw["tile_matrix_set"] as? String == "lv95")
+        #expect(raw["tile_matrix"] as? String == "24")
+        #expect(raw["resolution"] == nil)
+        let set = #"""
+        {"identifier":"lv95","crs":{"identifier":"EPSG:2056","code":"EPSG:2056",
+         "axis_order":"east_north","unit":"metre"},"matrices":[{"identifier":"24","cell_size":10.0}]}
+        """#
+        let choices = try CatalogJSON.decode(CatalogTileMatrixSet.self, from: set)
+        #expect(choices.matrices?.first?.identifier == request.tileMatrix)
+        #expect(choices.matrices?.first?.cellSize == 10)
+    }
+
     @Test func thePlanAndTheOfferDecode() throws {
         let plan = #"""
         {"kind":"wmts","endpoint":"https://t.example/wmts","version":"1.0.0","layer":"fx:relief","style":"default",

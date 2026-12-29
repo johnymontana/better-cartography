@@ -1,0 +1,4 @@
+feature_id|feature_name|feature_class|state_name|state_numeric|county_name|county_numeric|map_name|date_created|date_edited|bgn_type|bgn_authority|bgn_date|prim_lat_dms|prim_long_dms|prim_lat_dec|prim_long_dec|source_lat_dms|source_long_dms|source_lat_dec|source_long_dec
+1002|Springfield|Populated Place|Missouri|29|Summit|001|Valley|04/01/2010|08/29/2026||||370000N|0930000W|37.0|-93.0|||0.0|0.0
+1001|Springfield|Populated Place|Illinois|17|River|002|Grove|04/01/2008|10/16/2025||||390000N|0890000W|39.0|-89.0|||0.0|0.0
+1003|Beacon Hill (historical)|Summit|Illinois|17|River|002|Grove|04/01/2008|10/16/2025||||390000N|0890000W|39.0|-89.0|||0.0|0.0

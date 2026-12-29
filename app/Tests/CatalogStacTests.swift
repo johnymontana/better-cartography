@@ -172,6 +172,48 @@ struct CatalogStacTests {
         #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
     }
 
+    @Test func sceneReviewRejectsLateSearchesAndStalePixelApprovals() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let reply = #"""
+        {"search_id":"summer","dataset_id":"stac.sentinel-2-c1-l2a-a7f9cdcd","requests":1,
+         "candidates":[{"item_id":"S2B_12TWP_20260605_0_L2A","thumbnail":"https://example.invalid/thumb.jpg"}]}
+        """#
+        let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply)
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select("stac.sentinel-2-c1-l2a-a7f9cdcd")
+        model.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.7, east: -110.75, north: 43.8)))
+        await model.settle()
+        #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
+        model.findScenes()
+        await model.settle()
+        let scene = try #require(model.sceneSearch?.candidates.first)
+        #expect(model.sceneSearch?.searchId == "summer")
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        model.readScene(.init(searchId: "retired", itemId: scene.itemId, purpose: .preview, area: model.areaKind))
+        #expect(model.sceneRead == nil)
+        model.toggleScene(scene.itemId)
+        await model.settle()
+        #expect(model.canAdd)
+
+        // Invalidate the search before its main-actor callback can run.
+        model.findScenes()
+        #expect(model.isSearchingScenes && !model.canAdd && model.add() == nil)
+        model.setSceneDates("2026-07-01T00:00:00Z/2026-07-31T23:59:59Z")
+        #expect(!model.isSearchingScenes && model.imagery.scenes.isEmpty)
+        await model.settle()
+        #expect(model.sceneSearch == nil && !model.canAdd)
+        model.findScenes()
+        model.chooseCurrentView()
+        await model.settle()
+        #expect(model.sceneSearch == nil && model.sceneSearchError == nil)
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        let searches = client.calls.filter { if case .stac = $0 { true } else { false } }
+        #expect(searches.count == 3)
+        #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
+    }
+
     /// Selecting a STAC dataset searches nothing; a cancelled search keeps
     /// nothing (the engine refuses before sending).
     @Test func aCancelledSceneSearchSendsNothing() throws {

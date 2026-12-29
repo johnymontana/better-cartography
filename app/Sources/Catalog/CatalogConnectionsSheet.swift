@@ -109,18 +109,22 @@ struct CatalogConnectionsSheet: View {
             LabeledContent("Destination", value: profile.destinationHost ?? "No approved public host")
             LabeledContent("Open projects", value: impact[profile.profileId]?.joined(separator: ", ") ?? "None")
             HStack {
-                Button("Test Keychain") {
-                    do {
-                        try connections.test(profile, engine: engine)
-                        notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
-                    } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
-                }
-                if profile.destinationHost != nil {
-                    Button("Test Access…") { testing = profile }
-                }
-                Button("Replace Key…") {
-                    edit = Edit(id: profile.providerProfile,
-                                host: profile.destinationHost ?? "No approved public host", existing: profile)
+                if profile.providerProfile == CatalogOpenTopographyReview.provider {
+                    Text("Commercial access disabled").foregroundStyle(.secondary)
+                } else {
+                    Button("Test Keychain") {
+                        do {
+                            try connections.test(profile, engine: engine)
+                            notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
+                        } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
+                    }
+                    if profile.destinationHost != nil {
+                        Button("Test Access…") { testing = profile }
+                    }
+                    Button("Replace Key…") {
+                        edit = Edit(id: profile.providerProfile,
+                                    host: profile.destinationHost ?? "No approved public host", existing: profile)
+                    }
                 }
                 Spacer()
                 Button("Revoke…", role: .destructive) { revoking = profile }

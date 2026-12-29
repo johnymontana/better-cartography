@@ -23,6 +23,8 @@ struct CatalogLayerOfflineReadiness: Codable, Equatable, Sendable {
     var requestedArea: CatalogArea?
     var linkedFiles: [String]
     var sourcePinning: CatalogSourcePinning
+    var mapDelivery: String?
+    var tileSource: String?
 }
 
 /// A size that may be unknown, with why.
@@ -138,7 +140,9 @@ struct CatalogOfflineOutcome: Codable, Equatable, Sendable {
     var jobId: String
     var layerId: String
     var pinned: [Pinned]
+    var verifiedImageSha256: String?
     var alreadyPinned: Int
+    var verifiedSubsetSha256: String?
     var gaps: [CatalogOfflineGap]
     var coveredArea: CatalogGeographicBounds?
 }
@@ -234,6 +238,9 @@ enum LayerOfflineText {
     static func offline(_ r: CatalogLayerOfflineReadiness) -> String {
         switch r.state {
         case .offline:
+            if r.tileSource == "PMTiles", let bounds = r.coveredArea {
+                return "Local archive · bounds \(area(bounds))"
+            }
             return r.coveredArea.map { "Ready · covers \(area($0))" } ?? "Ready"
         case let .needsNetwork(reason, owner, _):
             return owner.map { "Needs network: \(reason) (\($0))" } ?? "Needs network: \(reason)"
@@ -274,7 +281,8 @@ enum LayerOfflineText {
 
     /// Whether Prepare Offline has anything to do.
     static func canPrepare(_ r: CatalogLayerOfflineReadiness) -> Bool {
-        switch r.sourcePinning {
+        if r.mapDelivery != nil, case .offline = r.state { return true }
+        return switch r.sourcePinning {
         case .notPinned(let pinnable, _, _): pinnable > 0
         case .partial(_, _, let gaps): gaps.contains { $0.code == "missing_in_package" }
         default: false
@@ -291,6 +299,8 @@ enum LayerOfflineText {
             let total = p.total.map(NetworkJobPresentation.bytes) ?? "an unknown size"
             return "Downloading · \(NetworkJobPresentation.bytes(p.done)) of \(total)"
         case "verify": return "Verifying SHA-256"
+        case "verify_image": return "Verifying the local display image"
+        case "verify_subset": return "Checking local subset SHA-256"
         case "pin": return "Pinning into the project"
         default: return p.stage
         }
@@ -309,6 +319,8 @@ enum LayerOfflineText {
                   let o = try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json) else {
                 return "Prepared"
             }
+            if o.verifiedImageSha256 != nil { return "Local image verified · No new tiles downloaded" }
+            if let hash = o.verifiedSubsetSha256 { return "Local subset verified · \(hash)" }
             if o.pinned.isEmpty { return "Nothing new to pin" }
             let bytes = o.pinned.reduce(UInt64(0)) { $0 + $1.bytes }
             let files = o.pinned.count == 1 ? "1 file" : "\(o.pinned.count) files"
@@ -466,6 +478,7 @@ struct LayerOfflineSection: View {
     /// `.terrain` in a terrain layer's Data tab (#318): Prepare Offline
     /// copies its remote DEM into the map.
     var operation: LayerOfflineModel.Operation = .catalog
+    var hasSubset = false
 
     @State private var model: LayerOfflineModel?
     @State private var report: CatalogLayerOfflineReadiness?
@@ -513,6 +526,12 @@ struct LayerOfflineSection: View {
             Text(LayerOfflineText.offline(r)).multilineTextAlignment(.trailing).textSelection(.enabled)
         }
         .font(.callout)
+        if let delivery = r.mapDelivery {
+            LabeledContent("Display") { Text(verbatim: delivery).multilineTextAlignment(.trailing) }
+                .font(.callout)
+            Button("Check Offline Status") { load() }
+                .help("Check this copy and its coverage locally. No tiles are downloaded.")
+        }
         if let files = LayerOfflineText.sourceFiles(r) {
             LabeledContent("Source files") {
                 Text(files).multilineTextAlignment(.trailing).textSelection(.enabled)
@@ -523,7 +542,7 @@ struct LayerOfflineSection: View {
             Label(line, systemImage: "exclamationmark.circle")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        if operation == .catalog, LayerOfflineText.sourceFiles(r) != nil {
+        if operation == .catalog, hasSubset || LayerOfflineText.sourceFiles(r) != nil {
             job(r)
         } else if operation == .terrain,
                   LayerOfflineText.canPrepareTerrain(r) || model?.live != nil || model?.last != nil {
@@ -533,13 +552,15 @@ struct LayerOfflineSection: View {
 
     private func canPrepare(_ r: CatalogLayerOfflineReadiness) -> Bool {
         switch operation {
-        case .catalog: LayerOfflineText.canPrepare(r)
+        case .catalog: hasSubset || LayerOfflineText.canPrepare(r)
         case .terrain: LayerOfflineText.canPrepareTerrain(r)
         }
     }
 
     private func prepareHelp(_ r: CatalogLayerOfflineReadiness) -> String {
-        switch (operation, canPrepare(r)) {
+        if r.mapDelivery != nil { return "Verify a stored display image locally, without downloading tiles" }
+        if hasSubset { return "Check the saved fields and geometries against the local SHA-256 without downloading" }
+        return switch (operation, canPrepare(r)) {
         case (.catalog, true): "Download and pin this layer's source files into the project"
         case (.catalog, false): "Nothing to pin"
         case (.terrain, true): "Download the elevation this layer's grid needs into the map"
@@ -579,7 +600,7 @@ struct LayerOfflineSection: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
-                Button("Prepare Offline") { model?.prepare() }
+                Button(hasSubset ? "Verify Local Subset" : "Prepare Offline") { model?.prepare() }
                 .controlSize(.small)
                 .disabled(!canPrepare(r))
                 .help(prepareHelp(r))

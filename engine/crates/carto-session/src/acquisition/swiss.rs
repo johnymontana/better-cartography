@@ -189,6 +189,7 @@ impl SwissSearch {
         }
         let mut request = self.request.clone();
         request.service_options = Some(ServiceOptions {
+            overture: None,
             survey: Some(survey),
             imagery: None,
         });
@@ -207,6 +208,7 @@ impl Session {
             area,
             layer_name: None,
             service_options: Some(ServiceOptions {
+                overture: None,
                 survey: Some(Survey {
                     choice,
                     ..Default::default()
@@ -410,6 +412,8 @@ impl TerrainRunner for SwissRunner {
                 || f.bands != 1
                 || f.band_type.as_deref() != Some("Float32")
                 || f.pixel != Some([grid.resolution; 2])
+                || f.scale.is_some_and(|scale| scale != 1.)
+                || f.offset.is_some_and(|offset| offset != 0.)
                 || f.extent != Some(source_box(tile.cell))
                 || f.nodata != Some(f64::from(NODATA))
                 || f.unit
@@ -493,6 +497,7 @@ impl TerrainRunner for SwissRunner {
         let b = grid.extent();
         Ok(TerrainDelivered {
             tiles: vec![StagedTerrainTile {
+                cropped: true,
                 path,
                 cell_bounds: grid.lonlat,
                 location: format!("{}collections/{}", swiss::ROOT, swiss::COLLECTION),
@@ -559,6 +564,17 @@ pub(crate) fn proposal_choice(text: &str, ids: &[String]) -> Result<Option<Choic
     if ids.iter().any(|id| id != swiss::ID)
         || ids.len() > 1
         || has(&["accuracy", "accurate", "precision", "guarantee"])
+        || has(&[
+            "copernicus",
+            "gebco",
+            "3dep",
+            "usgs",
+            "terrarium",
+            "overture",
+            "hydrosheds",
+            "sentinel",
+            "landsat",
+        ])
         || text.contains(['=', '/', '@'])
         || has(&["token", "secret", "password", "key", "credential"])
     {

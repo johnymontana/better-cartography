@@ -73,9 +73,9 @@ struct CatalogSwissReview: View {
                     model.chooseArea(CatalogSwissSurvey.matterhorn)
                     model.chooseSurvey(.init())
                 }
-                if model.isFindingSurveys {
+                if model.isFindingSwissSurveys {
                     ProgressView().controlSize(.small)
-                    Button("Stop") { model.stopSurveySearch(); model.replan() }
+                    Button("Stop") { model.stopSwissSurveySearch(); model.replan() }
                 } else {
                     Button("Find Surveys…") { confirm = true }
                         .disabled(model.isPlanning || !model.clip)
@@ -99,12 +99,12 @@ struct CatalogSwissReview: View {
             }
         }
         .confirmationDialog("Find surveys at data.geo.admin.ch?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Send Area and Find Surveys") { model.findSurveys() }
+            Button("Send Area and Find Surveys") { model.findSwissSurveys() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Send the selected area and a two-cell halo to the federal STAC catalog over HTTPS. Elevation downloads start only with Add to Map.")
         }
-        .onDisappear { model.stopSurveySearch() }
+        .onDisappear { model.stopSwissSurveySearch() }
     }
 
     @ViewBuilder private func coverage(_ survey: CatalogSwissSurvey) -> some View {

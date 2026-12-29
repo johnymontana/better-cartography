@@ -20,8 +20,14 @@ pub enum TransferUnit {
 impl TransferUnit {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
-            "usgs" | "copernicus" | "fixture" | "natural-earth" | "gnis" => Self::FileRange,
-            "stac" | "swisstopo" => Self::CogWindow,
+            "gebco"
+            | "usgs"
+            | "fixture"
+            | "natural-earth"
+            | "gnis"
+            | "census"
+            | crate::hydrosheds::PROVIDER => Self::FileRange,
+            "stac" | "copernicus" | "swisstopo" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
             "wfs" | "ogc-features" => Self::ServicePage,
             "wmts" | "aws" => Self::Tile,
@@ -49,6 +55,16 @@ pub const DEFAULT_TRANSFER_CAP: u64 = 256 * 1024 * 1024;
 pub const MAX_CHECKPOINT_ASSETS: usize = 64;
 
 impl TransferBudget {
+    /// The four verified components of this ZIP coexist with its staged
+    /// bytes and any checkpoint blocks until document publication.
+    pub fn include_archive(&mut self, descriptor: &crate::DatasetDescriptor) {
+        if descriptor.provider_id == crate::hydrosheds::PROVIDER
+            && let Some(a) = crate::hydrosheds::archives().get(&descriptor.product)
+        {
+            self.scratch_bytes = self.scratch_bytes.saturating_add(a.expanded);
+        }
+    }
+
     pub fn for_limits(cap: u64, chunk: u64) -> Self {
         TransferBudget {
             requests: 4096,
@@ -68,6 +84,9 @@ impl TransferBudget {
 #[serde(deny_unknown_fields)]
 pub struct TransferPlan {
     pub unit: TransferUnit,
+    /// A lower terrain download cap applies with or without a job journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_download_bytes: Option<u64>,
     pub checkpoint_budget: Option<TransferBudget>,
 }
 
@@ -78,16 +97,24 @@ impl TransferPlan {
         tiles: Option<u64>,
     ) -> Self {
         let provider = descriptor.provider_id.as_str();
-        let unit = TransferUnit::for_provider(provider);
-        let eligible = matches!(
-            unit,
-            TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
-        ) || (unit == TransferUnit::CogWindow
-            && descriptor
-                .licence
-                .restrictions
-                .iter()
-                .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
+        let project = crate::is_usgs_window(&descriptor.id);
+        let unit = if project {
+            TransferUnit::CogWindow
+        } else {
+            TransferUnit::for_provider(provider)
+        };
+        let eligible = project
+            || matches!(
+                unit,
+                TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
+            )
+            || provider == "copernicus"
+            || (unit == TransferUnit::CogWindow
+                && descriptor
+                    .licence
+                    .restrictions
+                    .iter()
+                    .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
             // Reviewed production OGD permits local storage of verified
             // windows. Never infer that permission for arbitrary STAC.
             || (descriptor.id == crate::swiss::ID
@@ -98,17 +125,22 @@ impl TransferPlan {
         // can exercise a real range boundary with no external provider.
         let buffer = if provider == crate::FIXTURE_PROVIDER_ID {
             512
-        } else if matches!(unit, TransferUnit::ServicePage | TransferUnit::CogWindow) {
+        } else if unit == TransferUnit::ServicePage || matches!(provider, "stac" | "swisstopo") {
             // A page or search result must fit in one bounded response.
             // The range readers still cap each data interval separately.
             4 * 1024 * 1024
         } else {
             crate::DOWNLOAD_CHUNK_BYTES
         };
-        let checkpoint_budget = (eligible && *credential == crate::CredentialRef::None)
-            .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
+        let checkpoint_budget =
+            (eligible && *credential == crate::CredentialRef::None).then(|| {
+                let mut budget = TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer);
+                budget.include_archive(descriptor);
+                budget
+            });
         Self {
             unit,
+            max_download_bytes: None,
             checkpoint_budget,
         }
     }
@@ -173,7 +205,8 @@ pub struct TransferAttempt {
 }
 
 /// Local inspection. No URL, path, credential, remote text, or reusable grant.
-/// An absent attempt means no matching record in this document.
+/// An attempt describes a checkpoint record. For plans without checkpoint storage,
+/// the current session can verify delivery from the completed Add and live layer alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferStatus {

@@ -6,7 +6,8 @@ use carto_catalog::{
     Area, ClearCoverage, SENTINEL_C1_DATASET, SENTINEL_C1_HOST, SceneAsset, SceneCandidate,
     SceneReadPurpose, SceneReadRequest, SceneReadResult,
 };
-use carto_data::http::{HttpRequest, fetch_one};
+use carto_data::http::{HttpRequest, partial_hop};
+use carto_data::terrain::RemoteCog;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -266,7 +267,7 @@ impl Ranges {
             return Err(SessionError::Cancelled);
         }
         self.requests += 1;
-        let response = fetch_one(
+        let response = partial_hop(
             &HttpRequest {
                 url: &asset.href,
                 range: Some((start, end)),
