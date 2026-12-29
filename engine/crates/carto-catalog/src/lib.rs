@@ -38,6 +38,7 @@ mod proposal;
 mod provider;
 mod recipe;
 pub mod registry;
+mod search;
 mod service;
 mod snapshot;
 mod stac;
@@ -83,6 +84,7 @@ pub use plan::{
     Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, SCENES_NOT_CHOSEN, Stage,
     UNTIL_SCENES_CHOSEN, plan_id, plan_id_full, plan_id_with, plan_id_with_extras,
 };
+pub use search::{CoverageMatch, ListingStatus, SearchError, SearchFilters, SearchRole};
 // The assistant's catalog plan proposal (#362, CAT-07).
 pub use proposal::{
     CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
