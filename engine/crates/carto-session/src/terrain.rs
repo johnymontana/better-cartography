@@ -873,10 +873,17 @@ impl Session {
         name: &str,
     ) -> Result<LayerSummary, SessionError> {
         let Some(job) = prepared.job.take() else {
-            return self.commit_terrain_import_unrecorded(prepared, name, "Add terrain", None);
+            return self.commit_terrain_import_unrecorded(
+                prepared,
+                name,
+                "Add terrain",
+                None,
+                None,
+            );
         };
         job.progress("commit", 0, None);
-        let result = self.commit_terrain_import_unrecorded(prepared, name, "Add terrain", None);
+        let result =
+            self.commit_terrain_import_unrecorded(prepared, name, "Add terrain", None, None);
         let value = result
             .as_ref()
             .ok()
@@ -892,8 +899,9 @@ impl Session {
         name: &str,
         label: &str,
         source: Option<carto_core::LayerSource>,
+        publication: Option<&carto_core::command::CommitControl>,
     ) -> Result<LayerSummary, SessionError> {
-        self.commit_terrain_import_unrecorded(prepared, name, label, source)
+        self.commit_terrain_import_unrecorded(prepared, name, label, source, publication)
     }
     fn commit_terrain_import_unrecorded(
         &mut self,
@@ -901,6 +909,7 @@ impl Session {
         name: &str,
         label: &str,
         source: Option<carto_core::LayerSource>,
+        publication: Option<&carto_core::command::CommitControl>,
     ) -> Result<LayerSummary, SessionError> {
         self.terrain_writable()?;
         prepared.lifecycle.check()?;
@@ -932,10 +941,11 @@ impl Session {
         #[cfg(test)]
         let gate = self.terrain_job_before_publication.take();
         let current_assets = &mut self.terrain_assets;
-        let result = self.history.transaction_for_with_publication(
+        let result = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             None,
+            publication,
             |h, p| {
                 h.execute(
                     p,

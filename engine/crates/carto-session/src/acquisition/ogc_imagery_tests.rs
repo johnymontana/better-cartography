@@ -393,6 +393,60 @@ pub(crate) fn solid_png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
 }
 
 #[test]
+fn fee_bearing_imagery_is_metadata_only_even_after_a_licence_review() {
+    for (kind, storage) in [
+        (ServiceKind::Wms, true),
+        (ServiceKind::Wmts, true),
+        (ServiceKind::Wmts, false),
+    ] {
+        let server = FaultServer::start();
+        let (base, d) = match kind {
+            ServiceKind::Wms => serve_wms(&server, "1.3.0"),
+            _ => serve_wmts(&server),
+        };
+        let url = imagery_capabilities_url(&base, kind, Some(&d.version));
+        let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", storage);
+        let plan = match kind {
+            ServiceKind::Wms => plan_with(
+                &s,
+                &id,
+                OgcImageryRequest {
+                    resolution: Some(8.0),
+                    ..Default::default()
+                },
+            ),
+            _ => wmts_lv95_plan(&s, &id, false),
+        };
+        let fixture = if kind == ServiceKind::Wms {
+            "ogc-imagery/wms-1.3.0-capabilities.xml"
+        } else {
+            "ogc-imagery/wmts-capabilities.xml"
+        };
+        let document = String::from_utf8(service_document(fixture, &base))
+            .unwrap()
+            .replace("Fees>none", "Fees>Free for the first tile");
+        server.set_resource(&route(&url), xml(document.into_bytes()));
+        let before = server.requests().len();
+        fails(&mut s, plan, "cannot authorize charges");
+        let metadata = s.catalog_describe_service(&url).unwrap();
+        assert!(metadata.datasets.is_empty());
+        assert!(
+            metadata
+                .unsupported
+                .iter()
+                .any(|u| u.name == "fx:relief" && u.reason.contains("cannot authorize charges"))
+        );
+        assert!(s.catalog().describe(&id).is_none());
+        let sent = &server.requests()[before..];
+        assert_eq!(sent.len(), 2);
+        assert!(
+            sent.iter().all(|r| r.route == route(&url)),
+            "no image, tile or live probe"
+        );
+    }
+}
+
+#[test]
 fn service_image_is_one_raster_layer_one_undo_step_with_request_identity() {
     let server = FaultServer::start();
     let (base, d) = serve_wms(&server, "1.1.1");
