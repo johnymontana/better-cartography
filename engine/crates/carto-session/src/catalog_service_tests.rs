@@ -127,6 +127,103 @@ fn service_urls_are_canonical_and_refuse_secrets() {
 }
 
 #[test]
+fn service_fees_must_be_unambiguously_free_when_advertised() {
+    let blocked = |fees: &str| {
+        let doc = format!("<Capabilities><Service>{fees}</Service></Capabilities>");
+        fee_notice(parse_xml(&doc).unwrap().root_element()).is_some()
+    };
+    assert!(!blocked(""));
+    for free in [
+        "",
+        "None",
+        "N/A",
+        "0",
+        "0.00",
+        "Free",
+        "Free of   charge",
+        "NO FEES.",
+        "No charge",
+    ] {
+        assert!(!blocked(&format!("<Fees>{free}</Fees>")), "{free}");
+    }
+    for unknown_or_paid in [
+        "<Fees>unknown</Fees>",
+        "<Fees>Free for non-commercial use</Fees>",
+        "<Fees>free<!--introductory--> for 100 requests</Fees>",
+        "<Fees>None</Fees><Fees>USD 1 per tile</Fees>",
+        "<Fees><Link>Review billing terms</Link></Fees>",
+        "<Fees href='https://example.org/prices'/>",
+    ] {
+        assert!(blocked(unknown_or_paid), "{unknown_or_paid}");
+    }
+}
+
+#[test]
+fn paid_wfs_preserves_metadata_without_schema_hits_or_sample_requests() {
+    let server = FaultServer::start();
+    let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
+    let mut s = Session::new("Fees");
+    let previous = s.catalog_describe_service(&base).unwrap();
+    let id = &previous.datasets[0].id;
+    let before = server.requests().len();
+    let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
+        .unwrap()
+        .replace(
+            "<ows:Fees>none",
+            "<ows:Fees>See https://example.org/billing?token=private",
+        );
+    server.set_resource(
+        &route(&wfs_capabilities_url(&base)),
+        ok(caps.into_bytes(), "application/xml"),
+    );
+    for selected in [None, Some("fx:places")] {
+        let review = super::intake::inspect_service(
+            &base,
+            selected,
+            &AcquisitionLimits::default(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(review.uninspected.is_empty());
+        assert!(review.description.datasets.is_empty());
+        assert!(
+            review.description.unsupported[0]
+                .reason
+                .contains("cannot authorize charges")
+        );
+        assert!(!serde_json::to_string(&review).unwrap().contains("private"));
+    }
+    let metadata = s.catalog_describe_service(&base).unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Fixture WFS"));
+    assert!(metadata.datasets.is_empty());
+    assert_eq!(metadata.unsupported[0].name, "fx:places");
+    assert!(
+        metadata.unsupported[0]
+            .reason
+            .contains("cannot authorize charges")
+    );
+    assert!(
+        !serde_json::to_string(&metadata)
+            .unwrap()
+            .contains("private")
+    );
+    assert!(
+        server.requests()[before..]
+            .iter()
+            .all(|r| !r.route.contains("DescribeFeatureType") && !r.route.contains("GetFeature"))
+    );
+    assert!(s.catalog().describe(id).is_none(), "the old grant is stale");
+    let licence = ServiceLicence {
+        name: "CC0".into(),
+        attribution: "Fixture".into(),
+        url: None,
+        note: None,
+        permits_storage: true,
+    };
+    assert!(s.set_service_licence(id, licence).is_err());
+}
+
+#[test]
 fn service_wfs_describe_lists_the_feature_type_with_licence_check() {
     let server = FaultServer::start();
     let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
@@ -753,11 +850,15 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
     let base = serve_ogc(&server);
     for key in [
         "api_key/never-echo",
+        "api%2Fkey%2Fnever-echo",
+        "sig/never-echo",
+        "KEY/never-echo",
         "%74oken=never-echo",
         "ACCESS%2DKEY",
         "password",
         "%2574oken",
     ] {
+        assert!(super::intake::licence_href(&format!("{base}/{key}")).is_none());
         for (url, collection) in [(format!("{base}/{key}"), None), (base.clone(), Some(key))] {
             let error = super::intake::inspect_service(
                 &url,
@@ -770,6 +871,8 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
         }
     }
     assert!(server.requests().is_empty());
+    let public = "https://publisher.example/monkey/signals";
+    assert_eq!(super::intake::licence_href(public).as_deref(), Some(public));
     let links = serde_json::json!([{"rel":"license","href":"https://user:never-echo@publisher.example/license?signature=never-echo#ignored"}]);
     assert_eq!(
         licence_links(Some(&links)).as_deref(),
