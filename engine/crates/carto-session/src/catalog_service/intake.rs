@@ -43,19 +43,6 @@ pub(crate) fn public_path(path: &str) -> bool {
         .chars()
         .filter(|c| !matches!(c, '-' | '_' | ' '))
         .collect();
-    // Short names need word boundaries (e.g. "monkey" is a valid layer).
-    // Decode first, including key/value separators embedded in a path segment.
-    if decoded
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|part| {
-            matches!(
-                part.to_ascii_lowercase().as_str(),
-                "key" | "sig" | "auth" | "pwd" | "authorization" | "credential"
-            )
-        })
-    {
-        return false;
-    }
     ![
         "token",
         "secret",
