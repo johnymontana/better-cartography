@@ -112,8 +112,45 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         try await captureRivers(document, controller, output)
     }
 
-    // Window snapshots omit Metal. Read the settled rivers layer after
-    // fitting its extent, with the same non-blank check used for Tetons.
+    // The rivers preset uses a thin #5b9bd5 stroke. Four-sample Metal
+    // antialiasing on white can yield only five shades here. The terrain
+    // histogram would reject that frame even with every river visible.
+    private struct RiverFrameError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private static func checkRiverLines(_ bytes: Data, _ width: Int, _ height: Int, _ stride: Int) throws {
+        // Raw BGRA, before display conversion. Each channel's distance
+        // from white is its distance in the preset times pixel coverage.
+        var ink = 0, white = 0
+        bytes.withUnsafeBytes { (pixels: UnsafeRawBufferPointer) in
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = y * stride + 4 * x
+                    let red = 255 - Int(pixels[i + 2])
+                    guard pixels[i + 3] == 255 else { continue }
+                    if red == 0, pixels[i] == 255, pixels[i + 1] == 255 {
+                        white += 1
+                        continue
+                    }
+                    // Require at least 15% coverage and allow quantization
+                    // of the 164:100:42 differences from white.
+                    guard red >= 25, red <= 166 else { continue }
+                    let green = 255 - Int(pixels[i + 1])
+                    let blue = 255 - Int(pixels[i])
+                    if abs(164 * green - 100 * red) <= 3 * 164,
+                       abs(164 * blue - 42 * red) <= 3 * 164 {
+                        ink += 1
+                    }
+                }
+            }
+        }
+        guard ink >= 32, ink < width * height / 8, white > width * height / 2 else {
+            throw RiverFrameError(description: "Expected sparse river strokes, found \(ink) matching and \(white) white pixels in \(width) × \(height)")
+        }
+    }
+
+    // Window snapshots omit Metal. Read the fitted, current frame directly.
     @MainActor
     private func captureRivers(_ document: MapDocument, _ controller: MapWindowController,
                                _ directory: URL) async throws {
@@ -123,7 +160,7 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         var result: Result<NSBitmapImageRep, Error>?
         renderer.captureSettledTexture = { queue, texture in
             guard result == nil, renderer.extent == extent, !document.engine.lastFrameWasStale() else { return }
-            result = Result { try SmokeCanvas.image(texture, on: queue) }
+            result = Result { try SmokeCanvas.image(texture, on: queue, checkLines: Self.checkRiverLines) }
         }
         defer { renderer.captureSettledTexture = nil }
         let deadline = ContinuousClock.now.advanced(by: .seconds(60))
@@ -132,9 +169,13 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
             canvas.needsDisplay = true
             try await Task.sleep(for: .milliseconds(150))
         }
-        let image = try XCTUnwrap(result).get()
-        let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-        try png.write(to: directory.appendingPathComponent("natural-earth-rivers.png"), options: .withoutOverwriting)
+        switch try XCTUnwrap(result) {
+        case .success(let image):
+            let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent("natural-earth-rivers.png"), options: .withoutOverwriting)
+        case .failure(let error):
+            XCTFail("Natural Earth river readback failed: \(error)")
+        }
     }
 
     @MainActor

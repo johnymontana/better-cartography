@@ -374,7 +374,8 @@ enum SmokeCanvas {
     /// Queue the copy behind Skia's writes, before the drawable is presented.
     /// Only the smoke host can access the app's own drawable.
     static func image(_ texture: any MTLTexture, on queue: any MTLCommandQueue,
-                      requiredFills: Set<UInt32> = []) throws -> NSBitmapImageRep {
+                      requiredFills: Set<UInt32> = [],
+                      checkLines: ((Data, Int, Int, Int) throws -> Void)? = nil) throws -> NSBitmapImageRep {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
             throw Failure("Unexpected canvas dimensions or format")
@@ -391,7 +392,9 @@ enum SmokeCanvas {
         copy.waitUntilCompleted()
         guard copy.status == .completed else { throw Failure("Metal readback failed") }
         let bytes = Data(bytes: buffer.contents(), count: stride * h)
-        if requiredFills.isEmpty {
+        if let checkLines, requiredFills.isEmpty {
+            try checkLines(bytes, w, h, stride)
+        } else if requiredFills.isEmpty {
             var colors = Set<UInt8>()
             for y in Swift.stride(from: 0, to: h, by: 8) {
                 for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
