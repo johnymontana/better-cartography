@@ -852,6 +852,11 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
     let base = serve_ogc(&server);
     for key in [
         "api_key/never-echo",
+        "authorization/never-echo",
+        "%61uthorization%2Fnever-echo",
+        "Auth/never-echo",
+        "pWd%3Dnever-echo",
+        "credential/never-echo",
         "api%2Fkey%2Fnever-echo",
         "sig/never-echo",
         "KEY/never-echo",
