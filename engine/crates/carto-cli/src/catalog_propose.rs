@@ -29,6 +29,9 @@ pub(crate) struct ProposeArgs {
     /// match.
     #[arg(long = "dataset")]
     dataset_ids: Vec<String>,
+    /// Same SearchFilters JSON object accepted by catalog search.
+    #[arg(long, value_parser = crate::catalog::parse_search_filters)]
+    filters: Option<Box<carto_session::SearchFilters>>,
     #[arg(long, value_enum, default_value_t = PlanArea::MapExtent)]
     area: PlanArea,
     /// The current view's extent in map CRS units, for --area current-view.
@@ -70,6 +73,7 @@ pub(crate) fn lines(
     load_credentials(&mut session)?;
     let proposal = session
         .catalog_propose(ProposalRequest {
+            filters: *args.filters.unwrap_or_default(),
             text: args.text,
             area,
             dataset_ids: args.dataset_ids,
@@ -123,6 +127,9 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
             },
             c.plan_id
         ));
+        if let Some(review) = &c.release_review {
+            out.push(format!("edition review  {}", review.message));
+        }
     }
     let b = &p.area.bounds;
     out.push(format!(
@@ -166,12 +173,27 @@ mod tests {
         session.save_package(&package).unwrap();
         let before = std::fs::read(package.join("project.json")).unwrap();
         let p = package.to_str().unwrap();
+        let old = "Get buildings from 2026-09-23.1 here";
+        let review = run(&["propose", p, old]).unwrap();
+        assert!(
+            review
+                .iter()
+                .any(|line| line.starts_with("edition review") && line.contains("Preview Refresh"))
+        );
+        let old_json = run(&["propose", p, old, "--json"]).unwrap();
+        let proposal: carto_session::CatalogProposal = serde_json::from_str(&old_json[0]).unwrap();
+        let candidate = &proposal.candidates[0];
+        assert_eq!(
+            candidate.release_review.as_ref().unwrap().replacement,
+            candidate.release_id
+        );
         let text = "Get trails and huts for this valley";
         let json = run(&["propose", p, text, "--json"]).unwrap();
         assert_eq!(json.len(), 1);
         let direct = crate::open_cli_session_in(&package, None)
             .unwrap()
             .catalog_propose(carto_session::ProposalRequest {
+                filters: Default::default(),
                 text: text.into(),
                 area: carto_session::AreaKind::MapExtent,
                 dataset_ids: vec![],
